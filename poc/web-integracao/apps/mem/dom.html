@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>mem · DOM</title>
+    <style>
+      /* A mesma tela com elementos nativos e CSS: o que uma biblioteca de DOM enxuta faria. */
+      html, body { height: 100%; margin: 0; }
+      body { background: #141218; color: #e6e0e9; font: 400 14px/20px system-ui, 'Segoe UI', Roboto, sans-serif; }
+      .app { height: 100vh; overflow: hidden; padding: 16px; box-sizing: border-box; }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .check { display: flex; align-items: center; gap: 12px; min-height: 40px; cursor: pointer; }
+      .check input { appearance: none; -webkit-appearance: none; width: 18px; height: 18px; margin: 0;
+        border: 2px solid #938f99; border-radius: 2px; transition: background-color .15s; }
+      .check input:checked { background: #d0bcff; border-color: #d0bcff; }
+      .check input:focus-visible { outline: 2px solid #d0bcff; outline-offset: 2px; }
+      .btn { height: 40px; padding: 0 12px; border: 0; border-radius: 20px; background: transparent; color: #d0bcff;
+        font: 500 14px/20px inherit; font-family: inherit; cursor: pointer; transition: background-color .15s; }
+      .btn:hover { background: rgba(208, 188, 255, .08); }
+      .btn:active { background: rgba(208, 188, 255, .12); }
+    </style>
+  </head>
+  <body>
+    <div class="app"><div id="rows"></div></div>
+    <script>
+      var n = +(new URLSearchParams(location.search).get('n') || 0);
+      var html = '';
+      for (var i = 1; i <= n; i++) {
+        html += '<div class="row"><label class="check"><input type="checkbox"' + (i % 3 ? '' : ' checked') +
+          ' /><span>Tarefa ' + i + '</span></label><button class="btn" type="button">Remover</button></div>';
+      }
+      document.getElementById('rows').innerHTML = html;
+      requestAnimationFrame(function () { requestAnimationFrame(function () { window.__ready = true; }); });
+    </script>
+  </body>
+</html>

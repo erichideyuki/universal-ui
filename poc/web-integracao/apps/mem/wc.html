@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>mem · componentes em DOM</title>
+    <style>
+      html, body { height: 100%; margin: 0; }
+      d-app {
+        display: block; height: 100vh; overflow: hidden; padding: 16px; box-sizing: border-box;
+        --primary: #d0bcff; --on-primary: #381e72; --surface: #141218; --on-surface: #e6e0e9; --outline: #938f99;
+        background: var(--surface); color: var(--on-surface);
+        font: 400 14px/20px system-ui, 'Segoe UI', Roboto, sans-serif;
+      }
+    </style>
+    <!-- Versão sem shadow DOM: os componentes são custom elements estilizados por esta folha global; a caixa, o
+         visto e a camada de estado são pseudo-elementos. -->
+    <style id="light-css">
+      d-row { display: flex; align-items: center; gap: 8px; }
+      d-row[justify='between'] { justify-content: space-between; }
+      d-column { display: flex; flex-direction: column; }
+
+      d-button {
+        position: relative; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+        height: 40px; padding: 0 24px; border-radius: 20px; cursor: pointer; user-select: none; outline: none;
+        font-weight: 500; white-space: nowrap; background: var(--primary); color: var(--on-primary);
+      }
+      d-button[variant='outlined'] { background: none; color: var(--primary); border: 1px solid var(--outline); }
+      d-button[variant='text'] { background: none; color: var(--primary); padding: 0 12px; }
+      d-button::after {
+        content: ''; position: absolute; inset: 0; border-radius: inherit; background: currentColor; opacity: 0;
+        transition: opacity 0.15s;
+      }
+      d-button:hover::after { opacity: 0.08; }
+      d-button:active::after { opacity: 0.12; }
+      d-button:focus-visible { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--primary); }
+      d-button[disabled] { pointer-events: none; opacity: 0.38; }
+
+      d-checkbox {
+        position: relative; display: flex; align-items: center; min-height: 40px; padding-left: 48px; cursor: pointer;
+        user-select: none; outline: none;
+      }
+      d-checkbox::before {
+        content: ''; position: absolute; left: 11px; top: 50%; width: 14px; height: 14px; margin-top: -9px;
+        border: 2px solid var(--on-surface); border-radius: 2px; opacity: 0.8;
+      }
+      d-checkbox[checked]::before { opacity: 1; border-color: var(--primary); background: var(--primary); }
+      d-checkbox::after {
+        content: ''; position: absolute; left: 0; top: 50%; width: 40px; height: 40px; margin-top: -20px;
+        border-radius: 50%; background: var(--on-surface); opacity: 0; transition: opacity 0.15s;
+      }
+      d-checkbox[checked]::after {
+        /* Com a caixa marcada, o ::after vira o visto; a camada de estado passa a ser a sombra da caixa. */
+        left: 16px; width: 4px; height: 9px; margin-top: -7px; border-radius: 0; background: none; opacity: 1;
+        border: solid var(--on-primary); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: none;
+      }
+      d-checkbox:hover::after { opacity: 0.08; }
+      d-checkbox:active::after { opacity: 0.12; }
+      d-checkbox[checked]:hover::after, d-checkbox[checked]:active::after { opacity: 1; }
+      d-checkbox[checked]:hover::before { box-shadow: 0 0 0 11px rgba(208, 188, 255, 0.08); }
+      d-checkbox[checked]:active::before { box-shadow: 0 0 0 11px rgba(208, 188, 255, 0.12); }
+      d-checkbox:focus-visible::before { outline: 2px solid var(--primary); outline-offset: 3px; }
+      d-checkbox[disabled] { pointer-events: none; opacity: 0.38; }
+    </style>
+  </head>
+  <body>
+    <!-- Medição de memória: os mesmos componentes da POC do canvas (linha, checkbox, botão; variantes, camada de
+         estado animada, anel de foco, desabilitado, teclado, ARIA), feitos em DOM. ?n=<linhas>; ?shadow=1 usa shadow
+         DOM por componente, com uma folha de estilo compartilhada. -->
+    <d-app><d-column id="rows"></d-column></d-app>
+    <script>
+      var params = new URLSearchParams(location.search);
+      var n = +(params.get('n') || 0);
+      var shadow = params.get('shadow') === '1';
+
+      if (params.get('vars') === '1') {
+        // As mesmas regras nas duas versões: variáveis por tipo de componente e, nas linhas pares, por posição.
+        var vars = document.createElement('style');
+        vars.textContent =
+          'd-button{--uui-bg:rgba(208,188,255,.16);--uui-radius:8px}' +
+          'd-checkbox{--uui-bg:#7dd3a8;--uui-radius:9px}' +
+          'd-row:nth-child(even) d-button{--uui-bg:rgba(125,211,168,.2);--uui-radius:4px}' +
+          'd-row:nth-child(even) d-checkbox{--uui-bg:#f2b8b5;--uui-radius:4px}';
+        document.head.appendChild(vars);
+      }
+
+      var sheets = {};
+      function sheet(css) {
+        var s = new CSSStyleSheet();
+        s.replaceSync(css);
+        return s;
+      }
+      if (shadow) {
+        document.getElementById('light-css').remove();
+        sheets.row = sheet(':host{display:flex;align-items:center;gap:8px}:host([justify=between]){justify-content:space-between}');
+        sheets.column = sheet(':host{display:flex;flex-direction:column}');
+        sheets.button = sheet(
+          ':host{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;' +
+          'height:40px;padding:0 24px;border-radius:var(--uui-radius,20px);cursor:pointer;user-select:none;outline:none;font-weight:500;' +
+          'white-space:nowrap;background:var(--uui-bg,var(--primary));color:var(--on-primary)}' +
+          ':host([variant=outlined]){background:var(--uui-bg,none);color:var(--primary);border:1px solid var(--outline)}' +
+          ':host([variant=text]){background:var(--uui-bg,none);color:var(--primary);padding:0 12px}' +
+          '.layer{position:absolute;inset:0;border-radius:inherit;background:currentColor;opacity:0;transition:opacity .15s}' +
+          ':host(:hover) .layer{opacity:.08}:host(:active) .layer{opacity:.12}' +
+          ':host(:focus-visible){box-shadow:0 0 0 3px var(--surface),0 0 0 5px var(--primary)}' +
+          ':host([disabled]){pointer-events:none;opacity:.38}');
+        sheets.checkbox = sheet(
+          ':host{position:relative;display:flex;align-items:center;gap:8px;min-height:40px;cursor:pointer;user-select:none;outline:none}' +
+          '.target{position:relative;flex:none;width:40px;height:40px;display:flex;align-items:center;justify-content:center}' +
+          '.layer{position:absolute;inset:0;border-radius:50%;background:var(--on-surface);opacity:0;transition:opacity .15s}' +
+          ':host([checked]) .layer{background:var(--primary)}' +
+          ':host(:hover) .layer{opacity:.08}:host(:active) .layer{opacity:.12}' +
+          '.box{box-sizing:border-box;width:18px;height:18px;border:2px solid var(--on-surface);border-radius:var(--uui-radius,2px);opacity:.8}' +
+          ':host([checked]) .box{opacity:1;border-color:var(--uui-bg,var(--primary));background:var(--uui-bg,var(--primary))}' +
+          '.mark{display:none;width:4px;height:9px;margin:0 0 0 5px;border:solid var(--on-primary);border-width:0 2px 2px 0;transform:rotate(45deg)}' +
+          ':host([checked]) .mark{display:block}' +
+          ':host(:focus-visible) .box{outline:2px solid var(--primary);outline-offset:3px}' +
+          ':host([disabled]){pointer-events:none;opacity:.38}');
+      }
+
+      function template(html) {
+        var t = document.createElement('template');
+        t.innerHTML = html;
+        return t;
+      }
+      var templates = {
+        row: template('<slot></slot>'),
+        column: template('<slot></slot>'),
+        button: template('<span class="layer"></span><slot></slot>'),
+        checkbox: template('<span class="target"><span class="layer"></span><span class="box"><span class="mark"></span></span></span><slot></slot>'),
+      };
+
+      function mount(el, name) {
+        if (!shadow || el.shadowRoot) return;
+        var root = el.attachShadow({ mode: 'open' });
+        root.adoptedStyleSheets = [sheets[name]];
+        root.appendChild(templates[name].content.cloneNode(true));
+      }
+
+      // Propriedade booleana refletida em atributo, como na biblioteca do canvas.
+      function reflect(proto, name) {
+        Object.defineProperty(proto, name, {
+          get: function () { return this.hasAttribute(name); },
+          set: function (v) { if (v) this.setAttribute(name, ''); else this.removeAttribute(name); },
+        });
+      }
+
+      function activateOnKeys(el) {
+        el.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); }
+        });
+      }
+
+      class DRow extends HTMLElement { connectedCallback() { mount(this, 'row'); } }
+      class DColumn extends HTMLElement { connectedCallback() { mount(this, 'column'); } }
+
+      class DButton extends HTMLElement {
+        static get observedAttributes() { return ['disabled']; }
+        connectedCallback() {
+          mount(this, 'button');
+          if (!this.hasAttribute('role')) this.setAttribute('role', 'button');
+          this._sync();
+          if (!this._wired) { this._wired = true; activateOnKeys(this); }
+        }
+        attributeChangedCallback() { this._sync(); }
+        _sync() {
+          this.setAttribute('tabindex', this.disabled ? '-1' : '0');
+          if (this.disabled) this.setAttribute('aria-disabled', 'true'); else this.removeAttribute('aria-disabled');
+        }
+      }
+      reflect(DButton.prototype, 'disabled');
+
+      class DCheckbox extends HTMLElement {
+        static get observedAttributes() { return ['checked', 'disabled']; }
+        connectedCallback() {
+          mount(this, 'checkbox');
+          if (!this.hasAttribute('role')) this.setAttribute('role', 'checkbox');
+          this._sync();
+          if (!this._wired) {
+            this._wired = true;
+            activateOnKeys(this);
+            this.addEventListener('click', function () {
+              if (this.disabled) return;
+              this.checked = !this.checked;
+              this.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+          }
+        }
+        attributeChangedCallback() { this._sync(); }
+        _sync() {
+          this.setAttribute('aria-checked', String(this.checked));
+          this.setAttribute('tabindex', this.disabled ? '-1' : '0');
+          if (this.disabled) this.setAttribute('aria-disabled', 'true'); else this.removeAttribute('aria-disabled');
+        }
+      }
+      reflect(DCheckbox.prototype, 'checked');
+      reflect(DCheckbox.prototype, 'disabled');
+
+      var html = '';
+      for (var i = 1; i <= n; i++) {
+        html += '<d-row justify="between"><d-checkbox' + (i % 3 ? '' : ' checked') + '>Tarefa ' + i +
+          '</d-checkbox><d-button variant="text">Remover</d-button></d-row>';
+      }
+      document.getElementById('rows').innerHTML = html;
+      customElements.define('d-row', DRow);
+      customElements.define('d-column', DColumn);
+      customElements.define('d-button', DButton);
+      customElements.define('d-checkbox', DCheckbox);
+      requestAnimationFrame(function () { requestAnimationFrame(function () { window.__ready = true; }); });
+    </script>
+  </body>
+</html>

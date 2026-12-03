@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>POC · controles form-associated sem input</title>
+    <style>
+      body { font: 14px/20px system-ui, sans-serif; padding: 16px; }
+      form > * { display: block; margin: 8px 0; }
+      fa-checkbox, fa-slider, fa-select, fa-textbox { display: inline-block; min-width: 120px; min-height: 24px; border: 1px solid #888; padding: 4px; }
+      fa-option { display: block; }
+      fa-option[aria-selected='true'] { background: #ddd; }
+    </style>
+  </head>
+  <body>
+    <!-- Validação: controles feitos só com custom element form-associated (ElementInternals) e ARIA, sem <input>
+         por dentro. O que interessa é o que o navegador expõe na árvore de acessibilidade e no formulário.
+         tests/a11y-form.mjs lê os dois. Para comparar, há um <input> nativo e um contenteditable. -->
+    <form id="form">
+      <label for="agree">Aceito os termos</label>
+      <fa-checkbox id="agree" name="agree" value="sim" required></fa-checkbox>
+
+      <label for="volume">Volume</label>
+      <fa-slider id="volume" name="volume" min="0" max="100" value="30"></fa-slider>
+
+      <label for="city">Cidade</label>
+      <fa-select id="city" name="city" value="rec">
+        <fa-option value="sp">São Paulo</fa-option>
+        <fa-option value="rec">Recife</fa-option>
+        <fa-option value="cwb">Curitiba</fa-option>
+      </fa-select>
+
+      <label for="name-custom">Nome (sem input)</label>
+      <fa-textbox id="name-custom" name="nameCustom" value="Maria"></fa-textbox>
+
+      <label for="name-native">Nome (input nativo)</label>
+      <input id="name-native" name="nameNative" value="Maria" />
+
+      <label id="name-ce-label">Nome (contenteditable)</label>
+      <div id="name-ce" role="textbox" contenteditable="true" aria-labelledby="name-ce-label">Maria</div>
+
+      <button type="submit">Enviar</button>
+      <button type="reset">Limpar</button>
+    </form>
+    <pre id="selftest" aria-hidden="true"></pre>
+    <script>
+      // Base: valor no formulário e papel/estado por atributos ARIA no próprio elemento (funciona em todo o piso do
+      // form-associated; os papéis por ElementInternals só chegaram no Firefox 119).
+      class Control extends HTMLElement {
+        static formAssociated = true;
+        constructor() {
+          super();
+          this.internals = this.attachInternals();
+        }
+        connectedCallback() {
+          if (!this.hasAttribute('tabindex')) this.setAttribute('tabindex', '0');
+          this._initial = this.getAttribute('value');
+          this.setup();
+          this.sync();
+        }
+        formResetCallback() { this.reset(); this.sync(); }
+        formDisabledCallback(disabled) { this.setAttribute('aria-disabled', String(disabled)); }
+        setup() {}
+        reset() {}
+        sync() {}
+      }
+
+      class Checkbox extends Control {
+        setup() {
+          this.setAttribute('role', 'checkbox');
+          this.checked = this.hasAttribute('checked');
+          this.addEventListener('click', () => { this.checked = !this.checked; this.sync(); this.dispatchEvent(new Event('change', { bubbles: true })); });
+          this.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); this.click(); } });
+        }
+        reset() { this.checked = false; }
+        sync() {
+          this.setAttribute('aria-checked', String(this.checked));
+          if (this.hasAttribute('required')) this.setAttribute('aria-required', 'true');
+          this.textContent = this.checked ? '[x]' : '[ ]';
+          // Desmarcado = FormData vazio, e não null: no Safari 16.5 o setFormValue(null) não apaga o valor anterior.
+          this.internals.setFormValue(this.checked ? this.getAttribute('value') || 'on' : new FormData());
+          const missing = this.hasAttribute('required') && !this.checked;
+          this.internals.setValidity(missing ? { valueMissing: true } : {}, missing ? 'Marque esta opção.' : '');
+          this.setAttribute('aria-invalid', String(missing));
+        }
+      }
+
+      class Slider extends Control {
+        setup() {
+          this.setAttribute('role', 'slider');
+          this.value = +this._initial || 0;
+          this.addEventListener('keydown', (e) => {
+            const step = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
+            if (!step) return;
+            e.preventDefault();
+            this.value = Math.min(+this.getAttribute('max'), Math.max(+this.getAttribute('min'), this.value + step));
+            this.sync();
+          });
+        }
+        reset() { this.value = +this._initial || 0; }
+        sync() {
+          this.setAttribute('aria-valuemin', this.getAttribute('min'));
+          this.setAttribute('aria-valuemax', this.getAttribute('max'));
+          this.setAttribute('aria-valuenow', String(this.value));
+          this.textContent = '—' + this.value + '—';
+          this.internals.setFormValue(String(this.value));
+        }
+      }
+
+      // Select: combobox que controla uma listbox. As opções são elementos reais (aqui, filhos; no canvas seriam os
+      // elementos transparentes por cima da pintura).
+      class Select extends Control {
+        setup() {
+          this.setAttribute('role', 'combobox');
+          this.setAttribute('aria-haspopup', 'listbox');
+          this.value = this._initial;
+          this.open = false;
+          const options = [...this.querySelectorAll('fa-option')];
+          this.list = document.createElement('div');
+          this.list.setAttribute('role', 'listbox');
+          this.list.id = this.id + '-list';
+          options.forEach((o, i) => { o.setAttribute('role', 'option'); o.id = this.id + '-opt-' + i; this.list.appendChild(o); });
+          this.label = document.createElement('span');
+          this.append(this.label, this.list);
+          this.setAttribute('aria-controls', this.list.id);
+          this.options = options;
+          this.addEventListener('click', (e) => {
+            const option = e.target.closest('fa-option');
+            if (option) this.value = option.getAttribute('value');
+            this.open = !this.open;
+            this.sync();
+          });
+          this.addEventListener('keydown', (e) => {
+            const i = this.options.findIndex((o) => o.getAttribute('value') === this.value);
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              const next = this.options[Math.min(this.options.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))];
+              this.value = next.getAttribute('value');
+              this.open = true;
+            } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.open = !this.open; }
+            else if (e.key === 'Escape') this.open = false;
+            else return;
+            this.sync();
+          });
+        }
+        reset() { this.value = this._initial; this.open = false; }
+        sync() {
+          let current = null;
+          this.options.forEach((o) => {
+            const on = o.getAttribute('value') === this.value;
+            o.setAttribute('aria-selected', String(on));
+            if (on) current = o;
+          });
+          this.list.hidden = !this.open;
+          this.setAttribute('aria-expanded', String(this.open));
+          if (this.open && current) this.setAttribute('aria-activedescendant', current.id); else this.removeAttribute('aria-activedescendant');
+          this.label.textContent = current ? current.textContent : '';
+          this.internals.setFormValue(this.value);
+        }
+      }
+
+      // Campo de texto sem <input> e sem contenteditable: o texto é "desenhado" (aqui, textContent) e as teclas são
+      // tratadas à mão, como seria com tudo pintado no canvas.
+      class Textbox extends Control {
+        setup() {
+          this.setAttribute('role', 'textbox');
+          this.value = this._initial || '';
+          this.addEventListener('keydown', (e) => {
+            if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) this.value += e.key;
+            else if (e.key === 'Backspace') this.value = this.value.slice(0, -1);
+            else return;
+            e.preventDefault();
+            this.sync();
+            this.dispatchEvent(new Event('input', { bubbles: true }));
+          });
+        }
+        reset() { this.value = ''; }
+        sync() {
+          this.textContent = this.value;
+          this.internals.setFormValue(this.value);
+        }
+      }
+
+      customElements.define('fa-option', class extends HTMLElement {});
+      customElements.define('fa-checkbox', Checkbox);
+      customElements.define('fa-slider', Slider);
+      customElements.define('fa-select', Select);
+      customElements.define('fa-textbox', Textbox);
+
+      // Autoteste: confere, num formulário à parte, o que o navegador faz com os controles form-associated e escreve o
+      // resultado na página e no título (serve para navegadores remotos em que não dá para rodar script de fora).
+      (function selftest() {
+        var out = [], ok = 0;
+        var check = function (name, pass) { out.push((pass ? 'ok    ' : 'FALHA ') + name); if (pass) ok++; };
+        try {
+          var f = document.createElement('form');
+          f.innerHTML = '<fieldset><label for="st-c">Rótulo</label><fa-checkbox id="st-c" name="c" value="sim" required></fa-checkbox>' +
+            '<fa-slider name="s" min="0" max="10" value="4"></fa-slider>' +
+            '<fa-select id="st-sel" name="sel" value="b"><fa-option value="a">A</fa-option><fa-option value="b">B</fa-option></fa-select>' +
+            '<fa-textbox name="t" value="oi"></fa-textbox></fieldset>';
+          document.body.appendChild(f);
+          var c = f.querySelector('fa-checkbox');
+          var data = function () { var o = {}; new FormData(f).forEach(function (v, k) { o[k] = v; }); return o; };
+          check('ElementInternals existe', typeof ElementInternals === 'function' && !!c.internals);
+          check('o controle pertence ao formulario (form.elements)', Array.prototype.indexOf.call(f.elements, c) >= 0);
+          check('obrigatorio vazio invalida o formulario', f.checkValidity() === false);
+          check(':invalid casa no controle', c.matches(':invalid'));
+          f.querySelector('label').click();
+          check('clicar no <label for> marca o checkbox', c.checked === true);
+          check('formulario valido depois de marcar', f.checkValidity() === true);
+          c.click();
+          check('desmarcar tira o valor do FormData', data().c === undefined);
+          c.internals.setFormValue('x');
+          c.internals.setFormValue(null);
+          var nullClears = data().c === undefined;
+          c.click();
+          var d = data();
+          check('FormData traz checkbox, slider, select e texto', d.c === 'sim' && d.s === '4' && d.sel === 'b' && d.t === 'oi');
+          check('label.control aponta para o controle', f.querySelector('label').control === c);
+          f.querySelector('fieldset').disabled = true;
+          check('fieldset desabilitado chega ao controle', c.getAttribute('aria-disabled') === 'true' && data().c === undefined);
+          f.querySelector('fieldset').disabled = false;
+          f.reset();
+          d = data();
+          check('reset volta ao valor inicial', d.c === undefined && d.s === '4' && d.sel === 'b');
+          // Detalhe para quando o item acima falha: o que veio, e se o reset chega depois (formResetCallback tardio).
+          var now = JSON.stringify(d);
+          setTimeout(function () {
+            var later = JSON.stringify(data());
+            f.remove();
+            document.getElementById('selftest').textContent += String.fromCharCode(10) + 'info: setFormValue(null) apaga o valor: ' + (nullClears ? 'sim' : 'NAO') +
+              String.fromCharCode(10) + 'reset na hora: ' + now +
+              String.fromCharCode(10) + 'reset depois:  ' + later;
+            document.title += ' · fim';
+          }, 300);
+        } catch (e) {
+          out.push('ERRO  ' + e.message);
+        }
+        document.getElementById('selftest').textContent = 'autoteste ' + ok + ' de ' + out.length + String.fromCharCode(10) + out.join(String.fromCharCode(10));
+        document.title += ' · autoteste ' + ok + '/' + out.length;
+      })();
+
+      document.getElementById('form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        window.__submitted = Array.from(new FormData(e.target).entries());
+      });
+    </script>
+  </body>
+</html>

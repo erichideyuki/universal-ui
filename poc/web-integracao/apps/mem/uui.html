@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>mem · canvas</title>
+    <link rel="stylesheet" href="/core/uui.css" />
+    <link rel="stylesheet" href="/core/demo.css" />
+  </head>
+  <body>
+    <!-- Medição de memória: ?n=<linhas>. A raiz tem a altura da janela; as linhas que não cabem ficam fora da vista. -->
+    <uui-app><uui-column gap="0" id="rows"></uui-column></uui-app>
+    <script src="/core/uui.iife.js"></script>
+    <script>
+      var params = new URLSearchParams(location.search);
+      var n = +(params.get('n') || 0);
+      if (params.get('vars') === '1') {
+        // As mesmas regras nas duas versões: variáveis por tipo de componente e, nas linhas pares, por posição.
+        var vars = document.createElement('style');
+        vars.textContent =
+          'uui-button{--uui-bg:rgba(208,188,255,.16);--uui-radius:8px}' +
+          'uui-checkbox{--uui-bg:#7dd3a8;--uui-radius:9px}' +
+          'uui-row:nth-child(even) uui-button{--uui-bg:rgba(125,211,168,.2);--uui-radius:4px}' +
+          'uui-row:nth-child(even) uui-checkbox{--uui-bg:#f2b8b5;--uui-radius:4px}';
+        document.head.appendChild(vars);
+      }
+      var html = '';
+      for (var i = 1; i <= n; i++) {
+        html += '<uui-row justify="between"><uui-checkbox' + (i % 3 ? '' : ' checked') + '>Tarefa ' + i +
+          '</uui-checkbox><uui-button variant="text">Remover</uui-button></uui-row>';
+      }
+      document.getElementById('rows').innerHTML = html;
+      if (/[?&]overlay=1/.test(location.search)) {
+        // Só a árvore de elementos, sem motor nem canvas: o CSS da biblioteca e a geometria gravada à mão, para
+        // medir quanto da memória é dos elementos transparentes em si.
+        var style = document.createElement('style');
+        style.textContent = window.uui.css;
+        document.head.appendChild(style);
+        document.querySelector('uui-app').setAttribute('ready', '');
+        var rows = document.querySelectorAll('uui-row');
+        var place = function (el, x, y, w, h) {
+          el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.width = w + 'px'; el.style.height = h + 'px';
+          el.setAttribute('tabindex', '0');
+        };
+        for (var r = 0; r < rows.length; r++) {
+          place(rows[r], 16, 16 + r * 40, 992, 40);
+          place(rows[r].children[0], 0, 0, 140, 40);
+          rows[r].children[0].setAttribute('role', 'checkbox');
+          place(rows[r].children[1], 900, 0, 92, 40);
+          rows[r].children[1].setAttribute('role', 'button');
+        }
+        requestAnimationFrame(function () { requestAnimationFrame(function () { window.__ready = true; }); });
+      } else window.uui.start().then(function () {
+        var root = document.querySelector('uui-app');
+        (function wait() { if (root.frames > 0) window.__ready = true; else requestAnimationFrame(wait); })();
+      });
+    </script>
+  </body>
+</html>

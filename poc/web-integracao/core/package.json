@@ -1,0 +1,20 @@
+{
+  "name": "uui-poc-core",
+  "version": "0.0.1",
+  "private": true,
+  "description": "POC: custom elements no light DOM, pintados em canvas por um motor em Wasm.",
+  "type": "module",
+  "main": "./dist/uui.js",
+  "module": "./dist/uui.js",
+  "types": "./dist/uui.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/uui.d.ts",
+      "default": "./dist/uui.js"
+    },
+    "./uui.css": "./dist/uui.css",
+    "./demo.css": "./dist/demo.css",
+    "./uui.iife.js": "./dist/uui.iife.js"
+  },
+  "sideEffects": false
+}

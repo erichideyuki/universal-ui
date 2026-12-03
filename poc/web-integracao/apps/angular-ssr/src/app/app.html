@@ -1,0 +1,32 @@
+<uui-app>
+  <uui-text size="title" data-testid="title">Tarefas ({{ todos().length }})</uui-text>
+  <uui-row>
+    <!-- O <input> é um elemento real da página: o ngModel funciona nele como em qualquer formulário. -->
+    <uui-text-field label="Nova tarefa" grow
+      ><input data-testid="new" aria-label="Nova tarefa" [(ngModel)]="draft" (keydown.enter)="add()"
+    /></uui-text-field>
+    <uui-button data-testid="add" (click)="add()">Adicionar</uui-button>
+    <uui-button variant="outlined" data-testid="reverse" (click)="reverse()">Inverter</uui-button>
+  </uui-row>
+  <uui-text data-testid="summary">{{ doneCount() }} de {{ todos().length }} concluídas</uui-text>
+  <uui-column data-testid="todos" gap="0">
+    @for (todo of todos(); track todo.id) {
+      <app-todo-row [todo]="todo" (toggle)="toggle(todo.id, $event)" (remove)="remove(todo.id)" />
+    }
+    @if (todos().length === 0) {
+      <uui-text data-testid="empty">Nenhuma tarefa</uui-text>
+    }
+  </uui-column>
+  <uui-card>
+    <!-- De propósito fora de ordem: quem põe cada filho no lugar é o atributo slot. -->
+    <uui-button slot="actions" variant="text" data-testid="card-action" (click)="clearDone()">Limpar concluídas</uui-button>
+    <uui-text slot="title" size="title">Resumo</uui-text>
+    <uui-text data-testid="card-body">Você tem {{ pendingCount() }} tarefas pendentes.</uui-text>
+  </uui-card>
+  <!-- Lista virtual: o elemento diz a faixa visível (evento uui-range) e o Angular cria só essas linhas. -->
+  <uui-virtual-list count="10000" item-height="48" grow data-testid="list" aria-label="Registros" (uui-range)="onRange($event)">
+    @for (i of indexes(); track i) {
+      <uui-list-item [attr.index]="i"><uui-text>Registro {{ i + 1 }}</uui-text></uui-list-item>
+    }
+  </uui-virtual-list>
+</uui-app>

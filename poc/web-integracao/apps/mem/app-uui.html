@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>mem · tela pesada · canvas</title>
+    <link rel="stylesheet" href="/core/uui.css" />
+    <link rel="stylesheet" href="/core/demo.css" />
+  </head>
+  <body>
+    <!-- Medição de memória: a tela de screen.js no canvas. ?k=<blocos> (0 = só o cabeçalho, o custo fixo). -->
+    <uui-app id="app"></uui-app>
+    <script src="/core/uui.iife.js"></script>
+    <script src="screen.js"></script>
+    <script>
+      var k = +(new URLSearchParams(location.search).get('k') || 0);
+      wireLists('uui-');
+      document.getElementById('app').innerHTML = buildScreen('uui-', k);
+      window.uui.start().then(function () {
+        var root = document.querySelector('uui-app');
+        (function wait() { if (root.frames > 1) window.__ready = true; else requestAnimationFrame(wait); })();
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,16 @@
+[package]
+name = "uui-poc-signals-win32"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+uui-poc-signals = { path = ".." }
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,64 @@
+/* Aparência antes do motor assumir (HTML vindo do servidor, JavaScript desligado ou Wasm ainda carregando).
+   Só vale enquanto a raiz não tem o atributo `ready`; depois disso quem desenha é o canvas. */
+uui-app:not([ready]) {
+  display: block;
+  padding: 16px;
+  font: 400 14px/20px Roboto, "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--uui-on-surface, #1d1b20);
+  background: var(--uui-surface, #fef7ff);
+}
+uui-app:not([ready]) uui-column,
+uui-app:not([ready]) uui-text,
+uui-app:not([ready]) uui-card,
+uui-app:not([ready]) uui-checkbox,
+uui-app:not([ready]) uui-virtual-list,
+uui-app:not([ready]) uui-list-item {
+  display: block;
+  margin: 0 0 8px;
+}
+uui-app:not([ready]) uui-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+uui-app:not([ready]) uui-text[size="title"] {
+  font-size: 22px;
+  line-height: 28px;
+}
+uui-app:not([ready]) uui-button {
+  display: inline-block;
+  padding: 10px 24px;
+  border-radius: 20px;
+  font-weight: 500;
+  color: var(--uui-on-primary, #fff);
+  background: var(--uui-primary, #6750a4);
+}
+uui-app:not([ready]) uui-button[variant="outlined"],
+uui-app:not([ready]) uui-button[variant="text"] {
+  color: var(--uui-primary, #6750a4);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--uui-outline, #79747e);
+}
+uui-app:not([ready]) uui-checkbox::before {
+  content: "\2610\00a0";
+}
+uui-app:not([ready]) uui-checkbox[checked]:not([checked="false"])::before {
+  content: "\2611\00a0";
+}
+uui-app:not([ready]) uui-text-field {
+  display: inline-block;
+}
+uui-app:not([ready]) uui-text-field::before {
+  content: attr(label) ": ";
+}
+uui-app:not([ready]) uui-card {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--uui-surface-container, #f3edf7);
+}
+uui-app:not([ready]) uui-virtual-list {
+  max-height: 240px;
+  overflow: auto;
+}
