@@ -1,0 +1,16 @@
+[package]
+name = "uui_poc_engine"
+version = "0.0.1"
+edition = "2024"
+description = "POC: motor mínimo (árvore retida, layout, display list) dirigido por custom elements."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

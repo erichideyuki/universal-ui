@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Universal UI · POC · vanilla</title>
+    <link rel="stylesheet" href="/core/uui.css" />
+    <link rel="stylesheet" href="/core/demo.css" />
+  </head>
+  <body>
+    <!-- O estado inicial já vem no HTML (como viria de um servidor); o main.js assume a partir dele. -->
+    <uui-app>
+      <uui-text size="title" data-testid="title">Tarefas (3)</uui-text>
+      <uui-row>
+        <uui-text-field label="Nova tarefa" grow><input data-testid="new" aria-label="Nova tarefa" /></uui-text-field>
+        <uui-button data-testid="add">Adicionar</uui-button>
+        <uui-button variant="outlined" data-testid="reverse">Inverter</uui-button>
+      </uui-row>
+      <uui-text data-testid="summary">1 de 3 concluídas</uui-text>
+      <uui-column data-testid="todos" gap="0">
+        <uui-row data-testid="todo" justify="between">
+          <uui-checkbox checked>Comprar pão</uui-checkbox>
+          <uui-button variant="text">Remover</uui-button>
+        </uui-row>
+        <uui-row data-testid="todo" justify="between">
+          <uui-checkbox>Ligar para o cliente</uui-checkbox>
+          <uui-button variant="text">Remover</uui-button>
+        </uui-row>
+        <uui-row data-testid="todo" justify="between">
+          <uui-checkbox>Revisar o relatório</uui-checkbox>
+          <uui-button variant="text">Remover</uui-button>
+        </uui-row>
+      </uui-column>
+      <uui-card>
+        <!-- De propósito fora de ordem: quem põe cada filho no lugar é o atributo slot. -->
+        <uui-button slot="actions" variant="text" data-testid="card-action">Limpar concluídas</uui-button>
+        <uui-text slot="title" size="title">Resumo</uui-text>
+        <uui-text data-testid="card-body">Você tem 2 tarefas pendentes.</uui-text>
+      </uui-card>
+      <uui-virtual-list count="10000" item-height="48" grow data-testid="list" aria-label="Registros"></uui-virtual-list>
+    </uui-app>
+    <script>
+      // Firefox 60 a 62 não têm custom elements: carrega o polyfill só neles.
+      if (!window.customElements) document.write('<script src="/polyfill/custom-elements.js"><\/script>');
+    </script>
+    <script src="/core/uui.iife.js"></script>
+    <script src="main.js"></script>
+  </body>
+</html>

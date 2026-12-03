@@ -1,0 +1,11 @@
+[package]
+name = "uui-poc-signals"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"

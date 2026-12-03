@@ -1,0 +1,3 @@
+/* Estilos globais: a aparência pré-motor da biblioteca e a página da demonstração (iguais em todos os frameworks). */
+@import 'uui-poc-core/uui.css';
+@import 'uui-poc-core/demo.css';

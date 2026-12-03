@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>mem · universal-material</title>
+    <link rel="stylesheet" href="/um/css/universal-material.min.css" />
+    <style>
+      html, body { height: 100%; margin: 0; }
+      .app { height: 100vh; overflow: hidden; padding: 16px; box-sizing: border-box; }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    </style>
+  </head>
+  <body>
+    <!-- A mesma tela com o universal-material atual (Lit + shadow DOM). O bundle traz todos os componentes. -->
+    <div class="app"><div id="rows"></div></div>
+    <script type="module">
+      import '/um/bundle.min.js';
+      const n = +(new URLSearchParams(location.search).get('n') || 0);
+      let html = '';
+      for (let i = 1; i <= n; i++) {
+        html += '<div class="row"><u-checkbox' + (i % 3 ? '' : ' checked') + '>Tarefa ' + i +
+          '</u-checkbox><u-button variant="text">Remover</u-button></div>';
+      }
+      document.getElementById('rows').innerHTML = html;
+      await customElements.whenDefined('u-button');
+      const last = document.querySelector('.row:last-child u-button');
+      if (last) await last.updateComplete;
+      requestAnimationFrame(() => requestAnimationFrame(() => { window.__ready = true; }));
+    </script>
+  </body>
+</html>

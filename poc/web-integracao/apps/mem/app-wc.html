@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>mem · tela pesada · shadow DOM</title>
+    <style>
+      html, body { height: 100%; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <!-- Medição de memória: a tela de screen.js com componentes em shadow DOM (dcomp.js). ?k=<blocos>. -->
+    <d-app id="app"></d-app>
+    <script src="dcomp.js"></script>
+    <script src="screen.js"></script>
+    <script>
+      var k = +(new URLSearchParams(location.search).get('k') || 0);
+      wireLists('d-');
+      document.getElementById('app').innerHTML = buildScreen('d-', k);
+      defineDComponents();
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () { window.__ready = true; });
+        });
+      });
+    </script>
+  </body>
+</html>

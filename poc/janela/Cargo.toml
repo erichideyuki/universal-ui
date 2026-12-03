@@ -1,0 +1,23 @@
+[package]
+name = "uui-poc-janela"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "janela"
+path = "src/main.rs"
+
+[[bin]]
+name = "email"
+path = "src/email.rs"
+
+[[bin]]
+name = "material"
+path = "src/material.rs"
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"

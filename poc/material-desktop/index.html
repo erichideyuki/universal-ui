@@ -1,0 +1,837 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Universal UI - Material para desktop (mockup)</title>
+<!--
+  Mockup de um "Material para desktop" (Material lite): os componentes do Material 3 numa forma leve, para
+  hardware fraco. Três estilos, trocados pelo seletor "Estilo":
+
+  - Material 3: a referência, com as medidas dos tokens do próprio Material (conferidas nos tokens v0.192 do
+    material-web): botão 40 e canto cheio, campo 56 e canto 4, menu canto 4 e elevação 2, chip 32 e canto 8,
+    FAB 56 e canto 16, rail 80 com indicador 56 x 32 cheio, checkbox 18 e canto 2, switch 52 x 32.
+  - Lite: o nosso padrão. As alturas são as do Material numa densidade reduzida (cada passo de densidade do
+    Material tira 4 px: botão 40 -> 32, campo 56 -> 40). Os cantos usam só três passos da escala de forma do
+    Material: 12 (médio), 8 (pequeno) e 4 (extrapequeno), e nunca o canto cheio. Sem sombra (contorno no lugar)
+    e sem animação.
+  - Lite superdenso: tamanho de controle de Windows antigo. Dimensões e raios do Lite escalados por 0,75.
+
+  Cantos com duas qualidades: suaves (com suavização) e baixa resolução (linhas inteiras, sem suavização).
+  A cor do tema sai de uma cor escolhida: direto, ou pelo cálculo do Material (HCT: matiz da cor, croma e tons
+  fixos por papel), em que a cor escolhida acaba diferente no resultado.
+  O rail expande pelo botão de menu. Na janela estreita ele some, e a barra de busca ganha o botão que o abre
+  como modal.
+  Tudo é desenhado num canvas 2D, como o motor faria. Ícones, cores e o cálculo de cor são código nosso.
+-->
+<style>
+  html, body { margin: 0; height: 100%; font: 13px "Segoe UI", system-ui, sans-serif; background: #2b2d31; color: #e6e6e6; }
+  body { display: flex; flex-direction: column; }
+  #bar { display: flex; gap: 6px 18px; align-items: center; padding: 6px 12px; flex-wrap: wrap; }
+  #bar label { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+  #bar select, #bar input { font: inherit; }
+  #bar input[type=color] { width: 34px; height: 22px; padding: 0; border: 0; background: none; }
+  #wrap { flex: 1; min-height: 0; padding: 0 12px 12px; }
+  canvas { display: block; width: 100%; height: 100%; outline: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <strong>Material para desktop</strong>
+  <label>Estilo <select id="style"><option value="m3">Material 3 (referência)</option><option value="lite" selected>Lite</option><option value="dense">Lite superdenso</option></select></label>
+  <label>Esquema <select id="scheme"><option value="light">claro</option><option value="dark">escuro</option></select></label>
+  <label>Cor <input id="seed" type="color" value="#415f91"></label>
+  <label><input id="hct" type="checkbox" checked> cálculo de cor do Material</label>
+  <label>Cantos <select id="corners"><option value="aa">suaves</option><option value="low">baixa resolução</option></select></label>
+</div>
+<div id="wrap"><canvas id="c" tabindex="0"></canvas></div>
+<script>
+'use strict';
+// ---------- estilos: dimensões e raios ----------
+const FULL = 999;
+const STYLES = {
+  m3: { btn: 40, bpad: 24, field: 56, search: 56, item: 48, list: 56, chip: 32, icon: 24, sicon: 18, cb: 18, row: 36, bar: 36, tab: 48,
+    pad: 16, margin: 24, gap: 16, lgap: 8, ui: 14, body: 14, small: 12, title: 22, av: 40, rail: 80, railOpen: 240, navOpen: 56, sw: [52, 32], shadow: true,
+    r: { card: 12, btn: FULL, ibtn: FULL, search: FULL, railOpen: FULL, railItem: FULL, menu: 4, menuItem: 0, fab: 16, field: 4, chip: 8, avatar: FULL, bar: 4, sw: FULL, list: 0 } },
+  lite: { btn: 32, bpad: 16, field: 40, search: 40, item: 32, list: 36, chip: 28, icon: 20, sicon: 16, cb: 16, row: 28, bar: 32, tab: 40,
+    pad: 16, margin: 16, gap: 12, lgap: 8, ui: 13, body: 14, small: 12, title: 20, av: 36, rail: 76, railOpen: 216, navOpen: 40, sw: [40, 22],
+    r: { card: 12, btn: 12, ibtn: 8, search: 12, railOpen: 12, railItem: 8, menu: 8, menuItem: 8, fab: 8, field: 4, chip: 8, avatar: 8, bar: 4, sw: 8, list: 8 } },
+  dense: { btn: 24, bpad: 12, field: 30, search: 30, item: 24, list: 26, chip: 22, icon: 16, sicon: 13, cb: 13, row: 22, bar: 24, tab: 30,
+    pad: 12, margin: 12, gap: 8, lgap: 6, ui: 12, body: 13, small: 11, title: 17, av: 28, rail: 64, railOpen: 176, navOpen: 30, sw: [30, 16],
+    r: { card: 9, btn: 9, ibtn: 6, search: 9, railOpen: 9, railItem: 6, menu: 6, menuItem: 6, fab: 6, field: 3, chip: 6, avatar: 6, bar: 3, sw: 6, list: 6 } },
+};
+const AVATAR = ['#8E4585', '#3D7A5C', '#A65A2A', '#3A6EA5', '#7A6A1F', '#6750A4'];
+const MAILS = [
+  { from: 'Dona Marta', ini: 'DM', time: 'há 10 min', subject: 'Feijoada de sábado', to: 'Para mim, Zeca e Lia', msgs: [
+    ['Dona Marta', 'DM', 'há 10 min', 'Tudo bem por aí? Ontem passei naquele restaurante de que você gosta e pedi a feijoada completa. Comendo, lembrei de você. Sábado eu faço uma aqui em casa: traga a farinha e a fome.']] },
+  { from: 'Sofia Duarte', ini: 'SD', time: 'há 20 min', subject: 'Clube do jantar', to: 'Para mim, Zeca e Lia', msgs: [
+    ['Sofia Duarte', 'SD', 'há 20 min', 'Acho que chegou a hora de a gente experimentar aquela casa de massas nova do centro, a que não tem cardápio. Alguém tem outra sugestão para o clube do jantar desta semana? Estou muito curiosa com a ideia de um restaurante em que ninguém escolhe o próprio prato: pode ser divertido, pode ser um desastre, pode ser os dois :)\n\nSofia'],
+    ['Eu', 'EK', 'há 4 min', 'Boa! Eu tinha esquecido desse lugar. Topo arriscar nesta semana e deixar o controle na mão da cozinha. Se der errado, a sobremesa é por minha conta.\n\nAlguém consegue reservar para as oito? Somos cinco, seis se o Zeca levar a irmã.'],
+    ['Lia Macedo', 'LM', 'há 2 min', 'Reservo eu. Mesa para seis, às oito, em nome do clube.']] },
+  { from: 'Lia Macedo', ini: 'LM', time: 'há 2 horas', subject: 'Este programa de culinária é a sua cara', to: 'Para mim', msgs: [
+    ['Lia Macedo', 'LM', 'há 2 horas', 'Você ia adorar o programa de culinária que comecei a ver. Quem produz é um baterista que largou a banda para cozinhar, e cada episódio é numa cozinha de rua diferente. O terceiro é todo sobre caldos, e eu pensei em você do começo ao fim.']] },
+  { from: 'Oficina do Raul', ini: 'OR', time: 'há 3 horas', subject: 'Orçamento do conserto', to: 'Para mim', msgs: [
+    ['Oficina do Raul', 'OR', 'há 3 horas', 'Bom dia. Segue o orçamento do conserto: troca das pastilhas, alinhamento e uma lâmpada da lanterna traseira. Fica pronto na quinta, até o meio-dia. Se quiser que eu veja também o barulho na porta, me avise até amanhã.']] },
+  { from: 'Bia Nogueira', ini: 'BN', time: 'ontem', subject: 'Fotos da trilha', to: 'Para mim, Bia e Tom', msgs: [
+    ['Bia Nogueira', 'BN', 'ontem', 'Subi as fotos da trilha para a pasta de sempre. As do mirante ficaram ótimas, apesar da neblina. A do Tom escorregando na lama é a melhor de todas, e ele já pediu para ninguém publicar, então é claro que vai para o grupo.'],
+    ['Tom Reis', 'TR', 'ontem', 'Eu vi essa ameaça. Lembrem que eu também tenho fotos de vocês na subida.']] },
+  { from: 'Síndico', ini: 'SI', time: 'ontem', subject: 'Reunião de condomínio', to: 'Para os moradores', msgs: [
+    ['Síndico', 'SI', 'ontem', 'Prezados, a reunião de condomínio fica para a terça que vem, às 19h30, no salão. Na pauta: a pintura da fachada, o portão da garagem e o horário da obra do 302. Quem não puder ir pode mandar o voto por escrito.']] },
+];
+// ícones: caminhos nossos, numa caixa de 18 (o desenho vai de -7 a 7)
+const DOT = (y) => `M-1.1 ${y}A1.1 1.1 0 1 0 1.1 ${y}A1.1 1.1 0 1 0 -1.1 ${y}`;
+const ICONS = {
+  menu: 'M-7 -5H7M-7 0H7M-7 5H7', edit: 'M-6 6V3L3 -6L6 -3L-3 6Z',
+  inbox: 'M-7 -6H7V6H-7ZM-7 1H-3L-2 3.5H2L3 1H7', article: 'M-6 -7H6V7H-6ZM-3 -3H3M-3 0H3M-3 3H1',
+  chat: 'M-7 -6H7V4H-1L-4 7V4H-7Z', video: 'M-7 -4.5H3V4.5H-7ZM3 -1L7 -4V4L3 1',
+  gear: 'M-2.5 0A2.5 2.5 0 1 0 2.5 0A2.5 2.5 0 1 0 -2.5 0M0 -7V-5M0 5V7M-7 0H-5M5 0H7M-5 -5L-3.5 -3.5M3.5 3.5L5 5M-5 5L-3.5 3.5M3.5 -3.5L5 -5',
+  search: 'M-6 -1.5A4.5 4.5 0 1 0 3 -1.5A4.5 4.5 0 1 0 -6 -1.5M2 2L6.5 6.5',
+  star: 'M0 -7L2.1 -2.2L7 -1.8L3.2 1.6L4.4 6.6L0 3.9L-4.4 6.6L-3.2 1.6L-7 -1.8L-2.1 -2.2Z',
+  trash: 'M-6 -4H6M-2 -4V-6H2V-4M-4.5 -4L-3.7 6.5H3.7L4.5 -4M-1.5 -1V4M1.5 -1V4',
+  chevron: 'M-4 -2L0 2L4 -2', check: 'M-5 0L-1.5 3.5L5 -3.5', grid: 'M-7 -7H-1V-1H-7ZM1 -7H7V-1H1ZM-7 1H-1V7H-7ZM1 1H7V7H1Z',
+  more: DOT(-5.5) + DOT(0) + DOT(5.5),
+  close: 'M-5 -5L5 5M5 -5L-5 5', min: 'M-5 0H5', max: 'M-5 -5H5V5H-5Z',
+  reply: 'M-1 -5L-6 0L-1 5M-6 0H2Q6 0 6 5', replyAll: 'M-4 -5L-7.5 0L-4 5M1 -5L-4 0L1 5M-4 0H3Q7 0 7 5', forward: 'M1 -5L6 0L1 5M6 0H-2Q-6 0 -6 5',
+  print: 'M-4 -3V-7H4V-3M-7 -3H7V3H4M-7 -3V3H-4M-4 1H4V7H-4Z', folder: 'M-7 -5H-2L0 -3H7V6H-7Z',
+  mute: 'M-7 -2H-4L0 -6V6L-4 2H-7ZM3 -3L7 3M7 -3L3 3', open: 'M-7 6V-2L0 -7L7 -2V6ZM-7 -2L0 3L7 -2',
+  save: 'M-6 -6H4L6 -4V6H-6ZM-3 -6V-2H3V-6M-3 6V1H3V6', exit: 'M1 -6H-6V6H1M-2 0H7M4 -3L7 0L4 3',
+  undo: 'M-3 -6L-7 -2L-3 2M-7 -2H2A4 4 0 0 1 2 6H-2', redo: 'M3 -6L7 -2L3 2M7 -2H-2A4 4 0 0 0 -2 6H2',
+  cut: 'M-6 -6L4 5M6 -6L-4 5M-7 5A2 2 0 1 0 -3 5A2 2 0 1 0 -7 5M3 5A2 2 0 1 0 7 5A2 2 0 1 0 3 5',
+  copy: 'M-3 -3H6V7H-3ZM-6 3V-7H3', paste: 'M-5 -5H5V7H-5ZM-2 -7H2V-4H-2Z', info: 'M-7 0A7 7 0 1 0 7 0A7 7 0 1 0 -7 0M0 -1V4M0 -4V-3.5',
+  keyboard: 'M-7 -4H7V4H-7ZM-4 -1H-3.5M-0.2 -1H0.2M3.5 -1H4M-3 2H3',
+};
+const S = { style: 'lite', scheme: 'light', seed: '#415f91', hct: true, corners: 'aa', view: 'mail', sel: 1, popup: null, modal: false, mx: -1, my: -1,
+  down: false, downId: null, drag: null, stars: { 4: true }, scroll: 0, scrollMax: 0, scroll2: 0, scroll2Max: 0, railOpen: false,
+  check: [true, false], radio: 0, sw: [true, false], chips: [true, false, true], tab: 0, folder: 1, slider: 0.6, seg: 1,
+  focus: null, name: 'Sofia Duarte', subj: 'Clube do jantar', reading: true, listSel: 0 };
+const cv = document.getElementById('c');
+let g = cv.getContext('2d'), K = STYLES.lite, C = {}, W = 0, Hh = 0, regions = [], layer = 0, clip = null, NARROW = false;
+
+// ---------- cor: sRGB, L*, CAM16 e HCT (o cálculo de cor do Material) ----------
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const rgbHex = (c) => '#' + c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+const delin = (v) => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+const linXyz = ([r, g, b]) => [41.233895 * r + 35.762064 * g + 18.051042 * b, 21.26 * r + 71.52 * g + 7.22 * b, 1.932 * r + 11.916 * g + 95.034 * b];
+const xyzLin = ([x, y, z]) => [(3.2413774792388685 * x - 1.5376652402851851 * y - 0.49885366846268053 * z) / 100,
+  (-0.9691452513005321 * x + 1.8758853451067872 * y + 0.04156585616912061 * z) / 100, (0.05562093689691305 * x - 0.20395524564742123 * y + 1.0571799111220335 * z) / 100];
+const yFromL = (l) => { const f = (l + 16) / 116; return 100 * (f * f * f > 216 / 24389 ? f * f * f : (116 * f - 16) / (24389 / 27)); };
+const VC = (() => { // condições de visão padrão: branco D65, fundo de L* 50, entorno médio
+  const [X, Y, Z] = [95.047, 100, 108.883], la = (200 / Math.PI) * yFromL(50) / 100, f = 1, c = 0.69, nc = 1;
+  const w = [0.401288 * X + 0.650173 * Y - 0.051461 * Z, -0.250268 * X + 1.204414 * Y + 0.045854 * Z, -0.002079 * X + 0.048952 * Y + 0.953127 * Z];
+  const d = Math.max(0, Math.min(1, f * (1 - (1 / 3.6) * Math.exp((-la - 42) / 92))));
+  const rgbD = w.map((v) => d * (100 / v) + 1 - d);
+  const k = 1 / (5 * la + 1), k4 = k * k * k * k, fl = k4 * la + 0.1 * (1 - k4) * (1 - k4) * Math.cbrt(5 * la);
+  const n = yFromL(50) / 100, z = 1.48 + Math.sqrt(n), nbb = 0.725 / Math.pow(n, 0.2);
+  const a = w.map((v, i) => { const p = Math.pow(fl * rgbD[i] * v / 100, 0.42); return 400 * p / (p + 27.13); });
+  return { n, aw: (2 * a[0] + a[1] + 0.05 * a[2]) * nbb, nbb, ncb: nbb, c, nc, rgbD, fl, z };
+})();
+function camHueChroma(hex) {
+  const [x, y, z] = linXyz(hexRgb(hex).map(lin));
+  const raw = [0.401288 * x + 0.650173 * y - 0.051461 * z, -0.250268 * x + 1.204414 * y + 0.045854 * z, -0.002079 * x + 0.048952 * y + 0.953127 * z];
+  const [rA, gA, bA] = raw.map((v, i) => { const p = Math.pow(VC.fl * Math.abs(v * VC.rgbD[i]) / 100, 0.42); return Math.sign(v) * 400 * p / (p + 27.13); });
+  const a = (11 * rA - 12 * gA + bA) / 11, b = (rA + gA - 2 * bA) / 9, u = (20 * rA + 20 * gA + 21 * bA) / 20, p2 = (40 * rA + 20 * gA + bA) / 20;
+  const hue = (Math.atan2(b, a) * 180 / Math.PI + 360) % 360, J = 100 * Math.pow(p2 * VC.nbb / VC.aw, VC.c * VC.z);
+  const eHue = 0.25 * (Math.cos((hue < 20.14 ? hue + 360 : hue) * Math.PI / 180 + 2) + 3.8);
+  const t = (50000 / 13) * eHue * VC.nc * VC.ncb * Math.hypot(a, b) / (u + 0.305);
+  return [hue, Math.pow(t, 0.9) * Math.pow(1.64 - Math.pow(0.29, VC.n), 0.73) * Math.sqrt(J / 100)];
+}
+function camXyz(J, chroma, hue) {
+  const alpha = chroma === 0 || J === 0 ? 0 : chroma / Math.sqrt(J / 100);
+  const t = Math.pow(alpha / Math.pow(1.64 - Math.pow(0.29, VC.n), 0.73), 1 / 0.9), hr = hue * Math.PI / 180;
+  const eHue = 0.25 * (Math.cos(hr + 2) + 3.8), ac = VC.aw * Math.pow(J / 100, 1 / VC.c / VC.z);
+  const p1 = eHue * (50000 / 13) * VC.nc * VC.ncb, p2 = ac / VC.nbb, hs = Math.sin(hr), hc = Math.cos(hr);
+  const gamma = 23 * (p2 + 0.305) * t / (23 * p1 + 11 * t * hc + 108 * t * hs), a = gamma * hc, b = gamma * hs;
+  const f = [(460 * p2 + 451 * a + 288 * b) / 1403, (460 * p2 - 891 * a - 261 * b) / 1403, (460 * p2 - 220 * a - 6300 * b) / 1403]
+    .map((v, i) => Math.sign(v) * (100 / VC.fl) * Math.pow(Math.max(0, 27.13 * Math.abs(v) / (400 - Math.abs(v))), 1 / 0.42) / VC.rgbD[i]);
+  return [1.86206786 * f[0] - 1.01125463 * f[1] + 0.14918677 * f[2], 0.38752654 * f[0] + 0.62144744 * f[1] - 0.00897398 * f[2], -0.0158415 * f[0] - 0.03412294 * f[1] + 1.04996444 * f[2]];
+}
+/** A cor de matiz e croma (CAM16) dados e tom L* dado. Se o croma não cabe no sRGB nesse tom, usa o maior que cabe. */
+function hct(hue, chroma, tone) {
+  if (tone <= 0.01) return '#000000';
+  if (tone >= 99.99) return '#ffffff';
+  const yT = yFromL(tone);
+  const at = (ch) => {
+    let lo = 0, hi = 100, xyz = null;
+    for (let i = 0; i < 26; i++) { const J = (lo + hi) / 2; xyz = camXyz(J, ch, hue); if (xyz[1] < yT) lo = J; else hi = J; }
+    const l = xyzLin(xyz);
+    return l.every((v) => v >= -0.003 && v <= 1.003) ? l : null;
+  };
+  let best = at(chroma);
+  if (!best) {
+    let lo = 0, hi = chroma;
+    best = at(0) || [yT / 100, yT / 100, yT / 100];
+    for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2, r = at(m); if (r) { lo = m; best = r; } else hi = m; }
+  }
+  return rgbHex(best.map((v) => delin(Math.max(0, Math.min(1, v)))));
+}
+function mix(a, b, t) { const p = hexRgb(a), q = hexRgb(b); return rgbHex(p.map((v, i) => v + (q[i] - v) * t)); }
+const schemeCache = {};
+function makeScheme(seed, dark, useHct) {
+  const key = seed + dark + useHct;
+  if (schemeCache[key]) return schemeCache[key];
+  let c;
+  if (useHct) {
+    // esquema "tonal spot" do Material: matiz da cor escolhida, croma fixo por paleta, tom fixo por papel
+    const [hue] = camHueChroma(seed), P = (t) => hct(hue, 36, t), Sx = (t) => hct(hue, 16, t), N = (t) => hct(hue, 6, t), NV = (t) => hct(hue, 8, t), E = (t) => hct(25, 84, t);
+    c = dark ? { primary: P(80), onPrimary: P(20), primaryContainer: P(30), onPrimaryContainer: P(90), secondaryContainer: Sx(30), onSecondaryContainer: Sx(90),
+      surface: N(12), surfaceLow: N(10), surfaceContainer: N(6), surfaceHigh: N(17), surfaceHighest: N(22), onSurface: N(90), onSurfaceVariant: NV(80), outline: NV(60), outlineVariant: NV(30), error: E(80), onError: E(20) }
+      : { primary: P(40), onPrimary: P(100), primaryContainer: P(90), onPrimaryContainer: P(10), secondaryContainer: Sx(90), onSecondaryContainer: Sx(10),
+        surface: N(99), surfaceLow: N(96), surfaceContainer: N(94), surfaceHigh: N(92), surfaceHighest: N(90), onSurface: N(10), onSurfaceVariant: NV(30), outline: NV(50), outlineVariant: NV(80), error: E(40), onError: E(100) };
+  } else {
+    // direto: a cor escolhida é a primária, e o resto é mistura simples com branco, preto e cinza
+    const [r, gg, b] = hexRgb(seed).map(lin), lum = 0.2126 * r + 0.7152 * gg + 0.0722 * b;
+    c = dark ? { primary: mix(seed, '#ffffff', 0.45), onPrimary: mix(seed, '#000000', 0.65), primaryContainer: mix(seed, '#000000', 0.35), onPrimaryContainer: mix(seed, '#ffffff', 0.8),
+      secondaryContainer: mix('#2a2a2e', seed, 0.3), onSecondaryContainer: mix('#ffffff', seed, 0.15), surface: mix('#1e1e21', seed, 0.04), surfaceLow: mix('#1a1a1d', seed, 0.04),
+      surfaceContainer: mix('#121214', seed, 0.03), surfaceHigh: mix('#29292d', seed, 0.05), surfaceHighest: mix('#343438', seed, 0.06), onSurface: '#e4e4e8', onSurfaceVariant: '#c6c6cc',
+      outline: '#909097', outlineVariant: '#46464c', error: '#ffb4ab', onError: '#690005' }
+      : { primary: seed, onPrimary: lum > 0.4 ? '#000000' : '#ffffff', primaryContainer: mix('#ffffff', seed, 0.3), onPrimaryContainer: mix('#000000', seed, 0.35),
+        secondaryContainer: mix('#ffffff', seed, 0.2), onSecondaryContainer: mix('#000000', seed, 0.3), surface: mix('#ffffff', seed, 0.01), surfaceLow: mix('#f6f6f6', seed, 0.04),
+        surfaceContainer: mix('#eeeeee', seed, 0.05), surfaceHigh: mix('#e8e8e8', seed, 0.06), surfaceHighest: mix('#dedede', seed, 0.07), onSurface: '#1b1b1f', onSurfaceVariant: '#47474e',
+        outline: '#77777e', outlineVariant: '#c6c6cc', error: '#ba1a1a', onError: '#ffffff' };
+  }
+  return (schemeCache[key] = c);
+}
+
+// ---------- desenho ----------
+const rad = (name, h) => Math.min(K.r[name], Math.floor(h / 2));
+/** Retângulo de cantos arredondados; `r` é um raio ou [cima-esq, cima-dir, baixo-dir, baixo-esq]. Em "baixa
+ *  resolução" é preenchido em linhas inteiras, sem suavização: degraus. */
+function rr(x, y, w, h, r, fill, stroke, sw = 1) {
+  x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+  if (w <= 0 || h <= 0) return;
+  const m = Math.floor(Math.min(w, h) / 2), ra = (Array.isArray(r) ? r : [r, r, r, r]).map((v) => Math.max(0, Math.min(v, m)));
+  if (S.corners === 'low' || !ra.some((v) => v)) {
+    const ins = (r, i) => { if (i >= r) return 0; const d = r - i - 0.5; return r - Math.round(Math.sqrt(r * r - d * d)); };
+    const spans = (x, y, w, h, [tl, tr, br, bl], color) => {
+      const top = Math.max(tl, tr), bot = Math.max(bl, br);
+      g.fillStyle = color;
+      for (let i = 0; i < top; i++) { const a = ins(tl, i), b = ins(tr, i); g.fillRect(x + a, y + i, w - a - b, 1); }
+      for (let i = 0; i < bot; i++) { const a = ins(bl, i), b = ins(br, i); g.fillRect(x + a, y + h - 1 - i, w - a - b, 1); }
+      g.fillRect(x, y + top, w, h - top - bot);
+    };
+    if (stroke) {
+      spans(x, y, w, h, ra, stroke);
+      if (fill) spans(x + sw, y + sw, w - 2 * sw, h - 2 * sw, ra.map((v) => Math.max(0, v - sw)), fill);
+    } else if (fill) spans(x, y, w, h, ra, fill);
+    return;
+  }
+  g.beginPath();
+  if (stroke) {
+    g.roundRect(x + sw / 2, y + sw / 2, w - sw, h - sw, ra.map((v) => Math.max(0, v - sw / 2)));
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    g.strokeStyle = stroke; g.lineWidth = sw; g.stroke();
+  } else { g.roundRect(x, y, w, h, ra); g.fillStyle = fill; g.fill(); }
+}
+/** A sombra do Material 3 de referência (o Lite não tem: usa contorno). */
+function shadow(x, y, w, h, r, level) {
+  if (!K.shadow) return;
+  g.save(); g.shadowColor = 'rgba(0,0,0,0.3)'; g.shadowBlur = level * 3; g.shadowOffsetY = level;
+  g.beginPath(); g.roundRect(x, y, w, h, Math.min(r, Math.floor(Math.min(w, h) / 2))); g.fillStyle = C.surface; g.fill(); g.restore();
+}
+const font = (size, weight) => `${weight || 400} ${size}px "Segoe UI", system-ui, -apple-system, sans-serif`;
+function T(s, x, y, color, size = K.ui, weight = 400, align = 'left') {
+  g.font = font(size, weight); g.fillStyle = color; g.textAlign = align; g.textBaseline = 'middle'; g.fillText(s, x, y + 0.5);
+}
+function TW(s, size = K.ui, weight = 400) { g.font = font(size, weight); return g.measureText(s).width; }
+function fit(s, maxw, size, weight) {
+  if (TW(s, size, weight) <= maxw) return s;
+  while (s.length > 1 && TW(s + '…', size, weight) > maxw) s = s.slice(0, -1);
+  return s.trimEnd() + '…';
+}
+function wrap(s, maxw, size, weight) {
+  const lines = [];
+  for (const par of s.split('\n')) {
+    let line = '';
+    for (const word of par.split(' ')) {
+      const t = line ? line + ' ' + word : word;
+      if (line && TW(t, size, weight) > maxw) { lines.push(line); line = word; } else line = t;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+/** Ícone centrado em (cx, cy), numa caixa de `size` pixels (padrão: o tamanho de ícone do estilo). */
+function icon(name, cx, cy, color, size, fill) {
+  const s = (size || K.icon) / 18;
+  g.save(); g.translate(cx, cy); g.scale(s, s);
+  const p = new Path2D(ICONS[name]);
+  g.lineWidth = 1.5; g.lineJoin = 'round'; g.lineCap = 'round'; g.strokeStyle = color;
+  if (fill || name === 'more') { g.fillStyle = color; g.fill(p); }
+  g.stroke(p); g.restore();
+}
+function clipBegin(x, y, w, h) { g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); clip = [x, y, w, h]; }
+function clipEnd() { g.restore(); clip = null; }
+
+// ---------- entrada ----------
+const inRect = (px, py, r) => px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h &&
+  (!r.clip || (px >= r.clip[0] && px < r.clip[0] + r.clip[2] && py >= r.clip[1] && py < r.clip[1] + r.clip[3]));
+const over = () => S.popup || S.modal; // há algo aberto por cima da tela
+/** Registra uma região de clique e diz se o mouse está sobre ela e se ela está apertada. */
+function hit(id, x, y, w, h, fn, o = {}) {
+  const r = { id, x, y, w, h, fn, layer, clip, bar: o.bar, drag: o.drag, focus: o.focus };
+  regions.push(r);
+  const hover = inRect(S.mx, S.my, r) && (layer === 1 || !over() || (o.bar != null && !S.modal)) && (!S.drag || S.downId === id);
+  return { hover, pressed: hover && S.down && S.downId === id };
+}
+function regionAt(px, py) {
+  for (let i = regions.length - 1; i >= 0; i--) {
+    const r = regions[i];
+    if (!inRect(px, py, r)) continue;
+    if (over() && r.layer === 0 && (r.bar == null || S.modal)) continue;
+    return r;
+  }
+  return null;
+}
+function pos(e) { const b = cv.getBoundingClientRect(); S.mx = e.clientX - b.left; S.my = e.clientY - b.top; }
+cv.addEventListener('mousemove', (e) => {
+  pos(e);
+  if (S.drag) S.drag(S.mx, S.my);
+  else if (S.popup && S.popup.bar != null) {
+    const r = regionAt(S.mx, S.my);
+    if (r && r.bar != null && r.bar !== S.popup.bar) { S.popup = null; r.fn(); }
+  }
+  draw();
+});
+cv.addEventListener('mouseleave', () => { if (!S.down) { S.mx = S.my = -1; draw(); } });
+cv.addEventListener('mousedown', (e) => {
+  pos(e); cv.focus();
+  const r = regionAt(S.mx, S.my);
+  S.focus = r && r.focus ? r.focus : null;
+  if (!r && over()) { S.popup = null; S.modal = false; draw(); return; }
+  S.down = true; S.downId = r ? r.id : null;
+  if (r && r.drag) { S.drag = r.drag; S.drag(S.mx, S.my); }
+  draw();
+});
+window.addEventListener('mouseup', (e) => {
+  if (!S.down) return;
+  pos(e);
+  const r = regionAt(S.mx, S.my);
+  S.down = false; S.drag = null;
+  if (r && r.id === S.downId && r.fn) r.fn();
+  S.downId = null; draw();
+});
+cv.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (over()) return;
+  if (S.view === 'mail') S.scroll = Math.max(0, Math.min(S.scrollMax, S.scroll + e.deltaY));
+  else S.scroll2 = Math.max(0, Math.min(S.scroll2Max, S.scroll2 + e.deltaY));
+  draw();
+}, { passive: false });
+cv.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && over()) { S.popup = null; S.modal = false; draw(); return; }
+  if (S.focus === 'name' || S.focus === 'subj') {
+    if (e.key === 'Backspace') S[S.focus] = S[S.focus].slice(0, -1);
+    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) S[S.focus] += e.key;
+    else return;
+    e.preventDefault(); draw(); return;
+  }
+  if (S.view === 'mail' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    S.sel = Math.max(0, Math.min(MAILS.length - 1, S.sel + (e.key === 'ArrowDown' ? 1 : -1))); S.scroll = 0;
+    e.preventDefault(); draw();
+  }
+});
+
+// ---------- componentes ----------
+function button(id, x, y, label, variant, o = {}) {
+  const h = K.btn, pad = K.bpad, under = o.under || C.surface, lead = o.icon ? Math.round(pad * 0.67) : pad;
+  const w = Math.round(TW(label, K.ui, 600) + lead + pad + (o.icon ? K.sicon + 8 : 0));
+  const st = o.disabled ? {} : hit(id, x, y, w, h, o.onClick);
+  let bg = under, fg = C.primary, stroke = null;
+  if (variant === 'filled') { bg = C.primary; fg = C.onPrimary; }
+  if (variant === 'tonal') { bg = C.secondaryContainer; fg = C.onSecondaryContainer; }
+  if (variant === 'outlined') stroke = C.outline;
+  if (o.disabled) {
+    fg = mix(under, C.onSurface, 0.38);
+    if (variant === 'filled' || variant === 'tonal') bg = mix(under, C.onSurface, 0.12);
+    if (stroke) stroke = mix(under, C.onSurface, 0.12);
+  }
+  if (st.pressed) bg = mix(bg, fg, 0.16); else if (st.hover) bg = mix(bg, fg, 0.08);
+  if (variant !== 'text' || st.hover) rr(x, y, w, h, rad('btn', h), bg, stroke);
+  let tx = x + lead;
+  if (o.icon) { icon(o.icon, tx + K.sicon / 2, y + h / 2, fg, K.sicon); tx += K.sicon + 8; }
+  T(label, tx, y + h / 2, fg, K.ui, 600);
+  return w;
+}
+/** Botão de ícone. O padrão ("standard") só tem fundo no hover e apertado. */
+function iconButton(id, x, y, name, variant, o = {}) {
+  const h = o.size || K.btn, under = o.under || C.surface;
+  const st = hit(id, x, y, h, h, o.onClick);
+  let bg = under, fg = o.color || C.onSurfaceVariant, stroke = null;
+  if (variant === 'filled') { bg = C.primary; fg = C.onPrimary; }
+  if (variant === 'tonal') { bg = C.secondaryContainer; fg = C.onSecondaryContainer; }
+  if (variant === 'outlined') stroke = C.outline;
+  if (st.pressed || o.active) bg = mix(bg, fg, 0.16); else if (st.hover) bg = mix(bg, fg, 0.08);
+  if (variant !== 'standard' || st.hover || o.active) rr(x, y, h, h, rad('ibtn', h), bg, stroke);
+  icon(name, x + h / 2, y + h / 2, fg, Math.min(K.icon, h - 8), o.fill);
+  return h;
+}
+/** Campo de texto contornado ou preenchido (`o.filled`), com rótulo e seta de lista suspensa opcionais. */
+function field(id, x, y, w, label, value, o = {}) {
+  const h = K.field, under = o.under || C.surface, focus = S.focus === id || o.open, r = rad('field', h);
+  const st = hit(id, x, y, w, h, o.onClick, { focus: o.editable ? id : null });
+  const tx = x + (K.field >= 40 ? 14 : 10);
+  let ty = y + h / 2;
+  if (o.filled) { // preenchido: a linha de baixo marca o foco
+    const fill = mix(C.surfaceHighest, C.onSurface, st.hover ? 0.08 : 0), line = focus ? C.primary : C.onSurfaceVariant, lw = focus ? 2 : 1;
+    if (S.style === 'm3') { // referência: só os cantos de cima são arredondados
+      rr(x, y, w, h, [r, r, 0, 0], fill);
+      g.fillStyle = line; g.fillRect(x, y + h - lw, w, lw);
+    } else { // lite: os quatro cantos, e a linha de baixo acompanha a curva
+      rr(x, y, w, h, r, line);
+      rr(x, y, w, h - lw, r, fill);
+    }
+    if (label && h >= 40) { T(label, tx, y + (h >= 56 ? 16 : 11), focus ? C.primary : C.onSurfaceVariant, h >= 56 ? 12 : 10); ty = y + (h >= 56 ? 36 : 26); }
+  } else {
+    rr(x, y, w, h, r, under, focus ? C.primary : st.hover ? C.onSurface : C.outline, focus ? 2 : 1);
+    if (label) {
+      const ls = Math.min(12, K.small), lw = TW(label, ls);
+      g.fillStyle = under; g.fillRect(tx - 4, y - 1, lw + 8, 3);
+      T(label, tx, y, focus ? C.primary : C.onSurfaceVariant, ls);
+    }
+  }
+  T(fit(value, x + w - tx - (o.chevron ? 30 : 10), K.ui + 1), tx, ty, C.onSurface, K.ui + 1);
+  if (S.focus === id && o.editable) { g.fillStyle = C.primary; g.fillRect(Math.round(tx + TW(value, K.ui + 1)) + 1, ty - 8, 1, 16); }
+  if (o.chevron) icon('chevron', x + w - 18, y + h / 2, C.onSurfaceVariant, K.sicon);
+  return h;
+}
+/** Barra de busca: componente próprio (não é o campo de texto contornado). Recipiente preenchido, sem contorno,
+ *  com o avatar da conta no fim. Na janela estreita leva o botão que abre o rail como modal. */
+function searchBar(id, x, y, w) {
+  const h = K.search, st = hit(id, x, y, w, h, null), bg = mix(C.surfaceHigh, C.onSurface, st.hover ? 0.06 : 0), ib = Math.min(K.btn, h - 4), av = Math.min(h - 10, 30);
+  rr(x, y, w, h, rad('search', h), bg);
+  let tx = x + Math.round(h * 0.3);
+  if (NARROW) { iconButton(id + 'menu', x + (h - ib) / 2, y + (h - ib) / 2, 'menu', 'standard', { size: ib, under: bg, color: C.onSurface, onClick: () => { S.modal = true; } }); tx = x + h + 2; }
+  else { icon('search', tx + K.icon / 2, y + h / 2, C.onSurfaceVariant); tx += K.icon + Math.round(h * 0.25); }
+  T('Buscar nas mensagens', tx, y + h / 2, C.onSurfaceVariant, K.ui + 1);
+  let ex = x + w - (h - av) / 2 - av;
+  avatar(ex, y + (h - av) / 2, av, 'EK', 3);
+  if (NARROW) { ex -= ib + 2; icon('search', ex + ib / 2, y + h / 2, C.onSurfaceVariant); }
+  return h;
+}
+function stateDot(x, y, size, st) { // a camada de estado em volta de checkbox e radio
+  const s = Math.round(size * 2.2), r = S.style === 'm3' ? FULL : Math.min(K.r.menuItem, s / 2);
+  if (st.hover) rr(x + size / 2 - s / 2, y + size / 2 - s / 2, s, s, r, mix(C.surface, C.primary, st.pressed ? 0.16 : 0.08));
+}
+function checkbox(id, x, y, label, on, fn, disabled) {
+  const s = K.cb, st = disabled ? {} : hit(id, x - 6, y - 6, s + 20 + TW(label), s + 12, fn);
+  const off = disabled ? mix(C.surface, C.onSurface, 0.38) : null;
+  stateDot(x, y, s, st);
+  if (on) { rr(x, y, s, s, 2, off || C.primary); icon('check', x + s / 2, y + s / 2, disabled ? C.surface : C.onPrimary, s); }
+  else rr(x, y, s, s, 2, st.hover ? mix(C.surface, C.primary, 0.08) : C.surface, off || C.onSurfaceVariant, 2);
+  T(label, x + s + 10, y + s / 2, off || C.onSurface);
+}
+function radio(id, x, y, label, on, fn) {
+  const s = K.cb + 2, st = hit(id, x - 6, y - 6, s + 20 + TW(label), s + 12, fn), d = Math.round(s / 2);
+  stateDot(x, y, s, st);
+  rr(x, y, s, s, FULL, st.hover ? mix(C.surface, C.primary, 0.08) : C.surface, on ? C.primary : C.onSurfaceVariant, 2);
+  if (on) rr(x + (s - d) / 2, y + (s - d) / 2, d, d, FULL, C.primary);
+  T(label, x + s + 10, y + s / 2, C.onSurface);
+}
+function toggle(id, x, y, label, on, fn) {
+  const [w, h] = K.sw, st = hit(id, x, y - 4, w + 12 + TW(label), h + 8, fn), r = rad('sw', h);
+  if (S.style === 'm3') { // trilho 52 x 32, alça de 24 ligado e 16 desligado
+    if (on) { rr(x, y, w, h, r, st.hover ? mix(C.primary, C.onPrimary, 0.08) : C.primary); rr(x + w - 28, y + 4, 24, 24, FULL, C.onPrimary); }
+    else { rr(x, y, w, h, r, C.surfaceHighest, C.outline, 2); rr(x + 8, y + 8, 16, 16, FULL, st.hover ? C.onSurfaceVariant : C.outline); }
+  } else if (on) { rr(x, y, w, h, r, st.hover ? mix(C.primary, C.onPrimary, 0.08) : C.primary); rr(x + w - h + 3, y + 3, h - 6, h - 6, Math.max(0, r - 3), C.onPrimary); }
+  else { rr(x, y, w, h, r, C.surfaceHighest, C.outline, 2); rr(x + 5, y + 5, h - 10, h - 10, Math.max(0, r - 5), st.hover ? C.onSurfaceVariant : C.outline); }
+  T(label, x + w + 12, y + h / 2, C.onSurface);
+}
+/** Chip de filtro. Proporções dos tokens do Material: altura 32, ícone 18, 8 antes do ícone, 8 até o rótulo, 16 depois. */
+function chip(id, x, y, label, on, fn) {
+  const h = K.chip, p = Math.round(h / 2), ic = K.sicon, w = Math.round(TW(label, K.ui, 600) + (on ? p / 2 + ic + p / 2 : p) + p);
+  const st = hit(id, x, y, w, h, fn), fg = on ? C.onSecondaryContainer : C.onSurfaceVariant;
+  let bg = on ? C.secondaryContainer : C.surface;
+  if (st.hover) bg = mix(bg, fg, st.pressed ? 0.16 : 0.08);
+  rr(x, y, w, h, rad('chip', h), bg, on ? null : C.outline);
+  if (on) icon('check', x + p / 2 + ic / 2, y + h / 2, fg, ic);
+  T(label, x + (on ? p / 2 + ic + p / 2 : p), y + h / 2, fg, K.ui, 600);
+  return w;
+}
+function avatar(x, y, size, ini, n) {
+  rr(x, y, size, size, rad('avatar', size), AVATAR[n % AVATAR.length]);
+  T(ini, x + size / 2, y + size / 2, '#FFFFFF', Math.round(size / 3), 600, 'center');
+}
+function openMenu(x, y, items, o = {}) { S.popup = Object.assign({ x, y, items }, o); }
+function drawPopup() {
+  const p = S.popup;
+  if (!p) return;
+  layer = 1;
+  const ih = K.item, m3 = S.style === 'm3', vp = m3 ? 8 : 4, inset = m3 ? 0 : 4, lead = m3 ? 12 : 10;
+  const icons = p.selected != null || p.items.some((it) => it.icon || it.check != null);
+  let w = p.w || 0;
+  if (!p.w) { for (const it of p.items) if (!it.sep) w = Math.max(w, TW(it.label, K.ui + 1) + (it.shortcut ? TW(it.shortcut, K.small) + 32 : 0)); w = Math.round(w + inset * 2 + lead * 2 + (icons ? K.sicon + 12 : 0)); }
+  const h = p.items.reduce((a, it) => a + (it.sep ? 9 : ih), 0) + vp * 2;
+  const x = Math.max(4, Math.min(W - w - 4, p.x)), y = Math.max(4, Math.min(Hh - h - 4, p.y)), r = rad('menu', 40);
+  hit('popup', x, y, w, h, null);
+  // referência: elevação 2. Lite: sem sombra, o contorno separa o menu do que está embaixo
+  shadow(x, y, w, h, r, 2);
+  rr(x, y, w, h, r, m3 ? C.surfaceLow : C.surface, m3 ? null : C.outline);
+  let iy = y + vp;
+  p.items.forEach((it, i) => {
+    if (it.sep) { g.fillStyle = C.outlineVariant; g.fillRect(x + (m3 ? 0 : 1), iy + 4, w - (m3 ? 0 : 2), 1); iy += 9; return; }
+    const st = it.disabled ? {} : hit('popup' + i, x + inset, iy, w - inset * 2, ih, () => { S.popup = null; if (it.fn) it.fn(); else if (p.pick) p.pick(i); });
+    const sel = p.selected === i, base = m3 ? C.surfaceLow : C.surface;
+    if (sel || st.hover) rr(x + inset, iy, w - inset * 2, ih, rad('menuItem', ih), sel ? mix(C.secondaryContainer, C.onSecondaryContainer, st.hover ? 0.08 : 0) : mix(base, C.onSurface, st.pressed ? 0.14 : 0.08));
+    const fg = it.disabled ? mix(base, C.onSurface, 0.38) : sel ? C.onSecondaryContainer : C.onSurface;
+    let tx = x + inset + lead;
+    if (icons) {
+      // o item escolhido de uma lista suspensa, e os itens marcados, levam o indicador de marcado do Material
+      if (sel || it.check) icon('check', tx + K.sicon / 2, iy + ih / 2, fg, K.sicon);
+      else if (it.icon) icon(it.icon, tx + K.sicon / 2, iy + ih / 2, it.disabled || sel ? fg : C.onSurfaceVariant, K.sicon);
+      tx += K.sicon + 12;
+    }
+    T(it.label, tx, iy + ih / 2, fg, K.ui + 1);
+    if (it.shortcut) T(it.shortcut, x + w - inset - lead, iy + ih / 2, it.disabled ? fg : C.onSurfaceVariant, K.small, 400, 'right');
+    iy += ih;
+  });
+  layer = 0;
+}
+
+// ---------- a janela ----------
+const setUi = (id, v) => { const el = document.getElementById(id); if (el.type === 'checkbox') el.checked = v; else el.value = v; };
+const MENUS = [
+  ['Arquivo', () => [{ label: 'Nova mensagem', shortcut: 'Ctrl+N', icon: 'edit' }, { label: 'Abrir…', shortcut: 'Ctrl+O', icon: 'open' }, { sep: 1 },
+    { label: 'Salvar como…', shortcut: 'Ctrl+S', icon: 'save' }, { label: 'Imprimir…', shortcut: 'Ctrl+P', icon: 'print' }, { sep: 1 }, { label: 'Sair', shortcut: 'Alt+F4', icon: 'exit' }]],
+  ['Editar', () => [{ label: 'Desfazer', shortcut: 'Ctrl+Z', icon: 'undo' }, { label: 'Refazer', shortcut: 'Ctrl+Y', icon: 'redo', disabled: true }, { sep: 1 },
+    { label: 'Recortar', shortcut: 'Ctrl+X', icon: 'cut' }, { label: 'Copiar', shortcut: 'Ctrl+C', icon: 'copy' }, { label: 'Colar', shortcut: 'Ctrl+V', icon: 'paste' }]],
+  ['Exibir', () => [{ label: 'Painel de leitura', check: S.reading, fn: () => { S.reading = !S.reading; } },
+    { label: 'Rail expandido', check: S.railOpen, fn: () => { S.railOpen = !S.railOpen; } }, { sep: 1 },
+    { label: 'Esquema escuro', check: S.scheme === 'dark', fn: () => { S.scheme = S.scheme === 'dark' ? 'light' : 'dark'; setUi('scheme', S.scheme); } }, { sep: 1 },
+    { label: 'Correio', check: S.view === 'mail', fn: () => { S.view = 'mail'; } }, { label: 'Controles', check: S.view === 'comp', fn: () => { S.view = 'comp'; } }]],
+  ['Mensagem', () => messageMenu()],
+  ['Ajuda', () => [{ label: 'Atalhos do teclado', icon: 'keyboard' }, { label: 'Sobre o Universal UI', icon: 'info' }]],
+];
+function messageMenu() {
+  return [{ label: 'Responder', shortcut: 'Ctrl+R', icon: 'reply' }, { label: 'Responder a todos', shortcut: 'Ctrl+Shift+R', icon: 'replyAll' },
+    { label: 'Encaminhar', shortcut: 'Ctrl+F', icon: 'forward' }, { sep: 1 },
+    { label: 'Marcar com estrela', icon: 'star', fn: () => { S.stars[S.sel] = !S.stars[S.sel]; } }, { label: 'Mover para…', icon: 'folder' },
+    { label: 'Silenciar a conversa', icon: 'mute', disabled: true }, { label: 'Imprimir…', shortcut: 'Ctrl+P', icon: 'print' }, { sep: 1 },
+    { label: 'Apagar', shortcut: 'Del', icon: 'trash' }];
+}
+function frame() {
+  // barra de título (a moldura é desenhada por nós)
+  g.fillStyle = C.surfaceHigh; g.fillRect(0, 0, W, 30);
+  rr(9, 8, 14, 14, 4, C.primary);
+  T('Correio - Universal UI', 32, 15, C.onSurface, 12);
+  ['min', 'max', 'close'].forEach((n, i) => {
+    const x = W - 46 * (3 - i), st = hit('w' + n, x, 0, 46, 30, null);
+    if (st.hover) { g.fillStyle = n === 'close' ? '#C42B1C' : mix(C.surfaceHigh, C.onSurface, 0.1); g.fillRect(x, 0, 46, 30); }
+    icon(n, x + 23, 15, st.hover && n === 'close' ? '#FFFFFF' : C.onSurface, 14);
+  });
+  // barra de menu: o Material não tem este componente; o destaque usa o canto extrapequeno
+  const y = 30, h = K.bar, ih = h - 6, pad = Math.round(h * 0.38);
+  g.fillStyle = C.surfaceLow; g.fillRect(0, y, W, h);
+  let x = 6;
+  MENUS.forEach(([label, items], i) => {
+    const w = Math.round(TW(label, K.ui + 1) + pad * 2), open = S.popup && S.popup.bar === i, bx = x;
+    const st = hit('bar' + i, x, y + 3, w, ih, () => { if (open) S.popup = null; else openMenu(bx, y + h, items(), { bar: i }); }, { bar: i });
+    if (open || st.hover) rr(x, y + 3, w, ih, rad('bar', ih), open ? C.secondaryContainer : mix(C.surfaceLow, C.onSurface, 0.08));
+    T(label, x + w / 2, y + h / 2, open ? C.onSecondaryContainer : C.onSurface, K.ui + 1, 400, 'center');
+    x += w + 2;
+  });
+  g.fillStyle = C.outlineVariant; g.fillRect(0, y + h, W, 1);
+  return y + h + 1;
+}
+/** O rail: recolhido, expandido (botão de menu) ou, na janela estreita, aberto como modal por cima da tela. */
+function rail(y, h, modal) {
+  const open = S.railOpen || modal, m3 = S.style === 'm3', w = open ? K.railOpen : K.rail, bg = C.surfaceLow, mg = open ? (m3 ? 12 : 8) : 0;
+  if (modal) shadow(0, y, w, h, 0, 3);
+  g.fillStyle = bg; g.fillRect(0, y, w, h);
+  if (modal && !m3) { g.fillStyle = C.outline; g.fillRect(w, y, 1, h); }
+  let cy = y + (m3 ? 12 : 8);
+  iconButton('railmenu', open ? mg + 4 : (w - K.btn) / 2, cy, 'menu', 'standard', { under: bg, color: C.onSurface, onClick: () => { if (modal) S.modal = false; else S.railOpen = !S.railOpen; } });
+  cy += K.btn + (m3 ? 12 : 8);
+  // escrever (o FAB)
+  if (m3) {
+    const fw = open ? Math.round(TW('Escrever', K.ui, 600) + 16 + 24 + 12 + 20) : 56, fx = open ? mg + 4 : (w - 56) / 2, st = hit('compose', fx, cy, fw, 56, null);
+    shadow(fx, cy, fw, 56, 16, 3);
+    rr(fx, cy, fw, 56, rad('fab', 56), mix(C.primaryContainer, C.onPrimaryContainer, st.pressed ? 0.16 : st.hover ? 0.08 : 0));
+    icon('edit', fx + (open ? 16 + 12 : 28), cy + 28, C.onPrimaryContainer, 24);
+    if (open) T('Escrever', fx + 16 + 24 + 12, cy + 28, C.onPrimaryContainer, K.ui, 600);
+    cy += 56 + 20;
+  } else if (open) {
+    const fh = K.btn + 8, st = hit('compose', mg, cy, w - mg * 2, fh, null);
+    rr(mg, cy, w - mg * 2, fh, rad('fab', fh), mix(C.primary, C.onPrimary, st.pressed ? 0.16 : st.hover ? 0.08 : 0));
+    icon('edit', mg + 14 + K.icon / 2, cy + fh / 2, C.onPrimary); T('Escrever', mg + 14 + K.icon + 12, cy + fh / 2, C.onPrimary, K.ui, 600);
+    cy += fh + 12;
+  } else {
+    const fw = w - 16, fh = Math.round(K.rail * 0.66), st = hit('compose', 8, cy, fw, fh, null);
+    rr(8, cy, fw, fh, rad('fab', fh), mix(C.primary, C.onPrimary, st.pressed ? 0.16 : st.hover ? 0.08 : 0));
+    icon('edit', w / 2, cy + fh * 0.36, C.onPrimary); T('Escrever', w / 2, cy + fh * 0.76, C.onPrimary, K.small - 1, 600, 'center');
+    cy += fh + 10;
+  }
+  const item = (id, label, ic, badge, on, iy, fn) => {
+    const fg = on ? C.onSecondaryContainer : C.onSurfaceVariant;
+    const fill = (st) => (on ? mix(C.secondaryContainer, C.onSecondaryContainer, st.hover ? 0.08 : 0) : mix(bg, C.onSurface, st.pressed ? 0.14 : 0.08));
+    if (open) { // expandido: ícone e rótulo na mesma linha
+      const ih = K.navOpen, st = hit(id, mg, iy, w - mg * 2, ih, fn);
+      if (on || st.hover) rr(mg, iy, w - mg * 2, ih, rad('railOpen', ih), fill(st));
+      icon(ic, mg + 16 + K.icon / 2, iy + ih / 2, fg); T(label, mg + 16 + K.icon + 12, iy + ih / 2, fg, K.ui, on ? 600 : 400);
+      if (badge) T(String(badge), w - mg - 16, iy + ih / 2, fg, K.small, 600, 'right');
+      return ih + (m3 ? 0 : 2);
+    }
+    if (m3) { // referência: indicador de 56 x 32 só em volta do ícone
+      const st = hit(id, 12, iy, 56, 56, fn);
+      if (on || st.hover) rr(12, iy, 56, 32, FULL, fill(st));
+      icon(ic, 40, iy + 16, fg, 24); T(label, 40, iy + 44, on ? C.onSurface : fg, 12, on ? 600 : 400, 'center');
+      if (badge) { rr(44, iy + 2, 16, 16, FULL, C.error); T(String(badge), 52, iy + 10, C.onError, 11, 600, 'center'); }
+      return 60;
+    }
+    // lite: o destino escolhido é o bloco inteiro pintado, sem borda sólida
+    const iw = w - 12, ih = Math.round(K.rail * 0.68), st = hit(id, 6, iy, iw, ih, fn);
+    if (on || st.hover) rr(6, iy, iw, ih, rad('railItem', ih), fill(st));
+    icon(ic, w / 2, iy + ih * 0.36, fg); T(label, w / 2, iy + ih * 0.76, fg, K.small - 1, on ? 600 : 400, 'center');
+    if (badge) { const bs = K.small + 3; rr(w / 2 + 4, iy + 3, bs + 2, bs, FULL, C.error); T(String(badge), w / 2 + 5 + bs / 2, iy + 3 + bs / 2, C.onError, K.small - 2, 600, 'center'); }
+    return ih + 4;
+  };
+  for (const [id, label, ic, badge] of [['mail', 'Entrada', 'inbox', 4], ['comp', 'Controles', 'grid'], ['chat', 'Conversas', 'chat'], ['video', 'Vídeo', 'video']])
+    cy += item('rail' + id, label, ic, badge, S.view === id, cy, () => { if (id === 'mail' || id === 'comp') { S.view = id; S.modal = false; } });
+  const bh = open ? K.navOpen : m3 ? 56 : Math.round(K.rail * 0.68);
+  if (y + h - bh - 8 >= cy) item('railcfg', 'Ajustes', 'gear', 0, false, y + h - bh - 8, null); // só se couber
+  return w;
+}
+function mailView(x, y, w, h) {
+  const m = K.margin, gap = K.gap, pad = K.pad, av = K.av, bg = C.surfaceContainer;
+  // janela estreita: um painel só, como na classe compacta do Material
+  const two = S.reading && w >= 620, lw = two ? Math.max(260, Math.min(420, Math.round(w * 0.38))) : w - 2 * m, lx = x + m;
+  let cy = y + m;
+  cy += searchBar('search', lx, cy, lw) + K.lgap + 2;
+  // cartão: linha do remetente (avatar), assunto e duas linhas do começo do texto
+  const subjH = K.ui + 8, snipH = K.ui + 6, ch = pad + av + Math.round(pad * 0.6) + subjH + snipH * 2 + pad - 3;
+  MAILS.forEach((mail, i) => {
+    if (cy + ch > y + h) return;
+    const on = i === S.sel, st = hit('mail' + i, lx, cy, lw, ch, () => { S.sel = i; S.scroll = 0; });
+    const fgc = on ? C.onSecondaryContainer : C.onSurface, dim = on ? fgc : C.onSurfaceVariant;
+    const cbg = on ? mix(C.secondaryContainer, fgc, st.hover ? 0.06 : 0) : mix(C.surface, C.onSurface, st.pressed ? 0.1 : st.hover ? 0.05 : 0);
+    rr(lx, cy, lw, ch, rad('card', ch), cbg);
+    avatar(lx + pad, cy + pad, av, mail.ini, i);
+    const sb = Math.min(K.btn, 32), tx = lx + pad + av + Math.round(pad * 0.75), tw = lw - pad * 2;
+    T(fit(mail.from, lx + lw - pad - sb - tx, K.ui + 1, 600), tx, cy + pad + av / 2 - (K.ui + 3) / 2, fgc, K.ui + 1, 600);
+    T(mail.time, tx, cy + pad + av / 2 + (K.small + 4) / 2, dim, K.small);
+    iconButton('star' + i, lx + lw - pad - sb + (sb - K.icon) / 2 - 2, cy + pad + av / 2 - sb / 2, 'star', 'standard', { size: sb, under: cbg, fill: !!S.stars[i], color: S.stars[i] ? C.primary : dim, onClick: () => { S.stars[i] = !S.stars[i]; } });
+    const ty = cy + pad + av + Math.round(pad * 0.6);
+    T(fit(mail.subject, tw, K.ui + 2, 600), lx + pad, ty + subjH / 2, fgc, K.ui + 2, 600);
+    const lines = wrap(mail.msgs[0][3].split('\n')[0], tw, K.ui);
+    T(lines[0], lx + pad, ty + subjH + snipH / 2, dim, K.ui);
+    if (lines[1]) T(lines.length > 2 ? fit(lines[1] + ' ' + lines[2], tw, K.ui) : lines[1], lx + pad, ty + subjH + snipH * 1.5, dim, K.ui);
+    cy += ch + K.lgap;
+  });
+  if (!two) return;
+  // detalhe
+  const dx = lx + lw + gap, dw = x + w - m - dx, mail = MAILS[S.sel], bs = K.btn;
+  T(fit(mail.subject, dw - 2 * bs - 16, K.title, 600), dx + 4, y + m + K.title / 2, C.onSurface, K.title, 600);
+  T(mail.msgs.length === 1 ? '1 mensagem' : mail.msgs.length + ' mensagens', dx + 4, y + m + K.title + 4 + K.small / 2, C.onSurfaceVariant, K.small);
+  // botões de ícone padrão: só têm fundo no hover
+  iconButton('trash', dx + dw - 2 * bs - 4, y + m, 'trash', 'standard', { under: bg });
+  const mx = dx + dw - bs;
+  iconButton('more', mx, y + m, 'more', 'standard', { under: bg, active: S.popup && S.popup.id === 'more', onClick: () => openMenu(mx + bs - 240, y + m + bs + 4, messageMenu().map((it) => Object.assign(it, { shortcut: null })), { id: 'more' }) });
+  const top = y + m + Math.max(bs, K.title + K.small + 6) + gap;
+  clipBegin(dx, top, dw, y + h - top);
+  let my = top - S.scroll;
+  mail.msgs.forEach(([from, ini, time, body], k) => {
+    const lines = wrap(body, dw - 2 * pad, K.body), lh = K.body + 7, sb = Math.min(bs, 32);
+    const mh = pad + av + pad + K.small + pad * 0.75 + lines.length * lh + (k === 0 ? bs + pad : 0) + pad;
+    rr(dx, my, dw, mh, rad('card', mh), C.surface);
+    avatar(dx + pad, my + pad, av, ini, ini === 'EK' ? 3 : MAILS.findIndex((q) => q.ini === ini));
+    const tx = dx + pad + av + Math.round(pad * 0.75);
+    T(from, tx, my + pad + av / 2 - (K.ui + 3) / 2, C.onSurface, K.ui + 1, 600); T(time, tx, my + pad + av / 2 + (K.small + 4) / 2, C.onSurfaceVariant, K.small);
+    iconButton('mstar' + k, dx + dw - pad - sb + (sb - K.icon) / 2 - 2, my + pad + av / 2 - sb / 2, 'star', 'standard', { size: sb });
+    T(mail.to, dx + pad, my + pad + av + pad + K.small / 2, C.onSurfaceVariant, K.small);
+    let ly = my + pad + av + pad + K.small + pad * 0.75 + lh / 2;
+    for (const line of lines) { T(line, dx + pad, ly, C.onSurface, K.body); ly += lh; }
+    if (k === 0) {
+      const by = ly - lh / 2 + pad * 0.5, extra = K.bpad * 1.67 + K.sicon + 8, w2 = Math.round(TW('Responder a todos', K.ui, 600) + extra), w1 = Math.round(TW('Responder', K.ui, 600) + extra);
+      button('replyall', dx + dw - pad - w2, by, 'Responder a todos', 'tonal', { icon: 'replyAll' });
+      button('reply', dx + dw - pad - w2 - 8 - w1, by, 'Responder', 'outlined', { icon: 'reply' });
+    }
+    my += mh + K.lgap;
+  });
+  S.scrollMax = Math.max(0, my + S.scroll - (y + h) + m - K.lgap);
+  clipEnd();
+}
+function compView(x, y, w, h) {
+  const m = K.margin, gap = K.gap, pad = K.pad;
+  if (NARROW) { // janela estreita: uma barra de topo com o botão que abre o rail como modal
+    const bh = K.btn + 16;
+    g.fillStyle = C.surfaceLow; g.fillRect(x, y, w, bh);
+    iconButton('topmenu', x + m - 4, y + 8, 'menu', 'standard', { under: C.surfaceLow, color: C.onSurface, onClick: () => { S.modal = true; } });
+    T('Controles', x + m + K.btn + 8, y + bh / 2, C.onSurface, K.title - 2, 600);
+    y += bh; h -= bh;
+  }
+  clipBegin(x, y, w, h);
+  const cols = w >= 860 ? 2 : 1, cw = Math.floor((w - 2 * m - gap * (cols - 1)) / cols), head = K.small + pad;
+  const ys = new Array(cols).fill(y + m - S.scroll2);
+  const panel = (title, hh, fn) => {
+    let c = 0;
+    for (let i = 1; i < cols; i++) if (ys[i] < ys[c]) c = i;
+    const px = x + m + c * (cw + gap), py = ys[c], ph = pad + head + hh + pad;
+    rr(px, py, cw, ph, rad('card', ph), C.surface);
+    T(fit(title, cw - 2 * pad, K.small + 1, 600), px + pad, py + pad + K.small / 2, C.onSurfaceVariant, K.small + 1, 600);
+    fn(px + pad, py + pad + head, cw - 2 * pad);
+    ys[c] += ph + gap;
+  };
+  const row = K.btn + 12, wide = cw >= 500;
+  panel('Botões (os mesmos em todos os temas; variantes do Material 3)', row * (wide ? 4 : 5) - 12, (px, py) => {
+    let bx = px;
+    for (const v of [['Preenchido', 'filled'], ['Tonal', 'tonal'], ['Contornado', 'outlined'], ['Texto', 'text']]) bx += button('b' + v[1], bx, py, v[0], v[1]) + 8;
+    bx = px;
+    bx += button('bi1', bx, py + row, 'Escrever', 'filled', { icon: 'edit' }) + 8;
+    bx += button('bi2', bx, py + row, 'Responder', 'tonal', { icon: 'reply' }) + 8;
+    bx += button('bi3', bx, py + row, 'Imprimir', 'outlined', { icon: 'print' }) + 8;
+    bx = px;
+    bx += button('bd1', bx, py + row * 2, 'Desativado', 'filled', { disabled: true }) + 8;
+    bx += button('bd2', bx, py + row * 2, 'Desativado', 'outlined', { disabled: true }) + 8;
+    bx += button('bd3', bx, py + row * 2, 'Desativado', 'text', { disabled: true }) + 8;
+    bx = px;
+    for (const v of [['star', 'standard'], ['edit', 'filled'], ['trash', 'tonal'], ['more', 'outlined']]) bx += iconButton('ib' + v[1], bx, py + row * 3, v[0], v[1]) + 8;
+    bx += 12;
+    // botão segmentado: só as pontas são arredondadas, e o destaque do item escolhido acompanha
+    const labels = ['Dia', 'Semana', 'Mês'], sw = Math.round(K.btn * 2.3), sh = K.btn, r = rad('btn', sh), sy = py + row * (wide ? 3 : 4);
+    if (!wide) bx = px;
+    rr(bx, sy, sw * 3, sh, r, C.surface, C.outline);
+    labels.forEach((l, i) => {
+      const st = hit('seg' + i, bx + i * sw, sy, sw, sh, () => { S.seg = i; }), on = S.seg === i, last = i === labels.length - 1;
+      const ri = Math.max(0, r - 1), shape = i === 0 ? [ri, 0, 0, ri] : last ? [0, ri, ri, 0] : 0;
+      if (on || st.hover) rr(bx + i * sw + 1, sy + 1, sw - (last ? 2 : 1), sh - 2, shape, on ? C.secondaryContainer : mix(C.surface, C.onSurface, 0.08));
+      if (i) { g.fillStyle = C.outline; g.fillRect(bx + i * sw, sy + 1, 1, sh - 2); }
+      const tw = TW(l, K.ui, 600), tx = bx + i * sw + sw / 2 - tw / 2 + (on ? (K.sicon + 4) / 2 : 0);
+      if (on) icon('check', tx - 4 - K.sicon / 2, sy + sh / 2, C.onSecondaryContainer, K.sicon);
+      T(l, tx, sy + sh / 2, on ? C.onSecondaryContainer : C.onSurface, K.ui, 600);
+    });
+  });
+  const rh = K.row; // painel estreito: os três grupos ficam um embaixo do outro
+  panel('Seleção', rh * (wide ? 3 : 8) - (rh - K.cb - 2) + (wide ? 0 : 10), (px, py, pw) => {
+    const c2 = wide ? px + Math.floor(pw / 3) : px, c3 = wide ? px + Math.floor(pw * 2 / 3) : px, y2 = wide ? py : py + rh * 3, y3 = wide ? py : py + rh * 6;
+    checkbox('c0', px, py, 'Pedir confirmação', S.check[0], () => { S.check[0] = !S.check[0]; });
+    checkbox('c1', px, py + rh, 'Baixar imagens', S.check[1], () => { S.check[1] = !S.check[1]; });
+    checkbox('c2', px, py + rh * 2, 'Desativado', true, null, true);
+    ['Sempre', 'Só no Wi-Fi', 'Nunca'].forEach((l, i) => radio('r' + i, c2, y2 + rh * i, l, S.radio === i, () => { S.radio = i; }));
+    const sg = Math.max(rh, K.sw[1] + 8);
+    toggle('s0', c3, y3, 'Notificações', S.sw[0], () => { S.sw[0] = !S.sw[0]; });
+    toggle('s1', c3, y3 + sg, 'Som', S.sw[1], () => { S.sw[1] = !S.sw[1]; });
+  });
+  const fh = K.field, fgp = Math.max(28, Math.round(fh * 0.5));
+  panel('Campos de texto e lista suspensa', 20 + fh * 2 + fgp + 14 + K.btn, (px, py, pw) => {
+    const fw = Math.floor((pw - 12) / 2), folders = ['Entrada', 'Clube do jantar', 'Família', 'Contas'], x2 = px + fw + 12;
+    const select = (id, fx, fy, filled) => {
+      const open = S.popup && S.popup.id === id;
+      field(id, fx, fy, fw, 'Pasta', folders[S.folder], { filled, chevron: true, open, onClick: () => openMenu(fx, fy + fh + 2, folders.map((label) => ({ label })), { id, w: fw, selected: S.folder, pick: (i) => { S.folder = i; } }) });
+    };
+    T('Contornado', px, py, C.onSurfaceVariant, K.small - 1);
+    field('name', px, py + 20, fw, 'Nome', S.name, { editable: true });
+    select('folder', x2, py + 20, false);
+    const y2 = py + 20 + fh + fgp;
+    T('Preenchido', px, y2 - 12, C.onSurfaceVariant, K.small - 1);
+    field('subj', px, y2, fw, 'Assunto', S.subj, { editable: true, filled: true });
+    select('folder2', x2, y2, true);
+    const by = y2 + fh + 14;
+    button('menubtn', px, by, 'Abrir menu', 'outlined', { onClick: () => openMenu(px, by + K.btn + 2, messageMenu(), { id: 'menubtn' }) });
+  });
+  panel('Controle deslizante, progresso e chips', 54 + (wide ? K.chip : K.chip * 2 + 8), (px, py, pw) => {
+    const m3 = S.style === 'm3', tw = pw - 60, vx = Math.round(px + tw * S.slider), hh = m3 ? 44 : K.cb + 6, cy = py + 12;
+    const st = hit('slider', px - 6, cy - 22, tw + 12, 44, null, { drag: (mx) => { S.slider = Math.max(0, Math.min(1, (mx - px) / tw)); } });
+    if (m3) { // referência: trilho de 16 e alça de 4 x 44, com um vão em volta da alça
+      rr(px, cy - 8, Math.max(0, vx - 6 - px), 16, [8, 2, 2, 8], C.primary);
+      rr(vx + 6, cy - 8, Math.max(0, px + tw - vx - 6), 16, [2, 8, 8, 2], C.secondaryContainer);
+      rr(vx - 2, cy - 22, 4, hh, 2, C.primary);
+    } else {
+      rr(px, cy - 2, tw, 4, 2, C.secondaryContainer); rr(px, cy - 2, vx - px, 4, 2, C.primary);
+      rr(vx - 3, cy - hh / 2, 6, hh, 2, st.hover ? mix(C.primary, C.onPrimary, 0.12) : C.primary);
+    }
+    T(Math.round(S.slider * 100) + '%', px + pw, cy, C.onSurface, K.ui, 400, 'right');
+    rr(px, py + 36, pw, 4, 2, C.secondaryContainer); rr(px, py + 36, Math.round(pw * S.slider), 4, 2, C.primary);
+    let bx = px, by = py + 54;
+    ['Não lidos', 'Com anexo', 'Com estrela'].forEach((l, i) => {
+      if (!wide && i === 2) { bx = px; by += K.chip + 8; }
+      bx += chip('chip' + i, bx, by, l, S.chips[i], () => { S.chips[i] = !S.chips[i]; }) + 8;
+    });
+  });
+  const ih = K.list, th = K.tab;
+  panel('Abas e lista', th + 6 + ih * 3, (px, py, pw) => {
+    let bx = px;
+    ['Todos', 'Não lidos', 'Com estrela'].forEach((l, i) => {
+      const tw = Math.round(TW(l, K.ui, 600) + K.bpad * 1.5), st = hit('tab' + i, bx, py, tw, th, () => { S.tab = i; });
+      if (st.hover) { g.fillStyle = mix(C.surface, C.primary, 0.08); g.fillRect(bx, py, tw, th); }
+      T(l, bx + tw / 2, py + th / 2, S.tab === i ? C.primary : C.onSurfaceVariant, K.ui, 600, 'center');
+      if (S.tab === i) rr(bx + 8, py + th - 3, tw - 16, 3, S.style === 'm3' ? [3, 3, 0, 0] : 0, C.primary);
+      bx += tw;
+    });
+    g.fillStyle = C.outlineVariant; g.fillRect(px, py + th, pw, 1);
+    MAILS.slice(S.tab, S.tab + 3).forEach((mail, i) => {
+      const iy = py + th + 6 + i * ih, on = S.listSel === i, st = hit('li' + i, px, iy, pw, ih, () => { S.listSel = i; }), fgc = on ? C.onSecondaryContainer : C.onSurface;
+      if (on || st.hover) rr(px, iy, pw, ih, rad('list', ih), on ? C.secondaryContainer : mix(C.surface, C.onSurface, 0.08));
+      icon('article', px + 12 + K.icon / 2, iy + ih / 2, on ? fgc : C.onSurfaceVariant);
+      T(fit(mail.subject, pw - 110 - K.icon, K.ui + 1), px + 24 + K.icon, iy + ih / 2, fgc, K.ui + 1);
+      T(mail.time, px + pw - 12, iy + ih / 2, on ? fgc : C.onSurfaceVariant, K.small, 400, 'right');
+    });
+  });
+  const per = wide ? 5 : 2, roles = [['primary', 'onPrimary'], ['primaryContainer', 'onPrimaryContainer'], ['secondaryContainer', 'onSecondaryContainer'], ['surface', 'onSurface'],
+    ['surfaceLow', 'onSurface'], ['surfaceContainer', 'onSurface'], ['surfaceHigh', 'onSurface'], ['surfaceHighest', 'onSurfaceVariant'], ['outline', 'surface'], ['error', 'onError']];
+  panel('Cores do tema (papéis do Material)', 52 * Math.ceil(roles.length / per) + 2 * (K.small + 6), (px, py, pw) => {
+    const sw = Math.floor((pw - (per - 1) * 6) / per);
+    roles.forEach(([bgc, fgc], i) => {
+      const sx = px + (i % per) * (sw + 6), sy = py + Math.floor(i / per) * 52;
+      rr(sx, sy, sw, 46, rad('chip', 46), C[bgc], C.outlineVariant);
+      T(fit(bgc, sw - 12, 11), sx + 6, sy + 14, C[fgc], 11); T(C[bgc].toUpperCase(), sx + 6, sy + 31, C[fgc], 11, 600);
+    });
+    const ty = py + 52 * Math.ceil(roles.length / per) + 4;
+    rr(px, ty, K.small + 4, K.small + 4, 3, S.seed);
+    T('cor escolhida ' + S.seed.toUpperCase(), px + K.small + 12, ty + (K.small + 4) / 2, C.onSurface, K.small);
+    T(fit(S.hct ? 'cálculo do Material: a primária tem a matiz da cor, com croma e tom fixos' : 'direto: a primária é a própria cor escolhida', pw, K.small), px, ty + K.small + 6 + (K.small + 4) / 2, C.onSurfaceVariant, K.small);
+  });
+  panel('Canto de um botão ampliado 8 vezes', 120, (px, py, pw) => {
+    // o mesmo botão, desenhado pequeno e ampliado sem suavizar, para ver os pixels do canto
+    const ow = Math.min(44, Math.floor(pw / 8)), off = document.createElement('canvas'); off.width = ow; off.height = 15;
+    const keep = g; g = off.getContext('2d');
+    g.fillStyle = C.surface; g.fillRect(0, 0, ow, 15);
+    rr(2, 2, 90, K.btn, rad('btn', K.btn), C.primary);
+    g = keep;
+    g.imageSmoothingEnabled = false; g.drawImage(off, px, py, ow * 8, 120); g.imageSmoothingEnabled = true;
+    const tx = px + ow * 8 + 16;
+    if (tx + 190 < px + pw) {
+      T('Raio do botão: ' + (K.r.btn === FULL ? 'cheio' : K.r.btn + ' px'), tx, py + 12, C.onSurface);
+      T('Cantos: ' + (S.corners === 'aa' ? 'suaves' : 'baixa resolução'), tx, py + 34, C.onSurface);
+      T(S.corners === 'aa' ? 'cada pixel da borda é misturado' : 'só linhas inteiras preenchidas', tx, py + 56, C.onSurfaceVariant, K.small);
+    }
+  });
+  S.scroll2Max = Math.max(0, Math.max(...ys) + S.scroll2 - gap + m - (y + h));
+  clipEnd();
+}
+function draw() {
+  const dpr = window.devicePixelRatio || 1, b = cv.getBoundingClientRect();
+  W = Math.floor(b.width); Hh = Math.floor(b.height);
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(Hh * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  K = STYLES[S.style]; C = makeScheme(S.seed, S.scheme === 'dark', S.hct); regions = []; layer = 0; clip = null;
+  NARROW = W < 620;
+  if (!NARROW) S.modal = false;
+  g.fillStyle = C.surfaceContainer; g.fillRect(0, 0, W, Hh);
+  const top = frame(), rw = NARROW ? 0 : rail(top, Hh - top, false);
+  if (S.view === 'mail') mailView(rw, top, W - rw, Hh - top); else compView(rw, top, W - rw, Hh - top);
+  if (S.modal) { // o rail como modal: véu sobre a tela, e um clique fora fecha
+    layer = 1;
+    hit('scrim', 0, top, W, Hh - top, () => { S.modal = false; });
+    g.fillStyle = 'rgba(0,0,0,0.32)'; g.fillRect(0, top, W, Hh - top);
+    const mw = rail(top, Hh - top, true);
+    hit('modalbg', 0, top, 0, 0, null); void mw;
+    layer = 0;
+  }
+  drawPopup();
+}
+const UI = { style: (v) => { S.style = v; S.scroll = S.scroll2 = 0; }, scheme: (v) => { S.scheme = v; }, seed: (v) => { S.seed = v.toLowerCase(); }, hct: (v) => { S.hct = v; }, corners: (v) => { S.corners = v; } };
+for (const id in UI) {
+  document.getElementById(id).addEventListener('input', (e) => { UI[id](e.target.type === 'checkbox' ? e.target.checked : e.target.value); S.popup = null; draw(); });
+}
+if (location.hash) { // estado inicial pela URL, para capturas: #style=m3&view=comp&corners=low&scheme=dark&seed=8a2be2&hct=0&rail=1&modal=1
+  for (const [k, v] of new URLSearchParams(location.hash.slice(1))) {
+    if (k === 'view') S.view = v; if (k === 'rail') S.railOpen = v === '1'; if (k === 'modal') S.modal = v === '1';
+    if (k === 'style' && STYLES[v]) S.style = v; if (k === 'corners') S.corners = v; if (k === 'scheme') S.scheme = v;
+    if (k === 'seed') S.seed = '#' + v.toLowerCase(); if (k === 'hct') S.hct = v !== '0';
+  }
+  for (const id in UI) setUi(id, S[id]);
+}
+new ResizeObserver(draw).observe(cv);
+draw();
+</script>
+</body>
+</html>

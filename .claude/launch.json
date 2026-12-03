@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "poc-web",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["poc/web-integracao/serve.mjs", "8300"],
+      "port": 8300
+    },
+    {
+      "name": "material-desktop",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "8310", "--bind", "127.0.0.1", "--directory", "poc/material-desktop"],
+      "port": 8310
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+/* Página do app de demonstração (igual em todos os frameworks): a raiz ocupa a janela e o tema vem de variáveis CSS. */
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+uui-app {
+  height: 100vh;
+}
+@media (prefers-color-scheme: dark) {
+  uui-app {
+    --uui-primary: #d0bcff;
+    --uui-on-primary: #381e72;
+    --uui-surface: #141218;
+    --uui-on-surface: #e6e0e9;
+    --uui-surface-container: #211f26;
+    --uui-outline: #938f99;
+  }
+}
