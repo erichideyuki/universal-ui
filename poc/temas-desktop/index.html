@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Universal UI - temas de plataforma (mockup)</title>
+<!--
+  Mockup do mesmo app (um correio e uma tela de controles) desenhado em cada tema de plataforma, como na spec
+  (docs\temas.md). A tela é a que o app definiu (o scaffold do Material 3) e não muda com o tema nem com o host;
+  o que muda é o desenho. As escolhas:
+
+  - Host: o sistema em que o app roda (simulado, ou o que o navegador conta deste computador). Do host vêm o
+    ambiente (claro ou escuro, cor de destaque) e as convenções que não são arranjo: onde ficam os menus (barra
+    global no macOS, menu principal no GNOME), a forma do diálogo e a ordem dos botões, ⌘ ou Ctrl nos atalhos.
+  - Controles (o tema): COMO os componentes comuns são desenhados (Material, Windows 3.11, 9x, XP, 7, 10/11, macOS,
+    GNOME, KDE). A cor de fundo da janela vem daqui.
+  - Moldura: a borda, a barra de título e os botões da janela, com tema próprio (por padrão, o dos controles). O lado
+    dos botões é da moldura: a do macOS põe o semáforo à esquerda em qualquer host. O que na moldura é cor de fundo
+    (a borda grossa do 9x, a barra de título do 11) passa a ser o fundo dos controles.
+  - Menus: o dev pode sobrescrever onde os menus ficam; no macOS, a barra global continua lá só com o menu do app.
+
+  O app é escrito uma vez, com os componentes do Material (app.js); cada tema os desenha sobre os componentes
+  comuns de desktop (temas.js); a tela (tela.js) é o arranjo do app, declarado como um scaffold: panes e appbars,
+  postos pelo motor de poc\scaffold\scaffold.js (regras em docs\scaffold.md). Tudo num canvas 2D, como o motor
+  faria. O servidor serve a pasta poc, e a página fica em /temas-desktop/.
+-->
+<style>
+  html, body { margin: 0; height: 100%; font: 13px "Segoe UI", system-ui, sans-serif; background: #2b2d31; color: #e6e6e6; }
+  body { display: flex; flex-direction: column; }
+  #bar { display: flex; gap: 6px 16px; align-items: center; padding: 6px 12px 2px; flex-wrap: wrap; }
+  #bar label { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+  #bar select, #bar input { font: inherit; }
+  #bar input[type=color] { width: 34px; height: 22px; padding: 0; border: 0; background: none; }
+  #info { padding: 0 12px 6px; color: #a9adb5; font-size: 12px; min-height: 16px; }
+  #wrap { flex: 1; min-height: 0; padding: 0 12px 12px; }
+  canvas { display: block; width: 100%; height: 100%; outline: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <strong>Temas de plataforma</strong>
+  <label>Host <select id="host">
+    <option value="detect">este computador</option><option value="win11">Windows 11</option><option value="win7">Windows 7</option>
+    <option value="winxp">Windows XP</option><option value="win98">Windows 98</option><option value="win311">Windows 3.11</option>
+    <option value="mac">macOS</option><option value="gnome">Linux com GNOME</option><option value="kde">Linux com KDE Plasma</option></select></label>
+  <label>Controles <select id="theme">
+    <option value="host">o do host</option><option value="material">Material 3 (Lite)</option><option value="w311">Windows 3.11</option>
+    <option value="w9x">Windows 9x</option><option value="xp">Windows XP</option><option value="w7">Windows 7</option><option value="w11">Windows 10/11</option>
+    <option value="mac">macOS</option><option value="gnome">GNOME (Adwaita)</option><option value="kde">KDE (Breeze)</option></select></label>
+  <label>Moldura <select id="frame">
+    <option value="theme">a dos controles</option><option value="host">a do host</option><option value="material">Material 3 (Lite)</option><option value="w311">Windows 3.11</option>
+    <option value="w9x">Windows 9x</option><option value="xp">Windows XP</option><option value="w7">Windows 7</option><option value="w11">Windows 10/11</option>
+    <option value="mac">macOS</option><option value="gnome">GNOME (Adwaita)</option><option value="kde">KDE (Breeze)</option></select></label>
+  <label>Barra de título <select id="titlebar"><option value="frame">a da moldura</option><option value="unified">unificada</option>
+    <option value="separate">separada</option><option value="reserved">reservada</option></select></label>
+  <label>Detalhe <select id="detailBg"><option value="transparent">transparente</option><option value="card">card</option></select></label>
+  <label>Menus <select id="menus"><option value="host">onde o host manda</option><option value="bar">dev: na janela</option>
+    <option value="primary">dev: menu principal</option><option value="global">dev: barra global (só no macOS)</option></select></label>
+  <label>Esquema <select id="scheme"><option value="host">o do host</option><option value="light">claro</option><option value="dark">escuro</option></select></label>
+  <label><input id="accentOn" type="checkbox"> destaque <input id="accent" type="color" value="#c2410c"></label>
+</div>
+<div id="info"></div>
+<div id="wrap"><canvas id="c" tabindex="0"></canvas></div>
+<script src="base.js"></script>
+<script src="temas.js"></script>
+<script src="app.js"></script>
+<script src="../scaffold/scaffold.js"></script>
+<script src="tela.js"></script>
+<script>start();</script>
+</body>
+</html>

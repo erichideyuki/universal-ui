@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Scaffold ao vivo</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --page: #e3e0f5; --win-bg: #f3edf7; --surface: #fdf8fd; --card: #ffffff; --side: #ebe5ef;
+    --on: #1d1b20; --muted: #49454f; --line: #cac4d0; --accent: #6750a4; --sel: #e8def8; --hover: rgba(29, 27, 32, .07);
+  }
+  body { margin: 0; height: 100vh; display: flex; background: var(--page); font: 14px/1.4 system-ui, "Segoe UI", sans-serif; color: var(--on); }
+  #panel { width: 270px; flex: none; padding: 16px 16px 24px; overflow: auto; background: #f4f1fb; border-right: 1px solid #d5cfe3; }
+  #panel h1 { font-size: 17px; margin: 0 0 4px; }
+  #panel p.sub { margin: 0 0 12px; font-size: 12px; color: #5c5468; }
+  #panel a { color: var(--accent); }
+  .f { margin: 0 0 10px; }
+  .f > span { display: block; font-size: 12px; color: #5c5468; margin: 0 0 3px; }
+  .f select, .f input[type=range] { width: 100%; }
+  .f select { font: inherit; padding: 4px 6px; border: 1px solid #c9c2d8; border-radius: 6px; background: #fff; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .row button { font: 12px system-ui; padding: 4px 8px; border: 1px solid #c9c2d8; border-radius: 6px; background: #fff; cursor: pointer; }
+  .chk { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 13px; }
+  .guess { font-size: 12px; color: #5c5468; background: #fff1d6; border-left: 3px solid #d39b2a; padding: 6px 8px; border-radius: 0 6px 6px 0; margin: 14px 0 0; }
+  .guess ul { margin: 4px 0 0; padding-left: 16px; }
+  #stage { flex: 1; position: relative; overflow: hidden; padding: 20px; }
+  #readout { font: 12px ui-monospace, Consolas, monospace; color: #4a3d63; margin: 0 0 10px; }
+  #win { position: relative; background: var(--win-bg); overflow: hidden; outline: 1px solid rgba(0, 0, 0, .22);
+    box-shadow: 0 12px 32px rgba(40, 20, 80, .22), 0 2px 6px rgba(40, 20, 80, .12); user-select: none; }
+  #win.win { border-radius: 8px; } #win.mac { border-radius: 14px; }
+  #win div, #win label { position: absolute; }
+  #win .flow, #win .flow div, #win .flow label, #win .bar > div, #win .bar label { position: static; }
+  .grip { width: 18px; height: 18px; right: 0; bottom: 0; cursor: nwse-resize; z-index: 50;
+    background: linear-gradient(135deg, transparent 50%, rgba(0, 0, 0, .25) 50%, transparent 58%, transparent 66%, rgba(0, 0, 0, .25) 66%, transparent 74%); }
+  /* cromo */
+  .title { display: flex; align-items: center; font-size: 12px; color: var(--muted); }
+  .menu { display: flex; align-items: center; gap: 2px; font-size: 13px; }
+  .menu span { padding: 3px 8px; border-radius: 4px; cursor: default; } .menu span:hover { background: var(--hover); }
+  .cap { display: flex; align-items: center; justify-content: center; color: var(--on); z-index: 40; }
+  .cap:hover { background: var(--hover); } .cap.x:hover { background: #c42b1c; color: #fff; }
+  .light { width: 14px; height: 14px; border-radius: 50%; z-index: 40; box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .25); }
+  /* rail */
+  .rail.side { background: var(--side); } .rail.fill { background: var(--surface); }
+  .navn { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 80px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .navn i { display: flex; width: 56px; height: 32px; border-radius: 16px; align-items: center; justify-content: center; }
+  .navn.on i { background: var(--sel); color: var(--on); } .navn.on { color: var(--on); font-weight: 600; }
+  .nave { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; border-radius: 24px; font-size: 14px; color: var(--muted); cursor: pointer; }
+  .nave.on { background: var(--sel); color: var(--on); font-weight: 600; }
+  .navm { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; cursor: pointer; }
+  .navm.on { background: rgba(0, 0, 0, .07); font-weight: 600; } .navm svg { color: var(--accent); }
+  /* panes */
+  .pane.fill { background: var(--surface); }
+  .pane.card { background: var(--card); border-radius: 16px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .04); }
+  .content { overflow: auto; }
+  .mail { display: flex; gap: 12px; padding: 10px 12px; border-radius: 12px; cursor: pointer; }
+  .mail:hover { background: var(--hover); } .mail.on { background: var(--sel); }
+  .av { flex: none; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 13px; color: #fff; }
+  .mt { min-width: 0; flex: 1; }
+  .mt b { display: flex; justify-content: space-between; font-size: 14px; } .mt b small { font-weight: 400; color: var(--muted); font-size: 12px; }
+  .mt div, .mt span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mt span { color: var(--muted); font-size: 13px; }
+  .detail h2 { font-size: 20px; font-weight: 500; margin: 4px 0 12px; }
+  .detail .who { display: flex; gap: 12px; align-items: center; margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+  .detail .who b { color: var(--on); display: block; font-size: 14px; }
+  .detail p { margin: 0 0 12px; line-height: 1.55; }
+  /* appbars */
+  .bar { display: flex; align-items: center; gap: 8px; }
+  .bar.own { color: #fff; }
+  .band { background: var(--accent); }
+  .bar .s, .bar .e { display: flex; align-items: center; gap: 4px; flex: none; position: static; }
+  .bar .c { display: flex; align-items: center; justify-content: center; flex: 1; min-width: 0; position: static; }
+  .bar.g { display: grid; grid-template-columns: 1fr auto 1fr; }
+  .bar.g .e { justify-self: end; } .bar.g .c { flex: none; }
+  .ttl { font-size: 18px; white-space: nowrap; }
+  .search { flex: 1; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-radius: 20px; background: #e9e3ee; color: var(--muted); position: static; }
+  .mac .search { height: 30px; border-radius: 15px; }
+  .search input { border: 0; background: transparent; outline: 0; font: inherit; flex: 1; min-width: 0; color: var(--on); }
+  .ib { width: 40px; height: 40px; flex: none; border: 0; border-radius: 20px; background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+  .ib:hover { background: var(--hover); }
+  .mac .ib { width: 32px; height: 32px; border-radius: 16px; }
+  .ib.tog { color: var(--on); }
+  .tb { height: 36px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--line); background: transparent; font: inherit; cursor: pointer; color: var(--accent); white-space: nowrap; }
+  .bar.own .ib, .bar.own .ttl { color: #fff; }
+  /* drawer modal */
+  .scrim { background: rgba(0, 0, 0, .32); z-index: 30; }
+  .drawer { background: var(--card); z-index: 31; border-radius: 0 16px 16px 0; padding: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
+  /* grade */
+  .lane { background: rgba(249, 140, 253, .22); pointer-events: none; z-index: 20; }
+  .cbox { border: 1px dashed #b25bb6; pointer-events: none; z-index: 21; }
+  .gl { height: 1px; background: #8e4a8e; opacity: .7; pointer-events: none; z-index: 21; }
+  .bl { outline: 1.5px solid #2f6fa3; outline-offset: -1.5px; background: rgba(120, 180, 232, .18); pointer-events: none; z-index: 22; }
+</style>
+</head>
+<body>
+<aside id="panel">
+  <h1>Scaffold ao vivo</h1>
+  <p class="sub">O Correio montado pelo motor do scaffold (<code>scaffold.js</code>). Arraste o canto da janela para
+  redimensionar. As regras estão em <code>docs\scaffold.md</code>; as situações paradas, em <a href="index.html">index.html</a>.</p>
+  <label class="f"><span>Moldura</span><select id="frame"><option value="win">Windows 11</option><option value="mac">macOS</option></select></label>
+  <label class="f"><span>Barra de título</span><select id="titlebar"><option value="unified">unificada</option><option value="separate">separada</option><option value="reserved">reservada</option></select></label>
+  <label class="chk"><input type="checkbox" id="menus"> Barra de menus na janela</label>
+  <label class="f"><span>Rail</span><select id="rail"><option value="none">nenhum</option><option value="normal">normal</option><option value="expanded">expandido</option><option value="collapsed">recolhido</option><option value="modal">modal</option></select></label>
+  <label class="f"><span>Fundo do rail</span><select id="railBg"><option value="auto">o da moldura</option><option value="transparent">transparente</option><option value="surface">surface</option></select></label>
+  <label class="f"><span>Fundo do pane 1 (lista)</span><select id="p1"><option value="transparent">transparente</option><option value="surface">surface</option><option value="card">card</option></select></label>
+  <label class="f"><span>Fundo do pane 2 (detalhe)</span><select id="p2"><option value="transparent">transparente</option><option value="surface">surface</option><option value="card">card</option></select></label>
+  <label class="f"><span>Appbars</span><select id="preset">
+    <option value="perPane">uma em cada pane</option>
+    <option value="full">uma só, colspan 2</option>
+    <option value="detailOnly">só no detalhe (colskip 1)</option>
+    <option value="twoRows">detalhe com duas linhas</option>
+    <option value="centered">título centrado na lista</option>
+    <option value="colored">appbar do detalhe com cor</option>
+    <option value="none">nenhuma</option>
+  </select></label>
+  <label class="f"><span>Altura da appbar da lista: <b id="barHv"></b></span><input type="range" id="barH" min="32" max="80" step="4"></label>
+  <label class="f"><span>scaffold-spacing: <b id="spacingv"></b></span><input type="range" id="spacing" min="0" max="40" step="4"></label>
+  <label class="chk"><input type="checkbox" id="grid"> Mostrar a grade (panes, corpo, linhas)</label>
+  <div class="f"><span>Tamanho da janela</span><div class="row">
+    <button data-size="400,640">pequena</button><button data-size="720,560">média</button><button data-size="1100,640">grande</button>
+  </div></div>
+  <div class="guess"><b>Palpites</b> (o modelo ainda não decide):
+    <ul>
+      <li>abaixo de 600 de largura, só um pane aparece (Q20);</li>
+      <li>nessa largura, o rail vira modal e as appbars do pane escondido somem (Q13);</li>
+      <li>no detalhe, aparece o botão de voltar para a lista;</li>
+      <li>o card fica a 1× spacing do topo também abaixo da barra de menus (Q24);</li>
+      <li>a cor da appbar fora do card passa por cima do rail (Q25).</li>
+    </ul>
+  </div>
+</aside>
+<main id="stage">
+  <div id="readout"></div>
+  <div id="win"></div>
+</main>
+
+<script src="scaffold.js"></script>
+<script>
+const IC = {
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  sidebar: '<rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="M9.5 5v14"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+  archive: '<rect x="4" y="5" width="16" height="4" rx="1"/><path d="M6 9v9h12V9M10 13h4"/>',
+  trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
+  more: '<circle cx="12" cy="6" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="18" r="1.4" fill="currentColor"/>',
+  back: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+  inbox: '<path d="M4 13l2-8h12l2 8v6H4zM4 13h5l1 2h4l1-2h5"/>',
+  send: '<path d="M4 12l16-7-6 16-3-7z"/>',
+  draft: '<path d="M5 19l1-4L16 5l3 3L9 18z"/>',
+  star: '<path d="M12 4l2.4 5 5.6.6-4.2 3.8 1.2 5.6L12 16.3 7 19l1.2-5.6L4 9.6 9.6 9z"/>',
+  filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
+  reply: '<path d="M10 8L5 12l5 4M5 12h9a5 5 0 015 5"/>',
+};
+const svg = (n, s = 20) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
+
+const MAILS = [
+  { from: 'Ana Ribeiro', c: '#7d5260', subject: 'Reunião de quinta', date: '10:42', body: ['Oi! Podemos mover a reunião de quinta para as 15h? O pessoal do suporte só chega depois do almoço.', 'Se não der, a gente faz na sexta de manhã mesmo.'] },
+  { from: 'Equipe de builds', c: '#386a20', subject: 'Build 2026.12.04 concluída', date: '09:15', body: ['A build noturna terminou sem falhas. 1.284 testes passaram.', 'O pacote para Windows 9x ficou com 3,1 MB.'] },
+  { from: 'Carlos Mendes', c: '#6750a4', subject: 'Tema do macOS 27', date: 'ontem', body: ['Mandei as capturas novas da barra lateral do Golden Gate.', 'Repara que a seleção ficou mais sutil que no Tahoe.'] },
+  { from: 'Bianca Souza', c: '#b3261e', subject: 'Proposta do configurador', date: 'ontem', body: ['Segue a proposta revisada das telas do configurador.', 'A parte de hosts antigos está no anexo 2.'] },
+  { from: 'Diego Lima', c: '#00639b', subject: 'Medidas no Pentium', date: 'ter', body: ['Rodei a sonda de memória no Pentium emulado: 14 MB no pico.', 'Dá para descer mais se a fonte for em bitmap.'] },
+  { from: 'Fernanda Alves', c: '#8b5000', subject: 'Revisão da spec do scaffold', date: 'seg', body: ['Li o modelo do scaffold. O card envolvendo a appbar ficou bem mais claro.', 'Tenho dúvidas só sobre a tela pequena.'] },
+  { from: 'Gustavo Rocha', c: '#625b71', subject: 'Licença', date: '28 nov', body: ['Conversei com o jurídico sobre a licença. Mando o resumo amanhã.'] },
+];
+const NAV = [['inbox', 'Entrada'], ['star', 'Favoritos'], ['send', 'Enviados'], ['draft', 'Rascunhos'], ['trash', 'Lixeira']];
+const PRESETS = {
+  perPane: [{ center: [{ type: 'search' }] }, { start: [{ type: 'subject' }], end: [{ type: 'icon', icon: 'archive' }, { type: 'icon', icon: 'trash' }, { type: 'icon', icon: 'more' }] }],
+  full: [{ colspan: 2, start: [{ type: 'title', text: 'Correio' }], center: [{ type: 'search' }], end: [{ type: 'icon', icon: 'more' }] }],
+  detailOnly: [{ colskip: 1, start: [{ type: 'subject' }], end: [{ type: 'icon', icon: 'archive' }, { type: 'icon', icon: 'trash' }] }],
+  twoRows: [{ center: [{ type: 'search' }] }, { start: [{ type: 'subject' }], end: [{ type: 'icon', icon: 'archive' }, { type: 'icon', icon: 'trash' }] },
+    { colskip: 1, start: [{ type: 'button', text: 'Responder' }, { type: 'button', text: 'Encaminhar' }] }],
+  centered: [{ start: [{ type: 'icon', icon: 'filter' }], center: [{ type: 'title', text: 'Caixa de entrada' }], end: [{ type: 'icon', icon: 'more' }] },
+    { start: [{ type: 'subject' }], end: [{ type: 'icon', icon: 'trash' }] }],
+  colored: [{ center: [{ type: 'search' }] }, { color: true, start: [{ type: 'subject' }], end: [{ type: 'icon', icon: 'reply' }, { type: 'icon', icon: 'more' }] }],
+  none: [],
+};
+
+const S = { frame: 'win', titlebar: 'unified', menus: false, rail: 'normal', railBg: 'auto', p1: 'transparent', p2: 'card', preset: 'perPane',
+  barH: 48, spacing: 16, grid: false, W: 1040, H: 620, active: 0, drawer: false, sel: 0, nav: 0, search: '' };
+const $ = id => document.getElementById(id);
+const win = $('win');
+
+function cfg() {
+  const bars = PRESETS[S.preset].map((b, i) => (i === 0 && (b.c == null) && !b.colskip ? { ...b, h: S.barH } : { ...b }));
+  return { frame: S.frame, titlebar: S.titlebar, menus: S.menus, rail: S.rail, railBackground: S.railBg === 'auto' ? undefined : S.railBg, spacing: S.spacing,
+    activePane: S.active, panes: [{ background: S.p1, fr: 1 }, { background: S.p2, fr: 1.6 }], appbars: bars };
+}
+
+function el(cls, r, html, parent = win) {
+  const d = document.createElement('div');
+  d.className = cls;
+  if (r) Object.assign(d.style, { left: r.x + 'px', top: r.y + 'px', width: Math.max(0, r.w) + 'px', height: Math.max(0, r.h) + 'px' });
+  if (html != null) d.innerHTML = html;
+  parent.appendChild(d);
+  return d;
+}
+
+function item(it, L) {
+  switch (it.type) {
+    case 'toggle': return `<button class="ib tog" data-act="toggle" title="Barra lateral">${svg(L.mac ? 'sidebar' : 'menu')}</button>`;
+    case 'back': return `<button class="ib" data-act="back" title="Voltar">${svg('back')}</button>`;
+    case 'search': return `<label class="search">${svg('search', 18)}<input data-search placeholder="Buscar no correio" value="${S.search.replace(/"/g, '&quot;')}"></label>`;
+    case 'title': return `<span class="ttl">${it.text}</span>`;
+    case 'subject': return `<span class="ttl">${MAILS[S.sel].subject}</span>`;
+    case 'icon': return `<button class="ib" title="${it.icon}">${svg(it.icon)}</button>`;
+    case 'button': return `<button class="tb">${it.text}</button>`;
+  }
+  return '';
+}
+
+function navHtml(kind) {
+  return NAV.map(([ic, t], i) => kind === 'normal'
+    ? `<div class="flow"><div class="navn${i === S.nav ? ' on' : ''}" data-nav="${i}"><i>${svg(ic)}</i>${t}</div></div>`
+    : `<div class="flow"><div class="${kind === 'mac' ? 'navm' : 'nave'}${i === S.nav ? ' on' : ''}" data-nav="${i}">${svg(ic, kind === 'mac' ? 18 : 22)}${t}</div></div>`).join('');
+}
+
+function listHtml() {
+  const q = S.search.toLowerCase();
+  return MAILS.map((m, i) => ({ m, i })).filter(({ m }) => !q || (m.from + m.subject).toLowerCase().includes(q))
+    .map(({ m, i }) => `<div class="flow"><div class="mail${i === S.sel ? ' on' : ''}" data-mail="${i}"><div class="av" style="background:${m.c}">${m.from[0]}</div>
+      <div class="mt"><b>${m.from}<small>${m.date}</small></b><div>${m.subject}</div><span>${m.body[0]}</span></div></div></div>`).join('');
+}
+
+function detailHtml() {
+  const m = MAILS[S.sel];
+  return `<div class="flow detail"><h2>${m.subject}</h2><div class="who"><div class="av" style="background:${m.c}">${m.from[0]}</div>
+    <div><b>${m.from}</b>para mim · ${m.date}</div></div>${m.body.map(p => `<p>${p}</p>`).join('')}</div>`;
+}
+
+function render() {
+  const L = Scaffold.layout(cfg(), S.W, S.H);
+  if (!L.compact) S.active = 0;
+  win.className = L.mac ? 'mac' : 'win';
+  Object.assign(win.style, { width: S.W + 'px', height: S.H + 'px' });
+  win.innerHTML = '';
+
+  // rail / barra lateral
+  if (L.railRect) {
+    const kind = L.mac ? 'mac' : L.rail === 'normal' ? 'normal' : 'exp';
+    const rr = el('rail' + (L.railBg === 'side' ? ' side' : L.railBg === 'surface' ? ' fill' : ''), L.railRect);
+    if (L.mac && !L.chrome.length) { rr.style.top = '0px'; rr.style.height = S.H + 'px'; }
+    const top = (L.rowH.length ? L.rowH[0] : 48) + 4;
+    const list = el('', { x: kind === 'normal' ? 0 : 10, y: top, w: L.railW - (kind === 'normal' ? 0 : 20), h: L.railRect.h - top }, navHtml(kind), rr);
+    list.style.display = 'flex'; list.style.flexDirection = 'column'; list.style.gap = kind === 'normal' ? '12px' : '2px';
+    if (L.mac && !L.chrome.length) list.style.top = (L.appTop + top) + 'px';
+  }
+  // panes: primeiro as cores dos panes sem card, depois as faixas das appbars com cor (a linha inteira, A10), depois
+  // os cards e o conteúdo
+  for (const p of L.panes) if (p.kind === 'fill') el('pane fill', p);
+  for (const b of L.bands) el('band', b);
+  if (L.togglePos) el('', { x: L.togglePos.x, y: L.togglePos.y, w: 40, h: 40 }, item({ type: 'toggle' }, L));
+  for (const p of L.panes) if (p.kind === 'card') el('pane card', p);
+  // a appbar com cor dentro do card pinta a largura do card inteira, também atrás dos botões da janela (A10)
+  for (const b of L.bars) if (b.color && b.inCard) el('band', b.bg).style.borderRadius = b.r === 0 ? '16px 16px 0 0' : '0';
+  for (const p of L.panes) {
+    const c = el('content', p.content, p.i === 0 ? listHtml() : detailHtml());
+    if (p.i === 1) c.style.paddingTop = '4px';
+  }
+  // cromo: barra de título separada, faixa reservada, barra de menus
+  for (const r of L.chrome) {
+    if (r.kind === 'title') {
+      const t = el('title', { x: 0, y: r.y, w: S.W, h: r.h }, 'Correio - Universal UI');
+      t.style.justifyContent = L.mac ? 'center' : 'flex-start'; if (!L.mac) t.style.paddingLeft = '14px';
+    }
+    if (r.kind === 'menu') {
+      const m = el('menu', { x: (r.y === 0 && L.mac ? L.lightsEnd : 0) + 6, y: r.y, w: S.W - 200, h: r.h },
+        ['Arquivo', 'Editar', 'Exibir', 'Mensagem', 'Ajuda'].map(t => `<span>${t}</span>`).join(''));
+    }
+  }
+  // appbars
+  const backBar = L.compact && S.active === 1 ? L.bars.find(b => b.r === 0) : null;
+  for (const b of L.bars) {
+    const g = b.center.some(it => it.type === 'title');
+    const start = b === backBar ? [...b.start.filter(x => x.type === 'toggle'), { type: 'back' }, ...b.start.filter(x => x.type !== 'toggle')] : b.start;
+    const d = el('bar' + (g ? ' g' : '') + (b.color ? ' own' : ''), b.rect,
+      `<div class="s">${start.map(it => item(it, L)).join('')}</div><div class="c">${b.center.map(it => item(it, L)).join('')}</div><div class="e">${b.end.map(it => item(it, L)).join('')}</div>`);
+    d.style.paddingLeft = b.padL + 'px'; d.style.paddingRight = b.padR + 'px';
+    if (b.color) d.style.borderRadius = '0';
+  }
+  if (L.compact && S.active === 1 && !backBar) el('', { x: 4, y: L.appTop + 4, w: 40, h: 40 }, item({ type: 'back' }, L));
+  // botões da janela
+  if (L.mac) ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => { const d = el('light', { x: L.lightsPad + i * 23, y: (L.h0 - 14) / 2, w: 14, h: 14 }); d.style.background = c; });
+  else ['min', 'max', 'x'].forEach((k, i) => el('cap ' + k, { x: L.capX + i * L.bw, y: L.capY, w: L.bw, h: L.capH },
+    `<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1">${k === 'min' ? '<path d="M0 5h10"/>' : k === 'max' ? '<rect x=".5" y=".5" width="9" height="9" rx="1"/>' : '<path d="M0 0l10 10M10 0L0 10"/>'}</svg>`));
+  // gaveta modal
+  if (L.rail === 'modal' && S.drawer) {
+    el('scrim', { x: 0, y: 0, w: S.W, h: S.H }).dataset.act = 'scrim';
+    const d = el('drawer', { x: 0, y: L.appTop, w: Math.min(280, S.W - 56), h: S.H - L.appTop });
+    const list = el('', { x: 12, y: 12, w: Math.min(280, S.W - 56) - 24, h: S.H - L.appTop - 24 }, navHtml(L.mac ? 'mac' : 'exp'), d);
+    list.style.display = 'flex'; list.style.flexDirection = 'column'; list.style.gap = '2px';
+  }
+  // grade
+  if (S.grid) {
+    L.panes.forEach(p => { el('lane', p); el('cbox', p.content); });
+    for (let r = 0; r <= L.rowH.length; r++) L.cols.forEach((c, k) => el('gl', { x: c.x, y: L.rowY(r, k) - 1, w: c.w, h: 1 }));
+    for (const b of L.bars) el('bl', b.rect);
+    L.chrome.forEach(r => el('gl', { x: 0, y: r.y + r.h - 1, w: S.W, h: 1 }));
+  }
+  el('grip', null).dataset.grip = '1';
+
+  $('readout').textContent = `${S.W} × ${S.H} · classe ${L.sizeClass} · ${L.compact ? 'um pane por vez (pane ' + (S.active + 1) + ')' : L.panes.length + ' panes'}`
+    + ` · rail ${L.rail}${L.rail !== S.rail ? ' (declarado: ' + S.rail + ')' : ''} · linhas de appbar: ${L.rowH.join(', ') || 'nenhuma'}`
+    + (L.railW ? ` · rail ${L.railBg}, recuo do pane 1: ${L.railGap}` : '') + (L.gaps.length ? ` · entre os panes: ${L.gaps.join(', ')}` : '');
+  syncPanel();
+}
+
+// interação na janela
+win.addEventListener('click', e => {
+  const t = e.target.closest('[data-act],[data-mail],[data-nav]');
+  if (!t) return;
+  if (t.dataset.mail != null) { S.sel = +t.dataset.mail; if (S.W < 600) S.active = 1; }
+  else if (t.dataset.nav != null) { S.nav = +t.dataset.nav; S.drawer = false; }
+  else if (t.dataset.act === 'back') S.active = 0;
+  else if (t.dataset.act === 'scrim') S.drawer = false;
+  else if (t.dataset.act === 'toggle') {
+    const L = Scaffold.layout(cfg(), S.W, S.H);
+    if (L.toggle === 'rail') S.rail = S.rail === 'normal' ? 'expanded' : 'normal';
+    else if (L.toggle === 'slot') S.rail = 'collapsed';
+    else if (L.mac && !L.compact && S.rail === 'collapsed') S.rail = 'expanded';
+    else S.drawer = !S.drawer;
+  }
+  render();
+});
+win.addEventListener('input', e => {
+  if (!e.target.matches('[data-search]')) return;
+  S.search = e.target.value;
+  const pos = e.target.selectionStart;
+  render();
+  const inp = win.querySelector('[data-search]'); if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+});
+// redimensionar pelo canto
+win.addEventListener('pointerdown', e => {
+  if (!e.target.dataset.grip) return;
+  e.preventDefault();
+  const sx = e.clientX, sy = e.clientY, w0 = S.W, h0 = S.H, st = $('stage');
+  const move = ev => {
+    S.W = Math.max(320, Math.min(st.clientWidth - 40, Math.round(w0 + ev.clientX - sx)));
+    S.H = Math.max(320, Math.min(st.clientHeight - 60, Math.round(h0 + ev.clientY - sy)));
+    requestAnimationFrame(render);
+  };
+  const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+  addEventListener('pointermove', move); addEventListener('pointerup', up);
+});
+
+// painel
+const FIELDS = ['frame', 'titlebar', 'rail', 'railBg', 'p1', 'p2', 'preset'];
+FIELDS.forEach(k => $(k).addEventListener('change', e => { S[k] = e.target.value; if (k === 'frame') S.barH = S.frame === 'mac' ? 52 : 48; S.drawer = false; render(); }));
+['menus', 'grid'].forEach(k => $(k).addEventListener('change', e => { S[k] = e.target.checked; render(); }));
+['barH', 'spacing'].forEach(k => $(k).addEventListener('input', e => { S[k] = +e.target.value; render(); }));
+document.querySelectorAll('[data-size]').forEach(b => b.addEventListener('click', () => {
+  const [w, h] = b.dataset.size.split(',').map(Number), st = $('stage');
+  S.W = Math.min(w, st.clientWidth - 40); S.H = Math.min(h, st.clientHeight - 60); render();
+}));
+function syncPanel() {
+  FIELDS.forEach(k => { if ($(k).value !== S[k]) $(k).value = S[k]; });
+  $('menus').checked = S.menus; $('grid').checked = S.grid;
+  ['barH', 'spacing'].forEach(k => { $(k).value = S[k]; $(k + 'v').textContent = S[k]; });
+}
+addEventListener('resize', () => { const st = $('stage'); S.W = Math.min(S.W, st.clientWidth - 40); S.H = Math.min(S.H, st.clientHeight - 60); render(); });
+S.W = Math.min(S.W, $('stage').clientWidth - 40); S.H = Math.min(S.H, $('stage').clientHeight - 60);
+render();
+</script>
+</body>
+</html>

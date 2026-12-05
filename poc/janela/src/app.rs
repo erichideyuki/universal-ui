@@ -1,7 +1,7 @@
 //! O contrato entre a aplicação e o host. O host cria a janela (sem moldura dele), mostra os pixels que a aplicação
 //! desenha e traz a entrada; a aplicação desenha tudo, moldura incluída, e diz ao host em que parte da moldura o
 //! mouse está, para ele mover e redimensionar a janela do jeito nativo.
-use crate::canvas::{Canvas, Font, Rect};
+use crate::canvas::{Canvas, Font, Image, Rect};
 use alloc::vec::Vec;
 use crate::frame::Part;
 
@@ -11,6 +11,12 @@ pub trait Host {
     fn font(&mut self, face: &str, height: i32, bold: bool) -> Font;
     /// As cores do sistema do host (COLORREF, índices COLOR_0..20), para o visual nativo.
     fn system_colors(&mut self) -> [u32; 21];
+    /// Controles desenhados pelo sistema (`docs\temas.md` §6.1): o toolkit do host desenha `markup` (no Windows 11,
+    /// XAML do WinUI 3) e devolve a imagem de cada parte pedida, dada pelo nome dela no markup, pelo estado visual
+    /// e pela escala em milésimos (1000: o tamanho do sistema). `None` se o host não tem como.
+    fn native(&mut self, _markup: &str, _parts: &[(&str, &str, u32)]) -> Option<Vec<Image>> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

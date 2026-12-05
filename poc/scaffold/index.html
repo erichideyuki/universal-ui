@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Scaffold: as situações</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 24px 48px; background: #e3e0f5; font: 14px/1.45 system-ui, "Segoe UI", sans-serif; color: #2a2433; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 6px; }
+  .sub { color: #5c5468; max-width: 1180px; margin: 0 0 14px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 24px; font-size: 13px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 22px; height: 14px; border-radius: 3px; display: inline-block; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(768px, 1fr)); gap: 24px; }
+  .card { background: #f4f1fb; border-radius: 16px; padding: 16px 18px 18px; }
+  .card h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+  .card code.decl { display: block; font: 12px/1.5 ui-monospace, Consolas, monospace; color: #4a3d63; margin: 0 0 12px; white-space: pre-wrap; }
+  .win { position: relative; width: 732px; height: 302px; border: 6px solid #aeadbb; background: #fffbfe; overflow: hidden; }
+  .win.mac { border-radius: 18px; } .win.win { border-radius: 10px; }
+  .win div { position: absolute; }
+  .rail { background: #ebe3f8; }
+  .rail.t { background: repeating-linear-gradient(135deg, #efe9fa 0 6px, #f9f6fe 6px 12px); }
+  .rail.f { background: #f9c1fd; }
+  .pane { background: #f9c1fd; }
+  .pane.alt { background: #d9a4f0; }
+  .pane.t { background: repeating-linear-gradient(135deg, #fdeafe 0 6px, #fff6ff 6px 12px); outline: 1px dashed #d58ad9; outline-offset: -1px; }
+  .pg { border: 1px dashed #b25bb6; }
+  .pane.cardp { border-radius: 16px; }
+  .pl { font-size: 11px; color: #8e4a8e; }
+  .hl { height: 1px; background: #8e4a8e; opacity: .75; }
+  .vl { width: 1px; background: #8e4a8e; opacity: .75; }
+  .title { background: #ecebf0; }
+  .menu { background: #ffe2a6; box-shadow: inset 0 0 0 1px #c99a3c; }
+  .menu span { position: absolute; font-size: 13px; color: #5a3d00; white-space: nowrap; }
+  .band { background: #3f7fc4; }
+  .bar { background: rgba(120, 180, 232, .28); box-shadow: inset 0 0 0 1.5px #2f6fa3; }
+  .bar.own { background: #3f7fc4; }
+  .bar.ownt { background: transparent; box-shadow: inset 0 0 0 1.5px #bcdcff; }
+  .bar.implicit { background: transparent; box-shadow: none; outline: 1.5px dashed #2f6fa3; outline-offset: -1.5px; }
+  .it { display: flex; align-items: center; justify-content: center; border-radius: 7px; font-size: 13px; white-space: nowrap; color: #12405f; }
+  .it.i { background: #fff; box-shadow: 0 0 0 1px #6c9cc2; font-size: 15px; }
+  .it.s { background: #fff; box-shadow: 0 0 0 1px #6c9cc2; border-radius: 99px; justify-content: flex-start; padding-left: 12px; color: #6b8296; overflow: hidden; }
+  .it.b { background: #fff; box-shadow: 0 0 0 1px #6c9cc2; padding: 0 10px; }
+  .it.tt { font-weight: 600; font-size: 14px; }
+  .bar.own .it.tt, .bar.ownt .it.tt { color: #fff; }
+  .it.tog { background: #ff8a65; color: #4a1505; box-shadow: 0 0 0 1px #c4502d; font-size: 15px; }
+  .it.over { box-shadow: 0 0 0 2px #d32f2f; }
+  .ctr { border-left: 1.5px dotted #12405f; }
+  .ctr.p { border-left-color: #b25bb6; }
+  .cap { background: #c9c7d3; box-shadow: inset 0 0 0 .5px #8d8a9c; display: flex; align-items: center; justify-content: center; color: #3a3846; }
+  .light { border-radius: 50%; }
+  .ttl { font-size: 12px; color: #3a3846; white-space: nowrap; }
+  .notes { margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; }
+  .notes li { margin: 0 0 4px; }
+  .r { display: inline-block; font: 600 11px/1 ui-monospace, Consolas, monospace; background: #e2d7f5; color: #4a2f7a; border-radius: 4px; padding: 3px 5px; margin-right: 4px; }
+  .q { background: #fff1d6; border-left: 3px solid #d39b2a; padding: 6px 9px; border-radius: 0 6px 6px 0; }
+  .q b { color: #7a5200; }
+</style>
+</head>
+<body>
+<h1>Scaffold: as situações</h1>
+<p class="sub"><a href="live.html">Ver o scaffold funcionando</a>, numa janela que se redimensiona.
+Cada janela abaixo é montada pelo motor de <code>scaffold.js</code>, com as regras de <code>docs\scaffold.md</code>, a
+partir da declaração escrita acima dela. Onde a regra não diz o que fazer, o motor segue um palpite, e a pergunta vem
+marcada em amarelo. Todo espaço é medido em <b>scaffold-spacing</b> (S, 16 aqui): o corpo de todo pane tem padding de S
+nos lados e embaixo; entre panes não há gap, salvo onde há card (S); entre dois panes de fundo igual sem card, o segundo
+recua S, e o primeiro pane com a mesma cor do rail recua S por baixo dele; o pane por onde passa appbar de fora do card
+ganha padding de S em cima. As outras medidas: appbar de 48 (52 no macOS), primeira linha de no mínimo 56 na barra unificada, botões da
+janela de no máximo 48 de altura, barra de título de 32, rail de 80 e barra lateral de 200. As appbars são
+transparentes; o azul claro só mostra onde cada uma está.</p>
+<div class="legend">
+  <span><i class="sw" style="background:#f9c1fd"></i>pane com fundo</span>
+  <span><i class="sw" style="background:#d9a4f0"></i>pane com outro fundo</span>
+  <span><i class="sw" style="background:#f9c1fd;border-radius:6px;box-shadow:0 0 0 1px #d58ad9"></i>card</span>
+  <span><i class="sw" style="background:#f9c1fd;outline:1px dashed #b25bb6;outline-offset:-3px"></i>conteúdo, dentro do padding do corpo (1× S)</span>
+  <span><i class="sw" style="background:repeating-linear-gradient(135deg,#fdeafe 0 4px,#fff6ff 4px 8px);outline:1px dashed #d58ad9"></i>pane transparente</span>
+  <span><i class="sw" style="background:repeating-linear-gradient(135deg,#efe9fa 0 4px,#f9f6fe 4px 8px);box-shadow:inset 0 0 0 1px #cbbfe0"></i>rail na cor da janela</span>
+  <span><i class="sw" style="background:#ebe3f8;box-shadow:inset 0 0 0 1px #cbbfe0"></i>barra lateral do macOS</span>
+  <span><i class="sw" style="background:rgba(120,180,232,.28);box-shadow:inset 0 0 0 1.5px #2f6fa3"></i>appbar (transparente)</span>
+  <span><i class="sw" style="background:#3f7fc4"></i>appbar com cor (fora do card, a linha inteira)</span>
+  <span><i class="sw" style="outline:1.5px dashed #2f6fa3"></i>appbar implícita</span>
+  <span><i class="sw" style="background:#ffe2a6;box-shadow:inset 0 0 0 1px #c99a3c"></i>barra de menus</span>
+  <span><i class="sw" style="background:#ecebf0;box-shadow:inset 0 0 0 1px #c9c7d3"></i>barra de título</span>
+  <span><i class="sw" style="background:#ff8a65"></i>toggle do rail</span>
+  <span><i class="sw" style="background:#fff;box-shadow:0 0 0 2px #d32f2f"></i>item fora do pane</span>
+</div>
+<div class="grid" id="grid"></div>
+
+<script src="scaffold.js"></script>
+<script>
+/* Declaração de cada situação. Itens da appbar: 'T:texto' título, 'S' busca, 'I' botão de ícone, 'B:texto' botão.
+   Sem colspan, a appbar ocupa uma coluna (A1); sem colskip nem rowskip, ela entra na próxima posição livre, como no
+   auto-flow do grid (A3). */
+const P = (bg, fr = 1) => ({ background: bg === true ? 'surface' : bg === false ? 'transparent' : bg, fr });
+const SCENES = [
+  { title: '1. Nada declarado: só o pane implícito', frame: 'win', titlebar: 'separate', rail: 'none', panes: [P(false)], appbars: [],
+    notes: [['P4', 'O conteúdo entra no primeiro pane, que existe mesmo sem declaração.'], ['P3', 'O corpo tem padding de S nos lados e embaixo, também no pane transparente.'], ['T1', 'A barra de título separada é a linha 1; os botões da janela se alinham pela altura dela.']] },
+  { title: '2. Uma appbar: ocupa só o primeiro pane', frame: 'win', rail: 'normal', panes: [P(false), P(true, 1.5)],
+    appbars: [{ start: ['T:Correio'], end: ['I', 'I'] }],
+    notes: [['A1', 'Sem colspan, a appbar fica só na coluna em que foi declarada.'], ['P5', 'A cor do pane 2 sobe até o topo da linha 1, a primeira de appbar, mesmo sem appbar em cima dele.'], ['P6', 'Fundos diferentes: os panes encostam; entre os conteúdos ficam 2 S, com a borda da cor no meio.'], ['P7', 'O rail e o pane 1 têm a cor da janela: o pane 1 recua S por baixo do rail, e o conteúdo dele começa no fim do rail.'], ['P3', 'A appbar passa pelo pane 1: o corpo dele ganha S em cima. O pane 2 não tem appbar e começa logo abaixo da linha.'], ['R1', 'O rail está aberto: o toggle fica nele.']] },
+  { title: '3. colspan 2: a largura inteira é declarada', frame: 'win', rail: 'normal', panes: [P(false), P(true, 1.5)],
+    appbars: [{ colspan: 2, start: ['T:Correio'], end: ['I', 'I'] }],
+    notes: [['A1', 'Quem quer a linha inteira declara.'], ['A4', 'O fim da appbar para nos botões da janela, antes do fim do pane.'], ['T2', 'Na barra unificada, a linha 1 tem no mínimo 56: a appbar de 48 cresce para 56.'], ['A9', 'Os botões da janela ficam no teto de 48 de altura, com 69 de largura, encostados no topo da linha de 56.']] },
+  { title: '4. Duas appbars sem posição: uma em cada pane', frame: 'win', rail: 'normal', panes: [P(false), P(true, 1.5)],
+    appbars: [{ center: ['S'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['A3', 'A segunda entra na próxima posição livre, ao lado da primeira.'], ['A8', 'O center é flex: ocupa o espaço livre, e a busca o preenche.'], ['A11', 'Toda appbar tem padding de S nos lados, igual ao do corpo: o título alinha com o conteúdo do pane.']] },
+  { title: '5. colskip 1: só no segundo pane', frame: 'win', rail: 'normal', panes: [P(false), P(true, 1.5)],
+    appbars: [{ colskip: 1, start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['A3', 'A appbar se alinha com o pane 2; o pane 1 fica sem appbar na linha 1.']] },
+  { title: '6. rowskip 1', frame: 'win', rail: 'none', panes: [P(false), P(true, 1.5)],
+    appbars: [{ colspan: 2, rowskip: 1, start: ['T:Correio'], end: ['I'] }],
+    notes: [['A3', 'A appbar pula a linha 1 e ocupa a linha 2. Provavelmente é engano do dev, mas o scaffold não bloqueia.'], ['T2', 'A linha 1 fica só com os botões da janela, com o mínimo da barra unificada (56).']] },
+  { title: '7. Menus na janela', frame: 'win', menus: true, rail: 'normal', panes: [P(false), P(true, 1.5)],
+    appbars: [{ center: ['S'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['A1', 'A barra de menus é a linha 1, com os botões da janela; as appbars vão para a linha 2.'], ['P5', 'A cor do pane 2 e o rail começam na linha 2, abaixo da barra de menus.']] },
+  { title: '8. macOS, barra de título separada', frame: 'mac', titlebar: 'separate', rail: 'expanded', panes: [P(false), P(true, 1.5)],
+    appbars: [{ center: ['S'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['A1', 'A barra de título separada é a linha 1; as appbars vão para a linha 2.'], ['R2', 'A barra lateral começa abaixo da barra de título; o toggle fica no fim da faixa dela na linha 2, como se ela fosse um pane com appbar.']] },
+  { title: '9. Pane com cor sem appbar na primeira linha', frame: 'win', menus: true, rail: 'normal', panes: [P(false), P(true, 1.5)],
+    appbars: [{ start: ['T:Caixa de entrada'] }, { colskip: 1, rowskip: 1, start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['P5', 'A cor do pane 2 começa na linha 2, a primeira de appbar, mesmo que a appbar dele esteja na linha 3.'], ['P3', 'O corpo dos panes começa abaixo da última linha de appbar, com S em cima, porque há appbar nas duas colunas.']] },
+  { title: '10. Alturas diferentes na mesma linha', frame: 'win', rail: 'normal', panes: [P(false), P(true, 1.5)],
+    appbars: [{ h: 64, start: ['T:Caixa de entrada'] }, { h: 40, start: ['T:Assunto'], end: ['I'] }],
+    notes: [['A9', 'A de 64 puxa a de 40 para 64. Os botões da janela param no teto de 48 de altura (69 de largura) e encostam no topo, como no Windows.']] },
+  { title: '11. Título centrado na appbar', frame: 'mac', rail: 'collapsed', panes: [P(true, 1.2), P(false)], center: true,
+    appbars: [{ start: ['I'], center: ['T:Notas'] }, { end: ['I', 'I'] }],
+    notes: [['A4', 'A appbar começa depois do semáforo.'], ['A7', 'O título fica no centro da appbar (pontilhado azul), e não no do pane (pontilhado rosa).'], ['R1', 'A barra lateral está fechada: o toggle é o primeiro item do start.']] },
+  { title: '12. Appbar com cor: a linha inteira', frame: 'win', rail: 'normal', panes: [P(false), P(true, 1.5)],
+    appbars: [{ color: true, start: ['T:Projeto'] }, { start: ['T:Assunto'], end: ['B:Publicar'] }],
+    notes: [['A10', 'Fora do card, a cor da appbar vale para a linha inteira, até as bordas da janela, e passa por baixo dos botões da janela. A appbar do pane 2 fica sobre a faixa.']],
+    q: 'Q25: a faixa passa também por cima do rail (desenhado assim), ou começa no fim dele?' },
+  { title: '13. Rail modal: o toggle vai para a appbar', frame: 'win', rail: 'modal', panes: [P(false), P(true, 1.5)],
+    appbars: [{ start: ['T:Correio'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['R1', 'Com o rail modal, o toggle é o primeiro item do start da primeira appbar.']] },
+  { title: '14. Rail modal sem appbar no primeiro pane', frame: 'win', rail: 'modal', panes: [P(false), P(true, 1.5)],
+    appbars: [{ colskip: 1, start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['R1', 'Nenhuma appbar ocupa o primeiro slot do primeiro pane, então o scaffold cria uma (tracejada) só para o toggle: uma coluna, na linha 1, na altura da linha.']] },
+  { title: '15. macOS, barra lateral aberta', frame: 'mac', rail: 'expanded', panes: [P(false), P(true, 1.5)],
+    appbars: [{ center: ['S'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['R2', 'O toggle fica no fim da faixa da barra lateral na linha 1, como se ela fosse um pane com appbar. O semáforo fica no começo dessa faixa.']] },
+  { title: '16. macOS, barra lateral recolhida', frame: 'mac', rail: 'collapsed', panes: [P(false), P(true, 1.5)],
+    appbars: [{ center: ['S'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['A4', 'A appbar começa depois do semáforo, com padding próprio.'], ['R1', 'Fechada, a barra lateral passa o toggle para o primeiro item do start da primeira appbar.']] },
+  { title: '17. macOS com os menus forçados na janela', frame: 'mac', menus: true, rail: 'expanded', panes: [P(false), P(true, 1.5)],
+    appbars: [{ center: ['S'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['A1', 'A faixa de 56, com o semáforo e os menus, é a linha 1; as appbars vão para a linha 2.'], ['R2', 'A barra lateral começa abaixo da barra de menus, e o toggle fica no fim da faixa dela, na linha 2.']] },
+  { title: '18. macOS, nada declarado, barra lateral modal', frame: 'mac', rail: 'modal', panes: [P(true)], appbars: [],
+    notes: [['R1', 'O dev não declarou appbar, mas o toggle precisa de uma: o scaffold cria a appbar tracejada, no pane 1, e o toggle é o primeiro item dela, depois do semáforo.'], ['P5', 'Como essa appbar existe, a linha 1 é de appbar, e a cor do pane sobe até o topo.']] },
+  { title: '19. Barra cheia demais', frame: 'win', rail: 'normal', panes: [P(false), P(true, 1.4)],
+    appbars: [{ start: ['T:Caixa de entrada'], end: ['I', 'I', 'I', 'I', 'I'] }, { start: ['T:Assunto'], end: ['I'] }],
+    notes: [['A5', 'Os itens passam do fim do pane 1 (contorno vermelho). Evitar isso é com o dev: esconder itens ou usar o menu que se recolhe.']] },
+  { title: '20. Duas appbars na mesma coluna', frame: 'win', rail: 'normal', panes: [P(false), P(true, 1.5)],
+    appbars: [{ start: ['T:Caixa de entrada'] }, { start: ['T:Assunto'], end: ['I', 'I'] }, { colskip: 1, start: ['B:Responder', 'B:Encaminhar'] }],
+    notes: [['A2', 'Sem rowspan: para duas linhas no pane 2, o dev declara duas appbars. A terceira, com colskip 1, cai na linha 2.']] },
+  { title: '21. Rail e dois panes com o mesmo fundo', frame: 'win', rail: 'normal', railBackground: 'surface', panes: [P(true), P(true, 1.5)],
+    appbars: [{ start: ['T:Caixa de entrada'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['P6', 'Fundo igual e sem card: o pane 2 recua S por baixo do pane 1, e entre os conteúdos fica 1 S, e não 2.'], ['P7', 'O rail tem a mesma cor do pane 1: o pane 1 recua S por baixo do rail.'], ['A11', 'As appbars seguem as colunas: entre os títulos também fica 1 S.']] },
+  { title: '22. Dois panes com fundos diferentes', frame: 'win', rail: 'normal', panes: [P(true), P('surface-variant', 1.5)],
+    appbars: [{ start: ['T:Caixa de entrada'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['P6', 'Fundos diferentes: os panes encostam, sem gap; cada corpo tem o seu padding, e entre os conteúdos ficam 2 S.'], ['P7', 'O rail fica na cor da janela, diferente do pane 1: o pane 1 começa no fim do rail.']] },
+  { title: '23. Card no pane 2', frame: 'win', rail: 'normal', panes: [P(false), P('card', 1.5)],
+    appbars: [{ center: ['S'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['C1', 'O card envolve o pane 2 e a appbar dele.'], ['C2', 'Entre o pane 1 e o card fica 1 S.'], ['C3', 'O card fica a S de baixo e da borda da direita.'], ['C7', 'O corpo do card tem padding de S também em cima, abaixo da appbar dele.'], ['C8', 'Na barra unificada, o canto do card fica atrás dos botões da janela; a appbar dentro dele recua (A4).']],
+    q: 'Q24: em cima, o card fica a S do topo da janela (desenhado assim)?' },
+  { title: '24. O mesmo, com a barra de título reservada', frame: 'win', titlebar: 'reserved', rail: 'normal', panes: [P(false), P('card', 1.5)],
+    appbars: [{ center: ['S'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['C8', 'O dev reservou a barra de título: uma faixa só com os botões da janela. O card começa abaixo dela.'], ['C6', 'Só a appbar do card desce; a do pane 1 fica no topo, desalinhada. Alinhar, se precisar, é com o dev.']],
+    q: 'Q24: abaixo da faixa reservada (ou da barra de menus), o card também fica a S dela, como desenhado? Q23: a faixa reservada tem a altura da barra de título da moldura (32 aqui) e não mostra o título?' },
+  { title: '25. Dois cards, rail fechado', frame: 'win', rail: 'modal', panes: [P('card'), P('card', 1.5)],
+    appbars: [{ start: ['T:Caixa de entrada'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['C3', 'Sem rail à esquerda, o card 1 fica a S dessa borda também.'], ['C2', 'Entre os dois cards fica 1 S.'], ['R1', 'O toggle vai para a appbar do card 1.']] },
+  { title: '26. macOS, card ao lado da barra lateral', frame: 'mac', rail: 'expanded', panes: [P(false), P('card', 1.5)],
+    appbars: [{ center: ['S'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['C1', 'O card envolve o pane 2 e a appbar dele.'], ['C3', 'A S de baixo e da direita.']] },
+  { title: '27. Card encostado no rail aberto', frame: 'win', rail: 'normal', panes: [P('card'), P(false, 1.5)],
+    appbars: [{ start: ['T:Caixa de entrada'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['C3', 'Do lado do rail, o card encosta nele; o S só vale para as bordas da janela.'], ['C2', 'À direita, 1 S até o pane 2.']] },
+  { title: '28. colspan sobre um card não vale', frame: 'win', rail: 'normal', panes: [P(false), P('card', 1.5)],
+    appbars: [{ colspan: 2, start: ['T:Correio'], end: ['I'] }, { start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['C4', 'A primeira appbar pede colspan 2, mas a coluna 2 é um card: ela fica só no pane 1, e a segunda vai para dentro do card.']] },
+  { title: '29. Appbar com cor dentro do card', frame: 'win', rail: 'normal', panes: [P(false), P('card', 1.5)],
+    appbars: [{ center: ['S'] }, { color: true, start: ['T:Assunto'], end: ['I', 'I'] }],
+    notes: [['A10', 'Dentro do card, a cor ocupa a largura do card inteira, também atrás dos botões da janela; só o conteúdo da appbar recua (A4).']] },
+  { title: '30. Tela pequena: o card deixa de aparecer', frame: 'win', rail: 'modal', w: 380, panes: [P('card')],
+    appbars: [{ start: ['T:Assunto'], end: ['I'] }],
+    notes: [['C5', 'Só um pane aparece por vez. O card some, e o corpo fica com o padding de S em todos os lados.']] },
+];
+
+const H = 290;
+const meas = document.createElement('canvas').getContext('2d');
+function textW(t, font) { meas.font = font; return Math.ceil(meas.measureText(t).width); }
+
+function box(parent, cls, x, y, w, h, html) {
+  const d = document.createElement('div');
+  d.className = cls;
+  Object.assign(d.style, { left: x + 'px', top: y + 'px', width: Math.max(0, w) + 'px', height: Math.max(0, h) + 'px' });
+  if (html != null) d.innerHTML = html;
+  parent.appendChild(d);
+  return d;
+}
+
+function itemW(it) {
+  if (it === 'I' || it === 'TOG') return 28;
+  if (it === 'S') return 120; // largura mínima; no center ela cresce até o espaço livre
+  if (it.startsWith('T:')) return textW(it.slice(2), '600 14px system-ui');
+  if (it.startsWith('B:')) return textW(it.slice(2), '13px system-ui') + 20;
+  return 28;
+}
+
+function render(s) {
+  const W = s.w || 720;
+  const L = Scaffold.layout({ frame: s.frame, titlebar: s.titlebar, menus: s.menus, rail: s.rail, railBackground: s.railBackground, spacing: s.spacing,
+    panes: s.panes, appbars: s.appbars }, W, H);
+  const { mac, chrome, rowH, appTop, h0, capX } = L;
+  const tb = L.tb, rail = s.rail || 'none';
+
+  const card = document.createElement('div'); card.className = 'card';
+  const decl = s.appbars.map(b => {
+    const o = Object.entries(b).filter(([k]) => !['start', 'center', 'end'].includes(k)).map(([k, v]) => k + ' ' + v).join(', ');
+    return '{' + o + '}';
+  }).join(' ') || 'nenhuma appbar';
+  card.innerHTML = `<h2>${s.title}</h2><code class="decl">${mac ? 'macOS' : 'Windows 11'} · barra de título ${{ unified: 'unificada', separate: 'separada', reserved: 'reservada' }[tb]}${s.menus ? ' · menus na janela' : ''} · rail ${rail}${s.railBackground ? ' (background ' + s.railBackground + ')' : ''}
+panes: ${s.panes.map(p => 'background ' + p.background + (p.fr !== 1 ? ' ' + p.fr + 'fr' : '')).join(' | ')}
+appbars: ${decl}${L.compact ? '\ntela pequena: só um pane aparece por vez' : ''}</code>`;
+  const win = document.createElement('div'); win.className = 'win ' + (mac ? 'mac' : 'win'); card.appendChild(win);
+  win.style.width = (W + 12) + 'px';
+
+  // rail / barra lateral: começa na primeira linha de appbar, abaixo da barra de título e da de menus (R3)
+  if (L.railRect) { const r = L.railRect; box(win, 'rail' + (L.railBg === 'transparent' ? ' t' : L.railBg === 'side' ? '' : ' f'), r.x, r.y, r.w, r.h); box(win, 'vl', r.w - 1, r.y, 1, r.h); }
+  // panes sem card: a cor sobe por trás das appbars (P5)
+  for (const p of L.panes) {
+    if (p.kind === 'transparent') box(win, 'pane t', p.x, p.y, p.w, p.h);
+    if (p.kind === 'fill') box(win, 'pane' + (p.bg === 'surface-variant' ? ' alt' : ''), p.x, p.y, p.w, p.h);
+  }
+  // faixas das appbars com cor fora do card: a linha inteira (A10)
+  for (const b of L.bands) box(win, 'band', b.x, b.y, b.w, b.h);
+  // toggle no rail
+  if (L.toggle === 'rail' || L.toggle === 'slot') {
+    const ty = appTop + (rowH[0] - 28) / 2;
+    if (L.toggle === 'rail') box(win, 'it tog', (L.railW - 28) / 2, ty, 28, 28, '☰');
+    else box(win, 'it tog', L.railW - 8 - 28, ty, 28, 28, '◧');
+  }
+  // cards e o corpo de cada pane (conteúdo tracejado, dentro do padding)
+  for (const p of L.panes) if (p.kind === 'card') box(win, 'pane cardp', p.x, p.y, p.w, p.h);
+  // a appbar com cor dentro do card pinta a largura do card inteira, também atrás dos botões da janela (A10)
+  for (const b of L.bars) if (b.color && b.inCard) box(win, 'band', b.bg.x, b.bg.y, b.bg.w, b.bg.h).style.borderRadius = b.r === 0 ? '16px 16px 0 0' : '0';
+  for (const p of L.panes) {
+    const c = p.content;
+    box(win, 'pg', c.x, c.y, c.w, c.h);
+    box(win, 'pl', c.x + 6, c.y + c.h - 20, 80, 16, 'pane ' + (p.i + 1));
+  }
+  // barra de título separada e barra de menus
+  for (const r of chrome) {
+    if (r.kind === 'title') {
+      box(win, 'title', 0, r.y, W, r.h);
+      const t = 'Correio - Universal UI', tw = textW(t, '12px system-ui');
+      box(win, 'ttl', mac ? (W - tw) / 2 : 12, r.y + (r.h - 16) / 2, tw + 4, 16, t);
+    } else if (r.kind === 'menu') {
+      const m = box(win, 'menu', 0, r.y, W, r.h);
+      let mx = (r.y === 0 && mac ? L.lightsEnd : 0) + 12;
+      for (const t of ['Arquivo', 'Editar', 'Exibir', 'Mensagem', 'Ajuda']) {
+        const sp = document.createElement('span'); sp.textContent = t; sp.style.left = mx + 'px'; sp.style.top = (r.h - 18) / 2 + 'px';
+        m.appendChild(sp); mx += textW(t, '13px system-ui') + 16;
+      }
+    }
+  }
+  // appbars: alinhadas às colunas, com padding de S nos lados (A11)
+  for (const b of L.bars) {
+    const { x: x1, y: by, w: bw, h: bh } = b.rect, x2 = x1 + bw;
+    const paneL = b.pane.x, paneR = b.pane.x + b.pane.w, padL = b.padL, padR = b.padR;
+    const cls = b.color ? ' ownt' : '';
+    box(win, 'bar' + cls + (b.implicit ? ' implicit' : ''), x1, by, bw, bh);
+    const iy = by + (bh - 28) / 2;
+    const put = (it, ix, w = itemW(it)) => {
+      let c = 'it', txt = '';
+      if (it === 'I') { c += ' i'; txt = '⋯'; }
+      else if (it === 'TOG') { c += ' tog'; txt = mac ? '◧' : '☰'; }
+      else if (it === 'S') { c += ' s'; txt = '⌕ Buscar'; }
+      else if (it.startsWith('T:')) { c += ' tt'; txt = it.slice(2); }
+      else if (it.startsWith('B:')) { c += ' b'; txt = it.slice(2); }
+      if (ix < paneL - 0.5 || ix + w > paneR + 0.5) c += ' over';
+      box(win, c, ix, iy, w, 28, txt);
+      return w;
+    };
+    const start = b.start.map(it => (typeof it === 'object' ? 'TOG' : it));
+    let sx = x1 + padL; for (const it of start) sx += put(it, sx) + 6;
+    const endW = b.end.reduce((a, it) => a + itemW(it) + 6, 0);
+    let endL = x2 - padR;
+    if (sx + endW > x2 - padR) { for (const it of b.end) sx += put(it, sx) + 6; endL = sx; } // não cabe: segue o start, como um flex (A5)
+    else { let ex = x2 - padR; for (const it of [...b.end].reverse()) { ex -= itemW(it); put(it, ex); ex -= 6; } if (b.end.length) endL = ex + 6; }
+    if (b.center.length) { // A8: o center é flex e ocupa o espaço livre; A7: o título centra na appbar
+      const aL = (start.length ? sx + 2 : x1 + padL), aR = endL - (b.end.length ? 8 : 0);
+      const mid = (x1 + x2) / 2;
+      if (s.center) { box(win, 'ctr', mid, by, 1, H - by); box(win, 'ctr p', (paneL + paneR) / 2, by, 1, H - by); }
+      const fixed = b.center.filter(it => it !== 'S').reduce((a, it) => a + itemW(it) + 6, 0);
+      const grow = b.center.includes('S') ? Math.max(itemW('S'), aR - aL - fixed) : 0;
+      const cw = fixed + grow - (grow ? 0 : 6);
+      let qx = grow ? aL : Math.min(Math.max(mid - cw / 2, aL), aR - cw);
+      for (const it of b.center) qx += put(it, qx, it === 'S' ? grow : itemW(it)) + 6;
+    }
+  }
+  // linhas da grade: as do cromo atravessam a janela; as de appbar seguem cada coluna (no card, descem o S)
+  for (const r of chrome) box(win, 'hl', 0, r.y + r.h - 1, W, 1);
+  for (let r = 0; r < rowH.length; r++) {
+    if (L.railW) box(win, 'hl', 0, L.rowY(r + 1, -1) - 1, L.railW, 1);
+    L.cols.forEach((c, k) => box(win, 'hl', c.x, L.rowY(r + 1, k) - 1, c.w, 1));
+  }
+  if (!rowH.length && !chrome.length) box(win, 'hl', 0, h0 - 1, W, 1);
+  // botões da janela
+  if (mac) ['#ff5a5f', '#fcc800', '#33c95a'].forEach((c, i) => { const d = box(win, 'light', L.lightsPad + i * 23, (h0 - 14) / 2, 14, 14); d.style.background = c; });
+  else ['–', '□', '×'].forEach((t, i) => box(win, 'cap', capX + i * L.bw, L.capY, L.bw, L.capH, t));
+
+  const ul = document.createElement('ul'); ul.className = 'notes';
+  for (const [r, t] of s.notes || []) { const li = document.createElement('li'); li.innerHTML = `<span class="r">${r}</span>${t}`; ul.appendChild(li); }
+  if (s.q) { const li = document.createElement('li'); li.className = 'q'; li.innerHTML = s.q.replace(/(Q\d+|Palpite)/g, '<b>$1</b>'); ul.appendChild(li); }
+  card.appendChild(ul);
+  document.getElementById('grid').appendChild(card);
+}
+SCENES.forEach(render);
+</script>
+</body>
+</html>

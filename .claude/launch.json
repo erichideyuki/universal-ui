@@ -12,6 +12,18 @@
       "runtimeExecutable": "python",
       "runtimeArgs": ["-m", "http.server", "8310", "--bind", "127.0.0.1", "--directory", "poc/material-desktop"],
       "port": 8310
+    },
+    {
+      "name": "temas-desktop",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "8320", "--bind", "127.0.0.1", "--directory", "poc"],
+      "port": 8320
+    },
+    {
+      "name": "scaffold",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "8330", "--bind", "127.0.0.1", "--directory", "poc/scaffold"],
+      "port": 8330
     }
   ]
 }
