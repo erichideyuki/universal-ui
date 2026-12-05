@@ -212,22 +212,25 @@ Trocar de email pelo teclado, a 25 mil ciclos (Pentium 100), tela de 1024×768, 
 
 `material.exe` é o mockup de `poc\material-desktop\index.html` portado para este motor: a mesma tela (moldura
 nossa, barra de menu, rail, correio, mostruário de controles), desenhada no `Canvas` e compilada para o mesmo alvo
-do `email.exe` (Win32 com API de 95, i586, sem `std`). O executável tem 102 KB.
+do `email.exe` (Win32 com API de 95, i586, sem `std`). O executável tem 160 KB: eram 111 KB antes do scaffold e
+124 KB antes do pintor do WinUI 3 (os dois abaixo).
 
 ![Lite, correio](docs/material-lite-correio.png)
 ![Lite, ajustes](docs/material-lite-ajustes.png)
 ![Material 3 de referência, controles](docs/material-m3-controles.png)
-![Lite superdenso, escuro, verde sem o cálculo de cor](docs/material-denso-escuro.png)
+![Lite superdenso, escuro, verde sem o cálculo de cor, barra unificada com menus e rail expandido (o fim do /test)](docs/material-denso-escuro.png)
 
 - **Ajustes** (o item do rail que já existia, e Exibir > Ajustes): esquema claro ou escuro, estilo (Material 3 de
   referência, Lite, Lite superdenso), cor do tema entre seis cores de teste, cálculo de cor do Material ligado ou
-  não, e cantos suaves ou em baixa resolução.
+  não, cantos suaves ou em baixa resolução, e a janela (barra de título, menus na janela e detalhe em card ou
+  não, abaixo).
 - **Cores:** o cálculo de cor (HCT) usa ponto flutuante e funções transcendentes, que o alvo não tem. Os esquemas
   das cores de teste são calculados pelo próprio código do mockup e gravados como constantes:
   `node poc/material-desktop/gerar-cores.mjs` gera `src/lite_colors.rs`. Uma cor livre no executável pede o
   cálculo em aritmética inteira, que não foi feito.
-- **Arquivos:** `src/lite.rs` (estilos, componentes, telas e entrada), `src/lite_icons.rs` (os 33 ícones do
-  mockup como traços, anéis e pontos) e `src/material.rs` (o executável).
+- **Arquivos:** `src/lite.rs` (estilos, componentes, telas e entrada), `src/layout.rs` (o motor do scaffold),
+  `src/lite_icons.rs` (os 34 ícones do mockup como traços, anéis e pontos), `src/winui.rs` (o pintor do WinUI 3) e
+  `src/material.rs` (o executável).
 - **Entrada:** como no mockup, a pintura anota as regiões de clique. Passar o mouse repinta só a região que
   perdeu e a que ganhou o destaque; um clique repinta a janela, menos nos controles que só mudam a si mesmos. Por
   isso o host agora pinta na hora a resposta de janela inteira, em vez de esperar o `WM_PAINT`.
@@ -236,11 +239,113 @@ do `email.exe` (Win32 com API de 95, i586, sem `std`). O executável tem 102 KB.
 - **O que o mockup tem e aqui não há:** digitar nos campos, o painel do canto ampliado e a sombra borrada (a do
   Material 3 de referência é aproximada por faixas escurecidas).
 
-Conferido sem abrir janela: `material.exe /shot` grava as telas nos três estilos, e `material.exe /test` roda o
-laço de mensagens com a janela fora da tela (mouse pelas telas, cliques, roda, menus, ajustes) e compara o que as
-repinturas parciais deixaram com a janela pintada inteira: 0 pixels diferentes nos quatro pontos conferidos.
+Conferido sem abrir janela: `material.exe /shot` grava as telas nos três estilos e nos modos do scaffold, e
+`material.exe /test` roda o laço de mensagens com a janela fora da tela (mouse pelas telas, cliques, roda, menus,
+ajustes e, no fim, a troca para a barra unificada pelo menu Exibir, com o mouse pela faixa e pelos botões da janela)
+e compara o que as repinturas parciais deixaram com a janela pintada inteira: 0 pixels diferentes nos cinco pontos
+conferidos, e numa sexta rodada com os controles do WinUI 3 (abaixo).
+
+### Montada pelo scaffold (2026-12-04)
+
+A tela do `material.exe` passou a sair do motor do scaffold de `docs\scaffold.md`, portado de
+`poc\scaffold\scaffold.js` para `src/layout.rs`. O motor recebe os panes, as appbars, o rail e a barra de título e
+devolve os retângulos; o `lite.rs` só declara a tela e desenha o que volta. O que mudou na tela:
+
+- **Barra de título:** separada (o padrão no Windows), unificada ou reservada, e a barra de menus na janela ou não,
+  em Ajustes > Janela (a unificada também em Exibir). A moldura não muda com os menus: mesmo fundo, nenhuma
+  divisória. Os botões da janela têm a altura da primeira faixa até 48, encostados no topo, e a largura escala junto
+  (46 × altura / 32). Na unificada, a parte vazia da primeira linha arrasta a janela.
+- **Rail:** na cor do fundo da janela, começando na primeira linha de appbar (R3). O pane da lista, transparente,
+  recua S por baixo dele (P7). Abaixo de 620 de largura, o rail vira modal e o toggle vai para o começo da primeira
+  appbar (R1).
+- **Correio:** a lista (transparente, com a busca na appbar) e o detalhe, em card (o padrão) ou sem. No card, as
+  mensagens se separam por uma divisória; sem card, cada uma é um cartão, e o detalhe recua S por ser do mesmo
+  fundo que a lista (P6). Na unificada, o card passa por trás dos botões da janela e a appbar dele recua (C8, A4).
+  Em tela pequena aparece um pane por vez, e o detalhe ganha o botão de voltar.
+- **Controles e ajustes:** um pane com a appbar do título; os painéis vão no corpo.
+- **Medidas:** o S é a margem do estilo (24 no Material 3 de referência, 16 no Lite, 12 no superdenso). A appbar
+  padrão tem a altura do botão mais 16, e a da busca, a altura da busca mais o padding do estilo; a linha fica com a
+  mais alta (A9). A barra de título da moldura passou de 30 para 32.
+- Só a moldura do Windows, que tem o alinhamento do Linux. A do macOS (semáforo centrado, barra lateral com o toggle
+  na faixa dela) continua só no motor em JS.
+
+![Barra unificada sem menus: o card passa por trás dos botões da janela](docs/material-unificada.png)
+![Barra reservada, detalhe sem card](docs/material-reservada-sem-card.png)
+![Tela pequena: a lista com o toggle na appbar, e o detalhe com o voltar](docs/material-pequena.png)
+
+### Desenhados pelo Windows: o WinUI 3 (2026-12-04)
+
+Em Ajustes > Estilo dos controles, "Desenhados pelo Windows (WinUI 3)" liga o modo host de `docs\temas.md` §6.1
+no Windows 11. Os controles comuns são desenhados pelo WinUI 3 fora da tela, e nós copiamos a imagem. O layout, o
+texto, o foco, a entrada e as regiões de clique continuam nossos. Sem o WinUI, a chave não liga e avisa.
+
+- **Quem vira o quê:**
+
+  | nosso | do WinUI |
+  |---|---|
+  | botão preenchido | botão de destaque (`AccentButtonStyle`) |
+  | botão tonal ou contornado | botão padrão |
+  | botão de texto | botão sem fundo (o do sistema aparece com o mouse em cima) |
+  | checkbox, radio, switch, slider | os do Fluent |
+  | campo | `TextBox` |
+  | campo com lista | `ComboBox` |
+  | chip | `ToggleButton` |
+
+  Botões de ícone, segmentado, abas, lista e rail continuam desenhados por nós.
+- **Medidas:**
+  - Botões, campos e chips saem na nossa altura e são esticados pela coluna do meio.
+  - Checkbox, radio, switch e slider saem na escala do nosso checkbox (o `RenderTargetBitmap` desenha os vetores no
+    tamanho pedido) e são recortados ao que tem desenho.
+- **Texto:** é nosso, nas cores de texto do tema do sistema, lidas do próprio WinUI (`TextFillColorPrimaryBrush`
+  e as outras).
+  - O rótulo do campo não tem lugar no `TextBox`. Vira o texto de exemplo quando o campo está vazio.
+- **Cores:** a de destaque é a do sistema, e o claro ou escuro segue o nosso esquema. A cor do tema escolhida em
+  Ajustes não chega ao WinUI.
+- **Como funciona:** `src/winui.rs` faz tudo sem o bootstrapper do Windows App SDK e sem `std`. Carrega as funções
+  em tempo de execução: as que o exe importa a mais (`LoadLibraryA`, `CreateThread`, `MsgWaitForMultipleObjects`...)
+  existem desde o 95, mas não rodei no 9x desta vez.
+  1. A dependência dinâmica do Windows 11 (`TryCreatePackageDependency` e `AddPackageDependency`, no `kernelbase`)
+     põe o runtime 1.8 x86 no grafo de pacotes do processo. A partir daí, as classes do WinUI se ativam normalmente.
+  2. Uma thread própria sobe a fila de despacho, uma `Application` nossa e uma XAML island (`DesktopWindowXamlSource`)
+     numa janela fora da tela.
+     - A `Application` agrega a do WinUI para responder `IXamlMetadataProvider` com o provedor dos controles, como
+       faz a classe que o compilador de XAML gera. Sem isso, o `XamlControlsResources` (os estilos Fluent) falha.
+  3. A cada pedido, a thread faz quatro coisas:
+     - carrega o XAML dos 53 controles (`XamlReader.Load`);
+     - espera 400 ms pelas animações de entrada (o tique, a alça do switch);
+     - põe cada controle no estado pedido (`VisualStateManager.GoToState`) e espera 150 ms pelas transições de cor;
+     - tira as imagens (`RenderTargetBitmap`), pedidas todas juntas.
+
+  As interfaces são chamadas pela vtable. Os IIDs e a ordem dos métodos foram tirados dos `.winmd` do próprio
+  pacote do runtime.
+- **Quando:** a thread sobe no primeiro uso. As imagens são refeitas quando o estilo ou o esquema mudam e ficam
+  guardadas.
+
+Medido neste Windows 11 (`material.exe /native`, que grava `N-<n>.BMP` e `NATIVE.TXT`):
+
+| | |
+|---|---|
+| subir o XAML (dependência, `Application`, island) | 47 a 62 ms |
+| desenhar os 53 controles | 610 a 780 ms, dos quais 550 são as esperas pelas animações |
+| memória do processo antes (conjunto de trabalho / privada) | 10 MB / 4 MB |
+| depois do primeiro conjunto de imagens | 91 MB / 82 MB |
+| depois de cinco conjuntos (estilos e esquemas) | 99 MB / 90 MB |
+| executável | 124 KB → 160 KB |
+
+- **Memória:** era o custo que `docs\temas.md` deixava em aberto. Carregar o WinUI no processo põe uns 80 MB, e
+  eles ficam.
+- **Teste:** o `/test` ganhou uma rodada com o modo ligado (mouse e cliques pela tela de controles, o slider
+  arrastado), com 0 pixel diferente entre as repinturas parciais e a janela inteira. Com o modo desligado, a imagem
+  do fim do teste continua igual à de antes.
+- **Não conferido:** o Windows 10 e um Windows 11 sem o runtime (nesses, a chave não liga), DPI acima de 100%, alto
+  contraste e o 9x com este executável.
+
+![WinUI 3, claro](docs/material-winui-claro.png)
+![WinUI 3, escuro](docs/material-winui-escuro.png)
 
 ### No Pentium 100 simulado (2026-12-03)
+
+Medido antes do scaffold, com a tela antiga.
 
 `material.exe /time ESTILO PARTE` no Windows embutido do Rust-DOS, janela de 1040×720, em milhões de instruções
 (resolução de 1 milhão) e convertido a 25 milhões por segundo. São três partes porque o Rust-DOS derruba o

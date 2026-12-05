@@ -2,7 +2,7 @@
 
 Motor leve, em Rust, para construir aplicações multiplataforma que rodam do Windows 9x em diante, inclusive em
 hardware antigo e fraco, e na web. Primeiro consumidor: o configurador do UniversalBox
-(`D:\Projects\universal-box-root\universal-box`, `docs\configurador\`). Meta de longo prazo: substituir o
+(`..\universal-box`, `docs\configurador\`). Meta de longo prazo: substituir o
 `D:\Projects\universal-material` e o `D:\Projects\data-grid`.
 
 Marcas usadas abaixo: **[D]** diretiva do Eric; **[P]** proposta ainda não aprovada.
@@ -11,7 +11,7 @@ Marcas usadas abaixo: **[D]** diretiva do Eric; **[P]** proposta ainda não apro
 
 - Documentação, specs e comentários em português do Brasil; identificadores e API pública em inglês.
 - Commit só quando o Eric pedir.
-- `CLAUDE.md` é um link simbólico para este arquivo. Edite sempre o `AGENTS.md`.
+- `CLAUDE.md` só importa este arquivo (uma linha, `@AGENTS.md`). Edite sempre o `AGENTS.md`.
 - Nenhum bitmap, tema, ícone ou fonte de outro fornecedor entra no repositório. Os temas de sistema operacional
   são desenho nosso, do zero (mesma regra do UniversalBox, `docs\projeto\18-visual-dos-controles.md` §3). [P]
 
@@ -41,13 +41,18 @@ Marcas usadas abaixo: **[D]** diretiva do Eric; **[P]** proposta ainda não apro
 
 | caminho | o que tem |
 |---|---|
-| `docsprendizados.md` (neste repositório) | o que as POCs mediram e o que ficou em aberto; ponto de partida da spec |
+| `docs\aprendizados.md` (neste repositório) | o que as POCs mediram e o que ficou em aberto; ponto de partida da spec |
+| `docs\temas.md` (neste repositório) | host, tema dos controles e moldura como escolhas separadas; os componentes comuns; as convenções e o modo host de cada plataforma |
+| `docs\scaffold.md` (neste repositório) | o modelo do scaffold: panes, `scaffold-spacing`, appbars em linhas e colunas, barra de título e toggle do rail; exemplos e perguntas em aberto |
+| `docs\wrappers.md` (neste repositório) | a entrada nos ecossistemas existentes: wrappers finos, a API de embutir, o encaixe por anfitriã e o conteúdo da anfitriã dentro dos nossos componentes |
+| `poc\scaffold\` (neste repositório) | o motor do scaffold (`scaffold.js`), a página com as situações no estilo da grade do M3 (`index.html`) e o Correio ao vivo, numa janela que se redimensiona (`live.html`) |
+| `poc\temas-desktop\` (neste repositório) | mockup em canvas do mesmo app em cada tema de sistema, com moldura à parte e host simulado ou detectado; a tela é montada pelo motor do scaffold (página em `/temas-desktop/`, o servidor serve `poc`) |
 | `poc\material-desktop\` (neste repositório) | mockup em canvas do "Material para desktop" (Material 3 de referência, Lite e superdenso); a versão compilada é o `material.exe` de `poc\janela` |
 | `poc\web-integracao\` (neste repositório) | POC do canvas com Vue, React, Angular, HTML do servidor e navegadores do piso; resultados no `README.md` de lá |
 | `poc\signals\` (neste repositório) | POC de um runtime de signals em Rust: tempo e memória numa tela pesada, e a pesquisa de GCs em Rust |
-| `poc\janela\` (neste repositório) | POC de uma janela nossa no desktop (Win32 com API de 95), com os visuais e a moldura portados do box; o `README.md` de lá diz o que veio de onde |
+| `poc\janela\` (neste repositório) | POC de uma janela nossa no desktop (Win32 com API de 95), com os visuais e a moldura portados do box; o `material.exe` monta a tela com o motor do scaffold em Rust (`src\layout.rs`) e, no Windows 11, pode pedir os controles comuns ao WinUI 3 (`src\winui.rs`); o `README.md` de lá diz o que veio de onde |
 | `D:\Projects\poc-flutter-canvas` | POC do motor em canvas + Wasm contra HTML e Flutter; medidas no `CLAUDE.md` e em `docs\` |
-| `D:\Projects\universal-box-root\universal-box\docs\configurador\README.md` | as telas do primeiro consumidor; §10 e Q-29 a Q-31 tratam do piso dos hosts e da tecnologia da tela |
+| `..\universal-box\docs\configurador\README.md` | as telas do primeiro consumidor; §10 e Q-29 a Q-31 tratam do piso dos hosts e da tecnologia da tela |
 | `...\universal-box\docs\projeto\08-hosts-antigos.md` | restrições do 9x, Rust no 9x, a máquina de teste Tiny Core i586 |
 | `...\universal-box\docs\projeto\18-visual-dos-controles.md` | visuais por versão do Windows; moldura e controles como escolhas separadas |
 | `D:\Projects\universal-material` | os componentes M3 atuais (Lit), tokens em `scss\`, pacotes Angular e React |
@@ -77,15 +82,88 @@ do lado limpo.
 - **Tudo é desenhado por nós (2026-12-02):** inclusive o que abre por cima da tela, como a lista do select. O
   `u-select` do universal-material é a referência, também no mobile; no pior caso, replicam-se comportamentos do
   select nativo do mobile.
+- **Tema nativo: o sistema empresta a aparência, nunca o comportamento (2026-12-03):** no modo host, um tema
+  pode pedir ao toolkit do desktop em uso o desenho de primitivas ou de componentes inteiros. O componente
+  nativo é criado fora da tela, nós ditamos o estado dele e copiamos a imagem. Foco, teclado, acessibilidade,
+  medidas e alinhamento continuam nossos, iguais em todas as plataformas. Widget nativo vivo na janela, com
+  comportamento do sistema, está descartado: obrigaria a testar a navegação por teclado em cada plataforma.
+  No Windows 11, o pintor é o WinUI 3 quando houver um runtime instalado; senão, as primitivas Win32 do
+  `uxtheme`. Detalhes e cobertura por host em `docs\temas.md` §6.1.
 
 ## Material para desktop [D] (2026-12-03)
 
-- Os componentes do Material têm uma versão lite para hardware fraco: controles compactos, com cara de desktop, nas
-  cores do Material (não na "cor de janela" do sistema).
-- Os botões Material são componentes à parte dos botões nativos de cada tema: iguais em todos os temas de sistema,
-  com as variantes do M3 (filled, tonal, outlined, text) e raio menor que o canto cheio.
+- Os componentes do Material têm uma versão lite para hardware fraco: controles compactos, com cara de desktop.
+- No tema Material, os botões têm as variantes do M3 (filled, tonal, outlined, text) e raio menor que o canto cheio.
 - Efeitos caros (canto arredondado, por exemplo) têm um parâmetro de baixa resolução.
-- Raios, medidas e o resto do desenho estão em `docsprendizados.md` §5 e no mockup.
+- Raios, medidas e o resto do desenho estão em `docs\aprendizados.md` §5 e no mockup.
+
+## Temas de plataforma [D] (2026-12-03)
+
+- O Material se adapta ao tema da plataforma: os componentes do Material são escritos sobre componentes comuns de
+  desktop, e cada tema os desenha (no 9x o filled é o botão padrão em relevo, no macOS o botão azul). Isso
+  substitui o "iguais em todos os temas" e o "nas cores do Material" de antes; o Material 3 é um tema entre os
+  outros.
+- **O arranjo da tela é o que o dev definiu (2026-12-03, substitui o "layout do host tem de funcionar" da
+  manhã):** não existe layout de plataforma; o motor não troca o arranjo da tela nem o componente por plataforma.
+  Decidir o que um cartão vira no Windows não cabe à biblioteca. Quando um requisito pedir arranjo diferente por
+  plataforma, entra um mecanismo de substituição de recursos por destino (target), em que o dev decide o que vira
+  o quê e em qual situação. Os layouts de plataforma que o mockup chegou a ter saíram.
+- **Convenções do host que não são arranjo seguem o host (2026-12-03), a menos que o dev sobrescreva:** onde
+  ficam os menus (barra global no macOS, menu principal no GNOME, barra na janela no resto), a forma do diálogo e
+  a ordem dos botões, ⌘ ou Ctrl no texto dos atalhos, onde ficam as preferências. Se o dev puser os menus na
+  janela no macOS, a barra global fica só com o menu do app, meio inútil, como acontece no Wine.
+- O conteúdo (lista, detalhe) sempre se destaca do fundo da janela, com cartão ou não; o rail fica na cor do
+  fundo, não na cor de "vista". Exceção: o tema que tem barra lateral própria, como o macOS, desenha o rail
+  dentro dela (`docs\temas.md` §3.3).
+- O tema macOS é o do macOS 27 (Golden Gate), não o do 26 (Tahoe): barra lateral até a borda da janela, sem o
+  painel flutuante com sombra (`docs\temas.md` §3.2).
+- O estilo da moldura é configurável à parte do estilo dos controles, e os botões da janela (desenho e lado) são
+  da moldura: a moldura macOS mantém o semáforo à esquerda também num host Windows (`docs\temas.md` §2.1). A
+  cor de fundo vir do tema dos controles, inclusive na borda grossa da moldura 9x, é proposta [P], com a
+  inclinação do Eric.
+- **Barra de título unificada (2026-12-03):** os painéis vão até o topo da janela e o título da janela some; o
+  botão da barra lateral segue o scaffold (`docs\scaffold.md` R1 e R2). Pode valer em qualquer moldura; por padrão, só na do macOS
+  (como no 27). Com os menus na janela, a moldura não muda em nada (faixa, fundo, botões da janela, nenhuma
+  divisória): a faixa leva a barra de menus, as appbars descem para a linha seguinte, e o rail e a barra lateral
+  começam abaixo da barra de menus. A barra
+  separada do macOS tem o título centrado, sem ícone e sem linha embaixo (`docs\temas.md` §2.1).
+- A arquitetura proposta [P], ainda não aprovada: host, tema dos controles e moldura como escolhas separadas;
+  camadas app → moldura → componentes comuns → tema → host. Detalhes em `docs\temas.md`.
+
+## Scaffold [D] (2026-12-03)
+
+- Os panes têm `background`, transparente por padrão (token, hex, cor semântica ou `card`).
+- **Espaço (2026-12-04):** uma medida só, o `scaffold-spacing` (S), no lugar do gutter e da margin.
+  - Todo pane tem um corpo com padding de S nos lados e embaixo, e também em cima quando passa appbar de fora do
+    card pela coluna dele. Entre os panes não há gap.
+  - O primeiro pane sem card com a mesma cor do rail recua S por baixo dele.
+  - Onde há card, o gap é S. Dois panes vizinhos sem card e com o mesmo fundo: o segundo recua S, para não ficarem
+    2 S entre os conteúdos.
+  - O corpo do card tem padding de S em todos os lados.
+  - Em telas médias para cima, o card fica a S de baixo e da borda da janela ao lado dele; do lado do rail, encosta
+    nele.
+- O card envolve o pane e as appbars dele (o `colspan` não o atravessa) e some em tela pequena. Para o card não ficar
+  atrás dos botões da janela, a barra de título tem o modo reservado.
+- As appbars fora de card moram na área dos panes, um grid: linhas em cima, colunas alinhadas aos panes (`colspan`,
+  `colskip`, `rowskip`); por padrão, cada uma ocupa só a sua coluna. Toda appbar tem padding de S nos lados. São
+  transparentes e têm `start`, `center` (flex) e `end`. A appbar fora de card com cor pinta a linha inteira, até as
+  bordas da janela, por baixo dos botões da janela; dentro do card, a cor ocupa o card inteiro.
+- A linha iguala a altura das appbars e dos botões da janela. Na barra unificada, a primeira linha (ou a faixa dos
+  menus, se estiverem na janela) tem no mínimo 56, e os botões da janela, no máximo 48 de altura (2026-12-04). Numa
+  linha mais alta que eles, ficam no topo no Windows 10/11 e no Linux (com a margem da moldura) e centrados no macOS.
+- O toggle do rail só sai dele com o rail fechado, para o começo da primeira appbar. No macOS, com a barra lateral
+  aberta, ele fica no fim da faixa dela, na linha das appbars.
+- Regras, exemplos e as perguntas ainda sem resposta estão em `docs\scaffold.md`.
+
+## Ecossistemas [D] (2026-12-04)
+
+- **Sem ecossistema novo:** a biblioteca entra nos ecossistemas que já existem como uma peça.
+  - Na web, entra como custom element, o que já cobre o Electron.
+  - Em outras linguagens e toolkits, entra por wrappers finos. Os candidatos citados são WinForms (.NET), Flutter,
+    React Native e Qt.
+- **Conteúdo da anfitriã:** a anfitriã pode desenhar dentro dos nossos componentes (os widgets dela em slots
+  nossos).
+- O encaixe por anfitriã, a API de embutir e as pendências dos slots são proposta [P], em `docs\wrappers.md`.
 
 ## Em aberto
 

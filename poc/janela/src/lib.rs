@@ -13,6 +13,7 @@ pub mod demo;
 pub mod frame;
 pub mod icons;
 pub mod kit;
+pub mod layout;
 pub mod lite;
 pub mod lite_colors;
 pub mod lite_icons;
@@ -25,3 +26,5 @@ pub mod visual;
 pub mod rt;
 #[cfg(windows)]
 pub mod win32;
+#[cfg(windows)]
+pub mod winui;

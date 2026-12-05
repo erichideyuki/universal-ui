@@ -6,19 +6,26 @@
 //! procura a região sob o ponto nas anotadas pela última pintura. Passar o mouse só repinta a região que perdeu e a
 //! que ganhou o destaque; um clique repinta a janela (menos nos controles que só mudam a si mesmos).
 //!
+//! A tela é montada pelo scaffold de `docs\scaffold.md` (`layout.rs`): barra de título separada, unificada ou
+//! reservada, menus na janela ou não, o rail na cor do fundo da janela, o pane da lista e o do detalhe (em card ou
+//! não), as appbars na grade dos panes e o toggle do rail na primeira appbar quando o rail fecha. Tudo isso se
+//! escolhe em Ajustes.
+//!
 //! O que o mockup tem e aqui não há: digitar nos campos de texto, o painel do canto ampliado e a sombra borrada (a
 //! do Material 3 de referência é aproximada por faixas escurecidas).
 use crate::app::{App, Command, Host, Key, Mouse, Reply, Window};
-use crate::canvas::{Canvas, Font, Rect, inside};
+use crate::canvas::{Canvas, Font, Image, Rect, inside, over_colorref};
 use crate::frame::Part;
+use crate::layout::{self, Bar, BarDecl, Bg, Chrome, Config, Kind, Layout, PaneDecl, RailMode, TitleBar};
 use crate::lite_colors::{SCHEMES, SEEDS, Scheme};
 use crate::lite_icons::{self as icons, Ic};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 const FULL: i32 = 999;
-const TITLE_H: i32 = 30;
-/// Abaixo desta largura a janela é "estreita": sem rail (ele abre como modal) e com um painel só.
+/// A barra de título da moldura (separada ou reservada).
+const TITLE_H: i32 = 32;
+/// Abaixo desta largura a tela é pequena (C5): um pane por vez, e o rail abre como modal.
 const NARROW: i32 = 620;
 
 pub struct Radii {
@@ -136,7 +143,7 @@ const RAIL_MENU: Id = 6;
 const COMPOSE: Id = 7;
 const RAIL_CFG: Id = 8;
 const SEARCH: Id = 9;
-const SEARCH_MENU: Id = 10;
+const BACK: Id = 10;
 const TOP_MENU: Id = 11;
 const TRASH: Id = 12;
 const MORE: Id = 13;
@@ -149,6 +156,8 @@ const FOLDER2: Id = 19;
 const MENU_BTN: Id = 20;
 const SLIDER: Id = 21;
 const HCT: Id = 22;
+const MENUS_SW: Id = 23;
+const NATIVE_SW: Id = 24;
 const BAR: Id = 30;
 const RAIL: Id = 40;
 const MAIL: Id = 50;
@@ -167,6 +176,8 @@ const SCHEME: Id = 135;
 const STYLE: Id = 140;
 const SEED: Id = 145;
 const CORNERS: Id = 155;
+const TBAR: Id = 160;
+const DETAIL: Id = 165;
 const ITEM: Id = 200;
 
 struct Region {
@@ -197,6 +208,7 @@ enum Act {
     Reading,
     Rail,
     Dark,
+    Unified,
     Show(View),
     Star,
     Folder(usize),
@@ -278,6 +290,14 @@ pub struct State {
     pub view: View,
     pub rail_open: bool,
     pub modal: bool,
+    /// O scaffold: a barra de título, os menus na janela e o pane do detalhe em card.
+    pub titlebar: TitleBar,
+    pub menus: bool,
+    pub detail_card: bool,
+    /// O pane do correio que aparece em tela pequena: 0 a lista, 1 o detalhe.
+    pub active: usize,
+    /// Os controles comuns desenhados pelo sistema (o WinUI 3 no Windows 11), se o host tiver como.
+    pub native: bool,
     sel: usize,
     stars: [bool; 6],
     scroll: i32,
@@ -338,6 +358,9 @@ struct Geo {
     content: Rect,
     /// O controle deslizante: onde começa, a largura do trilho e o que redesenhar quando ele anda.
     slider: (i32, i32, Rect),
+    /// A faixa dos botões da janela: a altura dela e onde os botões começam (o resto dela arrasta a janela).
+    caption: [i32; 2],
+    compact: bool,
 }
 
 pub struct LiteApp {
@@ -349,6 +372,10 @@ pub struct LiteApp {
     down: Option<Id>,
     dragging: bool,
     geo: Geo,
+    /// As imagens do sistema para o estilo e o esquema em uso (ficam guardadas com o modo desligado).
+    skin: Option<Skin>,
+    /// O host não conseguiu desenhar os controles.
+    native_missing: bool,
 }
 
 fn mix(a: u32, b: u32, pct: u32) -> u32 {
@@ -412,6 +439,187 @@ fn hex(c: u32) -> String {
     out
 }
 
+// ---------------------------------------------------------------------------------------------------- o pintor do sistema
+
+/// Os controles desenhados pelo sistema, para o modo host (`docs\temas.md` §6.1): no Windows 11, o WinUI 3. Cada
+/// grupo é um controle em vários estados; o texto, o foco e o lugar de cada coisa continuam nossos.
+struct Skin {
+    /// Para que estilo e esquema as imagens foram feitas.
+    key: (usize, bool),
+    g: Vec<Vec<Image>>,
+    /// As cores de texto do tema do sistema, pré-multiplicadas (ver `TEXT`).
+    text: [u32; 5],
+}
+
+// os grupos
+const G_BTN: usize = 0;
+const G_ACC: usize = 1;
+const G_TXT: usize = 2;
+const G_CB: usize = 3; // + 1 marcado
+const G_RB: usize = 5;
+const G_TS: usize = 7;
+const G_TB: usize = 9;
+const G_CMB: usize = 10;
+const G_TG: usize = 11;
+const G_SL: usize = 13; // + 1 no máximo
+const G_THUMB: usize = 15;
+
+// as cores de texto
+const T1: usize = 0;
+const T2: usize = 1;
+const TDIS: usize = 2;
+const TACC: usize = 3;
+const TACC_DIS: usize = 4;
+const TEXT: [&str; 5] = [
+    "TextFillColorPrimaryBrush",
+    "TextFillColorSecondaryBrush",
+    "TextFillColorDisabledBrush",
+    "TextOnAccentFillColorPrimaryBrush",
+    "TextOnAccentFillColorDisabledBrush",
+];
+
+/// Estado de um controle de botão: desativado, pressionado, com o mouse em cima ou normal.
+fn state_of(st: St, disabled: bool) -> usize {
+    if disabled {
+        3
+    } else if st.pressed {
+        2
+    } else if st.hover {
+        1
+    } else {
+        0
+    }
+}
+
+/// Pede ao host os controles no tamanho do estilo e no esquema. Os de caixa (checkbox, radio, switch, slider) saem
+/// na escala do nosso checkbox e são recortados ao que tem desenho; os de largura variável saem na nossa altura e
+/// são esticados pelo miolo na hora de desenhar.
+fn build_skin(host: &mut dyn Host, style: usize, dark: bool) -> Option<Skin> {
+    let k = &STYLES[style];
+    let glyph = (k.cb * 1000 / 16) as u32;
+    let size = |w: i32, h: i32| {
+        let mut s = String::from(" Width='");
+        s.push_str(&number(w as u32));
+        s.push_str("' Height='");
+        s.push_str(&number(h as u32));
+        s.push_str("' MinWidth='0' MinHeight='0'");
+        s
+    };
+    let (btn, field, chip) = (size(k.btn * 4, k.btn), size(k.field * 4, k.field), size(k.chip * 4, k.chip));
+    // (XAML sem a tag de fechar, estados com "-" para desativado, se é de caixa)
+    let groups: [(String, &[&str], bool); 15] = [
+        (["<Button Padding='0'", &btn].concat(), &["", "PointerOver", "Pressed", "-"], false),
+        (["<Button Padding='0' Style='{StaticResource AccentButtonStyle}'", &btn].concat(), &["", "PointerOver", "Pressed", "-"], false),
+        (["<Button Padding='0' Background='Transparent' BorderBrush='Transparent'", &btn].concat(), &["", "PointerOver", "Pressed", "-"], false),
+        ("<CheckBox MinWidth='0' Width='40' Padding='0'".into(), &["", "UncheckedPointerOver", "UncheckedPressed", "-"], true),
+        ("<CheckBox MinWidth='0' Width='40' Padding='0' IsChecked='True'".into(), &["", "CheckedPointerOver", "CheckedPressed", "-"], true),
+        ("<RadioButton MinWidth='0' Width='40' Padding='0'".into(), &["", "PointerOver", "Pressed"], true),
+        ("<RadioButton MinWidth='0' Width='40' Padding='0' IsChecked='True'".into(), &["", "PointerOver", "Pressed"], true),
+        ("<ToggleSwitch MinWidth='0' Width='64' OnContent='' OffContent=''".into(), &["", "PointerOver", "Pressed"], true),
+        ("<ToggleSwitch MinWidth='0' Width='64' OnContent='' OffContent='' IsOn='True'".into(), &["", "PointerOver", "Pressed"], true),
+        (["<TextBox", &field].concat(), &["", "PointerOver", "Focused"], false),
+        (["<ComboBox", &field].concat(), &["", "PointerOver", "Pressed"], false),
+        (["<ToggleButton Padding='0'", &chip].concat(), &["", "PointerOver", "Pressed"], false),
+        (["<ToggleButton Padding='0' IsChecked='True'", &chip].concat(), &["", "CheckedPointerOver", "CheckedPressed"], false),
+        ("<Slider Width='200' Maximum='100' Value='0'".into(), &["", "PointerOver", "Pressed"], true),
+        ("<Slider Width='200' Maximum='100' Value='100'".into(), &[""], true),
+    ];
+    let mut xaml = String::from(concat!(
+        "<Canvas xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' ",
+        "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' Width='1560' Height='1100' RequestedTheme='"
+    ));
+    xaml.push_str(if dark { "Dark'>" } else { "Light'>" });
+    let mut names: Vec<String> = Vec::new();
+    let mut parts: Vec<(usize, &str, u32)> = Vec::new();
+    let place = |xaml: &mut String, n: usize| {
+        xaml.push_str(" Canvas.Left='");
+        xaml.push_str(&number((n % 6) as u32 * 250 + 8));
+        xaml.push_str("' Canvas.Top='");
+        xaml.push_str(&number((n / 6) as u32 * 72 + 8));
+        xaml.push('\'');
+    };
+    for (gi, (tag, states, boxed)) in groups.iter().enumerate() {
+        for state in states.iter() {
+            let n = names.len();
+            let mut name = String::from("p");
+            name.push_str(&number(n as u32));
+            xaml.push_str(tag);
+            xaml.push_str(" x:Name='");
+            xaml.push_str(&name);
+            xaml.push('\'');
+            place(&mut xaml, n);
+            if *state == "-" {
+                xaml.push_str(" IsEnabled='False'");
+            }
+            xaml.push_str("/>");
+            names.push(name);
+            parts.push((gi, if *state == "-" { "" } else { state }, if *boxed { glyph } else { 1000 }));
+        }
+    }
+    for brush in TEXT {
+        let n = names.len();
+        let mut name = String::from("p");
+        name.push_str(&number(n as u32));
+        xaml.push_str("<Rectangle Width='4' Height='4' x:Name='");
+        xaml.push_str(&name);
+        xaml.push_str("' Fill='{ThemeResource ");
+        xaml.push_str(brush);
+        xaml.push_str("}'");
+        place(&mut xaml, n);
+        xaml.push_str("/>");
+        names.push(name);
+        parts.push((usize::MAX, "", 1000));
+    }
+    xaml.push_str("</Canvas>");
+    let request: Vec<(&str, &str, u32)> = names.iter().zip(&parts).map(|(n, p)| (n.as_str(), p.1, p.2)).collect();
+    let images = host.native(&xaml, &request)?;
+    if images.len() != parts.len() {
+        return None;
+    }
+    let mut g: Vec<Vec<Image>> = (0..=G_THUMB).map(|_| Vec::new()).collect();
+    let mut text = [0u32; 5];
+    let mut ti = 0;
+    for (img, p) in images.into_iter().zip(&parts) {
+        if p.0 == usize::MAX {
+            text[ti] = img.px.get((img.w * (img.h / 2) + img.w / 2) as usize).copied().unwrap_or(0);
+            ti += 1;
+        } else {
+            g[p.0].push(img);
+        }
+    }
+    // os de caixa: recortados ao que tem desenho, com o mesmo retângulo em todos os estados do controle
+    for (gi, (_, _, boxed)) in groups.iter().enumerate() {
+        if !boxed {
+            continue;
+        }
+        let mut u = [i32::MAX, i32::MAX, 0, 0];
+        for img in &g[gi] {
+            let b = img.bounds();
+            u = [u[0].min(b[0]), u[1].min(b[1]), u[2].max(b[2]), u[3].max(b[3])];
+        }
+        for img in &mut g[gi] {
+            *img = img.crop(u);
+        }
+    }
+    // a alça do slider: o começo da imagem com o valor no mínimo, um quadrado da altura dela
+    g[G_THUMB] = g[G_SL].iter().map(|img| img.crop([0, 0, img.h, img.h])).collect();
+    Some(Skin { key: (style, dark), g, text })
+}
+
+impl Skin {
+    /// A cor de texto `i` do sistema por cima de `under`.
+    fn color(&self, i: usize, under: u32) -> u32 {
+        over_colorref(self.text[i], under)
+    }
+}
+
+impl Skin {
+    /// O que fica embaixo do texto: o meio da imagem por cima de `under`.
+    fn under(img: &Image, under: u32) -> u32 {
+        over_colorref(img.px.get((img.w * (img.h / 2) + img.w / 2) as usize).copied().unwrap_or(0), under)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Variant {
     Filled,
@@ -443,9 +651,15 @@ struct P<'a, 'b> {
     clip: Rect,
     w: i32,
     h: i32,
-    narrow: bool,
+    /// Os retângulos do scaffold.
+    lay: &'a Layout,
+    /// O fundo embaixo dos destinos do rail.
+    rail_bg: u32,
     m3: bool,
     geo: Geo,
+    /// Os controles desenhados pelo sistema, se o modo está ligado.
+    skin: Option<&'a Skin>,
+    native_missing: bool,
 }
 
 impl P<'_, '_> {
@@ -578,28 +792,48 @@ impl P<'_, '_> {
         let (k, c, f) = (self.k, self.c, self.f);
         let (h, w, under) = (k.btn, self.button_w(label, icon.is_some()), c.surface);
         let st = if disabled { St::default() } else { self.hit(id, x, y, w, h) };
-        let (mut bg, mut fg, mut stroke) = (under, c.primary, None);
-        match v {
-            Variant::Filled => (bg, fg) = (c.primary, c.on_primary),
-            Variant::Tonal => (bg, fg) = (c.secondary_container, c.on_secondary_container),
-            Variant::Outlined => stroke = Some(c.outline),
-            _ => {}
-        }
-        if disabled {
-            fg = mix(under, c.on_surface, 38);
-            if matches!(v, Variant::Filled | Variant::Tonal) {
-                bg = mix(under, c.on_surface, 12);
+        let fg = if let Some(sk) = self.skin {
+            // o sistema desenha o botão (o preenchido é o de destaque); o texto é nosso, na cor de texto dele
+            let g = match v {
+                Variant::Filled => G_ACC,
+                Variant::Text => G_TXT,
+                _ => G_BTN,
+            };
+            let img = &sk.g[g][state_of(st, disabled)];
+            self.cv.image3(img, x, y, w, [6, 6]);
+            let t = match (v == Variant::Filled, disabled) {
+                (true, true) => TACC_DIS,
+                (true, false) => TACC,
+                (false, true) => TDIS,
+                _ if st.pressed => T2,
+                _ => T1,
+            };
+            sk.color(t, Skin::under(img, under))
+        } else {
+            let (mut bg, mut fg, mut stroke) = (under, c.primary, None);
+            match v {
+                Variant::Filled => (bg, fg) = (c.primary, c.on_primary),
+                Variant::Tonal => (bg, fg) = (c.secondary_container, c.on_secondary_container),
+                Variant::Outlined => stroke = Some(c.outline),
+                _ => {}
             }
-            stroke = stroke.map(|_| mix(under, c.on_surface, 12));
-        }
-        if st.pressed {
-            bg = mix(bg, fg, 16);
-        } else if st.hover {
-            bg = mix(bg, fg, 8);
-        }
-        if v != Variant::Text || st.hover {
-            self.rrs(x, y, w, h, k.r.btn, bg, stroke, 1);
-        }
+            if disabled {
+                fg = mix(under, c.on_surface, 38);
+                if matches!(v, Variant::Filled | Variant::Tonal) {
+                    bg = mix(under, c.on_surface, 12);
+                }
+                stroke = stroke.map(|_| mix(under, c.on_surface, 12));
+            }
+            if st.pressed {
+                bg = mix(bg, fg, 16);
+            } else if st.hover {
+                bg = mix(bg, fg, 8);
+            }
+            if v != Variant::Text || st.hover {
+                self.rrs(x, y, w, h, k.r.btn, bg, stroke, 1);
+            }
+            fg
+        };
         let mut tx = x + if icon.is_some() { k.bpad * 67 / 100 } else { k.bpad };
         if let Some(ic) = icon {
             self.icon(ic, tx, y, k.sicon, h, fg, k.sicon);
@@ -643,6 +877,16 @@ impl P<'_, '_> {
         let r = k.r.field.min(h / 2);
         let st = self.hit(id, x, y, w, h);
         let tx = x + if h >= 40 { 14 } else { 10 };
+        if let Some(sk) = self.skin {
+            // a caixa de texto do sistema (a lista suspensa traz a seta dela); o rótulo vira o texto de exemplo
+            let (g, caps) = if chevron { (G_CMB, [6, 40]) } else { (G_TB, [6, 6]) };
+            let img = &sk.g[g][if focus { 2 } else if st.hover { 1 } else { 0 }];
+            self.cv.image3(img, x, y, w, caps);
+            let (text, t) = if value.is_empty() { (label, T2) } else { (value, T1) };
+            let color = sk.color(t, Skin::under(img, under));
+            self.tf(&f.ui1, x + 11, y + h / 2, w - 11 - caps[1], text, color);
+            return;
+        }
         let mut ty = y + h / 2;
         let accent = if focus { c.primary } else { c.on_surface_variant };
         if filled {
@@ -688,22 +932,13 @@ impl P<'_, '_> {
         let h = k.search;
         let st = self.hit(SEARCH, x, y, w, h);
         let bg = mix(c.surface_high, c.on_surface, if st.hover { 6 } else { 0 });
-        let (ib, av) = (k.btn.min(h - 4), (h - 10).min(30));
+        let av = (h - 10).min(30);
         self.rr(x, y, w, h, k.r.search, bg);
         let mut tx = x + h * 3 / 10;
-        if self.narrow {
-            self.icon_button(SEARCH_MENU, x + (h - ib) / 2, y + (h - ib) / 2, Ic::Menu, Variant::Standard, ib, bg, c.on_surface, false, false);
-            tx = x + h + 2;
-        } else {
-            self.icon(Ic::Search, tx, y, k.icon, h, c.on_surface_variant, k.icon);
-            tx += k.icon + h / 4;
-        }
-        let mut ex = x + w - (h - av) / 2 - av;
+        self.icon(Ic::Search, tx, y, k.icon, h, c.on_surface_variant, k.icon);
+        tx += k.icon + h / 4;
+        let ex = x + w - (h - av) / 2 - av;
         self.avatar(ex, y + (h - av) / 2, av, "EK", 3);
-        if self.narrow {
-            ex -= ib + 2;
-            self.icon(Ic::Search, ex, y, ib, h, c.on_surface_variant, k.icon);
-        }
         self.tf(&f.ui1, tx, y + h / 2, ex - 8 - tx, "Buscar nas mensagens", c.on_surface_variant);
         h
     }
@@ -722,6 +957,12 @@ impl P<'_, '_> {
         let (k, c, f) = (self.k, self.c, self.f);
         let s = k.cb;
         let st = if disabled { St::default() } else { self.hit(id, x - 6, y - 6, s + 20 + f.ui.width(label), s + 12) };
+        if let Some(sk) = self.skin {
+            let img = &sk.g[G_CB + on as usize][state_of(st, disabled)];
+            self.cv.image(img, x + (s - img.w) / 2, y + (s - img.h) / 2);
+            self.t(&f.ui, x + s + 10, y + s / 2, label, sk.color(if disabled { TDIS } else { T1 }, c.surface), 0);
+            return;
+        }
         let dim = mix(c.surface, c.on_surface, 38);
         self.state_dot(x, y, s, st);
         if on {
@@ -738,6 +979,12 @@ impl P<'_, '_> {
         let (k, c, f) = (self.k, self.c, self.f);
         let s = k.cb + 2;
         let st = self.hit(id, x - 6, y - 6, s + 20 + f.ui.width(label), s + 12);
+        if let Some(sk) = self.skin {
+            let img = &sk.g[G_RB + on as usize][state_of(st, false)];
+            self.cv.image(img, x + (s - img.w) / 2, y + (s - img.h) / 2);
+            self.t(&f.ui, x + s + 10, y + s / 2, label, sk.color(T1, c.surface), 0);
+            return;
+        }
         let d = s / 2;
         self.state_dot(x, y, s, st);
         let bg = if st.hover { mix(c.surface, c.primary, 8) } else { c.surface };
@@ -752,6 +999,12 @@ impl P<'_, '_> {
         let (k, c, f) = (self.k, self.c, self.f);
         let [w, h] = k.sw;
         let st = self.hit(id, x, y - 4, w + 12 + f.ui.width(label), h + 8);
+        if let Some(sk) = self.skin {
+            let img = &sk.g[G_TS + on as usize][state_of(st, false)];
+            self.cv.image(img, x, y + (h - img.h) / 2);
+            self.t(&f.ui, x + w.max(img.w) + 12, y + h / 2, label, sk.color(T1, c.surface), 0);
+            return;
+        }
         let r = k.r.sw.min(h / 2);
         let track = if st.hover { mix(c.primary, c.on_primary, 8) } else { c.primary };
         let knob = if st.hover { c.on_surface_variant } else { c.outline };
@@ -779,6 +1032,16 @@ impl P<'_, '_> {
     fn chip(&mut self, id: Id, x: i32, y: i32, label: &str, on: bool) -> i32 {
         let (k, c, f) = (self.k, self.c, self.f);
         let (h, p, ic) = (k.chip, k.chip / 2, k.sicon);
+        if let Some(sk) = self.skin {
+            // o botão de alternar do sistema, sem o tique do Material
+            let w = f.ui_b.width(label) + 2 * p;
+            let st = self.hit(id, x, y, w, h);
+            let img = &sk.g[G_TG + on as usize][state_of(st, false)];
+            self.cv.image3(img, x, y, w, [6, 6]);
+            let color = sk.color(if on { TACC } else { T1 }, Skin::under(img, c.surface));
+            self.t(&f.ui_b, x + p, y + h / 2, label, color, 0);
+            return w;
+        }
         let lead = if on { p / 2 + ic + p / 2 } else { p };
         let w = f.ui_b.width(label) + lead + p;
         let st = self.hit(id, x, y, w, h);
@@ -852,44 +1115,79 @@ impl P<'_, '_> {
     }
 
     // ---------- a janela ----------
-    fn frame(&mut self) -> i32 {
-        let (k, c, f, w) = (self.k, self.c, self.f, self.w);
-        // barra de título (a moldura é desenhada por nós)
-        self.fill(0, 0, w, TITLE_H, c.surface_high);
-        self.rr(9, 8, 14, 14, 4, c.primary);
-        self.tf(&f.small, 32, TITLE_H / 2, w - 32 - 46 * 3 - 8, "Correio - Universal UI", c.on_surface);
+    /// As faixas do cromo (docs\scaffold.md T1, T2): a barra de título separada, a reservada (só os botões da janela)
+    /// e a barra de menus. A moldura não muda com os menus na janela: mesmo fundo, nenhuma divisória.
+    fn chrome(&mut self) {
+        let (k, c, f, lay) = (self.k, self.c, self.f, self.lay);
+        for &(kind, y, h) in &lay.chrome {
+            match kind {
+                Chrome::Title => {
+                    self.rr(9, y + (h - 14) / 2, 14, 14, 4, c.primary);
+                    self.tf(&f.small, 32, y + h / 2, lay.cap_x - 32 - 8, "Correio - Universal UI", c.on_surface);
+                }
+                Chrome::Reserved => {}
+                Chrome::Menu => {
+                    // o Material não tem este componente; o destaque usa o canto extrapequeno
+                    let (ih, pad) = (k.bar - 6, k.bar * 38 / 100);
+                    let (iy, under) = (y + (h - ih) / 2, c.surface_container);
+                    let mut x = 6;
+                    for (i, label) in MENUS.iter().enumerate() {
+                        let bw = f.ui1.width(label) + pad * 2;
+                        let open = self.s.popup.as_ref().is_some_and(|p| p.bar == Some(i));
+                        let st = self.hit(BAR + i as Id, x, iy, bw, ih);
+                        if open || st.hover {
+                            self.rr(x, iy, bw, ih, k.r.bar, if open { c.secondary_container } else { mix(under, c.on_surface, 8) });
+                        }
+                        self.t(&f.ui1, x + bw / 2, iy + ih / 2, label, if open { c.on_secondary_container } else { c.on_surface }, 1);
+                        x += bw + 2;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Os botões da janela, na primeira faixa (T1, A9): até 48 de altura, encostados no topo. Ficam por cima do rail
+    /// modal e continuam valendo com um menu aberto.
+    fn caption(&mut self) {
+        let (c, lay) = (self.c, self.lay);
+        let (bw, ch) = (lay.bw, lay.cap_h);
+        self.layer = 1;
         for (i, (id, ic)) in [(WMIN, Ic::Min), (WMAX, Ic::Max), (WCLOSE, Ic::Close)].into_iter().enumerate() {
-            let x = w - 46 * (3 - i as i32);
-            let st = self.hit(id, x, 0, 46, TITLE_H);
+            let x = lay.cap_x + bw * i as i32;
+            let st = self.hit(id, x, 0, bw, ch);
             if st.hover {
-                self.fill(x, 0, 46, TITLE_H, if id == WCLOSE { CLOSE_RED } else { mix(c.surface_high, c.on_surface, 10) });
+                self.fill(x, 0, bw, ch, if id == WCLOSE { CLOSE_RED } else { mix(c.surface_container, c.on_surface, 10) });
             }
-            self.icon(ic, x, 0, 46, TITLE_H, if st.hover && id == WCLOSE { WHITE } else { c.on_surface }, 14);
+            self.icon(ic, x, 0, bw, ch, if st.hover && id == WCLOSE { WHITE } else { c.on_surface }, 14);
         }
-        // barra de menu: o Material não tem este componente; o destaque usa o canto extrapequeno
-        let (y, h) = (TITLE_H, k.bar);
-        let (ih, pad) = (h - 6, h * 38 / 100);
-        self.fill(0, y, w, h, c.surface_low);
-        let mut x = 6;
-        for (i, label) in MENUS.iter().enumerate() {
-            let bw = f.ui1.width(label) + pad * 2;
-            let open = self.s.popup.as_ref().is_some_and(|p| p.bar == Some(i));
-            let st = self.hit(BAR + i as Id, x, y + 3, bw, ih);
-            if open || st.hover {
-                self.rr(x, y + 3, bw, ih, k.r.bar, if open { c.secondary_container } else { mix(c.surface_low, c.on_surface, 8) });
-            }
-            self.t(&f.ui1, x + bw / 2, y + h / 2, label, if open { c.on_secondary_container } else { c.on_surface }, 1);
-            x += bw + 2;
+        self.layer = 0;
+    }
+
+    /// O começo de uma appbar: o toggle do rail fechado (R1) e o botão de voltar. Devolve onde vai o resto: x inicial,
+    /// y, x final (já sem o padding de S, A11) e a altura.
+    fn bar_items(&mut self, b: &Bar, back: bool) -> (i32, i32, i32, i32) {
+        let (k, c) = (self.k, self.c);
+        let (y, bh) = (b.rect[1], b.rect[3] - b.rect[1]);
+        let under = if b.in_card { c.surface } else { c.surface_container };
+        // o desenho do ícone, e não a caixa do botão, se alinha ao padding
+        let (mut x, by) = (b.rect[0] + b.pad[0] - (k.btn - k.icon) / 2, y + (bh - k.btn) / 2);
+        let start = x;
+        if b.toggle {
+            self.icon_button(TOP_MENU, x, by, Ic::Menu, Variant::Standard, 0, under, c.on_surface, false, false);
+            x += k.btn;
         }
-        self.fill(0, y + h, w, 1, c.outline_variant);
-        y + h + 1
+        if back {
+            self.icon_button(BACK, x, by, Ic::Back, Variant::Standard, 0, under, c.on_surface, false, false);
+            x += k.btn;
+        }
+        (if x == start { b.rect[0] + b.pad[0] } else { x + 8 }, y, b.rect[2] - b.pad[1], bh)
     }
 
     /// Um destino do rail. Devolve quanto ele ocupa na vertical.
     #[allow(clippy::too_many_arguments)]
     fn rail_item(&mut self, id: Id, label: &str, ic: Ic, badge: u32, on: bool, iy: i32, w: i32, open: bool) -> i32 {
         let (k, c, f, m3) = (self.k, self.c, self.f, self.m3);
-        let (bg, mg) = (c.surface_low, if !open { 0 } else if m3 { 12 } else { 8 });
+        let (bg, mg) = (self.rail_bg, if !open { 0 } else if m3 { 12 } else { 8 });
         let fg = if on { c.on_secondary_container } else { c.on_surface_variant };
         let fill = |st: St| if on { mix(c.secondary_container, c.on_secondary_container, if st.hover { 8 } else { 0 }) } else { mix(bg, c.on_surface, if st.pressed { 14 } else { 8 }) };
         let count = number(badge);
@@ -937,22 +1235,25 @@ impl P<'_, '_> {
         ih + 4
     }
 
-    /// O rail: recolhido, expandido (botão de menu) ou, na janela estreita, aberto como modal por cima da tela.
+    /// O rail: normal, expandido (o toggle) ou, em tela pequena, aberto como modal por cima da tela. Ele começa na
+    /// primeira linha de appbar (R3) e tem a cor do fundo da janela (P7); só o modal tem fundo próprio.
     fn rail(&mut self, y: i32, h: i32, modal: bool) -> i32 {
         let (k, c, f, m3) = (self.k, self.c, self.f, self.m3);
         let open = self.s.rail_open || modal;
-        let (w, bg, mg) = (if open { k.rail_open } else { k.rail }, c.surface_low, if !open { 0 } else if m3 { 12 } else { 8 });
+        let (w, bg, mg) = (if open { k.rail_open } else { k.rail }, if modal { c.surface_low } else { c.surface_container }, if !open { 0 } else if m3 { 12 } else { 8 });
+        self.rail_bg = bg;
         if modal {
             self.shadow(0, y, w, h, 0, 3);
-        }
-        self.fill(0, y, w, h, bg);
-        if modal && !m3 {
-            self.fill(w, y, 1, h, c.outline);
+            self.fill(0, y, w, h, bg);
+            if !m3 {
+                self.fill(w, y, 1, h, c.outline);
+            }
         }
         let saved = self.clip_begin([0, y, w + 1, y + h]);
-        let mut cy = y + if m3 { 12 } else { 8 };
-        self.icon_button(RAIL_MENU, if open { mg + 4 } else { (w - k.btn) / 2 }, cy, Ic::Menu, Variant::Standard, 0, bg, c.on_surface, false, false);
-        cy += k.btn + if m3 { 12 } else { 8 };
+        // o toggle se centra na primeira linha de appbar (R1)
+        let r0 = self.lay.first_row().max(k.btn + 16);
+        self.icon_button(RAIL_MENU, if open { mg + 4 } else { (w - k.btn) / 2 }, y + (r0 - k.btn) / 2, Ic::Menu, Variant::Standard, 0, bg, c.on_surface, false, false);
+        let mut cy = y + r0;
         // escrever (o FAB)
         let fab = |st: St, a: u32, b: u32| mix(a, b, if st.pressed { 16 } else if st.hover { 8 } else { 0 });
         if m3 {
@@ -994,116 +1295,130 @@ impl P<'_, '_> {
         w
     }
 
-    fn mail_view(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        let (k, c, f) = (self.k, self.c, self.f);
-        let (m, gap, pad, av, bg) = (k.margin, k.gap, k.pad, k.av, c.surface_container);
-        // janela estreita: um painel só, como na classe compacta do Material
-        let two = self.s.reading && w >= NARROW;
-        let lw = if two { (w * 38 / 100).clamp(260, 420) } else { w - 2 * m };
-        let lx = x + m;
-        let mut cy = y + m;
-        cy += self.search_bar(lx, cy, lw) + k.lgap + 2;
-        // cartão: linha do remetente (avatar), assunto e duas linhas do começo do texto
-        let (subj_h, snip_h) = (k.ui + 8, k.ui + 6);
-        let ch = pad + av + pad * 6 / 10 + subj_h + snip_h * 2 + pad - 3;
-        for (i, mail) in MAILS.iter().enumerate() {
-            if cy + ch > y + h {
-                break;
+    /// O correio: o pane da lista (transparente, com a busca na appbar) e o do detalhe (em card ou não). Em tela
+    /// pequena, um dos dois.
+    fn mail_view(&mut self) {
+        let (k, c, f, lay) = (self.k, self.c, self.f, self.lay);
+        let (pad, av) = (k.pad, k.av);
+        if let Some(p) = lay.pane_of(0) {
+            if let Some(b) = lay.bar_of(0) {
+                let (x0, y, x1, bh) = self.bar_items(b, false);
+                self.search_bar(x0, y + (bh - k.search) / 2, x1 - x0);
             }
-            let on = i == self.s.sel;
-            let st = self.hit(MAIL + i as Id, lx, cy, lw, ch);
-            let fg = if on { c.on_secondary_container } else { c.on_surface };
-            let dim = if on { fg } else { c.on_surface_variant };
-            let cbg = if on { mix(c.secondary_container, fg, if st.hover { 6 } else { 0 }) } else { mix(c.surface, c.on_surface, if st.pressed { 10 } else if st.hover { 5 } else { 0 }) };
-            self.rr(lx, cy, lw, ch, k.r.card, cbg);
-            if self.cv.visible([lx, cy, lx + lw, cy + ch]) {
-                self.avatar(lx + pad, cy + pad, av, mail.ini, i);
-                let sb = k.btn.min(32);
-                let (tx, tw) = (lx + pad + av + pad * 3 / 4, lw - pad * 2);
-                self.tf(&f.ui1_b, tx, cy + pad + av / 2 - (k.ui + 3) / 2, lx + lw - pad - sb - tx, mail.from, fg);
-                self.t(&f.small, tx, cy + pad + av / 2 + (k.small + 4) / 2, mail.time, dim, 0);
-                let star = self.s.stars[i];
-                self.icon_button(STAR + i as Id, lx + lw - pad - sb + (sb - k.icon) / 2 - 2, cy + pad + av / 2 - sb / 2, Ic::Star, Variant::Standard, sb, cbg, if star { c.primary } else { dim }, false, star);
-                let ty = cy + pad + av + pad * 6 / 10;
-                self.tf(&f.subj, lx + pad, ty + subj_h / 2, tw, mail.subject, fg);
-                let text = mail.msgs[0].3.split('\n').next().unwrap_or("");
-                let lines = f.ui.wrap(text, tw);
-                self.t(&f.ui, lx + pad, ty + subj_h + snip_h / 2, lines[0], dim, 0);
-                if lines.len() > 1 {
-                    // a segunda linha leva o resto do texto, cortado
-                    let rest = &text[lines[1].as_ptr() as usize - text.as_ptr() as usize..];
-                    self.tf(&f.ui, lx + pad, ty + subj_h + snip_h * 3 / 2, tw, rest, dim);
+            let [lx, top, rx, bottom] = p.content;
+            let lw = rx - lx;
+            let mut cy = top;
+            // cartão: linha do remetente (avatar), assunto e duas linhas do começo do texto
+            let (subj_h, snip_h) = (k.ui + 8, k.ui + 6);
+            let ch = pad + av + pad * 6 / 10 + subj_h + snip_h * 2 + pad - 3;
+            for (i, mail) in MAILS.iter().enumerate() {
+                if cy + ch > bottom {
+                    break;
                 }
-            } else {
-                // fora da área repintada: só a região da estrela
-                let sb = k.btn.min(32);
-                self.hit(STAR + i as Id, lx + lw - pad - sb + (sb - k.icon) / 2 - 2, cy + pad + av / 2 - sb / 2, sb, sb);
+                let on = i == self.s.sel;
+                let st = self.hit(MAIL + i as Id, lx, cy, lw, ch);
+                let fg = if on { c.on_secondary_container } else { c.on_surface };
+                let dim = if on { fg } else { c.on_surface_variant };
+                let cbg = if on { mix(c.secondary_container, fg, if st.hover { 6 } else { 0 }) } else { mix(c.surface, c.on_surface, if st.pressed { 10 } else if st.hover { 5 } else { 0 }) };
+                self.rr(lx, cy, lw, ch, k.r.card, cbg);
+                if self.cv.visible([lx, cy, lx + lw, cy + ch]) {
+                    self.avatar(lx + pad, cy + pad, av, mail.ini, i);
+                    let sb = k.btn.min(32);
+                    let (tx, tw) = (lx + pad + av + pad * 3 / 4, lw - pad * 2);
+                    self.tf(&f.ui1_b, tx, cy + pad + av / 2 - (k.ui + 3) / 2, lx + lw - pad - sb - tx, mail.from, fg);
+                    self.t(&f.small, tx, cy + pad + av / 2 + (k.small + 4) / 2, mail.time, dim, 0);
+                    let star = self.s.stars[i];
+                    self.icon_button(STAR + i as Id, lx + lw - pad - sb + (sb - k.icon) / 2 - 2, cy + pad + av / 2 - sb / 2, Ic::Star, Variant::Standard, sb, cbg, if star { c.primary } else { dim }, false, star);
+                    let ty = cy + pad + av + pad * 6 / 10;
+                    self.tf(&f.subj, lx + pad, ty + subj_h / 2, tw, mail.subject, fg);
+                    let text = mail.msgs[0].3.split('\n').next().unwrap_or("");
+                    let lines = f.ui.wrap(text, tw);
+                    self.t(&f.ui, lx + pad, ty + subj_h + snip_h / 2, lines[0], dim, 0);
+                    if lines.len() > 1 {
+                        // a segunda linha leva o resto do texto, cortado
+                        let rest = &text[lines[1].as_ptr() as usize - text.as_ptr() as usize..];
+                        self.tf(&f.ui, lx + pad, ty + subj_h + snip_h * 3 / 2, tw, rest, dim);
+                    }
+                } else {
+                    // fora da área repintada: só a região da estrela
+                    let sb = k.btn.min(32);
+                    self.hit(STAR + i as Id, lx + lw - pad - sb + (sb - k.icon) / 2 - 2, cy + pad + av / 2 - sb / 2, sb, sb);
+                }
+                cy += ch + k.lgap;
             }
-            cy += ch + k.lgap;
         }
-        if !two {
-            return;
+        let Some(p) = lay.pane_of(1) else { return };
+        // detalhe: no card, as mensagens se separam por uma divisória; sem card, cada uma é um cartão
+        let in_card = p.kind == Kind::Card;
+        let under = if in_card { c.surface } else { c.surface_container };
+        let (mail, bs) = (&MAILS[self.s.sel], k.btn);
+        if let Some(b) = lay.bar_of(1) {
+            let (x0, y, x1, bh) = self.bar_items(b, lay.compact);
+            let top = y + (bh - (k.title + 4 + k.small)) / 2;
+            self.tf(&f.title, x0, top + k.title / 2, x1 - x0 - 2 * bs - 12, mail.subject, c.on_surface);
+            let mut count = number(mail.msgs.len() as u32);
+            count.push_str(if mail.msgs.len() == 1 { " mensagem" } else { " mensagens" });
+            self.t(&f.small, x0, top + k.title + 4 + k.small / 2, &count, c.on_surface_variant, 0);
+            // botões de ícone padrão: só têm fundo com o mouse em cima
+            let (e, by) = (x1 + (bs - k.icon) / 2, y + (bh - bs) / 2);
+            self.icon_button(TRASH, e - 2 * bs - 4, by, Ic::Trash, Variant::Standard, 0, under, c.on_surface_variant, false, false);
+            let more = self.s.popup.as_ref().is_some_and(|p| p.owner == MORE);
+            self.icon_button(MORE, e - bs, by, Ic::More, Variant::Standard, 0, under, c.on_surface_variant, more, false);
         }
-        // detalhe
-        let dx = lx + lw + gap;
-        let (dw, mail, bs) = (x + w - m - dx, &MAILS[self.s.sel], k.btn);
-        self.tf(&f.title, dx + 4, y + m + k.title / 2, dw - 2 * bs - 16, mail.subject, c.on_surface);
-        let mut count = number(mail.msgs.len() as u32);
-        count.push_str(if mail.msgs.len() == 1 { " mensagem" } else { " mensagens" });
-        self.t(&f.small, dx + 4, y + m + k.title + 4 + k.small / 2, &count, c.on_surface_variant, 0);
-        // botões de ícone padrão: só têm fundo com o mouse em cima
-        self.icon_button(TRASH, dx + dw - 2 * bs - 4, y + m, Ic::Trash, Variant::Standard, 0, bg, c.on_surface_variant, false, false);
-        let more = self.s.popup.as_ref().is_some_and(|p| p.owner == MORE);
-        self.icon_button(MORE, dx + dw - bs, y + m, Ic::More, Variant::Standard, 0, bg, c.on_surface_variant, more, false);
-        let top = y + m + bs.max(k.title + k.small + 6) + gap;
-        let saved = self.clip_begin([dx, top, dx + dw, y + h]);
+        let [dx, top, dr, bottom] = p.content;
+        let dw = dr - dx;
+        // a rolagem passa por baixo do padding de cima, até a appbar
+        let saved = self.clip_begin([dx, top - lay.s, dr, if in_card { bottom } else { self.h }]);
+        let (ip, gap) = if in_card { (0, pad * 2) } else { (pad, k.lgap) };
         let mut my = top - self.s.scroll;
         for (n, (from, ini, time, body)) in mail.msgs.iter().enumerate() {
             let (lh, sb) = (k.body + 7, bs.min(32));
-            let lines = f.body.wrap(body, dw - 2 * pad);
-            let mh = pad + av + pad + k.small + pad * 3 / 4 + lines.len() as i32 * lh + if n == 0 { bs + pad } else { 0 } + pad;
-            self.rr(dx, my, dw, mh, k.r.card, c.surface);
-            self.avatar(dx + pad, my + pad, av, ini, if *ini == "EK" { 3 } else { MAILS.iter().position(|q| q.ini == *ini).unwrap_or(0) });
-            let tx = dx + pad + av + pad * 3 / 4;
-            self.t(&f.ui1_b, tx, my + pad + av / 2 - (k.ui + 3) / 2, from, c.on_surface, 0);
-            self.t(&f.small, tx, my + pad + av / 2 + (k.small + 4) / 2, time, c.on_surface_variant, 0);
-            self.icon_button(MSTAR + n as Id, dx + dw - pad - sb + (sb - k.icon) / 2 - 2, my + pad + av / 2 - sb / 2, Ic::Star, Variant::Standard, sb, c.surface, c.on_surface_variant, false, false);
-            self.t(&f.small, dx + pad, my + pad + av + pad + k.small / 2, mail.to, c.on_surface_variant, 0);
-            let mut ly = my + pad + av + pad + k.small + pad * 3 / 4 + lh / 2;
+            let lines = f.body.wrap(body, dw - 2 * ip);
+            let mh = ip + av + pad + k.small + pad * 3 / 4 + lines.len() as i32 * lh + if n == 0 { bs + pad } else { 0 } + ip;
+            if !in_card {
+                self.rr(dx, my, dw, mh, k.r.card, c.surface);
+            } else if n > 0 {
+                self.fill(dx, my - gap / 2, dw, 1, c.outline_variant);
+            }
+            self.avatar(dx + ip, my + ip, av, ini, if *ini == "EK" { 3 } else { MAILS.iter().position(|q| q.ini == *ini).unwrap_or(0) });
+            let tx = dx + ip + av + pad * 3 / 4;
+            self.t(&f.ui1_b, tx, my + ip + av / 2 - (k.ui + 3) / 2, from, c.on_surface, 0);
+            self.t(&f.small, tx, my + ip + av / 2 + (k.small + 4) / 2, time, c.on_surface_variant, 0);
+            self.icon_button(MSTAR + n as Id, dx + dw - ip - sb + (sb - k.icon) / 2 - 2, my + ip + av / 2 - sb / 2, Ic::Star, Variant::Standard, sb, c.surface, c.on_surface_variant, false, false);
+            self.t(&f.small, dx + ip, my + ip + av + pad + k.small / 2, mail.to, c.on_surface_variant, 0);
+            let mut ly = my + ip + av + pad + k.small + pad * 3 / 4 + lh / 2;
             for line in &lines {
-                self.t(&f.body, dx + pad, ly, line, c.on_surface, 0);
+                self.t(&f.body, dx + ip, ly, line, c.on_surface, 0);
                 ly += lh;
             }
             if n == 0 {
                 let by = ly - lh / 2 + pad / 2;
                 let (w1, w2) = (self.button_w("Responder", true), self.button_w("Responder a todos", true));
-                self.button(REPLY_ALL, dx + dw - pad - w2, by, "Responder a todos", Variant::Tonal, Some(Ic::ReplyAll), false);
-                self.button(REPLY, dx + dw - pad - w2 - 8 - w1, by, "Responder", Variant::Outlined, Some(Ic::Reply), false);
+                self.button(REPLY_ALL, dx + dw - ip - w2, by, "Responder a todos", Variant::Tonal, Some(Ic::ReplyAll), false);
+                self.button(REPLY, dx + dw - ip - w2 - 8 - w1, by, "Responder", Variant::Outlined, Some(Ic::Reply), false);
             }
-            my += mh + k.lgap;
+            my += mh + gap;
         }
-        self.geo.scroll_max = (my + self.s.scroll - (y + h) + m - k.lgap).max(0);
+        self.geo.scroll_max = (my - gap + self.s.scroll - bottom).max(0);
         self.clip_end(saved);
     }
 
-    /// Na janela estreita: a barra de topo com o botão que abre o rail como modal. Devolve a altura dela.
-    fn top_bar(&mut self, x: i32, y: i32, w: i32, title: &str) -> i32 {
-        if !self.narrow {
-            return 0;
+    /// A appbar com o título da tela. Devolve o corpo do pane, onde vão os painéis.
+    fn page(&mut self, title: &str) -> Rect {
+        let (c, f, lay) = (self.c, self.f, self.lay);
+        if let Some(b) = lay.bar_of(0) {
+            let (x0, y, x1, bh) = self.bar_items(b, false);
+            self.tf(&f.title, x0, y + bh / 2, x1 - x0, title, c.on_surface);
         }
-        let (k, c, f) = (self.k, self.c, self.f);
-        let bh = k.btn + 16;
-        self.fill(x, y, w, bh, c.surface_low);
-        self.icon_button(TOP_MENU, x + k.margin - 4, y + 8, Ic::Menu, Variant::Standard, 0, c.surface_low, c.on_surface, false, false);
-        self.t(&f.title, x + k.margin + k.btn + 8, y + bh / 2, title, c.on_surface, 0);
-        bh
+        lay.panes[0].content
     }
 
-    fn cols(&self, x: i32, y: i32, w: i32) -> Cols {
-        let (m, gap) = (self.k.margin, self.k.gap);
-        let n = if w >= 860 { 2 } else { 1 };
-        let top = y + m - self.s.scroll2;
-        Cols { x: x + m, cw: (w - 2 * m - gap * (n as i32 - 1)) / n as i32, n, ys: [top, top] }
+    /// As colunas de painéis no corpo do pane (o padding de S já está fora).
+    fn cols(&self, ct: Rect) -> Cols {
+        let (w, gap) = (ct[2] - ct[0], self.k.gap);
+        let n = if w >= 820 { 2 } else { 1 };
+        let top = ct[1] - self.s.scroll2;
+        Cols { x: ct[0], cw: (w - gap * (n as i32 - 1)) / n as i32, n, ys: [top, top] }
     }
 
     /// Um painel de altura útil `hh` na coluna mais curta. Devolve onde o conteúdo começa e a largura dele.
@@ -1118,18 +1433,17 @@ impl P<'_, '_> {
         (px + pad, py + pad + head, cols.cw - 2 * pad)
     }
 
+    /// `bottom`: onde o corpo termina (o padding de baixo já está fora).
     fn end_cols(&mut self, cols: &Cols, bottom: i32) {
         let lowest = if cols.n == 2 { cols.ys[0].max(cols.ys[1]) } else { cols.ys[0] };
-        self.geo.scroll2_max = (lowest + self.s.scroll2 - self.k.gap + self.k.margin - bottom).max(0);
+        self.geo.scroll2_max = (lowest + self.s.scroll2 - self.k.gap - bottom).max(0);
     }
 
-    fn controls_view(&mut self, x: i32, mut y: i32, w: i32, mut h: i32) {
+    fn controls_view(&mut self) {
         let (k, c, f, s, m3) = (self.k, self.c, self.f, self.s, self.m3);
-        let bh = self.top_bar(x, y, w, "Controles");
-        y += bh;
-        h -= bh;
-        let saved = self.clip_begin([x, y, x + w, y + h]);
-        let mut cols = self.cols(x, y, w);
+        let ct = self.page("Controles");
+        let saved = self.clip_begin([ct[0], ct[1] - self.lay.s, ct[2], self.h]);
+        let mut cols = self.cols(ct);
         let (row, wide) = (k.btn + 12, cols.cw >= 500);
 
         let (px, py, _) = self.panel(&mut cols, "Botões (os mesmos em todos os temas; variantes do Material 3)", row * if wide { 4 } else { 5 } - 12);
@@ -1208,7 +1522,14 @@ impl P<'_, '_> {
         let (vx, hh, cy) = (px + tw * s.slider / 1000, if m3 { 44 } else { k.cb + 6 }, py + 12);
         let st = self.hit(SLIDER, px - 6, cy - 22, tw + 12, 44);
         self.geo.slider = (px, tw, [px - 8, cy - 24, px + pw + 2, py + 42]);
-        if m3 {
+        if let Some(sk) = self.skin {
+            // o trilho do sistema (a coluna do meio das imagens com o valor no mínimo e no máximo) e a alça dele
+            let (lo, hi) = (&sk.g[G_SL][0], &sk.g[G_SL + 1][0]);
+            let thumb = &sk.g[G_THUMB][state_of(st, false)];
+            self.cv.image3(lo, px, cy - lo.h / 2, tw, [0, 0]);
+            self.cv.image3(hi, px, cy - hi.h / 2, vx - px, [0, 0]);
+            self.cv.image(thumb, vx - thumb.w / 2, cy - thumb.h / 2);
+        } else if m3 {
             // referência: trilho de 16 e alça de 4 x 44, com um vão em volta da alça
             self.rr4(px, cy - 8, vx - 6 - px, 16, [8, 2, 2, 8], c.primary);
             self.rr4(vx + 6, cy - 8, px + tw - vx - 6, 16, [2, 8, 8, 2], c.secondary_container);
@@ -1293,18 +1614,16 @@ impl P<'_, '_> {
         let how = if s.hct { "cálculo do Material: a primária tem a matiz da cor, com croma e tom fixos" } else { "direto: a primária é a própria cor escolhida" };
         self.tf(&f.small, px, ty + k.small + 6 + (k.small + 4) / 2, pw, how, c.on_surface_variant);
 
-        self.end_cols(&cols, y + h);
+        self.end_cols(&cols, ct[3]);
         self.clip_end(saved);
     }
 
-    /// A tela de ajustes: esquema, estilo, cor do tema e qualidade dos cantos.
-    fn settings_view(&mut self, x: i32, mut y: i32, w: i32, mut h: i32) {
+    /// A tela de ajustes: esquema, estilo, cor do tema, qualidade dos cantos e o scaffold da janela.
+    fn settings_view(&mut self) {
         let (k, c, f, s) = (self.k, self.c, self.f, self.s);
-        let bh = self.top_bar(x, y, w, "Ajustes");
-        y += bh;
-        h -= bh;
-        let saved = self.clip_begin([x, y, x + w, y + h]);
-        let mut cols = self.cols(x, y, w);
+        let ct = self.page("Ajustes");
+        let saved = self.clip_begin([ct[0], ct[1] - self.lay.s, ct[2], self.h]);
+        let mut cols = self.cols(ct);
         let rh = k.row;
         let rows = |n: i32| rh * n - (rh - k.cb - 2);
 
@@ -1313,10 +1632,20 @@ impl P<'_, '_> {
             self.radio(SCHEME + i as Id, px, py + rh * i as i32, label, s.dark == (i == 1));
         }
 
-        let (px, py, _) = self.panel(&mut cols, "Estilo dos controles", rows(3));
+        let note = k.small + 8;
+        let (px, py, pw) = self.panel(&mut cols, "Estilo dos controles", rows(3) + 12 + k.sw[1] + note);
         for (i, label) in STYLE_NAMES.into_iter().enumerate() {
             self.radio(STYLE + i as Id, px, py + rh * i as i32, label, s.style == i);
         }
+        // o modo host (docs\temas.md §6.1): os controles comuns desenhados pelo sistema
+        let ty = py + rows(3) + 12;
+        self.toggle(NATIVE_SW, px, ty, "Desenhados pelo Windows (WinUI 3)", s.native);
+        let note = if self.native_missing {
+            "O WinUI 3 não está disponível neste sistema."
+        } else {
+            "No Windows 11 com o Windows App Runtime: o sistema desenha, o resto é nosso."
+        };
+        self.tf(&f.small, px, ty + k.sw[1] + 6 + k.small / 2, pw, note, c.on_surface_variant);
 
         // cor do tema: as cores de teste, e se a escolhida passa pelo cálculo de cor do Material
         let sz = k.btn + 8;
@@ -1349,6 +1678,20 @@ impl P<'_, '_> {
             self.radio(CORNERS + i as Id, px, py + rh * i as i32, label, s.low == (i == 1));
         }
 
+        // o scaffold (docs\scaffold.md): a barra de título, os menus na janela e o detalhe do correio em card ou não
+        let head = k.small + 8;
+        let (px, py, pw) = self.panel(&mut cols, "Janela", head + rows(3));
+        let x2 = px + pw / 2;
+        self.t(&f.tiny, px, py + k.small / 2, "Barra de título", c.on_surface_variant, 0);
+        for (i, (label, tb)) in [("Separada", TitleBar::Separate), ("Unificada", TitleBar::Unified), ("Reservada", TitleBar::Reserved)].into_iter().enumerate() {
+            self.radio(TBAR + i as Id, px, py + head + rh * i as i32, label, s.titlebar == tb);
+        }
+        self.t(&f.tiny, x2, py + k.small / 2, "Detalhe do correio", c.on_surface_variant, 0);
+        for (i, label) in ["Em card", "Sem card"].into_iter().enumerate() {
+            self.radio(DETAIL + i as Id, x2, py + head + rh * i as i32, label, s.detail_card == (i == 0));
+        }
+        self.toggle(MENUS_SW, x2, py + head + rh * 2, "Menus na janela", s.menus);
+
         let (px, py, _) = self.panel(&mut cols, "Amostra", k.btn + 12 + k.chip);
         let mut bx = px;
         for (i, (label, v)) in [("Preenchido", Variant::Filled), ("Tonal", Variant::Tonal), ("Contornado", Variant::Outlined), ("Texto", Variant::Text)].into_iter().enumerate() {
@@ -1360,36 +1703,89 @@ impl P<'_, '_> {
         }
         self.toggle(SW, bx + 8, py + k.btn + 12 + (k.chip - k.sw[1]) / 2, "Notificações", s.sw[0]);
 
-        self.end_cols(&cols, y + h);
+        self.end_cols(&cols, ct[3]);
         self.clip_end(saved);
     }
 
     fn draw(&mut self, maximized: bool) {
-        let (c, w, h) = (self.c, self.w, self.h);
+        let (k, c, w, h, lay) = (self.k, self.c, self.w, self.h, self.lay);
         self.fill(0, 0, w, h, c.surface_container);
-        let top = self.frame();
-        let rw = if self.narrow { 0 } else { self.rail(top, h - top, false) };
-        self.geo.content = [rw, top, w, h];
-        let saved = self.clip_begin([rw, top, w, h]);
+        // a cor dos panes sobe por trás das appbars (P5); o card envolve o pane e as appbars dele (C1)
+        for p in &lay.panes {
+            let r = p.rect;
+            match (p.kind, p.bg) {
+                (Kind::Card, _) => self.rr(r[0], r[1], r[2] - r[0], r[3] - r[1], k.r.card + 4, c.surface),
+                (Kind::Fill, Bg::Color(color)) => self.fill(r[0], r[1], r[2] - r[0], r[3] - r[1], color),
+                _ => {}
+            }
+        }
+        // a appbar fora de card com cor pinta a linha inteira (A10)
+        for &(r, color) in &lay.bands {
+            self.fill(r[0], r[1], r[2] - r[0], r[3] - r[1], color);
+        }
+        self.chrome();
+        self.rail_bg = c.surface_container;
+        if lay.rail_w > 0 {
+            self.rail(lay.app_top, h - lay.app_top, false);
+        }
+        (self.geo.content, self.geo.caption, self.geo.compact) = ([lay.rail_w, lay.app_top, w, h], [lay.h0, lay.cap_x], lay.compact);
+        let saved = self.clip_begin([lay.rail_w, 0, w, h]);
         match self.s.view {
-            View::Mail => self.mail_view(rw, top, w - rw, h - top),
-            View::Controls => self.controls_view(rw, top, w - rw, h - top),
-            View::Settings => self.settings_view(rw, top, w - rw, h - top),
+            View::Mail => self.mail_view(),
+            View::Controls => self.controls_view(),
+            View::Settings => self.settings_view(),
+        }
+        // a appbar que o scaffold cria só para o toggle (R1)
+        if let Some(b) = lay.implicit_bar() {
+            self.bar_items(b, false);
         }
         self.clip_end(saved);
-        if self.s.modal {
+        if self.s.modal && lay.rail == RailMode::Modal {
             // o rail como modal: véu sobre a tela, e um clique fora fecha
+            let top = lay.app_top;
             self.layer = 1;
             self.hit(SCRIM, 0, top, w, h - top);
             self.shade(0, top, w, h - top, 0, 82);
             self.rail(top, h - top, true);
             self.layer = 0;
         }
+        self.caption();
         self.popup();
         if !maximized {
             self.cv.outline([0, 0, w, h], c.outline);
         }
     }
+}
+
+/// A tela declarada no scaffold: os panes e as appbars de cada vista, com as medidas do estilo. O S é a margem do
+/// estilo (24 no Material 3 de referência, 16 no Lite, 12 no superdenso).
+fn scaffold(s: &State, k: &Tokens, w: i32, h: i32) -> Layout {
+    let detail = if s.detail_card { Bg::Card } else { Bg::Transparent };
+    let mail_panes = [PaneDecl { background: Bg::Transparent, fr: 2 }, PaneDecl { background: detail, fr: 3 }];
+    // a busca é mais alta que a appbar padrão; a linha fica com a altura dela (A9)
+    let mail_bars = [BarDecl { h: k.search + k.pad, ..BarDecl::default() }, BarDecl::default()];
+    let (page, title) = ([PaneDecl { background: Bg::Transparent, fr: 1 }], [BarDecl::default()]);
+    let (panes, bars): (&[PaneDecl], &[BarDecl]) = match s.view {
+        View::Mail if s.reading => (&mail_panes, &mail_bars),
+        View::Mail => (&mail_panes[..1], &mail_bars[..1]),
+        _ => (&page, &title),
+    };
+    let cfg = Config {
+        titlebar: s.titlebar,
+        menus: s.menus,
+        rail: if s.rail_open { RailMode::Expanded } else { RailMode::Normal },
+        rail_bg: Bg::Transparent,
+        spacing: k.margin,
+        bar_h: k.btn + 16,
+        title_h: TITLE_H,
+        menu_h: k.bar,
+        rail_w: [k.rail, k.rail_open],
+        panes,
+        bars,
+        active: if s.view == View::Mail && s.reading { s.active } else { 0 },
+        compact_below: NARROW,
+    };
+    layout::layout(&cfg, w, h)
 }
 
 impl LiteApp {
@@ -1404,6 +1800,11 @@ impl LiteApp {
             view: View::Mail,
             rail_open: false,
             modal: false,
+            titlebar: TitleBar::Separate,
+            menus: true,
+            detail_card: true,
+            active: 0,
+            native: false,
             sel: 1,
             stars: [false, false, false, false, true, false],
             scroll: 0,
@@ -1421,7 +1822,18 @@ impl LiteApp {
             focus: None,
             popup: None,
         };
-        LiteApp { s, fonts: fonts(host, &STYLES[style]), font_style: style, regions: Vec::new(), hover: None, down: None, dragging: false, geo: Geo::default() }
+        LiteApp {
+            s,
+            fonts: fonts(host, &STYLES[style]),
+            font_style: style,
+            regions: Vec::new(),
+            hover: None,
+            down: None,
+            dragging: false,
+            geo: Geo::default(),
+            skin: None,
+            native_missing: false,
+        }
     }
 
     /// Troca o estilo (as fontes têm o tamanho do estilo).
@@ -1434,6 +1846,14 @@ impl LiteApp {
         if self.font_style != self.s.style {
             self.fonts = fonts(host, &STYLES[self.s.style]);
             self.font_style = self.s.style;
+        }
+        // os controles do sistema: refeitos quando o estilo (as medidas) ou o esquema mudam
+        let key = (self.s.style, self.s.dark);
+        if self.s.native && self.skin.as_ref().map(|sk| sk.key) != Some(key) {
+            self.skin = build_skin(host, key.0, key.1);
+            if self.skin.is_none() {
+                (self.s.native, self.native_missing) = (false, true);
+            }
         }
     }
 
@@ -1466,6 +1886,7 @@ impl LiteApp {
             2 => alloc::vec![
                 chk("Painel de leitura", s.reading, Act::Reading),
                 chk("Rail expandido", s.rail_open, Act::Rail),
+                chk("Barra de título unificada", s.titlebar == TitleBar::Unified, Act::Unified),
                 SEP,
                 chk("Esquema escuro", s.dark, Act::Dark),
                 SEP,
@@ -1513,6 +1934,7 @@ impl LiteApp {
             Act::Reading => s.reading = !s.reading,
             Act::Rail => s.rail_open = !s.rail_open,
             Act::Dark => s.dark = !s.dark,
+            Act::Unified => s.titlebar = if s.titlebar == TitleBar::Unified { TitleBar::Separate } else { TitleBar::Unified },
             Act::Show(view) => self.show(view),
             Act::Star => s.stars[s.sel] = !s.stars[s.sel],
             Act::Folder(i) => s.folder = i,
@@ -1538,7 +1960,10 @@ impl LiteApp {
                 }
             }
             SCRIM => self.s.modal = false,
-            SEARCH_MENU | TOP_MENU => self.s.modal = true,
+            TOP_MENU => self.s.modal = true,
+            BACK => self.s.active = 0,
+            MENUS_SW => self.s.menus = !self.s.menus,
+            NATIVE_SW => self.s.native = !self.s.native,
             RAIL_CFG => self.show(View::Settings),
             MORE => self.s.popup = Some(Popup { x: rect[2] - 240, y: rect[3] + 4, w: 0, items: message_menu(false), bar: None, owner: MORE, selected: None }),
             MENU_BTN => self.s.popup = Some(Popup { x: rect[0], y: rect[3] + 2, w: 0, items: message_menu(true), bar: None, owner: MENU_BTN, selected: None }),
@@ -1555,7 +1980,13 @@ impl LiteApp {
                 }
             }
             _ if (RAIL..RAIL + 2).contains(&id) => self.show(if id == RAIL { View::Mail } else { View::Controls }),
-            _ if (MAIL..MAIL + 6).contains(&id) => (self.s.sel, self.s.scroll) = (n(MAIL), 0),
+            _ if (MAIL..MAIL + 6).contains(&id) => {
+                (self.s.sel, self.s.scroll) = (n(MAIL), 0);
+                // em tela pequena, abrir o email mostra o pane do detalhe
+                if self.geo.compact {
+                    self.s.active = 1;
+                }
+            }
             _ if (STAR..STAR + 6).contains(&id) => (self.s.stars[n(STAR)], local) = (!self.s.stars[n(STAR)], true),
             _ if (SEG..SEG + 3).contains(&id) => self.s.seg = n(SEG),
             _ if (CHECK..CHECK + 2).contains(&id) => (self.s.check[n(CHECK)], local) = (!self.s.check[n(CHECK)], true),
@@ -1568,6 +1999,8 @@ impl LiteApp {
             _ if (STYLE..STYLE + 3).contains(&id) => (self.s.style, self.s.scroll, self.s.scroll2) = (n(STYLE), 0, 0),
             _ if (SEED..SEED + SEEDS.len() as Id).contains(&id) => self.s.seed = n(SEED),
             _ if (CORNERS..CORNERS + 2).contains(&id) => self.s.low = id == CORNERS + 1,
+            _ if (TBAR..TBAR + 3).contains(&id) => self.s.titlebar = [TitleBar::Separate, TitleBar::Unified, TitleBar::Reserved][n(TBAR)],
+            _ if (DETAIL..DETAIL + 2).contains(&id) => self.s.detail_card = id == DETAIL,
             _ if id >= ITEM => {
                 if let Some(p) = self.s.popup.take()
                     && let Some(item) = p.items.get(n(ITEM))
@@ -1618,7 +2051,9 @@ impl App for LiteApp {
                 _ => {}
             }
         }
-        if y < TITLE_H && x < win.w - 46 * 3 { Part::Caption } else { Part::Client }
+        // a faixa dos botões da janela arrasta onde não há controle: também a appbar na barra unificada
+        let [h0, cap_x] = self.geo.caption;
+        if y < h0 && x < cap_x && !self.over() && self.region_at(x, y).is_none() { Part::Caption } else { Part::Client }
     }
 
     fn mouse(&mut self, host: &mut dyn Host, _win: Window, kind: Mouse, x: i32, y: i32) -> Reply {
@@ -1729,11 +2164,11 @@ impl App for LiteApp {
 
     fn paint(&mut self, cv: &mut Canvas, win: Window) {
         self.regions.clear();
-        let narrow = win.w < NARROW;
-        if !narrow {
+        if win.w >= NARROW {
             self.s.modal = false;
         }
         let s = &self.s;
+        let lay = scaffold(s, &STYLES[s.style], win.w, win.h);
         let mut p = P {
             cv,
             k: &STYLES[s.style],
@@ -1747,9 +2182,12 @@ impl App for LiteApp {
             clip: [0, 0, win.w, win.h],
             w: win.w,
             h: win.h,
-            narrow,
+            lay: &lay,
+            rail_bg: 0,
             m3: s.style == 0,
             geo: self.geo,
+            skin: if s.native { self.skin.as_ref() } else { None },
+            native_missing: self.native_missing,
         };
         p.draw(win.maximized);
         self.geo = p.geo;

@@ -283,4 +283,94 @@ impl<'a> Canvas<'a> {
         self.text(font, x, (r[3] - r[1] - font.height) / 2, text, colorref);
         self.leave(saved);
     }
+
+    /// A imagem com o canto em (x, y), por cima do que já está desenhado.
+    pub fn image(&mut self, img: &Image, x: i32, y: i32) {
+        self.image3(img, x, y, img.w, [0, 0]);
+    }
+
+    /// A imagem na largura `w`, esticada pelo miolo: as `caps` colunas da esquerda e da direita ficam como estão e
+    /// a coluna do meio se repete (é como um botão desenhado numa largura serve para qualquer rótulo). Na largura da
+    /// própria imagem, ela sai como é.
+    pub fn image3(&mut self, img: &Image, x: i32, y: i32, w: i32, caps: [i32; 2]) {
+        let Some([x0, y0, x1, y1]) = self.clipped([x, y, x + w, y + img.h]) else { return };
+        let [ox, oy] = self.origin;
+        let l = caps[0].min(w / 2).min(img.w);
+        let r = caps[1].min(w - l).min(img.w - l);
+        let mid = ((l + (img.w - r)) / 2).clamp(0, img.w - 1);
+        for py in y0..y1 {
+            let src = ((py - oy - y) * img.w) as usize;
+            let row = (py * self.w) as usize;
+            for px in x0..x1 {
+                let dx = px - ox - x;
+                let sx = if w == img.w || dx < l {
+                    dx
+                } else if dx >= w - r {
+                    img.w - (w - dx)
+                } else {
+                    mid
+                };
+                let s = img.px[src + sx as usize];
+                let d = &mut self.pixels[row + px as usize];
+                *d = over(s, *d);
+            }
+        }
+    }
+}
+
+/// `s` (pré-multiplicado, 0xAARRGGBB) por cima de `d` (0x00RRGGBB).
+fn over(s: u32, d: u32) -> u32 {
+    let a = s >> 24;
+    if a == 0 {
+        return d;
+    }
+    if a == 255 {
+        return s & 0xFF_FFFF;
+    }
+    let k = 255 - a;
+    let ch = |sh: u32| ((s >> sh & 255) + ((d >> sh & 255) * k + 127) / 255).min(255) << sh;
+    ch(0) | ch(8) | ch(16)
+}
+
+/// Uma cor pré-multiplicada (0xAARRGGBB) por cima de um COLORREF, dando um COLORREF.
+pub fn over_colorref(s: u32, under: u32) -> u32 {
+    let p = over(s, pixel(under));
+    pixel(p)
+}
+
+/// Uma imagem com alfa pré-multiplicado: `0xAARRGGBB`, linha a linha, de cima para baixo. São as imagens que o
+/// sistema desenha para o tema no modo host (`docs\temas.md` §6.1).
+#[derive(Clone, Default)]
+pub struct Image {
+    pub w: i32,
+    pub h: i32,
+    pub px: Vec<u32>,
+}
+
+impl Image {
+    /// O retângulo dos pixels que não são transparentes (vazio se a imagem toda é).
+    pub fn bounds(&self) -> Rect {
+        let mut b = [self.w, self.h, 0, 0];
+        for y in 0..self.h {
+            for x in 0..self.w {
+                if self.px[(y * self.w + x) as usize] >> 24 != 0 {
+                    b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+                }
+            }
+        }
+        b
+    }
+
+    /// O pedaço `r` da imagem.
+    pub fn crop(&self, r: Rect) -> Image {
+        let [x0, y0, x1, y1] = [r[0].max(0), r[1].max(0), r[2].min(self.w), r[3].min(self.h)];
+        if x0 >= x1 || y0 >= y1 {
+            return Image::default();
+        }
+        let mut px = Vec::with_capacity(((x1 - x0) * (y1 - y0)) as usize);
+        for y in y0..y1 {
+            px.extend_from_slice(&self.px[(y * self.w + x0) as usize..(y * self.w + x1) as usize]);
+        }
+        Image { w: x1 - x0, h: y1 - y0, px }
+    }
 }

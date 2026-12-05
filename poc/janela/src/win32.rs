@@ -6,7 +6,9 @@
 //! caractere é desenhado pelo GDI num bitmap em memória e o que fica é a cobertura de cada pixel; daí em diante quem
 //! desenha o texto é o `Canvas`, igual em todo host.
 use crate::app::{App, Command, Host, Key, Mouse, Reply, Window};
-use crate::canvas::{Canvas, Font, Glyph, Glyphs, Rect};
+use crate::canvas::{Canvas, Font, Glyph, Glyphs, Image, Rect};
+use crate::winui::Painter;
+use alloc::string::String;
 use alloc::boxed::Box;
 use crate::frame::Part;
 use alloc::vec::Vec;
@@ -154,6 +156,31 @@ pub fn exit(code: u32) -> ! {
 
 pub fn ticks() -> u32 {
     unsafe { GetTickCount() }
+}
+
+/// A memória do processo em KB: o conjunto de trabalho e a memória privada. `None` onde a função não existe (ela
+/// está no kernel32 desde o Windows 7; antes, no psapi).
+pub fn memory_kb() -> Option<(u32, u32)> {
+    #[link(name = "kernel32", kind = "raw-dylib", import_name_type = "undecorated")]
+    unsafe extern "system" {
+        fn LoadLibraryA(name: *const u8) -> Handle;
+        fn GetProcAddress(module: Handle, name: *const u8) -> *const c_void;
+    }
+    unsafe {
+        let k = LoadLibraryA(b"kernel32.dll\0".as_ptr());
+        let f = GetProcAddress(k, b"K32GetProcessMemoryInfo\0".as_ptr());
+        if f.is_null() {
+            return None;
+        }
+        let f: unsafe extern "system" fn(Handle, *mut [usize; 10], u32) -> i32 = core::mem::transmute(f);
+        // PROCESS_MEMORY_COUNTERS: cb, faltas de página, pico e conjunto de trabalho, os pools, a memória privada
+        let mut c = [0usize; 10];
+        c[0] = core::mem::size_of::<[usize; 10]>();
+        if f(-1, &mut c, c[0] as u32) == 0 {
+            return None;
+        }
+        Some(((c[3] / 1024) as u32, (c[8] / 1024) as u32))
+    }
 }
 
 /// A linha de comando, depois do nome do programa.
@@ -317,6 +344,37 @@ impl Host for Win32 {
         }
         colors
     }
+
+    /// O WinUI 3 desenha, numa thread própria (`winui.rs`); ela sobe no primeiro pedido e fica.
+    fn native(&mut self, markup: &str, parts: &[(&str, &str, u32)]) -> Option<Vec<Image>> {
+        unsafe {
+            let log = &mut *(&raw mut NATIVE_LOG);
+            let painter = &mut *(&raw mut PAINTER);
+            if painter.is_none() {
+                let start = ticks();
+                *painter = Some(Painter::start(log));
+                log.push_str("subir o pintor: ");
+                crate::rt::number(log, ticks().wrapping_sub(start));
+                log.push_str(" ms\r\n");
+            }
+            let start = ticks();
+            let images = painter.as_mut()?.as_mut()?.render(markup, parts, log);
+            log.push_str("desenhar ");
+            crate::rt::number(log, parts.len() as u32);
+            log.push_str(" partes: ");
+            crate::rt::number(log, ticks().wrapping_sub(start));
+            log.push_str(" ms\r\n");
+            images
+        }
+    }
+}
+
+static mut PAINTER: Option<Option<Painter>> = None;
+static mut NATIVE_LOG: String = String::new();
+
+/// O que o pintor do sistema fez até agora: o runtime achado, os tempos e os passos que falharam.
+pub fn native_log() -> &'static str {
+    unsafe { (*(&raw const NATIVE_LOG)).as_str() }
 }
 
 // ------------------------------------------------------------------------------------------------------- a janela

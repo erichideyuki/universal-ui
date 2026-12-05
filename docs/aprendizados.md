@@ -163,6 +163,11 @@ aberto.
   "sem serifa, largura variável" cai em Arial. Cada tema vai precisar de uma lista de alternativas por sistema.
 - **Não medido:** Eudora, Pegasus e Netscape (dependem de download que o Eric precisa aprovar); memória nessa
   comparação.
+- **O WinUI 3 como pintor [medido, Windows 11, 2026-12-04]:** o `material.exe` pede ao WinUI 3 os controles
+  comuns e os desenha com o texto e o layout dele mesmo (`docs\temas.md` §6.1).
+  - Funciona sem o bootstrapper do Windows App SDK e sem `std`.
+  - Desenhar os 53 controles leva de 610 a 780 ms.
+  - O custo é a memória: o processo vai de 10 para 91 MB e fica assim. O executável cresce 36 KB.
 
 ## 5. Material para desktop ("Material lite")
 
@@ -172,10 +177,11 @@ Mockup em `poc\material-desktop\index.html` (canvas 2D) e o mesmo compilado em `
 
 - Os componentes do Material têm uma versão lite para hardware fraco: um Material com cara de desktop, com
   controles compactos, perto do que eram as aplicações desktop.
-- Os botões Material são componentes diferentes dos "botões nativos": iguais em todos os temas de sistema, com as
-  variantes do M3 (filled, tonal, outlined, text), mas com raio menor que o canto cheio.
+- ~~Os botões Material são componentes diferentes dos "botões nativos": iguais em todos os temas de sistema~~
+  (substituído em 2026-12-03, ver abaixo). No tema Material, têm as variantes do M3 (filled, tonal, outlined,
+  text), com raio menor que o canto cheio.
 - Efeitos caros como o canto arredondado têm um parâmetro de baixa resolução.
-- As cores são as do Material, não a "cor de janela" do sistema.
+- ~~As cores são as do Material, não a "cor de janela" do sistema~~ (vale só no tema Material, desde 2026-12-03).
 - No rail, o destino escolhido é o bloco inteiro pintado, com leve arredondado e sem borda sólida.
 - O raio não é único. Lite: 12 px em cartão, botão, barra de busca e item do rail expandido; 8 px em menu, item
   de menu, item do rail recolhido, FAB, chip, avatar e botão de ícone; 4 px em campo de texto e no destaque da
@@ -204,6 +210,33 @@ Mockup em `poc\material-desktop\index.html` (canvas 2D) e o mesmo compilado em `
   34 ms, trocar de email 110 ms, rolar o detalhe 160 ms, trocar o esquema 140 ms.
 - **Animação:** a POC não tem animação, sombra borrada nem ripple. A centenas de milissegundos por quadro, o
   Material num P100 tem de rodar sem movimento.
+
+**Mudança de direção [D] (2026-12-03):** o Material deixa de ter cara de Material em qualquer tema. Os
+componentes do Material passam a ser escritos sobre componentes comuns de desktop, e cada tema os desenha do seu
+jeito (no 9x, o filled é o botão padrão em relevo; no macOS, o botão azul). O Material 3 vira um tema entre os
+outros. A arquitetura proposta, a tabela de como cada tema desenha cada componente e o mockup estão em
+`docs\temas.md` e `poc\temas-desktop\`.
+
+**Revisão no mesmo dia [D]:** de manhã entrou "o layout do host tem de funcionar" (o app se arruma como o desktop
+em uso). Depois de ver o mockup, o Eric descartou: o layout é o que o dev definiu, e o motor não troca o arranjo
+por plataforma. Saber o que um cartão vira no Windows seria arrogância da biblioteca; quando vier o requisito,
+entra substituição de recursos por destino, decidida pelo dev (`docs\temas.md` §1.1). Os layouts de plataforma
+saíram do mockup.
+
+O que o mockup mostrou:
+
+- **O tema sozinho, sobre o arranjo do app, já dá cara de cada plataforma.** O mockup chegou a ter layouts de
+  plataforma (onde ficam navegação, lista, barra de ferramentas); o tema 9x sobre o scaffold do Material saiu
+  coerente, e foi isso que permitiu fixar o arranjo no do app e variar só o desenho.
+- **Os menus precisam ser dados.** Uma lista só de comandos, distribuída pela convenção do host, dá a barra global
+  do Mac (com o menu do app), a barra do Windows e o menu principal do GNOME sem nada no app.
+- **O que é do sistema e não é arranjo segue o host:** a barra global no Mac, a forma do diálogo e a ordem dos
+  botões, ⌘ ou Ctrl. Os botões da janela são da moldura, que tem tema próprio.
+- **Na web, o host é pouco visível:** o navegador não diz qual é o ambiente do Linux, nem Windows 10 de 11 sem
+  as dicas de alta entropia, e a cor `AccentColor` do CSS vem fixa (`#0075ff`) no Chrome [medido].
+- Cada tema precisou de pouco código por cima de duas bases (`FLAT` para os planos, `CLASSIC` para os de
+  relevo): o grosso da diferença está em medidas e cores, e em algumas peças (semáforo, abas segmentadas,
+  alternador de vistas).
 
 ## 6. Margem de otimização (pergunta do Eric em 2026-12-03)
 
@@ -237,8 +270,13 @@ por isso a repintura total tem de ser rara.
 - A linguagem de primeira classe para código único (Rust, marcação compilada, subconjunto de TS com runtime
   nosso, TS → .NET) e o coletor de lixo.
 - `<input>` ou contenteditable no campo de texto da web.
-- Scaffold nos temas de sistema antigo: barra inferior e FAB, ou menu e barra de ferramentas?
+- ~~Scaffold nos temas de sistema antigo: barra inferior e FAB, ou menu e barra de ferramentas?~~ Respondido:
+  o scaffold é o do app em qualquer tema; cada tema só desenha (`docs\temas.md` §1.1).
+- Temas: substituição por destino; XP e 7 na lista; outros desktops do Linux; peças nativas do macOS contra a
+  moldura nossa; alto contraste (`docs\temas.md` §10).
 - Texto no nativo: medição, shaping, edição e IME. Acessibilidade nativa (UIA/MSAA, AT-SPI...). i18n e RTL.
 - Profundidade de cor no 9x (256 cores e 16 bits) e a memória do buffer retido (3 MB em 1040×720 a 32 bits).
 - Licença (o código portado do box é LGPL), lista de temas e pisos por plataforma.
+- O pintor do WinUI 3 custa uns 80 MB que ficam no processo. As saídas possíveis: um processo auxiliar que
+  desenha e sai, desmontar o XAML depois de desenhar ou aceitar o custo.
 - O symlink `CLAUDE.md` → `AGENTS.md` não foi criado (o Windows negou por falta de privilégio).
