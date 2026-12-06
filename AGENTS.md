@@ -9,8 +9,10 @@ Marcas usadas abaixo: **[D]** diretiva do Eric; **[P]** proposta ainda não apro
 
 ## Regras de trabalho
 
-- Documentação, specs e comentários em português do Brasil; identificadores e API pública em inglês.
+- Código, identificadores, API pública, nomes de arquivo, pastas e specs em inglês (2026-12-05); o que está em
+  português, inclusive este arquivo, migra aos poucos. A conversa com o Eric é em português do Brasil.
 - Commit só quando o Eric pedir.
+- O trabalho segue o workflow F de `docs\workflows.md` (planejar, céticos, implementar, céticos, testar em hosts).
 - `CLAUDE.md` só importa este arquivo (uma linha, `@AGENTS.md`). Edite sempre o `AGENTS.md`.
 - Nenhum bitmap, tema, ícone ou fonte de outro fornecedor entra no repositório. Os temas de sistema operacional
   são desenho nosso, do zero (mesma regra do UniversalBox, `docs\projeto\18-visual-dos-controles.md` §3). [P]
@@ -41,6 +43,7 @@ Marcas usadas abaixo: **[D]** diretiva do Eric; **[P]** proposta ainda não apro
 
 | caminho | o que tem |
 |---|---|
+| `docs\workflows.md` (neste repositório) | o workflow F, o fluxo próprio desta biblioteca: papéis e modelos, céticos, teste por artefato, matriz de hosts, trilha de desempenho e portão de commit |
 | `docs\aprendizados.md` (neste repositório) | o que as POCs mediram e o que ficou em aberto; ponto de partida da spec |
 | `docs\temas.md` (neste repositório) | host, tema dos controles e moldura como escolhas separadas; os componentes comuns; as convenções e o modo host de cada plataforma |
 | `docs\scaffold.md` (neste repositório) | o modelo do scaffold: panes, `scaffold-spacing`, appbars em linhas e colunas, barra de título e toggle do rail; exemplos e perguntas em aberto |
@@ -72,6 +75,12 @@ do lado limpo.
 
 ## Decisões aprovadas
 
+- **Licença (2026-12-05):** MPL-2.0, a mesma do UniversalBox (`..\universal-box\docs\projeto\11-licencas-e-clean-room.md`),
+  sem a marca "Incompatible With Secondary Licenses". O texto oficial está em `LICENSE`, e os manifestos
+  (`Cargo.toml`, `package.json`) declaram `MPL-2.0`. Motivo, o mesmo do UniversalBox: não impedir ninguém de
+  publicar um app que use a biblioteca. Código de terceiros (de outra biblioteca de UI ou de qualquer outro projeto) não entra
+  copiado nem portado; dependência nova só com licença compatível com a MPL-2.0. Os céticos do workflow F revisam
+  isso (`docs\workflows.md`).
 - **Formulários na web (2026-12-02):** os controles são form-associated custom elements (`ElementInternals`), sem
   input nativo escondido. Isso sobe o piso da web para Chrome 77, Firefox 98 e Safari 16.4 (onde `ElementInternals`
   existe), o que é aceito.
@@ -168,5 +177,5 @@ do lado limpo.
 ## Em aberto
 
 Nada mais de arquitetura está decidido além das diretivas e das decisões acima. As decisões pendentes (renderização na web, modelo de
-API, texto, customização, licença, lista de temas e pisos por plataforma) estão em discussão com o Eric; registre
+API, texto, customização, lista de temas e pisos por plataforma) estão em discussão com o Eric; registre
 cada uma aqui quando ele aprovar.

@@ -1,5 +1,6 @@
 {
   "name": "uui-poc-tests",
+  "license": "MPL-2.0",
   "private": true,
   "type": "module",
   "scripts": {

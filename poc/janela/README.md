@@ -23,8 +23,8 @@ janela.exe /test              # o laço de mensagens com a janela fora da tela e
 Novo aqui: as molduras do 9x e do 10/11 (no box quem as desenha é o host), o `Canvas`, o contrato `App`/`Host`
 (`src/app.rs`), o host do Windows com API de 95 (`src/win32.rs`) e a tela de exemplo (`src/demo.rs`).
 
-O código do box é LGPL-3.0-or-later e o do cliente do Linux (X11, `host/linux/client`) não veio ainda. A licença
-do Universal UI segue em aberto.
+O código do box é MPL-2.0, como o do Universal UI (2026-12-05), e o do cliente do Linux (X11, `host/linux/client`)
+não veio ainda.
 
 ## Como funciona
 

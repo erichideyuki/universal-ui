@@ -134,8 +134,8 @@ Nada aqui está decidido; é o que a conversa estabeleceu.
 ## 4. A janela nossa no desktop (`poc\janela`)
 
 Moldura e controles desenhados por nós num canvas em memória, com o que veio do UniversalBox portado (não
-copiado: lá o código é preso à sessão do box). O código do box é LGPL-3.0-or-later e a licença daqui está em
-aberto.
+copiado: lá o código é preso à sessão do box). O código do box e o daqui são MPL-2.0 (2026-12-05; até então o do
+box era LGPL-3.0-or-later e a licença daqui estava em aberto).
 
 - **Moldura própria com o sistema arrastando:** a janela precisa de `WS_THICKFRAME` para o Windows aceitar a
   borda que o `WM_NCHITTEST` informa, e o `WM_NCCALCSIZE` devolve o cliente inteiro para a borda do sistema não
@@ -276,7 +276,7 @@ por isso a repintura total tem de ser rara.
   moldura nossa; alto contraste (`docs\temas.md` §10).
 - Texto no nativo: medição, shaping, edição e IME. Acessibilidade nativa (UIA/MSAA, AT-SPI...). i18n e RTL.
 - Profundidade de cor no 9x (256 cores e 16 bits) e a memória do buffer retido (3 MB em 1040×720 a 32 bits).
-- Licença (o código portado do box é LGPL), lista de temas e pisos por plataforma.
+- Lista de temas e pisos por plataforma. (A licença foi decidida em 2026-12-05: MPL-2.0, como a do box.)
 - O pintor do WinUI 3 custa uns 80 MB que ficam no processo. As saídas possíveis: um processo auxiliar que
   desenha e sai, desmontar o XAML depois de desenhar ou aceitar o custo.
 - O symlink `CLAUDE.md` → `AGENTS.md` não foi criado (o Windows negou por falta de privilégio).

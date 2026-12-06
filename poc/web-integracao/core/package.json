@@ -1,5 +1,6 @@
 {
   "name": "uui-poc-core",
+  "license": "MPL-2.0",
   "version": "0.0.1",
   "private": true,
   "description": "POC: custom elements no light DOM, pintados em canvas por um motor em Wasm.",
