@@ -1,238 +1,235 @@
 # Universal UI
 
-Motor leve, em Rust, para construir aplicações multiplataforma que rodam do Windows 9x em diante, inclusive em
-hardware antigo e fraco, e na web. Primeiro consumidor: o configurador do UniversalBox
-(`..\universal-box`, `docs\configurador\`). Meta de longo prazo: substituir o
-`D:\Projects\universal-material` e o `D:\Projects\data-grid`.
+A lightweight engine, in Rust, for building cross-platform applications that run from Windows 9x onwards, including
+on old and weak hardware, and on the web. First consumer: the UniversalBox configurator (`..\universal-box`,
+`docs\configurador\`). Long-term goal: replace `D:\Projects\universal-material` and `D:\Projects\data-grid`.
 
-Marcas usadas abaixo: **[D]** diretiva do Eric; **[P]** proposta ainda não aprovada.
+Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 
-## Regras de trabalho
+## Working rules
 
-- Código, identificadores, API pública, nomes de arquivo, pastas e specs em inglês (2026-12-05); o que está em
-  português, inclusive este arquivo, migra aos poucos. A conversa com o Eric é em português do Brasil.
-- Commit só quando o Eric pedir.
-- O trabalho segue o workflow F de `docs\workflows.md` (planejar, céticos, implementar, céticos, testar em hosts).
-- `CLAUDE.md` só importa este arquivo (uma linha, `@AGENTS.md`). Edite sempre o `AGENTS.md`.
-- Nenhum bitmap, tema, ícone ou fonte de outro fornecedor entra no repositório. Os temas de sistema operacional
-  são desenho nosso, do zero (mesma regra do UniversalBox, `docs\projeto\18-visual-dos-controles.md` §3). [P]
+- Code, identifiers, public API, file and folder names, and specs are in English (2026-12-05); what is still in
+  Portuguese migrates gradually (this file was migrated on 2026-12-15). Conversation with Eric is in Brazilian
+  Portuguese.
+- Commit only when Eric asks.
+- Work follows workflow F in `docs\workflows.md` (plan, sceptics, implement, sceptics, test on hosts).
+- `CLAUDE.md` only imports this file (one line, `@AGENTS.md`). Always edit `AGENTS.md`.
+- No bitmap, theme, icon or font from another vendor goes into the repository. Operating-system themes are our own
+  design, from scratch (same rule as the UniversalBox, `docs\projeto\18-visual-dos-controles.md` §3). [P]
 
-## Diretivas [D] (2026-12-02)
+## Directives [D] (2026-12-02)
 
-- **Alvos:** Windows 9x em diante, os demais desktops, mobile e web. Um único codebase em Rust, com pacotes para
-  outras linguagens (Node, C#, Java...).
-- **Leve:** poucos MB compilado e pouco consumo de memória. Há marcos de teste em SO antigo (frequentes, em
-  hardware moderno) e em hardware antigo simulado (menos frequentes).
-- **Temas:** o visual de cada sistema operacional é um tema, mais o Material Design 3. Qualquer tema roda em
-  qualquer sistema.
-- **Tema nativo:** opcionalmente, o tema lê o ambiente do host: cor da barra de título, alto contraste, claro ou
-  escuro, animações ligadas ou não, preferência de movimento. Vale também na web.
-- **Escala e fontes do host:** a escala de vídeo do sistema, o tamanho de fonte escolhido pelo usuário e ajustes
-  parecidos são respeitados.
-- **Compatibilidade de navegador:** na web, o piso é amplo, da ordem do de um Bootstrap (citado como exemplo, não
-  como número exato). Um recurso da plataforma web de que a biblioteca precise pode subir o piso (caso do
-  form-associated, abaixo). O que não pode é o piso ficar em "só navegador recente" por causa do Wasm ou da cadeia
-  de compilação: o Wasm continua restrito ao WebAssembly 1.0. "Plataforma antiga" vale para o desktop, não para a
-  web. O piso do Universal Office (só navegadores atuais, `D:\Projects\OfficeNext\README.md` §Browser support) não basta.
-- **Moldura:** no desktop, a moldura da janela é desenhada por nós.
-- **Layout:** a estrutura de layout do Material Design 3 é a base.
-- **Tokens:** tokens de layout no modelo do Material 3; na web, são variáveis CSS.
-- **Componentes:** todos os do universal-material e do data-grid serão implementados, com a API pensada do zero.
+- **Targets:** Windows 9x onwards, the other desktops, mobile and web. A single Rust codebase, with packages for
+  other languages (Node, C#, Java...).
+- **Lightweight:** a few MB compiled and low memory use. There are test milestones on old OSes (frequent, on modern
+  hardware) and on simulated old hardware (less frequent).
+- **Themes:** the look of each operating system is a theme, plus Material Design 3. Any theme runs on any system.
+- **Native theme:** optionally, the theme reads the host environment: title bar colour, high contrast, light or
+  dark, animations on or off, motion preference. This applies on the web too.
+- **Host scale and fonts:** the system display scale, the font size chosen by the user and similar settings are
+  respected.
+- **Browser compatibility:** on the web, the floor is broad, on the order of Bootstrap's (cited as an example, not
+  as an exact number). A web platform feature the library needs may raise the floor (the form-associated case,
+  below). What is not allowed is a floor of "recent browsers only" because of Wasm or the toolchain: Wasm stays
+  restricted to WebAssembly 1.0. "Old platform" applies to desktop, not to the web. The Universal Office floor
+  (current browsers only, `D:\Projects\OfficeNext\README.md` §Browser support) is not enough.
+- **Frame:** on desktop, the window frame is drawn by us.
+- **Layout:** the Material Design 3 layout structure is the base.
+- **Tokens:** layout tokens follow the Material 3 model; on the web, they are CSS variables.
+- **Components:** every component of universal-material and data-grid will be implemented, with the API designed
+  from scratch.
 
-## Estrutura e fronteira com a personalidade [P] (2026-12-08)
+## Structure and the boundary with the personality [P] (2026-12-08)
 
-- **Crates em `crates\`, prefixo `uui-`.** A fronteira com as personalidades do UniversalBox são três crates
-  `no_std`, sem `unsafe`:
-  - `uui-scene`: o `Target`, as primitivas do degrau 0;
-  - `uui-theme`: o `Theme`, que pinta o cromo por parte e estado;
-  - `uui-text`: o `TextEngine`.
-- **Quem é dono de quê:** a personalidade é dona do que o programa observa; o universal-ui, dos pixels do cromo e
-  da rasterização do texto.
-- Contrato, estrutura de crates e o workflow F nessa fronteira: `docs\estrutura-e-fronteira.md`.
-- A lista curta para os prompts dos implementadores do Win32: `docs\regras-para-a-personalidade.md`.
-- Pipeline e renderers (software por faixa, GDI, GPU) e o plano de medição: `docs\tecnica-de-desenho.md`.
-- **Tema do XP [D] (2026-12-08):**
-  - o Luna não entra, porque nenhum recurso visual da Microsoft pode ser usado;
-  - o padrão é um "XP-like moderno", desenho nosso, que cabe no i586 com 16 MB. Vale para tudo, da moldura aos
-    controles, aos menus, à barra de tarefas e ao Iniciar, porque os controles também são protegidos. Nenhum bitmap,
-    medida ou cor exata do Luna; ícones e papel de parede nossos. Especificação: `docs\tema-xp-like.md`;
-  - um `.msstyles` fornecido pelo usuário é suportado como fonte de tema, lido em tempo de execução e nunca
-    versionado, nem como teste. O formato vem só pela ponte (`..\universal-box\docs\plataformas\xp\`).
+- **Crates in `crates\`, prefix `uui-`.** The boundary with the UniversalBox personalities is three `no_std` crates,
+  without `unsafe`:
+  - `uui-scene`: the `Target`, the tier-0 primitives;
+  - `uui-theme`: the `Theme`, which paints the chrome by part and state;
+  - `uui-text`: the `TextEngine`.
+- **Who owns what:** the personality owns what the program observes; universal-ui owns the chrome pixels and the
+  text rasterization.
+- Contract, crate structure and workflow F at this boundary: `docs\estrutura-e-fronteira.md`.
+- The short list for the Win32 implementers' prompts: `docs\regras-para-a-personalidade.md`.
+- Pipeline and renderers (banded software, GDI, GPU) and the measurement plan: `docs\tecnica-de-desenho.md`.
+- **XP theme [D] (2026-12-08):**
+  - Luna is out, because no Microsoft visual resource may be used;
+  - the default is a "modern XP-like", our own design, that fits an i586 with 16 MB. It covers everything, from the
+    frame to the controls, menus, taskbar and Start, because the controls are protected too. No bitmap, measurement
+    or exact colour from Luna; our own icons and wallpaper. Specification: `docs\tema-xp-like.md`;
+  - a user-supplied `.msstyles` is supported as a theme source, read at run time and never versioned, not even as a
+    test. The format comes only through the bridge (`..\universal-box\docs\plataformas\xp\`).
 
-  Detalhes: `docs\estrutura-e-fronteira.md` §3.6 e `docs\tecnica-de-desenho.md` §3.7.
-- **Temas de época validados em mockup [D] (2026-12-08):** `docs\mockups\xp-like.html` e `docs\mockups\7-like.html`,
-  HTML autocontido.
-  - **XP-like:** o mockup segue o `docs\tema-xp-like.md`. O último botão do título termina na linha da área cliente,
-    sem invadir a borda.
-  - **7-like moderno**, especificado em `docs\tema-7-like.md`, desenho nosso:
-    - moldura de vidro claro azul-céu em quatro níveis (com desfoque na GPU, translúcido sem desfoque, opaco e sem
-      efeito);
-    - botões com brilho em dois tons;
-    - botões do título em grupo solto, centrado no título e alinhado à área cliente (a faixa colada no topo foi
-      descartada por ser o traço mais reconhecível do original);
-    - check box e rádio marcados cheios de azul.
-  - **O UniversalBox não tem área de trabalho, barra de tarefas nem Iniciar:** as janelas dos programas aparecem como
-    janelas no host.
-  - **Em aberto:** 7L6 a 7L10 do `tema-7-like.md`, entre elas o compositor do host para o vidro e a conferência pelo
-    lado sujo.
+  Details: `docs\estrutura-e-fronteira.md` §3.6 and `docs\tecnica-de-desenho.md` §3.7.
+- **Era themes validated in mockups [D] (2026-12-08):** `docs\mockups\xp-like.html` and `docs\mockups\7-like.html`,
+  self-contained HTML.
+  - **XP-like:** the mockup follows `docs\tema-xp-like.md`. The last title button ends on the client area line,
+    without crossing into the border.
+  - **Modern 7-like**, specified in `docs\tema-7-like.md`, our own design:
+    - a light sky-blue glass frame in four levels (blurred on the GPU, translucent without blur, opaque, and no
+      effect);
+    - buttons with a two-tone gloss;
+    - title buttons as a loose group, centred on the title and aligned with the client area (the strip attached to
+      the top was dropped as the most recognisable trait of the original);
+    - checked check boxes and radio buttons filled with blue.
+  - **The UniversalBox has no desktop, taskbar or Start:** program windows appear as windows on the host.
+  - **Open:** 7L6 to 7L10 in `tema-7-like.md`, among them the host compositor for the glass and the check by the
+    dirty side.
 
-## Referências
+## References
 
-| caminho | o que tem |
+| path | what it has |
 |---|---|
-| `docs\workflows.md` (neste repositório) | o workflow F, o fluxo próprio desta biblioteca: papéis e modelos, céticos, teste por artefato, matriz de hosts, trilha de desempenho e portão de commit |
-| `docs\aprendizados.md` (neste repositório) | o que as POCs mediram e o que ficou em aberto; ponto de partida da spec |
-| `docs\temas.md` (neste repositório) | host, tema dos controles e moldura como escolhas separadas; os componentes comuns; as convenções e o modo host de cada plataforma |
-| `docs\scaffold.md` (neste repositório) | o modelo do scaffold: panes, `scaffold-spacing`, appbars em linhas e colunas, barra de título e toggle do rail; exemplos e perguntas em aberto |
-| `docs\wrappers.md` (neste repositório) | a entrada nos ecossistemas existentes: wrappers finos, a API de embutir, o encaixe por anfitriã e o conteúdo da anfitriã dentro dos nossos componentes |
-| `poc\scaffold\` (neste repositório) | o motor do scaffold (`scaffold.js`), a página com as situações no estilo da grade do M3 (`index.html`) e o Correio ao vivo, numa janela que se redimensiona (`live.html`) |
-| `poc\temas-desktop\` (neste repositório) | mockup em canvas do mesmo app em cada tema de sistema, com moldura à parte e host simulado ou detectado; a tela é montada pelo motor do scaffold (página em `/temas-desktop/`, o servidor serve `poc`) |
-| `poc\material-desktop\` (neste repositório) | mockup em canvas do "Material para desktop" (Material 3 de referência, Lite e superdenso); a versão compilada é o `material.exe` de `poc\janela` |
-| `poc\web-integracao\` (neste repositório) | POC do canvas com Vue, React, Angular, HTML do servidor e navegadores do piso; resultados no `README.md` de lá |
-| `poc\signals\` (neste repositório) | POC de um runtime de signals em Rust: tempo e memória numa tela pesada, e a pesquisa de GCs em Rust |
-| `poc\janela\` (neste repositório) | POC de uma janela nossa no desktop (Win32 com API de 95), com os visuais e a moldura portados do box; o `material.exe` monta a tela com o motor do scaffold em Rust (`src\layout.rs`) e, no Windows 11, pode pedir os controles comuns ao WinUI 3 (`src\winui.rs`); o `README.md` de lá diz o que veio de onde |
-| `D:\Projects\poc-flutter-canvas` | POC do motor em canvas + Wasm contra HTML e Flutter; medidas no `CLAUDE.md` e em `docs\` |
-| `..\universal-box\docs\configurador\README.md` | as telas do primeiro consumidor; §10 e Q-29 a Q-31 tratam do piso dos hosts e da tecnologia da tela |
-| `...\universal-box\docs\projeto\08-hosts-antigos.md` | restrições do 9x, Rust no 9x, a máquina de teste Tiny Core i586 |
-| `...\universal-box\docs\projeto\18-visual-dos-controles.md` | visuais por versão do Windows; moldura e controles como escolhas separadas |
-| `D:\Projects\universal-material` | os componentes M3 atuais (Lit), tokens em `scss\`, pacotes Angular e React |
-| `D:\Projects\data-grid` | o `<u-grid>` atual, `API.md` e `.specs\` |
+| `docs\workflows.md` (this repository) | workflow F, this library's own flow: roles and models, sceptics, per-artefact testing, host matrix, performance track and commit gate |
+| `docs\aprendizados.md` (this repository) | what the POCs measured and what remained open; starting point of the spec |
+| `docs\temas.md` (this repository) | host, control theme and frame as separate choices; the common components; each platform's conventions and host mode |
+| `docs\scaffold.md` (this repository) | the scaffold model: panes, `scaffold-spacing`, appbars in rows and columns, title bar and rail toggle; examples and open questions |
+| `docs\wrappers.md` (this repository) | entry into existing ecosystems: thin wrappers, the embedding API, per-host fitting and host content inside our components |
+| `poc\scaffold\` (this repository) | the scaffold engine (`scaffold.js`), the page with the situations in the style of the M3 grid (`index.html`) and the live Mail app in a resizable window (`live.html`) |
+| `poc\temas-desktop\` (this repository) | canvas mockup of the same app in each system theme, with a separate frame and a simulated or detected host; the screen is built by the scaffold engine (page at `/temas-desktop/`, the server serves `poc`) |
+| `poc\material-desktop\` (this repository) | canvas mockup of "Material for desktop" (reference Material 3, Lite and super-dense); the compiled version is `material.exe` in `poc\janela` |
+| `poc\web-integracao\` (this repository) | POC of the canvas with Vue, React, Angular, server HTML and floor browsers; results in its `README.md` |
+| `poc\signals\` (this repository) | POC of a signals runtime in Rust: time and memory on a heavy screen, and the survey of GCs in Rust |
+| `poc\janela\` (this repository) | POC of our own desktop window (Win32 with the 95 API), with the visuals and frame ported from the box; `material.exe` builds the screen with the scaffold engine in Rust (`src\layout.rs`) and, on Windows 11, can ask WinUI 3 for the common controls (`src\winui.rs`); `configurator.exe` is the UniversalBox configurator built on this engine; its `README.md` says what came from where |
+| `D:\Projects\poc-flutter-canvas` | POC of the canvas + Wasm engine against HTML and Flutter; measurements in `CLAUDE.md` and in `docs\` |
+| `..\universal-box\docs\configurador\README.md` | the first consumer's screens; §10 and Q-29 to Q-31 cover the host floor and the screen technology |
+| `...\universal-box\docs\projeto\08-hosts-antigos.md` | 9x constraints, Rust on 9x, the Tiny Core i586 test machine |
+| `...\universal-box\docs\projeto\18-visual-dos-controles.md` | visuals per Windows version; frame and controls as separate choices |
+| `D:\Projects\universal-material` | the current M3 components (Lit), tokens in `scss\`, Angular and React packages |
+| `D:\Projects\data-grid` | the current `<u-grid>`, `API.md` and `.specs\` |
 
-Código do UniversalBox que já cobre parte do que este motor precisa (2026-12-02):
+UniversalBox code that already covers part of what this engine needs (2026-12-02):
 
-| caminho em `...\universal-box` | o que é |
+| path in `...\universal-box` | what it is |
 |---|---|
-| `ui\core` (`ubox-ui-core`) | a lógica do configurador, sem interface; é o consumidor deste motor |
-| `personality\win16\src\user\visual.rs`, `frame.rs`, `menutrack.rs` | desenho dos visuais 3.11, 9x e 10/11, a moldura 3.11 e os menus |
-| `drivers\host\windows\client`, `drivers\host\linux\client` | janela, entrada e superfície no Windows e no X11 (roda em i586) |
-| `docs\configurador\prototipo-iced`, `tools\vm32\sonda-iced` | protótipo da tela em iced e a sonda de memória no Pentium emulado |
+| `ui\core` (`ubox-ui-core`) | the configurator logic, without UI; it is this engine's consumer |
+| `personality\win16\src\user\visual.rs`, `frame.rs`, `menutrack.rs` | drawing of the 3.11, 9x and 10/11 visuals, the 3.11 frame and the menus |
+| `drivers\host\windows\client`, `drivers\host\linux\client` | window, input and surface on Windows and X11 (runs on i586) |
+| `docs\configurador\prototipo-iced`, `tools\vm32\sonda-iced` | screen prototype in iced and the memory probe on the emulated Pentium |
 
-O `universal-box` tem regra de clean room própria (o `CLAUDE.md` de lá). Daqui, leia só a documentação e o código
-do lado limpo.
+The `universal-box` has its own clean-room rule (its `CLAUDE.md`). From here, read only the clean side's
+documentation and code.
 
-## Decisões aprovadas
+## Approved decisions
 
-- **Licença (2026-12-05):** MPL-2.0, a mesma do UniversalBox (`..\universal-box\docs\projeto\11-licencas-e-clean-room.md`),
-  sem a marca "Incompatible With Secondary Licenses". O texto oficial está em `LICENSE`, e os manifestos
-  (`Cargo.toml`, `package.json`) declaram `MPL-2.0`. Motivo, o mesmo do UniversalBox: não impedir ninguém de
-  publicar um app que use a biblioteca.
-  - **Código de terceiros (2026-12-08):** de outra biblioteca de UI ou de qualquer outro projeto, entra copiado ou
-    portado só com licença compatível com a MPL-2.0 (MIT, Apache-2.0, BSD, MPL; o WinUI 3 é MIT, o GPUI é Apache-2.0),
-    com o aviso e a atribuição preservados no arquivo e no ORIGEM.
-  - **Licença incompatível ou sem licença clara:** não entra (o Slint é GPL-3.0/Royalty-free/comercial: só estudo do
-    desenho, sem copiar).
-  - **Dependência nova:** só com licença compatível.
+- **Licence (2026-12-05):** MPL-2.0, the same as the UniversalBox
+  (`..\universal-box\docs\projeto\11-licencas-e-clean-room.md`), without the "Incompatible With Secondary Licenses"
+  notice. The official text is in `LICENSE`, and the manifests (`Cargo.toml`, `package.json`) declare `MPL-2.0`.
+  Reason, the same as the UniversalBox's: not to prevent anyone from publishing an app that uses the library.
+  - **Third-party code (2026-12-08):** from another UI library or any other project, it is copied or ported only
+    under a licence compatible with MPL-2.0 (MIT, Apache-2.0, BSD, MPL; WinUI 3 is MIT, GPUI is Apache-2.0), with the
+    notice and attribution kept in the file and in ORIGEM.
+  - **Incompatible or unclear licence:** it does not go in (Slint is GPL-3.0/Royalty-free/commercial: design study
+    only, no copying).
+  - **New dependency:** only with a compatible licence.
 
-  Os céticos do workflow F revisam isso (`docs\workflows.md`).
-- **Formulários na web (2026-12-02):** os controles são form-associated custom elements (`ElementInternals`), sem
-  input nativo escondido. Isso sobe o piso da web para Chrome 77, Firefox 98 e Safari 16.4 (onde `ElementInternals`
-  existe), o que é aceito.
-- **Campo de texto na web (2026-12-03):** é a exceção à regra acima: mantém um elemento editável real por dentro
-  (`<input>` ou contenteditable), e nós pintamos o entorno. Sem ele, o NVDA anuncia o campo mas não acompanha
-  cursor nem seleção (medido em `poc\web-integracao\README.md`), e não há teclado virtual, IME nem
-  autopreenchimento. Checkbox, radio, switch, slider e select ficam só form-associated.
-- **Tudo é desenhado por nós (2026-12-02):** inclusive o que abre por cima da tela, como a lista do select. O
-  `u-select` do universal-material é a referência, também no mobile; no pior caso, replicam-se comportamentos do
-  select nativo do mobile.
-- **Tema nativo: o sistema empresta a aparência, nunca o comportamento (2026-12-03):** no modo host, um tema
-  pode pedir ao toolkit do desktop em uso o desenho de primitivas ou de componentes inteiros. O componente
-  nativo é criado fora da tela, nós ditamos o estado dele e copiamos a imagem. Foco, teclado, acessibilidade,
-  medidas e alinhamento continuam nossos, iguais em todas as plataformas. Widget nativo vivo na janela, com
-  comportamento do sistema, está descartado: obrigaria a testar a navegação por teclado em cada plataforma.
-  No Windows 11, o pintor é o WinUI 3 quando houver um runtime instalado; senão, as primitivas Win32 do
-  `uxtheme`. Detalhes e cobertura por host em `docs\temas.md` §6.1.
+  Workflow F's sceptics review this (`docs\workflows.md`).
+- **Forms on the web (2026-12-02):** the controls are form-associated custom elements (`ElementInternals`), without a
+  hidden native input. This raises the web floor to Chrome 77, Firefox 98 and Safari 16.4 (where `ElementInternals`
+  exists), which is accepted.
+- **Text field on the web (2026-12-03):** the exception to the rule above: it keeps a real editable element inside
+  (`<input>` or contenteditable), and we paint around it. Without it, NVDA announces the field but does not follow
+  the caret or selection (measured in `poc\web-integracao\README.md`), and there is no virtual keyboard, IME or
+  autofill. Checkbox, radio, switch, slider and select stay form-associated only.
+- **Everything is drawn by us (2026-12-02):** including what opens over the screen, such as the select list.
+  universal-material's `u-select` is the reference, on mobile too; in the worst case, behaviours of the native mobile
+  select are replicated.
+- **Native theme: the system lends the appearance, never the behaviour (2026-12-03):** in host mode, a theme may ask
+  the desktop toolkit in use to draw primitives or whole components. The native component is created off-screen, we
+  dictate its state and copy the image. Focus, keyboard, accessibility, measurements and alignment remain ours, the
+  same on every platform. A live native widget in the window, with system behaviour, is ruled out: it would require
+  testing keyboard navigation on every platform. On Windows 11, the painter is WinUI 3 when a runtime is installed;
+  otherwise, the Win32 `uxtheme` primitives. Details and per-host coverage in `docs\temas.md` §6.1.
 
-## Material para desktop [D] (2026-12-03)
+## Material for desktop [D] (2026-12-03)
 
-- Os componentes do Material têm uma versão lite para hardware fraco: controles compactos, com cara de desktop.
-- No tema Material, os botões têm as variantes do M3 (filled, tonal, outlined, text) e raio menor que o canto cheio.
-- Efeitos caros (canto arredondado, por exemplo) têm um parâmetro de baixa resolução.
-- Raios, medidas e o resto do desenho estão em `docs\aprendizados.md` §5 e no mockup.
+- The Material components have a lite version for weak hardware: compact controls with a desktop look.
+- In the Material theme, buttons have the M3 variants (filled, tonal, outlined, text) and a radius smaller than the
+  full corner.
+- Expensive effects (rounded corners, for example) have a low-resolution parameter.
+- Radii, measurements and the rest of the design are in `docs\aprendizados.md` §5 and in the mockup.
 
-## Temas de plataforma [D] (2026-12-03)
+## Platform themes [D] (2026-12-03)
 
-- O Material se adapta ao tema da plataforma: os componentes do Material são escritos sobre componentes comuns de
-  desktop, e cada tema os desenha (no 9x o filled é o botão padrão em relevo, no macOS o botão azul). Isso
-  substitui o "iguais em todos os temas" e o "nas cores do Material" de antes; o Material 3 é um tema entre os
-  outros.
-- **O arranjo da tela é o que o dev definiu (2026-12-03, substitui o "layout do host tem de funcionar" da
-  manhã):** não existe layout de plataforma; o motor não troca o arranjo da tela nem o componente por plataforma.
-  Decidir o que um cartão vira no Windows não cabe à biblioteca. Quando um requisito pedir arranjo diferente por
-  plataforma, entra um mecanismo de substituição de recursos por destino (target), em que o dev decide o que vira
-  o quê e em qual situação. Os layouts de plataforma que o mockup chegou a ter saíram.
-- **Convenções do host que não são arranjo seguem o host (2026-12-03), a menos que o dev sobrescreva:** onde
-  ficam os menus (barra global no macOS, menu principal no GNOME, barra na janela no resto), a forma do diálogo e
-  a ordem dos botões, ⌘ ou Ctrl no texto dos atalhos, onde ficam as preferências. Se o dev puser os menus na
-  janela no macOS, a barra global fica só com o menu do app, meio inútil, como acontece no Wine.
-- O conteúdo (lista, detalhe) sempre se destaca do fundo da janela, com cartão ou não; o rail fica na cor do
-  fundo, não na cor de "vista". Exceção: o tema que tem barra lateral própria, como o macOS, desenha o rail
-  dentro dela (`docs\temas.md` §3.3).
-- O tema macOS é o do macOS 27 (Golden Gate), não o do 26 (Tahoe): barra lateral até a borda da janela, sem o
-  painel flutuante com sombra (`docs\temas.md` §3.2).
-- O estilo da moldura é configurável à parte do estilo dos controles, e os botões da janela (desenho e lado) são
-  da moldura: a moldura macOS mantém o semáforo à esquerda também num host Windows (`docs\temas.md` §2.1). A
-  cor de fundo vir do tema dos controles, inclusive na borda grossa da moldura 9x, é proposta [P], com a
-  inclinação do Eric.
-- **Barra de título unificada (2026-12-03):** os painéis vão até o topo da janela e o título da janela some; o
-  botão da barra lateral segue o scaffold (`docs\scaffold.md` R1 e R2). Pode valer em qualquer moldura; por padrão, só na do macOS
-  (como no 27). Com os menus na janela, a moldura não muda em nada (faixa, fundo, botões da janela, nenhuma
-  divisória): a faixa leva a barra de menus, as appbars descem para a linha seguinte, e o rail e a barra lateral
-  começam abaixo da barra de menus. A barra
-  separada do macOS tem o título centrado, sem ícone e sem linha embaixo (`docs\temas.md` §2.1).
-- A arquitetura proposta [P], ainda não aprovada: host, tema dos controles e moldura como escolhas separadas;
-  camadas app → moldura → componentes comuns → tema → host. Detalhes em `docs\temas.md`.
+- Material adapts to the platform theme: the Material components are written on top of common desktop components,
+  and each theme draws them (on 9x the filled button is the default raised button, on macOS the blue button). This
+  replaces the earlier "the same in every theme" and "in Material colours"; Material 3 is one theme among the others.
+- **The screen arrangement is what the developer defined (2026-12-03, replaces that morning's "the host layout must
+  work"):** there is no platform layout; the engine does not change the screen arrangement or the component per
+  platform. Deciding what a card becomes on Windows is not the library's call. When a requirement asks for a
+  different arrangement per platform, a per-target resource substitution mechanism comes in, in which the developer
+  decides what becomes what and in which situation. The platform layouts the mockup once had were removed.
+- **Host conventions that are not arrangement follow the host (2026-12-03), unless the developer overrides them:**
+  where the menus go (global bar on macOS, main menu on GNOME, a bar in the window elsewhere), the dialog shape and
+  the button order, ⌘ or Ctrl in shortcut text, where the preferences go. If the developer puts the menus in the
+  window on macOS, the global bar holds only the app menu, somewhat useless, as happens in Wine.
+- Content (list, detail) always stands out from the window background, with a card or not; the rail takes the
+  background colour, not the "view" colour. Exception: a theme with its own sidebar, such as macOS, draws the rail
+  inside it (`docs\temas.md` §3.3).
+- The macOS theme is macOS 27's (Golden Gate), not 26's (Tahoe): sidebar up to the window edge, without the floating
+  panel with a shadow (`docs\temas.md` §3.2).
+- The frame style is configurable separately from the control style, and the window buttons (design and side)
+  belong to the frame: the macOS frame keeps the traffic lights on the left on a Windows host too
+  (`docs\temas.md` §2.1). Having the background colour come from the control theme, including on the thick border of
+  the 9x frame, is a proposal [P], with Eric leaning towards it.
+- **Unified title bar (2026-12-03):** the panes reach the top of the window and the window title disappears; the
+  sidebar button follows the scaffold (`docs\scaffold.md` R1 and R2). It can apply to any frame; by default, only to
+  the macOS one (as in 27). With the menus in the window, the frame does not change at all (strip, background, window
+  buttons, no divider): the strip carries the menu bar, the appbars move down to the next row, and the rail and the
+  sidebar start below the menu bar. The separate macOS bar has the title centred, without an icon and without a line
+  below (`docs\temas.md` §2.1).
+- The proposed architecture [P], not yet approved: host, control theme and frame as separate choices; layers
+  app → frame → common components → theme → host. Details in `docs\temas.md`.
 
 ## Scaffold [D] (2026-12-03)
 
-- Os panes têm `background`, transparente por padrão (token, hex, cor semântica ou `card`).
-- **Espaço (2026-12-04):** uma medida só, o `scaffold-spacing` (S), no lugar do gutter e da margin.
-  - Todo pane tem um corpo com padding de S nos lados e embaixo, e também em cima quando passa appbar de fora do
-    card pela coluna dele. Entre os panes não há gap.
-  - O primeiro pane sem card com a mesma cor do rail recua S por baixo dele.
-  - Onde há card, o gap é S. Dois panes vizinhos sem card e com o mesmo fundo: o segundo recua S, para não ficarem
-    2 S entre os conteúdos.
-  - O corpo do card tem padding de S em todos os lados.
-  - Em telas médias para cima, o card fica a S de baixo e da borda da janela ao lado dele; do lado do rail, encosta
-    nele.
-- O card envolve o pane e as appbars dele (o `colspan` não o atravessa) e some em tela pequena. Para o card não ficar
-  atrás dos botões da janela, a barra de título tem o modo reservado.
-- As appbars fora de card moram na área dos panes, um grid: linhas em cima, colunas alinhadas aos panes (`colspan`,
-  `colskip`, `rowskip`); por padrão, cada uma ocupa só a sua coluna. Toda appbar tem padding de S nos lados. São
-  transparentes e têm `start`, `center` (flex) e `end`. A appbar fora de card com cor pinta a linha inteira, até as
-  bordas da janela, por baixo dos botões da janela; dentro do card, a cor ocupa o card inteiro.
-- A linha iguala a altura das appbars e dos botões da janela. Na barra unificada, a primeira linha (ou a faixa dos
-  menus, se estiverem na janela) tem no mínimo 56, e os botões da janela, no máximo 48 de altura (2026-12-04). Numa
-  linha mais alta que eles, ficam no topo no Windows 10/11 e no Linux (com a margem da moldura) e centrados no macOS.
-- O toggle do rail só sai dele com o rail fechado, para o começo da primeira appbar. No macOS, com a barra lateral
-  aberta, ele fica no fim da faixa dela, na linha das appbars.
-- Regras, exemplos e as perguntas ainda sem resposta estão em `docs\scaffold.md`.
+- Panes have a `background`, transparent by default (token, hex, semantic colour or `card`).
+- **Spacing (2026-12-04):** a single measurement, `scaffold-spacing` (S), instead of gutter and margin.
+  - Every pane has a body with S padding on the sides and bottom, and on top too when an appbar from outside the
+    card runs through its column. There is no gap between panes.
+  - The first pane without a card that has the same colour as the rail is inset by S underneath it.
+  - Where there is a card, the gap is S. Two neighbouring panes without a card and with the same background: the
+    second is inset by S, so there are not 2 S between the contents.
+  - The card body has S padding on all sides.
+  - On medium screens and up, the card sits S from the bottom and from the window edge beside it; on the rail side,
+    it touches the rail.
+- The card wraps the pane and its appbars (`colspan` does not cross it) and disappears on small screens. So that the
+  card does not sit behind the window buttons, the title bar has the reserved mode.
+- Appbars outside a card live in the pane area, a grid: rows on top, columns aligned with the panes (`colspan`,
+  `colskip`, `rowskip`); by default, each takes only its own column. Every appbar has S padding on the sides. They
+  are transparent and have `start`, `center` (flex) and `end`. An appbar outside a card with a colour paints the
+  whole row, up to the window edges, underneath the window buttons; inside the card, the colour fills the whole card.
+- A row matches the height of the appbars and the window buttons. In the unified bar, the first row (or the menu
+  strip, if the menus are in the window) is at least 56 high, and the window buttons at most 48 (2026-12-04). In a
+  row taller than them, they sit at the top on Windows 10/11 and Linux (with the frame margin) and centred on macOS.
+- The rail toggle leaves the rail only when the rail is closed, moving to the start of the first appbar. On macOS,
+  with the sidebar open, it sits at the end of the sidebar strip, on the appbar row.
+- Rules, examples and the still unanswered questions are in `docs\scaffold.md`.
 
-## Repositório e pacotes [D] (2026-12-09)
+## Repository and packages [D] (2026-12-09)
 
-- **Um repositório (monorepo), em pacotes por camada:** fundação, motor, temas, componentes, documentos e a fachada
-  `universal-ui`. Na raiz ficam um workspace cargo (fecha a FR7 de `docs\estrutura-e-fronteira.md`) e um workspace
-  npm, para os bindings.
-- **Componentes agrupados por área:** `uui-controls`, `uui-inputs`, `uui-pickers`, `uui-lists`, `uui-navigation`,
-  `uui-overlays`, `uui-surfaces`, `uui-grid` e `uui-grid-export`. A fachada liga uma feature por área.
-- **O Material é tema, não um conjunto de componentes.**
-- **A grade fica no monorepo,** em pacotes próprios.
-- **Os geradores de XLSX e PDF** vêm do `D:\Projects\data-grid` como crates sem dependência de UI, que a exportação
-  da grade usa.
-- **Bindings gerados de um manifesto dos componentes** continuam como proposta [P].
-- Árvore, mapa de cada componente, comparação com o mercado e pendências PK1–PK4: `docs\packages.md`.
+- **One repository (monorepo), in packages by layer:** foundation, engine, themes, components, documents and the
+  `universal-ui` facade. At the root there is a cargo workspace (closes FR7 in `docs\estrutura-e-fronteira.md`) and
+  an npm workspace, for the bindings.
+- **Components grouped by area:** `uui-controls`, `uui-inputs`, `uui-pickers`, `uui-lists`, `uui-navigation`,
+  `uui-overlays`, `uui-surfaces`, `uui-grid` and `uui-grid-export`. The facade enables one feature per area.
+- **Material is a theme, not a set of components.**
+- **The grid lives in the monorepo,** in its own packages.
+- **The XLSX and PDF writers** come from `D:\Projects\data-grid` as crates with no UI dependency, used by the grid
+  export.
+- **Bindings generated from a component manifest** remain a proposal [P].
+- Tree, per-component map, market comparison and open items PK1–PK4: `docs\packages.md`.
 
-## Ecossistemas [D] (2026-12-04)
+## Ecosystems [D] (2026-12-04)
 
-- **Sem ecossistema novo:** a biblioteca entra nos ecossistemas que já existem como uma peça.
-  - Na web, entra como custom element, o que já cobre o Electron.
-  - Em outras linguagens e toolkits, entra por wrappers finos. Os candidatos citados são WinForms (.NET), Flutter,
-    React Native e Qt.
-- **Conteúdo da anfitriã:** a anfitriã pode desenhar dentro dos nossos componentes (os widgets dela em slots
-  nossos).
-- O encaixe por anfitriã, a API de embutir e as pendências dos slots são proposta [P], em `docs\wrappers.md`.
+- **No new ecosystem:** the library joins the existing ecosystems as a piece.
+  - On the web, it comes in as a custom element, which already covers Electron.
+  - In other languages and toolkits, it comes in through thin wrappers. The candidates mentioned are WinForms (.NET),
+    Flutter, React Native and Qt.
+- **Host content:** the host may draw inside our components (its widgets in our slots).
+- Per-host fitting, the embedding API and the open slot questions are a proposal [P], in `docs\wrappers.md`.
 
-## Em aberto
+## Open
 
-Nada mais de arquitetura está decidido além das diretivas e das decisões acima. As decisões pendentes (renderização na web, modelo de
-API, texto, customização, lista de temas e pisos por plataforma) estão em discussão com o Eric; registre
-cada uma aqui quando ele aprovar.
+Nothing more of the architecture is decided beyond the directives and decisions above. The pending decisions (web
+rendering, API model, text, customisation, theme list and per-platform floors) are under discussion with Eric;
+record each one here when he approves it.
