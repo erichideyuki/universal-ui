@@ -1,0 +1,2 @@
+# Reference images are exact PPM binaries; never apply text conversion.
+*.ppm binary

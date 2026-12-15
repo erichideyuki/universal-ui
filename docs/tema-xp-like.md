@@ -1,0 +1,237 @@
+# Tema "XP-like moderno"
+
+Estado: **aprovado pelo Eric** (protótipo aprovado, registrado em 2026-12-09). Nada foi implementado nem medido.
+
+O que este documento propõe: as medidas, a paleta e as regras de desenho de cada controle do tema padrão do XP.
+O lugar dele na arquitetura está em [`estrutura-e-fronteira.md`](estrutura-e-fronteira.md) §3.6, e o custo no
+hardware mínimo em [`tecnica-de-desenho.md`](tecnica-de-desenho.md) §3.7.
+
+## 1. Decisões que valem aqui (Eric, 2026-12-08)
+
+- **O Luna não entra, em nada.** Os controles também são protegidos, não só a moldura. O tema é desenho original
+  nosso em tudo: moldura, barra de título, botões, check box, rádio, campos, combo, barra de progresso, grupos,
+  menus, barra de tarefas e botão Iniciar.
+- **Nenhum bitmap, medida ou cor exata do Luna.**
+  - Cada número deste documento é escolha nossa, tirado de uma escala nossa (§3).
+  - Onde o resultado lembra a época (título azul em degradê, Iniciar verde, cantos arredondados, foco laranja), é
+    escolha nossa inspirada na referência abaixo, e está dito assim.
+  - Nenhum número foi tirado de captura do original, nem medido em pixels da imagem de referência.
+- **Ícones e papel de parede são nossos.**
+  - Nada que lembre o "Bliss" nem os ícones do XP.
+  - Nenhum logotipo do Windows, nem no botão Iniciar.
+  - Os glifos do tema (setas, marca, X de fechar, minimizar, maximizar, restaurar) são tabelas de pixels nossas.
+- **Tem de caber no i586 com 16 MB.** Tudo é desenhável pelas primitivas do degrau 0 do `Target`: `fill`,
+  `gradient` em faixas, máscaras de canto com pouco ou nenhum anti-aliasing, e `pattern`.
+
+**Referência visual:** uma imagem de inspiração gerada, enviada pelo Eric em 2026-12-08. Não é um tema do original e
+não entra no repositório. Dela vêm só ideias gerais:
+- moldura com cantos arredondados em cima e título branco sobre degradê azul suave;
+- minimizar e maximizar em azul claro, e fechar em vermelho, todos arredondados;
+- área cliente quase branca;
+- botões com degradê branco-cinza leve e foco como contorno laranja arredondado;
+- marca azul na check box e no rádio;
+- barra de progresso verde;
+- painel lateral com grupos de cabeçalho arredondado e seta de recolher;
+- barra de tarefas azul com botão Iniciar verde arredondado;
+- tipografia sem serifa limpa.
+
+## 2. Dois modos de desenho
+
+| | **moderno** (padrão em 32 e 16 bpp) | **época** (i586, 8 bpp, ou por escolha) |
+|---|---|---|
+| cantos | máscara A8 com no máximo 2 px de borda suave | máscara A1, sem anti-aliasing |
+| degradê | uma cor por linha (DDA inteiro); em 16 bpp, com pontilhado ordenado | em faixas de 4 px, sem pontilhado; em 8 bpp, a cor do meio, sólida |
+| contorno de foco | 2 px, canto A8 | 2 px, canto A1 |
+| sombra, desfoque, transparência | não usa | não usa |
+
+- **Mesma geometria:** os dois modos têm as mesmas medidas; só muda a suavidade.
+- **Quem escolhe:** o modo é escolha do consumidor. Por padrão, segue a profundidade da tela.
+
+## 3. Paleta
+
+Escala nossa, construída para este tema: um azul, um cinza frio, e um acento de cada cor (verde, vermelho, laranja).
+Os valores estão em `0x00RRGGBB` (`Rgb`).
+
+| nome | valor | uso |
+|---|---|---|
+| `azul-900` | `#1B3A73` | texto de cabeçalho do painel lateral |
+| `azul-700` | `#2655AE` | fim do degradê do título ativo, barra de tarefas (baixo), borda da moldura ativa |
+| `azul-600` | `#3166C4` | marca da check box e do rádio, seleção, barra de tarefas (cima) |
+| `azul-500` | `#4A7FD4` | começo do degradê do título ativo, borda do campo com foco, segunda borda do botão padrão |
+| `azul-400` | `#729DDF` | borda sob o mouse, linha de luz da barra de tarefas |
+| `azul-300` | `#A3C0EC` | botões de minimizar e maximizar (baixo), barra de rolagem (baixo) |
+| `azul-200` | `#C4D6F3` | botões de minimizar e maximizar (cima), fundo do painel lateral (cima) |
+| `azul-100` | `#DEE8F9` | item de menu selecionado, cabeçalho do grupo do painel (baixo) |
+| `azul-50` | `#F0F5FD` | corpo do grupo do painel |
+| `frio-900` | `#1E2633` | texto |
+| `frio-600` | `#5E6A7D` | glifos (setas), borda da check box e do rádio |
+| `frio-500` | `#8A95A6` | borda do botão e do campo |
+| `frio-400` | `#A9B2C0` | borda do menu suspenso, trilho da barra de progresso |
+| `frio-300` | `#C7CED9` | borda desativada, borda da caixa de grupo |
+| `frio-200` | `#DCE1E8` | separadores, botão apertado (cima) |
+| `frio-100` | `#ECEFF3` | trilho da barra de rolagem, fim do degradê do botão |
+| `frio-50` | `#F5F7FA` | face do diálogo |
+| `branco` | `#FFFFFF` | área cliente, campo, menu suspenso, começo do degradê do botão |
+| `cinza-texto` | `#99A2AF` | texto desativado |
+| `inativo-alto` | `#9AB0D6` | começo do degradê do título inativo |
+| `inativo-baixo` | `#8199C4` | fim do degradê do título inativo |
+| `verde-alto` | `#66C25A` | barra de progresso e Iniciar (cima) |
+| `verde-baixo` | `#3E9A47` | barra de progresso e Iniciar (baixo) |
+| `verde-borda` | `#2F7A37` | borda do Iniciar |
+| `vermelho-alto` | `#DA5A4F` | fechar (cima) |
+| `vermelho-baixo` | `#B93D33` | fechar (baixo) |
+| `vermelho-borda` | `#93302A` | borda do fechar |
+| `laranja-foco` | `#EF8F2C` | contorno de foco |
+
+**Cores do sistema contra cores do desenho:**
+- O que corresponde a uma cor do sistema vem da tabela que o consumidor passa (`colors` de `Theme::draw`), e o
+  padrão dela (`default_colors`) é tirado desta paleta:
+
+  | parte | índice da tabela |
+  |---|---|
+  | face do diálogo | `COLOR_3DFACE` |
+  | área cliente | `COLOR_WINDOW` |
+  | texto | `COLOR_WINDOWTEXT`, `COLOR_BTNTEXT` |
+  | seleção | `COLOR_HIGHLIGHT`, `COLOR_HIGHLIGHTTEXT` |
+  | texto desativado | `COLOR_GRAYTEXT` |
+  | título | `COLOR_ACTIVECAPTION`, `COLOR_GRADIENTACTIVECAPTION`, e os inativos |
+
+- O resto (bordas, degradês de botão, acentos) é cor própria do desenho e não muda com `SetSysColors`.
+- **Na box,** o que o programa vê no `GetSysColor` com este visual é a pergunta FR11 de `estrutura-e-fronteira.md`.
+
+## 4. Medidas
+
+Na box, as medidas que o programa observa (altura do título, borda, barra de rolagem, menu) vêm do bridge pela
+personalidade, e o tema desenha no retângulo que recebe. Os números abaixo são os padrões do tema (`Theme::metric`,
+`Theme::preferred`) para os apps do universal-ui. Também dizem como o desenho se distribui dentro de um retângulo de
+qualquer tamanho.
+
+| medida | valor | observação |
+|---|---|---|
+| altura do título | 28 | |
+| botão do título | 22 × 20, a 2 px um do outro; o último termina na linha da área cliente, sem invadir a borda (a borda de fora fica à espessura da borda: 5 na redimensionável, 3 na fixa) | centrado na altura do título: 4 px acima e abaixo. A regra do alinhamento é do Eric (2026-12-08) |
+| borda redimensionável | 5 | 1 px escuro por fora + o resto na cor do título |
+| borda fixa e de diálogo | 3 | |
+| raio dos cantos de cima da janela | 6 | os cantos de baixo são retos |
+| altura da barra de menus | 22 | |
+| barra de rolagem | 16 | |
+| altura mínima do botão | 24 | |
+| raio do botão | 3 | |
+| caixa da check box | 14 × 14, raio 2 | |
+| rádio | 14 de diâmetro | |
+| raio e borda do campo | 2; 1 px de borda | `FieldInset` = 2 (borda + 1 px de folga) |
+| raio da barra de progresso | 3 por fora, 2 na parte cheia | |
+| raio do cabeçalho do grupo do painel | 5, só em cima | |
+| altura da barra de tarefas | 32 | |
+| Iniciar | altura 26, raio 8 (pílula) | |
+| botão da barra de tarefas | altura 24, raio 3 | |
+| contorno de foco | 2 px, a 1 px por dentro da borda, raio do controle menos 1 | |
+
+**Fontes** (`temas.md` §7):
+- **Lista de reserva:** Segoe UI, depois Tahoma, depois a sem serifa do host. Nenhuma fonte entra no repositório.
+- **Título:** a mesma família, em negrito, sem sombra.
+
+## 5. Regras de desenho por controle
+
+Convenções da tabela:
+- **degradê:** sempre vertical, de cima para baixo;
+- **borda arredondada:** 4 `fill` retos mais 4 máscaras de canto do raio dado;
+- **"sob o mouse":** o bit `State::HOT`.
+
+| parte | normal | sob o mouse | apertado | foco | desativado |
+|---|---|---|---|---|---|
+| **botão** (`PushButton`) | degradê `branco`→`frio-100`; borda `frio-500`, raio 3 | borda `azul-400` | degradê `frio-200`→`frio-50`; rótulo desce 1 px | contorno `laranja-foco` | face `frio-50` lisa; borda `frio-300`; texto `cinza-texto` |
+| **botão padrão** (`State::DEFAULT`) | o normal, mais uma segunda borda de 1 px `azul-500` por dentro | — | — | — | — |
+| **check box** | caixa: degradê `branco`→`frio-100`; borda `frio-600`, raio 2 | borda `azul-400` | degradê invertido | contorno de foco em volta do rótulo (a personalidade dá o retângulo) | borda `frio-300`, marca `cinza-texto` |
+| marcada / mista | marca nossa de 2 px em `azul-600`; misto: quadrado `azul-600` de 6 × 6 centrado | | | | |
+| **rádio** | círculo com o mesmo degradê; borda `frio-600` | borda `azul-400` | degradê invertido | como a check box | borda `frio-300` |
+| marcado | ponto `azul-600` de 6 px de diâmetro | | | | |
+| **caixa de grupo** | borda 1 px `frio-300`, raio 4; a legenda interrompe a linha de cima, em `azul-700` | — | — | — | legenda `cinza-texto` |
+| **campo** (`FieldFrame`) | interior `COLOR_WINDOW`; borda `frio-500`, raio 2 | borda `azul-400` | — | borda `azul-500` | borda `frio-300`, interior `frio-50` |
+| **combo** (`DropButton`) | segmento à direita, dentro do campo, largura = barra de rolagem; degradê de botão, sem borda própria, linha de 1 px `frio-200` à esquerda; seta `frio-600` | degradê `azul-50`→`azul-200` | degradê invertido | — | seta `cinza-texto` |
+| **barra de rolagem** | trilho `frio-100`. Polegar e setas: degradê `azul-200`→`azul-300`, borda `azul-400`, raio 3; no polegar, 3 traços de 1 px `azul-50` no centro | degradê mais claro um passo | degradê invertido | — | trilho só, sem polegar |
+| **barra de progresso** | trilho `branco` com borda `frio-400`, raio 3; parte cheia contínua (sem blocos, escolha nossa), degradê `verde-alto`→`verde-baixo`, raio 2, a 1 px da borda | — | — | — | — |
+| **alça de tamanho** | 6 pontos de 2 × 2 `frio-500` em diagonal | — | — | — | — |
+| **retângulo de foco** (`FocusRect`) | contorno de 2 px `laranja-foco`, raio do controle menos 1 (não pontilhado, escolha nossa) | — | — | — | — |
+
+### 5.1 Moldura e título
+
+| parte | ativa | inativa |
+|---|---|---|
+| **borda** (`WindowBorder`) | 1 px `azul-700` por fora; o resto da espessura em `azul-600`; cantos de cima com raio 6 sobre o fundo de trás (máscara) | 1 px `inativo-baixo`; resto `inativo-alto` |
+| **título** (`Caption`) | degradê `azul-500`→`azul-700`; 1 px `azul-400` na primeira linha, como luz; título `branco`, negrito, sem sombra | degradê `inativo-alto`→`inativo-baixo`; título `azul-50` |
+| **minimizar, maximizar, restaurar, ajuda** | degradê `azul-200`→`azul-300`; borda 1 px `azul-700`, raio 4; glifo `azul-900` | o mesmo, com o glifo `azul-700` |
+| **fechar** | degradê `vermelho-alto`→`vermelho-baixo`; borda `vermelho-borda`, raio 4; X `branco` de 2 px | degradê dessaturado, `inativo-alto`→`inativo-baixo`; X `azul-50` |
+| botões apertados | degradê invertido | — |
+| botões sob o mouse | um passo mais claro | — |
+| **menu de sistema** (`CaptionButton::SystemMenu`) | o ícone da janela, que é do consumidor; sem caixa | — |
+
+Os glifos são tabelas nossas de pixels, centradas:
+- **minimizar:** uma barra de 8 × 2 em baixo;
+- **maximizar:** um quadrado de 9 × 8 com 2 px em cima;
+- **restaurar:** dois quadrados de 7 × 6 deslocados;
+- **fechar:** um X de 8 × 8.
+
+### 5.2 Menus
+
+| parte | desenho |
+|---|---|
+| **barra de menus** | fundo `COLOR_3DFACE`; sem linha embaixo |
+| **item da barra, selecionado** | `azul-100` com borda `azul-400`, raio 3; texto `frio-900` |
+| **menu suspenso** | fundo `branco`; borda 1 px `frio-400`; cantos retos (menus têm de abrir rápido; escolha nossa) |
+| **item do suspenso, selecionado** | `azul-100` com borda `azul-400`, raio 3, a 2 px das bordas do menu |
+| **separador** | 1 px `frio-200`, com 4 px de margem dos lados |
+| **marca e seta** | glifos nossos em `frio-900`, ou `cinza-texto` se o item estiver desativado |
+
+### 5.3 Painel lateral, barra de tarefas e Iniciar
+
+São partes que o `uui_theme::Part` ainda não tem. Entram numa rodada F, com os nomes:
+`TaskPane`, `TaskPaneHeader`, `TaskPaneBody`, `Taskbar`, `StartButton`, `TaskButton`, `TrayArea`, `ProgressTrack` e
+`ProgressFill`. A barra de progresso também falta hoje.
+
+| parte | desenho |
+|---|---|
+| **fundo do painel lateral** | degradê `azul-200`→`azul-300` |
+| **cabeçalho do grupo** | degradê `branco`→`azul-100`, raio 5 só em cima; título `azul-900` negrito; à direita, um círculo de 16 com borda `azul-400` e a seta (para cima ou para baixo) em `azul-700` |
+| **corpo do grupo** | `azul-50`, borda 1 px `branco`, cantos de baixo retos |
+| **barra de tarefas** | degradê `azul-600`→`azul-700`; 1 px `azul-400` na primeira linha |
+| **Iniciar** | pílula, degradê `verde-alto`→`verde-baixo`, borda `verde-borda`; rótulo "Iniciar" `branco` negrito; à esquerda, uma marca nossa (um círculo de 12 px `branco` com um ponto `verde-baixo`), nunca o logotipo do Windows |
+| **botão da barra de tarefas** | normal: `azul-500`, borda `azul-400`, raio 3, texto `branco`; janela ativa: `azul-700`, borda `azul-600` (afundado); sob o mouse: um passo mais claro |
+| **área de notificação** | faixa `azul-500` com 1 px `azul-400` à esquerda |
+
+**Fundo da área de trabalho:** não faz parte do tema. O padrão do consumidor é uma cor lisa ou um degradê nosso,
+sem imagem.
+
+## 6. Custo no hardware mínimo
+
+| parte | primitivas por pintura (modo época) |
+|---|---|
+| botão | 1 `gradient` + 4 `fill` + 4 `mask`, e mais 4 + 4 com foco |
+| check box, rádio | 1 `gradient` + 4 `fill` + 4 `mask` + 1 `mask` da marca |
+| campo | 1 `fill` + 4 `fill` + 4 `mask` |
+| título e moldura | 1 `gradient` + uns 12 `fill` e `mask` + 3 botões de 1 `gradient` + 8 |
+
+- **Máscaras de canto:** uma por raio (2, 3, 4, 5, 6 e 8), em A1 e A8. A quarta parte de um círculo de raio 8 em A8
+  tem 64 bytes, então o conjunto todo fica abaixo de 2 KB.
+- **Meta:** o H6 da `tecnica-de-desenho.md` §6.5, até 1,5× o custo do tema 9x.
+
+## 7. Testes
+
+- **Imagens de referência:** uma por parte, estado e modo (moderno e época), em `tests/reference/` do crate do
+  tema. São trava de regressão do nosso desenho.
+- **Contrato:** um teste por cor e por medida deste documento. A mudança passa pelo documento e pelo teste juntos.
+- **Coincidência com o Luna:** este lado não conhece os valores do Luna e não deve conhecer. A conferência é um
+  pedido em `../../pedidos/`: o lado sujo compara as listas das §3 e §4 com o original e devolve só os nomes que
+  coincidem, sem o valor do original. Cada nome devolvido muda de valor aqui. **[P]** (XL7)
+
+## 8. Pendências
+
+| marca | decisão |
+|---|---|
+| XL1 | a paleta da §3 e as medidas da §4 |
+| XL2 | os dois modos (moderno e época) e a escolha pela profundidade da tela |
+| XL3 | foco como contorno laranja sólido (não pontilhado) em todos os controles |
+| XL4 | barra de progresso contínua e menu suspenso de cantos retos |
+| XL5 | as partes novas da §5.3 no `uui_theme::Part` |
+| XL6 | a marca nossa no botão Iniciar |
+| XL7 | o pedido ao lado sujo para conferir coincidências com o Luna (§7) |

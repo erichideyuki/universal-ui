@@ -30,14 +30,15 @@ The same as in every workflow of the project.
 | role | model | what it receives |
 |---|---|---|
 | planner | Opus | the request, `AGENTS.md`, the specs in `docs/`, the existing code; for a system theme, the numbers from the bridge |
-| sceptic (reviewer) | Fable | only the artefact under review and the yardstick of its lens; never the author's reasoning |
+| sceptic (reviewer) | Opus | only the artefact under review and the yardstick of its lens; never the author's reasoning |
 | implementer | Sonnet | only the approved plan and the documents it cites |
 
 Every sceptic is a fresh agent. One lens per agent.
 
 **Licence review (2026-12-05).** Every sceptic also reviews the licence of what it examines, besides its own lens:
-no implementation excerpt of another project (another UI library or anything else, open or not) is copied or
-ported; a new dependency enters only with a licence compatible with MPL-2.0, the licence of this library
+code from another project (another UI library or anything else) is copied or ported only under a licence
+compatible with MPL-2.0, with its notice and attribution kept (2026-12-08); code under an incompatible licence or
+without a clear licence never enters; a new dependency enters only with a licence compatible with MPL-2.0, the licence of this library
 (`LICENSE`; `../universal-box/docs/projeto/11-licencas-e-clean-room.md`, "Dependências"). A finding on either fails
 the review, whatever the lens says.
 

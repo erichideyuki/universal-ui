@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!--
+  Mockup do tema "XP-like moderno" (docs/tema-xp-like.md). Desenho nosso; nenhum recurso,
+  cor ou medida do original. Autocontido: sem dependência externa, sem fonte baixada, sem imagem.
+  Os glifos são tabelas de pixels nossas (script no fim), desenhadas como no tema.
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Mockup: XP-like moderno</title>
+<style>
+/* ---------- página (não faz parte do tema) ---------- */
+body{margin:0;background:#E4E6EA;color:#222;font:14px/1.45 system-ui,"Segoe UI",sans-serif}
+.doc{max-width:1240px;margin:0 auto;padding:16px 20px 40px}
+.doc h1{font-size:20px;margin:0 0 4px}
+.doc h2{font-size:16px;margin:28px 0 8px}
+.doc p{margin:4px 0}
+.doc .muted{color:#555}
+.modes{display:flex;gap:6px;align-items:center;margin:10px 0}
+.modes button{font:13px system-ui,sans-serif;padding:4px 10px;border:1px solid #888;background:#fff;border-radius:4px;cursor:pointer}
+.modes button[aria-pressed=true]{background:#333;color:#fff;border-color:#333}
+.notes{font-size:13px;color:#333}
+.notes li{margin:3px 0}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px;font-size:12px}
+.sw{display:flex;gap:6px;align-items:center}
+.sw i{width:28px;height:20px;border:1px solid #0003;flex:none}
+.sw code{font-size:11px;color:#555}
+
+/* ---------- tema XP-like moderno ---------- */
+.xp{
+  --azul-900:#1B3A73;--azul-700:#2655AE;--azul-600:#3166C4;--azul-500:#4A7FD4;--azul-400:#729DDF;
+  --azul-300:#A3C0EC;--azul-200:#C4D6F3;--azul-100:#DEE8F9;--azul-50:#F0F5FD;
+  --frio-900:#1E2633;--frio-600:#5E6A7D;--frio-500:#8A95A6;--frio-400:#A9B2C0;--frio-300:#C7CED9;
+  --frio-200:#DCE1E8;--frio-100:#ECEFF3;--frio-50:#F5F7FA;--branco:#FFFFFF;--cinza-texto:#99A2AF;
+  --inativo-alto:#9AB0D6;--inativo-baixo:#8199C4;
+  --verde-alto:#66C25A;--verde-baixo:#3E9A47;--verde-borda:#2F7A37;
+  --vermelho-alto:#DA5A4F;--vermelho-baixo:#B93D33;--vermelho-borda:#93302A;
+  --laranja-foco:#EF8F2C;
+  /* fora da paleta do documento: escolha do mockup, registrada nas notas */
+  --vermelho-claro:#E5766C;
+  font:12px "Segoe UI",Tahoma,sans-serif;color:var(--frio-900);
+}
+.xp *{box-sizing:border-box}
+/* degradê vertical de uma parte: sempre por --a (cima) e --b (baixo) */
+.g{background:linear-gradient(var(--a),var(--b))}
+.gl{display:inline-block;line-height:0}
+.gl svg{display:block}
+
+/* fundo neutro de página: o UniversalBox não tem área de trabalho; as janelas vão para o host */
+.stage{position:relative;width:1200px;height:700px;overflow:hidden;background:#D3D6DB}
+.sheet{position:relative;width:1200px;padding:20px;background:#D3D6DB;display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+
+/* janela */
+.win{position:absolute;display:flex;flex-direction:column;background:var(--azul-600);
+  border:1px solid var(--azul-700);border-radius:6px 6px 0 0;overflow:hidden}
+.win.rel{position:relative}
+.cap{flex:none;height:28px;display:flex;align-items:flex-start;gap:0;padding:0 4px 0 5px;
+  border-top:1px solid var(--azul-400);--a:var(--azul-500);--b:var(--azul-700);
+  color:#fff;font-weight:700;font-size:13px}
+.cap .t{flex:1;align-self:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cap>.if,.cap>.id{align-self:center;margin-right:5px}
+.body{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 4px 4px}
+.win.fixed .body{padding:0 2px 2px}
+/* o último botão do título termina na linha da área cliente: recuo = espessura da borda menos a linha de fora */
+.win.fixed .cap{padding-right:2px}
+.client{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--branco)}
+.face{background:var(--frio-50)}
+.win.inactive{background:var(--inativo-alto);border-color:var(--inativo-baixo)}
+.win.inactive .cap{--a:var(--inativo-alto);--b:var(--inativo-baixo);border-top-color:var(--inativo-alto);color:var(--azul-50)}
+
+/* botões do título */
+.cb{flex:none;margin-top:3px;width:22px;height:20px;border:1px solid var(--azul-700);border-radius:4px;display:grid;place-items:center;
+  color:var(--azul-900);--a:var(--azul-200);--b:var(--azul-300)}
+.cb+.cb{margin-left:2px}
+.cb:hover,.cb.hot{--a:var(--azul-100);--b:var(--azul-200)}
+.cb.down{--a:var(--azul-300);--b:var(--azul-200)}
+.cb.x{--a:var(--vermelho-alto);--b:var(--vermelho-baixo);border-color:var(--vermelho-borda);color:#fff}
+.cb.x:hover,.cb.x.hot{--a:var(--vermelho-claro);--b:var(--vermelho-alto)}
+.cb.x.down{--a:var(--vermelho-baixo);--b:var(--vermelho-alto)}
+.inactive .cb{color:var(--azul-700)}
+.inactive .cb.x{--a:var(--inativo-alto);--b:var(--inativo-baixo);border-color:var(--azul-700);color:var(--azul-50)}
+
+/* menus */
+.menubar{flex:none;height:22px;background:var(--frio-50);display:flex;align-items:center;padding:0 2px}
+.menubar span{height:20px;line-height:18px;padding:0 6px;border:1px solid transparent;border-radius:3px}
+.menubar span.sel{background:var(--azul-100);border-color:var(--azul-400)}
+.popup{position:absolute;z-index:5;background:var(--branco);border:1px solid var(--frio-400);padding:2px;min-width:210px}
+.mi{height:22px;display:flex;align-items:center;border:1px solid transparent;border-radius:3px;padding-right:8px;white-space:nowrap}
+.mi .ck0{width:24px;flex:none;display:grid;place-items:center}
+.mi .l{flex:1}
+.mi .k{padding-left:28px;color:var(--frio-600)}
+.mi .ar{margin-left:12px}
+.mi.sel{background:var(--azul-100);border-color:var(--azul-400)}
+.mi.dis,.mi.dis .k{color:var(--cinza-texto)}
+.msep{height:1px;background:var(--frio-200);margin:3px 4px}
+
+/* botão */
+.btn{position:relative;min-width:84px;height:24px;padding:0 10px;border:1px solid var(--frio-500);border-radius:3px;
+  --a:var(--branco);--b:var(--frio-100);color:var(--frio-900);display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+.btn:hover,.btn.hot{border-color:var(--azul-400)}
+.btn.down{--a:var(--frio-200);--b:var(--frio-50)}
+.btn.down>span{transform:translateY(1px)}
+.btn.def{box-shadow:inset 0 0 0 1px var(--azul-500)}
+.btn.dis{--a:var(--frio-50);--b:var(--frio-50);border-color:var(--frio-300);color:var(--cinza-texto)}
+.btn.focus::after{content:"";position:absolute;inset:1px;border:2px solid var(--laranja-foco);border-radius:2px;pointer-events:none}
+
+/* check box e rádio */
+.opt{display:flex;align-items:center;gap:6px;height:20px;white-space:nowrap}
+.ck{flex:none;width:14px;height:14px;border:1px solid var(--frio-600);border-radius:2px;display:grid;place-items:center;
+  --a:var(--branco);--b:var(--frio-100);color:var(--azul-600)}
+.rd{border-radius:50%}
+.ck.hot{border-color:var(--azul-400)}
+.ck.down{--a:var(--frio-100);--b:var(--branco)}
+.ck.dis{border-color:var(--frio-300);--a:var(--frio-50);--b:var(--frio-50);color:var(--cinza-texto)}
+.opt.dis{color:var(--cinza-texto)}
+.ck .mix{width:6px;height:6px;background:currentColor}
+.rd .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.lfocus{position:relative;padding:0 2px}
+.lfocus::after{content:"";position:absolute;inset:-1px -2px;border:2px solid var(--laranja-foco);border-radius:2px}
+
+/* campo, combo, lista */
+.fld{position:relative;height:22px;border:1px solid var(--frio-500);border-radius:2px;background:var(--branco);
+  padding:0 4px;display:flex;align-items:center;white-space:nowrap;overflow:visible}
+.fld.hot{border-color:var(--azul-400)}
+.fld.focus{border-color:var(--azul-500)}
+.fld.dis{border-color:var(--frio-300);background:var(--frio-50);color:var(--cinza-texto)}
+.caret{display:inline-block;width:1px;height:14px;background:var(--frio-900);margin-left:1px}
+.fld.cmb{padding-right:0}
+.fld.cmb .v{flex:1}
+.drop{flex:none;width:16px;height:20px;border-left:1px solid var(--frio-200);--a:var(--branco);--b:var(--frio-100);
+  display:grid;place-items:center;color:var(--frio-600);border-radius:0 1px 1px 0}
+.drop.hot{--a:var(--azul-50);--b:var(--azul-200)}
+.drop.down{--a:var(--frio-100);--b:var(--branco)}
+.ddl{position:absolute;z-index:4;left:-1px;right:-1px;top:21px;background:var(--branco);border:1px solid var(--frio-400)}
+.li{height:18px;line-height:18px;padding:0 4px;white-space:nowrap}
+.li.sel{background:var(--azul-600);color:#fff}
+.lst{display:flex;height:96px;border:1px solid var(--frio-500);border-radius:2px;background:var(--branco);overflow:hidden}
+.lst .rows{flex:1;padding:1px}
+
+/* barra de rolagem */
+.sb{display:flex;flex:none;background:var(--frio-100);gap:1px}
+.sb.v{width:16px;flex-direction:column}
+.sb.h{height:16px;flex-direction:row}
+.sb .p{flex:none;border:1px solid var(--azul-400);border-radius:3px;display:grid;place-items:center;
+  --a:var(--azul-200);--b:var(--azul-300);color:var(--frio-600)}
+.sb.v .p{width:16px;height:16px}
+.sb.h .p{width:16px;height:16px}
+.sb.v .p.th{height:var(--len,40px)}
+.sb.h .p.th{width:var(--len,60px)}
+.sb .p.hot{--a:var(--azul-100);--b:var(--azul-200)}
+.sb .p.down{--a:var(--azul-300);--b:var(--azul-200)}
+.sb .th .gl{color:var(--azul-50)}
+.sb .sp{flex:var(--f,1)}
+
+/* barra de progresso, grupo, alça */
+.pg{height:16px;background:var(--branco);border:1px solid var(--frio-400);border-radius:3px;padding:1px}
+.pg i{display:block;height:100%;border-radius:2px;--a:var(--verde-alto);--b:var(--verde-baixo)}
+.grp{border:1px solid var(--frio-300);border-radius:4px;padding:6px 10px 10px;margin:0;min-width:0}
+.grp legend{color:var(--azul-700);padding:0 3px}
+.grp.dis legend{color:var(--cinza-texto)}
+.grip{color:var(--frio-500)}
+
+/* abas (não estão no documento: escolha do mockup) */
+.tabs{display:flex;align-items:flex-end;padding-left:2px;position:relative;z-index:1}
+.tab{height:22px;padding:0 12px;border:1px solid var(--frio-400);border-bottom:none;border-radius:3px 3px 0 0;
+  --a:var(--branco);--b:var(--frio-100);display:flex;align-items:center;margin-right:-1px}
+.tab.hot{border-color:var(--azul-400);position:relative;z-index:1}
+.tab.sel{height:25px;background:var(--branco);border-top:2px solid var(--azul-500);margin-bottom:-1px;position:relative;z-index:2}
+.tabpanel{background:var(--branco);border:1px solid var(--frio-400);padding:10px}
+
+/* painel lateral */
+.pane{flex:none;width:210px;padding:12px;display:flex;flex-direction:column;gap:12px;--a:var(--azul-200);--b:var(--azul-300)}
+.tph{height:25px;border-radius:5px 5px 0 0;--a:var(--branco);--b:var(--azul-100);display:flex;align-items:center;
+  padding:0 4px 0 10px;font-weight:700;color:var(--azul-900)}
+.tph .circ{margin-left:auto;width:16px;height:16px;border:1px solid var(--azul-400);border-radius:50%;background:var(--branco);
+  display:grid;place-items:center;color:var(--azul-700)}
+.tpb{background:var(--azul-50);border:1px solid var(--branco);border-top:none;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.tpb .lk{display:flex;align-items:center;gap:6px;color:var(--azul-700)}
+.tpb .dt{color:var(--frio-900)}
+.tpb .dt b{display:block}
+
+/* vista de arquivos */
+.view{flex:1;min-height:0;display:flex;background:var(--branco)}
+.items{flex:1;padding:12px;display:flex;flex-wrap:wrap;align-content:flex-start;gap:10px 6px}
+.item{width:86px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}
+.item .ic{height:34px;display:flex;align-items:flex-end}
+.item .nm{padding:0 3px;line-height:15px}
+.item.sel .nm{background:var(--azul-600);color:#fff}
+.status{flex:none;height:22px;background:var(--frio-50);border-top:1px solid var(--frio-200);display:flex;align-items:center;padding-left:6px;gap:12px}
+.status .grip{margin-left:auto;align-self:flex-end;padding:0 2px 2px 0}
+
+/* ícones nossos (não fazem parte do tema) */
+.if{position:relative;display:inline-block;width:16px;height:12px;margin-top:4px;background:linear-gradient(var(--azul-200),var(--azul-300));
+  border:1px solid var(--azul-600);border-radius:1px}
+.if::before{content:"";position:absolute;left:-1px;top:-4px;width:7px;height:4px;background:var(--azul-200);border:1px solid var(--azul-600);border-bottom:none;border-radius:2px 2px 0 0}
+.if.l{width:34px;height:25px;margin-top:7px}
+.if.l::before{width:14px;height:7px;top:-7px}
+.id{display:inline-block;width:12px;height:15px;background:repeating-linear-gradient(var(--branco) 0 3px,var(--frio-300) 3px 4px);
+  border:1px solid var(--frio-500);border-top-width:3px;border-top-color:var(--azul-500)}
+.id.l{width:26px;height:33px;border-top-width:6px;background:repeating-linear-gradient(var(--branco) 0 4px,var(--frio-300) 4px 5px) content-box;padding:3px}
+.ix{display:inline-block;width:14px;height:14px;border-radius:3px;background:var(--verde-baixo);border:1px solid var(--verde-borda)}
+.ix.l{width:30px;height:30px;border-radius:6px;background:linear-gradient(var(--verde-alto),var(--verde-baixo))}
+
+/* caixa de mensagem */
+.info{width:32px;height:32px;border-radius:50%;border:1px solid var(--azul-700);--a:var(--azul-500);--b:var(--azul-700);color:#fff;display:grid;place-items:center;flex:none}
+
+
+.cap-demo{display:grid;grid-template-columns:auto repeat(3,auto);gap:6px 14px;align-items:center;font-size:12px;color:var(--frio-900)}
+.cap-demo .band{display:flex;align-items:flex-start;height:28px;padding:0 5px;border-top:1px solid var(--azul-400);border-radius:4px}
+.cap-demo .band.ina{--a:var(--inativo-alto);--b:var(--inativo-baixo);border-top-color:var(--inativo-alto)}
+.cap-demo .band.act{--a:var(--azul-500);--b:var(--azul-700)}
+</style>
+</head>
+<body>
+<div class="doc">
+  <h1>Mockup: tema "XP-like moderno"</h1>
+  <p class="muted">Desenho nosso, seguindo a paleta, as medidas e as regras de <code>docs/tema-xp-like.md</code>. Nada aqui
+  vem do original: nem bitmap, nem ícone, nem cor ou medida. Tudo é retângulo, degradê vertical, canto de poucos pixels
+  e linha; os glifos são tabelas de pixels nossas.</p>
+  <div class="modes" role="group" aria-label="Modo de desenho">
+    <span>Modo:</span>
+    <button data-mode="moderno" aria-pressed="true">moderno (degradê por linha)</button>
+    <button data-mode="epoca" aria-pressed="false">época (faixas de 4 px)</button>
+    <button data-mode="8bpp" aria-pressed="false">8 bpp (cor do meio, sólida)</button>
+  </div>
+  <p class="muted" style="font-size:12px">No modo época, o navegador ainda suaviza os cantos; o tema real usa máscara A1 ali.
+  As faixas e a cor sólida são aplicadas por script a toda parte com degradê do tema.</p>
+
+  <h2>1. Janelas de programa: a ativa, com o menu aberto, e a inativa</h2>
+  <div class="xp">
+  <div class="stage" id="stage">
+
+    <!-- janela inativa -->
+    <div class="win inactive" style="left:40px;top:34px;width:500px;height:360px">
+      <div class="cap g"><span class="id"></span><span class="t">Anotações — rascunho.txt</span>
+        <span class="cb g"><i class="gl" data-g="min"></i></span><span class="cb g"><i class="gl" data-g="max"></i></span><span class="cb x g"><i class="gl" data-g="close"></i></span></div>
+      <div class="body">
+        <div class="menubar"><span>Arquivo</span><span>Editar</span><span>Formatar</span><span>Ajuda</span></div>
+        <div class="client" style="flex-direction:row">
+          <div style="flex:1;padding:6px 8px;line-height:17px;white-space:pre;overflow:hidden">Lista para a semana
+- revisar a paleta do tema
+- medir o botão no i586 com 16 MB
+- conferir o modo época em 8 bpp
+- escrever o teste de contrato das medidas
+
+Lembrete: os cantos de cima da moldura são
+pintados com máscara sobre o fundo.</div>
+          <div class="sb v"><span class="p g"><i class="gl" data-g="up"></i></span><span class="sp" style="--f:.15"></span>
+            <span class="p th g" style="--len:70px"><i class="gl" data-g="grip-v"></i></span><span class="sp"></span>
+            <span class="p g"><i class="gl" data-g="down"></i></span></div>
+        </div>
+        <div class="status"><span>Linha 4, coluna 31</span><span class="grip gl" data-g="grip"></span></div>
+      </div>
+    </div>
+
+    <!-- janela ativa -->
+    <div class="win" style="left:300px;top:112px;width:840px;height:560px">
+      <div class="cap g"><span class="if"></span><span class="t">Arquivos — Documentos</span>
+        <span class="cb g"><i class="gl" data-g="min"></i></span><span class="cb hot g"><i class="gl" data-g="restore"></i></span><span class="cb x g"><i class="gl" data-g="close"></i></span></div>
+      <div class="body">
+        <div class="menubar"><span class="sel">Arquivo</span><span>Editar</span><span>Exibir</span><span>Favoritos</span><span>Ferramentas</span><span>Ajuda</span></div>
+        <div class="client" style="flex-direction:row">
+          <div class="pane g">
+            <div><div class="tph g">Tarefas de arquivo<span class="circ"><i class="gl" data-g="chev-up"></i></span></div>
+              <div class="tpb"><span class="lk"><span class="if"></span>Criar uma pasta</span><span class="lk"><span class="id"></span>Mover o arquivo</span><span class="lk"><span class="id"></span>Copiar o arquivo</span><span class="lk"><span class="ix"></span>Compartilhar</span></div></div>
+            <div><div class="tph g">Outros locais<span class="circ"><i class="gl" data-g="chev-up"></i></span></div>
+              <div class="tpb"><span class="lk"><span class="if"></span>Projetos</span><span class="lk"><span class="if"></span>Imagens</span><span class="lk"><span class="if"></span>Rede local</span></div></div>
+            <div><div class="tph g">Detalhes<span class="circ"><i class="gl" data-g="chev-down"></i></span></div></div>
+          </div>
+          <div class="view">
+            <div class="items">
+              <div class="item"><div class="ic"><span class="if l"></span></div><span class="nm">Projetos</span></div>
+              <div class="item"><div class="ic"><span class="if l"></span></div><span class="nm">Imagens</span></div>
+              <div class="item"><div class="ic"><span class="if l"></span></div><span class="nm">Planilhas</span></div>
+              <div class="item sel"><div class="ic"><span class="id l"></span></div><span class="nm">rascunho.txt</span></div>
+              <div class="item"><div class="ic"><span class="id l"></span></div><span class="nm">medidas do tema.txt</span></div>
+              <div class="item"><div class="ic"><span class="ix l"></span></div><span class="nm">instalar.exe</span></div>
+              <div class="item"><div class="ic"><span class="id l"></span></div><span class="nm">notas da reunião.txt</span></div>
+            </div>
+            <div class="sb v"><span class="p g"><i class="gl" data-g="up"></i></span><span class="sp" style="--f:0"></span>
+              <span class="p th g" style="--len:180px"><i class="gl" data-g="grip-v"></i></span><span class="sp"></span>
+              <span class="p g"><i class="gl" data-g="down"></i></span></div>
+          </div>
+        </div>
+        <div class="status"><span>7 objetos</span><span>Livre: 812 MB</span><span class="grip gl" data-g="grip"></span></div>
+      </div>
+      <!-- menu Arquivo aberto -->
+      <div class="popup" style="left:6px;top:49px">
+        <div class="mi"><span class="ck0"></span><span class="l">Novo</span><i class="gl ar" data-g="right"></i></div>
+        <div class="mi"><span class="ck0"></span><span class="l">Abrir</span><span class="k">Ctrl+A</span></div>
+        <div class="mi sel"><span class="ck0"></span><span class="l">Salvar</span><span class="k">Ctrl+S</span></div>
+        <div class="mi"><span class="ck0"></span><span class="l">Salvar como...</span></div>
+        <div class="msep"></div>
+        <div class="mi"><span class="ck0"><i class="gl" data-g="mcheck"></i></span><span class="l">Barra de status</span></div>
+        <div class="mi dis"><span class="ck0"></span><span class="l">Imprimir...</span><span class="k">Ctrl+P</span></div>
+        <div class="msep"></div>
+        <div class="mi"><span class="ck0"></span><span class="l">Propriedades</span></div>
+        <div class="mi"><span class="ck0"></span><span class="l">Fechar</span></div>
+      </div>
+    </div>
+
+  </div>
+
+  <h2>2. Controles e estados</h2>
+  <div class="sheet">
+
+    <!-- diálogo de demonstração -->
+    <div class="win rel fixed" style="width:770px">
+      <div class="cap g"><span class="t">Demonstração de controles</span>
+        <span class="cb g"><i class="gl" data-g="help"></i></span><span class="cb x g"><i class="gl" data-g="close"></i></span></div>
+      <div class="body">
+        <div class="client face" style="padding:10px">
+          <div class="tabs"><span class="tab sel">Geral</span><span class="tab hot g">Aparência</span><span class="tab g">Avançado</span></div>
+          <div class="tabpanel" style="display:grid;grid-template-columns:150px 1fr 1fr;gap:10px">
+            <fieldset class="grp"><legend>Botões</legend>
+              <div style="display:flex;flex-direction:column;gap:7px">
+                <span class="btn g"><span>Normal</span></span>
+                <span class="btn def g"><span>Padrão</span></span>
+                <span class="btn focus g"><span>Com foco</span></span>
+                <span class="btn def focus g"><span>Padrão + foco</span></span>
+                <span class="btn hot g"><span>Sob o mouse</span></span>
+                <span class="btn down g"><span>Apertado</span></span>
+                <span class="btn dis g"><span>Desabilitado</span></span>
+              </div>
+            </fieldset>
+            <fieldset class="grp"><legend>Marcação</legend>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 10px">
+                <div>
+                  <label class="opt"><i class="ck g"></i>Não marcada</label>
+                  <label class="opt"><i class="ck g"><i class="gl" data-g="check"></i></i>Marcada</label>
+                  <label class="opt"><i class="ck g"><i class="mix"></i></i>Mista</label>
+                  <label class="opt"><i class="ck g"><i class="gl" data-g="check"></i></i><span class="lfocus">Com foco</span></label>
+                  <label class="opt"><i class="ck hot g"></i>Sob o mouse</label>
+                  <label class="opt"><i class="ck down g"></i>Apertada</label>
+                  <label class="opt dis"><i class="ck dis g"></i>Desabilitada</label>
+                  <label class="opt dis"><i class="ck dis g"><i class="gl" data-g="check"></i></i>Desab. marcada</label>
+                </div>
+                <div>
+                  <label class="opt"><i class="ck rd g"><i class="dot"></i></i>Rádio marcado</label>
+                  <label class="opt"><i class="ck rd g"></i>Não marcado</label>
+                  <label class="opt"><i class="ck rd hot g"></i>Sob o mouse</label>
+                  <label class="opt"><i class="ck rd down g"></i>Apertado</label>
+                  <label class="opt dis"><i class="ck rd dis g"></i>Desabilitado</label>
+                  <label class="opt dis"><i class="ck rd dis g"><i class="dot"></i></i>Desab. marcado</label>
+                </div>
+              </div>
+            </fieldset>
+            <fieldset class="grp"><legend>Campos</legend>
+              <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 8px;align-items:center">
+                <span>Nome:</span><span class="fld">Relatório anual</span>
+                <span>Com foco:</span><span class="fld focus">Busca<span class="caret"></span></span>
+                <span>Sob o mouse:</span><span class="fld hot">Pasta</span>
+                <span>Desabilitado:</span><span class="fld dis">Somente leitura</span>
+                <span>Combo:</span><span class="fld cmb"><span class="v">Médio</span><span class="drop g"><i class="gl" data-g="down"></i></span></span>
+                <span style="align-self:start;padding-top:3px">Lista:</span>
+                <div class="lst"><div class="rows"><div class="li">Arial</div><div class="li sel">Segoe UI</div><div class="li">Tahoma</div><div class="li">Verdana</div><div class="li">Consolas</div></div>
+                  <div class="sb v"><span class="p g"><i class="gl" data-g="up"></i></span><span class="sp" style="--f:.4"></span><span class="p th hot g" style="--len:30px"><i class="gl" data-g="grip-v"></i></span><span class="sp"></span><span class="p g"><i class="gl" data-g="down"></i></span></div></div>
+              </div>
+            </fieldset>
+            <fieldset class="grp" style="grid-column:1 / span 2"><legend>Progresso e rolagem</legend>
+              <div style="display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center">
+                <span>Copiando:</span><div class="pg"><i class="g" style="width:62%"></i></div>
+                <span>Concluído:</span><div class="pg"><i class="g" style="width:100%"></i></div>
+                <span>Rolagem:</span><div class="sb h"><span class="p g"><i class="gl" data-g="left"></i></span><span class="sp" style="--f:.3"></span><span class="p th g" style="--len:90px"><i class="gl" data-g="grip-h"></i></span><span class="sp"></span><span class="p down g"><i class="gl" data-g="right"></i></span></div>
+                <span>Desabilitada:</span><div class="sb h"><span class="p g"><i class="gl" data-g="left"></i></span><span class="sp"></span><span class="p g"><i class="gl" data-g="right"></i></span></div>
+              </div>
+            </fieldset>
+            <fieldset class="grp" style="padding-bottom:110px"><legend>Combo aberto</legend>
+              <span class="fld cmb focus"><span class="v">Grande</span><span class="drop down g"><i class="gl" data-g="down"></i></span>
+                <div class="ddl"><div class="li">Pequeno</div><div class="li">Médio</div><div class="li sel">Grande</div><div class="li">Muito grande</div><div class="li">Automático</div></div></span>
+            </fieldset>
+          </div>
+          <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:10px">
+            <span class="btn def g"><span>OK</span></span><span class="btn g"><span>Cancelar</span></span><span class="btn dis g"><span>Aplicar</span></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:20px">
+      <!-- caixa de mensagem -->
+      <div class="win rel fixed" style="width:360px">
+        <div class="cap g"><span class="t">Anotações</span><span class="cb x g"><i class="gl" data-g="close"></i></span></div>
+        <div class="body">
+          <div class="client face" style="padding:16px 14px 12px">
+            <div style="display:flex;gap:12px;align-items:flex-start">
+              <span class="info g"><i class="gl" data-g="info"></i></span>
+              <div style="padding-top:2px;line-height:17px">O arquivo <b>rascunho.txt</b> foi alterado.<br>Deseja salvar as alterações?</div>
+            </div>
+            <div style="display:flex;gap:6px;justify-content:center;margin-top:18px">
+              <span class="btn def focus g"><span>Salvar</span></span><span class="btn g"><span>Não salvar</span></span><span class="btn g"><span>Cancelar</span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- estados dos botões do título -->
+      <div class="win rel fixed" style="width:360px">
+        <div class="cap g"><span class="t">Botões do título</span></div>
+        <div class="body"><div class="client face" style="padding:10px">
+          <div class="cap-demo">
+            <span></span><b>normal</b><b>sob o mouse</b><b>apertado</b>
+            <span>ativa</span>
+            <span class="band act g"><span class="cb g"><i class="gl" data-g="min"></i></span><span class="cb g"><i class="gl" data-g="max"></i></span><span class="cb x g"><i class="gl" data-g="close"></i></span></span>
+            <span class="band act g"><span class="cb hot g"><i class="gl" data-g="min"></i></span><span class="cb hot g"><i class="gl" data-g="max"></i></span><span class="cb x hot g"><i class="gl" data-g="close"></i></span></span>
+            <span class="band act g"><span class="cb down g"><i class="gl" data-g="min"></i></span><span class="cb down g"><i class="gl" data-g="max"></i></span><span class="cb x down g"><i class="gl" data-g="close"></i></span></span>
+            <span>inativa</span>
+            <span class="band ina g inactive"><span class="cb g"><i class="gl" data-g="min"></i></span><span class="cb g"><i class="gl" data-g="max"></i></span><span class="cb x g"><i class="gl" data-g="close"></i></span></span>
+            <span></span><span></span>
+          </div>
+        </div></div>
+      </div>
+
+    </div>
+  </div>
+  </div>
+
+  <h2>3. Paleta usada (a do documento)</h2>
+  <div class="swatches xp" id="swatches"></div>
+
+  <h2>4. Notas do mockup</h2>
+  <ul class="notes">
+    <li><b>Seguido à letra:</b> paleta da §3, medidas da §4 (título 28, botões do título 22 × 20 a 2 px, borda 5 e 3,
+      raio 6 só em cima, menu 22, rolagem 16, botão 24 de altura e raio 3, check box e rádio 14, campo raio 2,
+      progresso raio 3 e 2, cabeçalho do painel raio 5, foco 2 px a 1 px por dentro da borda) e as regras da §5.</li>
+    <li><b>Não está no documento, escolhido aqui</b> (a levar para o <code>tema-xp-like.md</code> se aprovado):
+      abas; lista do combo aberto; caixa de lista; barra de status; vermelho do fechar sob o mouse
+      (<code>vermelho-claro</code> <code>#E5766C</code>); fundo da check box desativada; altura da barra de
+      progresso (16); fundo do círculo do cabeçalho do painel (<code>branco</code>); borda do fechar inativo
+      (<code>azul-700</code>); ícone da caixa de mensagem.</li>
+    <li>Os ícones de pasta, documento e programa são nossos e não fazem parte do tema.</li>
+    <li><b>Fora do mockup:</b> barra de tarefas, Iniciar e área de trabalho. O UniversalBox não os tem; as janelas dos
+      programas aparecem como janelas no host (Eric, 2026-12-08). O <code>tema-xp-like.md</code> §5.3 ainda os descreve.</li>
+  </ul>
+</div>
+
+<script>
+// Glifos: tabelas de pixels nossas (X = pixel aceso), desenhadas na cor do texto da parte.
+const G={
+  min:["........","........","........","........","........","........","XXXXXXXX","XXXXXXXX"],
+  max:["XXXXXXXXX","XXXXXXXXX","X.......X","X.......X","X.......X","X.......X","X.......X","XXXXXXXXX"],
+  restore:["..XXXXXXX","..XXXXXXX","..X.....X","XXXXXXX.X","XXXXXXX.X","X.....XXX","X.....X..","X.....X..","XXXXXXX.."],
+  close:["XX....XX","XXX..XXX",".XXXXXX.","..XXXX..","..XXXX..",".XXXXXX.","XXX..XXX","XX....XX"],
+  help:[".XXXX.","XX..XX","....XX","...XX.","..XX..","..XX..","......","..XX..","..XX.."],
+  down:["XXXXXXX",".XXXXX.","..XXX..","...X..."],
+  up:["...X...","..XXX..",".XXXXX.","XXXXXXX"],
+  right:["X...","XX..","XXX.","XXXX","XXX.","XX..","X..."],
+  left:["...X","..XX",".XXX","XXXX",".XXX","..XX","...X"],
+  check:["......XX",".....XXX","X...XXX.","XX.XXX..","XXXXX...",".XXX....","..X....."],
+  mcheck:[".....X","....XX","X..XX.","XXXX..",".XX...","..X..."],
+  "chev-up":["...X...","..XXX..",".XX.XX.","XX...XX","X.....X"],
+  "chev-down":["X.....X","XX...XX",".XX.XX.","..XXX..","...X..."],
+  "grip-v":["XXXXXXX",".......","XXXXXXX",".......","XXXXXXX"],
+  "grip-h":["X.X.X","X.X.X","X.X.X","X.X.X","X.X.X","X.X.X","X.X.X"],
+  grip:["......XX","......XX","...XX.XX","...XX.XX","XX.XX.XX","XX.XX.XX"],
+  info:[".XX.",".XX.","....","....","XXX.",".XX.",".XX.",".XX.",".XX.",".XX.",".XX.","XXXX"],
+};
+function svg(rows){
+  const h=rows.length,w=rows[0].length;let d="";
+  rows.forEach((r,y)=>{for(let x=0;x<w;x++)if(r[x]==="X")d+=`M${x} ${y}h1v1h-1z`;});
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges"><path fill="currentColor" d="${d}"/></svg>`;
+}
+document.querySelectorAll("[data-g]").forEach(e=>{e.innerHTML=svg(G[e.dataset.g]);});
+
+// Modos de desenho: moderno (degradê por linha), época (faixas de 4 px), 8 bpp (cor do meio).
+function rgb(c){c=c.trim();if(c[0]==="#")return[1,3,5].map(i=>parseInt(c.substr(i,2),16));
+  const m=c.match(/\d+/g);return m?m.slice(0,3).map(Number):[0,0,0];}
+function mix(a,b,t){return "rgb("+a.map((v,i)=>Math.round(v+(b[i]-v)*t)).join(",")+")";}
+function applyMode(mode){
+  document.querySelectorAll(".xp .g").forEach(el=>{
+    el.style.background="";
+    if(mode==="moderno")return;
+    const cs=getComputedStyle(el),a=rgb(cs.getPropertyValue("--a")),b=rgb(cs.getPropertyValue("--b"));
+    if(mode==="8bpp"){el.style.background=mix(a,b,.5);return;}
+    const h=el.offsetHeight||1;const st=[];
+    for(let y=0;y<h;y+=4){const t=Math.min(1,(y+2)/h);st.push(`${mix(a,b,t)} ${y}px ${y+4}px`);}
+    el.style.background=st.length>1?`linear-gradient(${st.join(",")})`:mix(a,b,.5);
+  });
+  document.querySelectorAll(".modes button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.mode===mode));
+}
+document.querySelectorAll(".modes button").forEach(b=>b.onclick=()=>applyMode(b.dataset.mode));
+
+// Paleta
+const P=[["azul-900","texto do cabeçalho do painel"],["azul-700","título ativo (baixo), borda"],["azul-600","marca, seleção, borda da moldura"],
+["azul-500","título ativo (cima), campo com foco"],["azul-400","sob o mouse, luz do título"],["azul-300","botões do título (baixo)"],
+["azul-200","botões do título (cima)"],["azul-100","item de menu selecionado"],["azul-50","corpo do grupo do painel"],
+["frio-900","texto"],["frio-600","glifos, borda da check box"],["frio-500","borda do botão e do campo"],["frio-400","borda do menu, trilho do progresso"],
+["frio-300","borda desativada, caixa de grupo"],["frio-200","separadores"],["frio-100","trilho da rolagem"],["frio-50","face do diálogo"],
+["branco","área cliente"],["cinza-texto","texto desativado"],["inativo-alto","título inativo (cima)"],["inativo-baixo","título inativo (baixo)"],
+["verde-alto","progresso (cima)"],["verde-baixo","progresso (baixo)"],["verde-borda","borda verde (sem uso no mockup)"],
+["vermelho-alto","fechar (cima)"],["vermelho-baixo","fechar (baixo)"],["vermelho-borda","borda do fechar"],["laranja-foco","contorno de foco"],
+["vermelho-claro","fechar sob o mouse (escolha do mockup)"]];
+const sw=document.getElementById("swatches"),root=getComputedStyle(sw);
+sw.innerHTML=P.map(([n,u])=>{const v=root.getPropertyValue("--"+n).trim();return `<div class="sw"><i style="background:${v}"></i><div><b>${n}</b> <code>${v}</code><br>${u}</div></div>`;}).join("");
+</script>
+</body>
+</html>

@@ -34,6 +34,8 @@ pub enum Mouse {
 pub enum Key {
     Up,
     Down,
+    Enter,
+    Escape,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

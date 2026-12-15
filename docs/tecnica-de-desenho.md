@@ -1,0 +1,447 @@
+# Técnica de desenho: decisão de arquitetura
+
+Estado: recomendação **[P]** para o Eric, 2026-12-08. Nada foi medido nesta rodada (rodada sem compilação). Onde a
+decisão depende de número, está o plano da medição (§6). A fronteira com a personalidade e os crates estão em
+[`estrutura-e-fronteira.md`](estrutura-e-fronteira.md).
+
+## 1. A decisão em resumo
+
+1. **Pipeline em quatro passos:** árvore de elementos → layout Measure/Arrange → cena plana de primitivas →
+   renderer. O tema escreve primitivas num `Target` (`uui-scene`) e não sabe qual renderer está por baixo.
+2. **O renderer padrão é o de software, por faixas, sobre a região suja.** Ele fica sempre no binário. O buffer
+   inteiro retido é uma opção para hosts com memória sobrando, não o padrão.
+3. **O renderer GDI é um segundo backend.** Ele traduz as primitivas do degrau 0 para o GDI e responde "não fiz"
+   por faixa: a faixa que ele não sabe desenhar vai para o software. Só vira padrão em algum host se a medição do
+   §6 mostrar ganho.
+4. **GPU (D3D11, wgpu) em crates opcionais.** São os únicos que desenham os degraus 1 e 2 sem custo alto.
+5. **Trocar de renderer com a janela aberta segue o caminho do dispositivo perdido:**
+   - o renderer velho é descartado;
+   - os caches são recriados sob demanda;
+   - a janela inteira é invalidada e a cena é gravada de novo a partir da árvore.
+6. **Muitos controles numa janela:** um elemento é uma struct numa arena, sem HWND e sem mensagem. Uma passada
+   pela árvore grava a cena de todos os controles da região suja, e uma passada por faixa rasteriza. É aqui que dá
+   para ficar mais rápido que o próprio Windows.
+7. **Texto atrás do `TextEngine`** (`uui-text`), com quatro motores:
+   - GDI e Uniscribe no 9x e no XP;
+   - DirectWrite no 7 em diante;
+   - cosmic-text nos outros hosts;
+   - glifos pré-rasterizados para o mínimo da época.
+8. **Inteiros e ponto fixo nos caminhos quentes.** O layout usa 1/64 de pixel em `i32`; a cena e a rasterização,
+   pixels inteiros.
+9. **Tema do XP (decisão do Eric, 2026-12-08), §3.7:**
+   - o padrão é o "XP-like moderno", desenho nosso feito só com o degrau 0 e com máscaras de canto em cache, para
+     caber no i586 com 16 MB;
+   - um `.msstyles` do usuário é pintado por imagens rasterizadas no tamanho pedido e guardadas num cache com
+     orçamento. O `Target` não ganha operação nova;
+   - o Luna não entra.
+
+## 2. Pipeline
+
+```
+árvore de elementos ──► layout ──► cena plana ──► renderer ──► apresentação
+(uui-core)          (uui-layout)  (uui-scene)   (uui-render-*) (uui-platform-*)
+  estado, sujo        Measure/       Vec<Prim>     faixa, GDI,     blit da faixa,
+  por eixo            Arrange        por quadro    GPU             SetDIBitsToDevice...
+```
+
+### 2.1 Árvore de elementos
+
+- **Elemento:** uma struct numa arena, endereçada por índice e geração. Ele guarda o pai, o primeiro filho, o
+  irmão, o tipo do componente, o estado, o resultado do layout e três marcas de sujo: measure, arrange e pintura.
+- **Sem objeto por elemento, sem HWND, sem fila de mensagens.** Entrada, foco e teclado são chamadas de função na
+  árvore.
+- **Listas longas usam virtualização** (o Repeater): só os itens visíveis têm elemento.
+
+### 2.2 Layout
+
+- **Measure/Arrange no modelo do WinUI 3** (MIT, pode ser portado com aviso e atribuição):
+  - marca de sujo por eixo;
+  - measure pulado quando a restrição não mudou;
+  - teto de iterações para layouts que se realimentam.
+- **Portes:** Grid, StackPanel e Repeater. O scaffold (`docs/scaffold.md`) fica por cima deles.
+- **Unidades:** `i32` em 1/64 de pixel. A escala do host entra como fração inteira (por exemplo 5/4 a 120 dpi). O
+  Arrange arredonda para pixel inteiro antes da cena, para os temas de época receberem retângulos exatos.
+
+### 2.3 Cena plana
+
+- **Forma:** uma `Vec<Prim>` por quadro, na ordem de pintura. A ideia é a `Scene` do GPUI (Apache-2.0), só a ideia;
+  código portado entraria com atribuição.
+- **`Prim`** é um enum pequeno, com alvo de 24 bytes ou menos. Ele carrega o retângulo e a cor, ou um índice para
+  o que não cabe:
+  - o padrão 8×8;
+  - a máscara ou o glifo no cache do motor de texto;
+  - a imagem.
+- **Gravação:** o gravador implementa `Target`, então o mesmo código de tema serve à gravação e ao desenho
+  imediato.
+- **Só a região suja:** a cena tem só o que cruza a região suja. A árvore é percorrida com recorte pelos limites
+  de cada elemento.
+- **Memória:** a arena da cena é reaproveitada de um quadro para o outro; em regime, nada é alocado.
+- **A cena não é retida entre quadros.** Retê-la custaria memória no perfil de 16 MB, e a árvore já é a fonte da
+  verdade. Retê-la para o "replay" é uma opção a medir nos hosts com GPU (§3.6).
+
+## 3. Renderers
+
+### 3.1 Software (`uui-render-soft`, sempre no binário)
+
+Três modos, com o mesmo rasterizador:
+
+| modo | memória a 1024×768 | quando |
+|---|---|---|
+| **faixa sobre a região suja** (padrão) | uma faixa de W × h. Com h = 32: 128 KB em 32 bpp, 64 KB em 16 bpp, 32 KB em 8 bpp | perfil da época, e qualquer host por padrão |
+| região suja sobre um buffer retido | a janela inteira: 3 MB em 32 bpp, 1,5 MB em 16, 768 KB em 8 | hosts com memória; quando a exposição de janela for frequente e o host não guardar o conteúdo |
+| buffer inteiro, redesenhado todo | o mesmo do anterior | só como referência dos testes (a pintura inteira contra a parcial, zero pixel de diferença) |
+
+**Como a faixa funciona:**
+1. a região suja vira uma lista de retângulos;
+2. cada retângulo é cortado em faixas horizontais de h linhas;
+3. cada `Prim` é registrado nas faixas que cruza (índices por faixa);
+4. para cada faixa: rasteriza na memória da faixa, na ordem, e copia a faixa para a tela.
+
+**Por que a faixa é o padrão:**
+- O excesso de pintura acontece dentro de uma memória pequena e quente: o fundo do diálogo e, por cima, as faces
+  dos controles. Cada pixel vai uma vez para a RAM e uma vez para a placa.
+- O buffer inteiro escreve tudo na RAM e lê tudo de novo na cópia.
+- No Pentium, a banda de memória é o gargalo provável. A faixa deveria caber no cache L2 externo das placas da
+  época.
+- A altura da faixa é parâmetro e é medida (8, 16, 32 e 64 linhas, §6).
+
+**Formatos:**
+- O rasterizador escreve no formato da tela, para a cópia não converter: 32 bpp XRGB, 16 bpp (565 e 555) e 8 bpp
+  com paleta.
+- **Conversão:** a cor de uma primitiva é convertida para pixel uma vez por primitiva, nunca por pixel. `fill` vira
+  um laço de escrita de 8, 16 ou 32 bits.
+- **8 bpp:**
+  - cor sólida: a entrada mais próxima da paleta;
+  - gradiente e imagem: pontilhado ordenado (matriz de Bayer 4×4);
+  - texto nunca é pontilhado;
+  - o tema pode pedir o cinza pontilhado da época pelo `pattern`;
+  - a paleta: as cores fixas do sistema mais um cubo quando o app é dono da paleta. A troca por paleta de
+    identidade é medida no §6.
+- **16 bpp:** o pontilhado só em gradiente e imagem.
+- **4 bpp (VGA de 16 cores):** o primeiro passo é rasterizar em 8 bpp e deixar a cópia do host converter. Se a
+  medição mostrar custo alto, entra um rasterizador de 4 bpp compactado.
+
+**Cópia para a tela:**
+- Win32: `SetDIBitsToDevice` da faixa. Medir também uma DIB section com `BitBlt`, e o DirectDraw onde houver.
+- X11: `XPutImage` ou MIT-SHM.
+- Web: a decisão de renderização na web está em aberto (`AGENTS.md`) e fica fora deste documento.
+
+### 3.2 GDI (`uui-render-gdi`)
+
+O GDI aproveita a aceleração 2D da placa da época e serve a qualquer tema que se exprima em primitivas do degrau 0,
+não só ao tema do host. Os temas de época são quase só `fill`, `pattern` e máscaras pequenas.
+
+| primitiva | no GDI | senão |
+|---|---|---|
+| `fill` | `PatBlt` com pincel sólido em cache | — |
+| `pattern` | pincel de padrão de um bitmap 8×8 monocromático, com a origem pelo `SetBrushOrgEx` | — |
+| `invert` | `PatBlt` com `DSTINVERT` | — |
+| `mask` A1 de glifo | o motor `uui-text-gdi` desenha direto com `ExtTextOutW` (gancho entre o motor de texto e o renderer) | faixa em software |
+| `mask` A1 que não é glifo, `mask` A8 | — | faixa em software |
+| `image` opaca | `SetDIBitsToDevice` | — |
+| `image` com alfa | `AlphaBlend`, onde existir (procurado em tempo de execução) | faixa em software |
+| `gradient` | `GradientFill`, onde existir | tiras de `fill` |
+
+**"Não fiz" por faixa:**
+- Antes de desenhar uma faixa, o renderer confere se todas as primitivas dela têm tradução.
+- Se têm, a faixa vai pelo GDI; se não, a faixa inteira vai pelo software e é copiada.
+- Como a faixa é sempre de um dono só, a ordem das primitivas nunca se mistura entre os dois caminhos.
+
+**Cintilação:** pintar direto na DC da janela mostra o fundo antes das faces. Dois modos a medir:
+- direto na janela;
+- numa DC de memória compatível (um DDB, que num driver acelerado pode ficar na memória da placa), com um `BitBlt`
+  no fim.
+
+### 3.3 GPU (`uui-render-d3d11`, `uui-render-wgpu`, opcionais)
+
+- **Crates à parte:** um app que não os pede não os liga. O software continua no binário como reserva.
+- **Primitivas:** desenham os degraus 0 a 2 (§3.4).
+- **Texto:** os glifos vão para um atlas na placa, a partir do mesmo cache de máscaras do motor de texto.
+- **Fora do piso:** o i586 e o 9x não os usam.
+
+### 3.4 Primitivas em degraus
+
+| degrau | primitivas | quem desenha |
+|---|---|---|
+| 0 | `fill`, `pattern`, `invert`, `mask` (A1, A8), `image`, `gradient` (o trait `Target` de hoje) | todos os renderers |
+| 1 | retângulo arredondado com borda suave (por máscara de canto em cache, por raio) e imagem com alfa | software com custo (e com o parâmetro de baixa resolução do Material Lite, `AGENTS.md`); GPU |
+| 2 | SDF, sombra com desfoque, fundo com desfoque | só GPU |
+
+- **Degradação:** o tema pergunta ao renderer o degrau disponível e cai no desenho do degrau de baixo. O Material
+  Lite fica nos degraus 0 e 1; os temas de época, no 0.
+- **Entrada no `Target`:** as operações dos degraus 1 e 2 entram em rodadas F próprias, quando um tema precisar.
+- **Temas de arquivo:** um tema de arquivo (o `.msstyles`, §3.7) entra pelo mesmo `Target`: pinta com `image`. O
+  custo dele é o da rasterização da parte no tamanho pedido, feita uma vez e guardada em cache, mais a cópia com
+  alfa a cada pintura.
+
+### 3.5 Inteiros e ponto fixo
+
+- **Por quê:** o x87 no i586 é "unsound" para o Rust.
+- **Caminhos quentes:** layout, cena, rasterização, pontilhado, gradiente e mistura de alfa usam só inteiros.
+- **Alfa:** `(a·x + (255−a)·y + 127) / 255`, com a divisão trocada por multiplicação e deslocamento.
+- **Gradiente:** DDA inteiro.
+- **Unidades:** layout em 1/64 de pixel; a cena em pixel inteiro.
+- **Motores de texto que devolvem frações** (DirectWrite, cosmic-text): convertem na borda do motor.
+- **Ponto flutuante:** só fora do piso, em código que roda em host com SSE2 (o renderer de GPU, por exemplo).
+
+### 3.6 Troca de renderer com a janela aberta
+
+```rust
+// esboço; entra em uui-scene com o primeiro renderer
+trait Renderer {
+    fn tier(&self) -> u8;
+    fn render(&mut self, scene: &Scene, dirty: &[Rect]) -> Result<(), Lost>;
+    fn resize(&mut self, width: i32, height: i32) -> Result<(), Lost>;
+}
+```
+
+- **Perda e troca pelo mesmo caminho:** perder o dispositivo e trocar de renderer são o mesmo evento.
+  1. o renderer velho é descartado;
+  2. o novo é criado;
+  3. a janela inteira é invalidada;
+  4. no quadro seguinte a cena é gravada de novo a partir da árvore.
+- **Caches:** ficam do lado da CPU, por identificador estável: o glifo por (`FontId`, unidade, suavização) e a
+  imagem por id. O renderer novo carrega de novo sob demanda.
+- **Replay:** é a gravação de novo a partir da árvore, que custa uma passada pela árvore. Guardar a última cena
+  economizaria essa passada, à custa de memória; fica como opção a medir nos hosts com GPU, desligada no perfil da
+  época.
+- **Testes:**
+  - trocar software → GDI → software com a janela aberta dá a mesma imagem da pintura inicial (zero pixel de
+    diferença nos temas de época);
+  - um `Lost` simulado no meio do quadro não deixa resto na tela.
+
+### 3.7 O tema do XP no hardware mínimo
+
+Decisão do Eric (2026-12-08):
+- o Luna não entra: nenhum recurso visual da Microsoft;
+- o padrão é um "XP-like moderno", desenho original nosso, inspirado na época;
+- um `.msstyles` fornecido pelo usuário é suportado como fonte de tema;
+- o formato e o comportamento da API de temas chegam pela ponte (`../../universal-box/docs/plataformas/xp/`).
+
+A fronteira dessas fontes está em `estrutura-e-fronteira.md` §3.6.
+
+**XP-like moderno: regras de desenho para caber no i586 com 16 MB.**
+
+O tema vale para tudo, dos controles à barra de tarefas e ao Iniciar (decisão do Eric, 2026-12-08: os controles do
+XP também são protegidos). As medidas, a paleta e as regras de cada controle estão em
+[`tema-xp-like.md`](tema-xp-like.md). Ele tem dois modos com a mesma geometria:
+- **moderno:** cantos A8 com no máximo 2 px de borda suave; degradê de uma cor por linha;
+- **época:** cantos A1 sem anti-aliasing; degradê em faixas de 4 px; em 8 bpp, cor sólida.
+
+| recurso visual | como | custo |
+|---|---|---|
+| superfícies com volume (título, botões, abas) | `gradient` vertical, em DDA inteiro | uma escrita por pixel, como o `fill` |
+| cantos arredondados | máscaras de canto A1 ou A8 por raio, de um conjunto pequeno de raios fixos, geradas uma vez | poucos KB no total; quatro `mask` por controle |
+| bordas, foco, separadores | `fill` de 1 px e `pattern` | o mesmo do 9x |
+| sombra, desfoque, transparência da janela | não usa | — |
+| 16 bpp | gradiente com pontilhado ordenado | — |
+| 8 bpp | o tema troca o gradiente por cor sólida da paleta, para ficar limpo e barato | — |
+
+- **Moldura:** a janela de topo continua retangular. Os cantos de cima são pintados com máscara sobre a cor de fundo,
+  sem mudar a forma da janela no host.
+- **Desenho e origem:** o desenho é nosso e é uma evocação (`18-visual-dos-controles.md` §3). Nenhum número sai de
+  captura do original. O que o `GetSysColor` devolve ao programa com este visual é a pergunta FR11 de `estrutura-e-fronteira.md`.
+- **Meta de custo:** pintar um controle no XP-like custa até 1,5× o mesmo controle no 9x (H6, §6.5). A contagem
+  de primitivas por parte está em `tema-xp-like.md` §6: um botão no modo época é 1 `gradient`, 4 `fill` e 4
+  `mask`.
+- **Ícones e papel de parede:** são nossos e ficam fora do caminho quente. Os glifos do tema são máscaras A1 de
+  tabelas nossas.
+
+**`.msstyles` do usuário: como pinta sem estourar o perfil.**
+- **Leitura sob demanda:** o leitor só decodifica as partes que forem pedidas.
+- **Cache de imagens:** cada (parte, estado, tamanho) é rasterizado uma vez numa imagem com alfa pré-multiplicado e
+  guardado num cache com orçamento fixo **[P]**: 512 KB no perfil de 16 MB, descartando a menos usada.
+- **Escala inteira:** a regra de escala das imagens do arquivo vem da especificação da ponte, sem ponto flutuante.
+- **Pintura:**
+  - `image` com `Premultiplied`, com mistura de alfa inteira no software;
+  - no backend GDI: `AlphaBlend` onde existir; senão, a faixa vai para o software.
+- **Em 16 e 8 bpp:** a mistura acontece no formato da tela, e o custo por pixel é medido.
+- **Partes que o arquivo não tem:** caem no XP-like, que fica por baixo como camada.
+- **O que medir:** o tamanho do arquivo e a memória do leitor dependem do formato. Ficam para quando a ponte chegar.
+
+## 4. Muitos controles numa janela
+
+**No Windows nativo, cada controle é uma janela.** O que o contrato público já diz custar por controle:
+- uma mensagem `WM_PAINT` própria, com `BeginPaint` e `EndPaint`, e uma DC;
+- o recorte entre irmãos e filhos (`WS_CLIPSIBLINGS`, `WS_CLIPCHILDREN`);
+- um `WM_CTLCOLOR*` ao pai a cada pintura;
+- uma mensagem para ler ou mudar estado (`BM_GETCHECK`...);
+- a seleção de objetos do GDI em cada DC.
+
+Num diálogo de 200 controles, são 200 ciclos desses a cada pintura completa.
+
+**No universal-ui:**
+- **uma passada:** a árvore é percorrida uma vez, com recorte pela região suja, e grava de 3 a 6 primitivas por
+  controle;
+- **uma rasterização por faixa:** todos os controles da faixa saem juntos, e a cópia para a tela é uma por faixa,
+  não uma por controle;
+- **estado:** é campo da struct, e mudá-lo marca só o retângulo do controle;
+- **entrada e foco:** o teste de acerto e o foco são da árvore, e o teclado é chamada de função;
+- **acerto:** com muitos elementos, uma grade de baldes por janela. Medir antes de fazer.
+
+**O que se perde sem um HWND por controle, e precisa de substituto:**
+- **acessibilidade:** um provedor por elemento: fragmentos do UIA no 7 em diante e `IAccessible` com ids de filho
+  no 9x e no XP. É um risco a medir com o NVDA no XP;
+- **ferramentas que inspecionam por HWND:** não veem os controles. Aceito;
+- **IME:** a posição da composição é por janela, e o campo de texto informa a posição do cursor.
+
+**Na personalidade, os HWNDs ficam:** são observáveis (`GetDlgItem`, subclassificação, `WM_CTLCOLOR*`), e nenhuma
+mensagem pode ser pulada. Os ganhos lá são outros:
+- a mensagem é uma chamada de função no host;
+- todos os filhos de uma janela de topo pintam na mesma `Surface` (o desenho de hoje);
+- a apresentação é uma por janela de topo.
+
+A passada única sem HWND é vantagem dos apps do universal-ui, a começar pelo configurador.
+
+## 5. Texto
+
+O trait é `uui_text::TextEngine`: abrir fonte, métricas, avanços, desenhar. Medir e desenhar passam pelo mesmo
+motor.
+
+| motor | host | como rasteriza | observação |
+|---|---|---|---|
+| `uui-text-gdi` | 9x, XP (e reserva em qualquer Windows) | GDI numa DIB section de 1 ou 8 bpp, recortada em máscaras para o cache; ou direto com `ExtTextOutW` quando o renderer é o GDI | Uniscribe (`usp10`) para escrita complexa onde existir. Quais funções `W` de texto o 95 tem: teste na sessão, no host 95; a reserva é a versão `A` com a página de código do host |
+| `uui-text-dwrite` | 7 em diante | análise da sequência de glifos em máscara A8 | sem subpixel: compomos sobre fundos quaisquer |
+| `uui-text-cosmic` | Linux, macOS, outros | cosmic-text com as fontes do host | licença a conferir ao entrar (o projeto declara MIT/Apache-2.0) |
+| `uui-text-bitmap` | o mínimo da época | máscaras A1 pré-rasterizadas | ver abaixo |
+
+**`uui-text-bitmap`:**
+- **De onde vêm as máscaras:** são geradas na primeira execução, ou na instalação, pelo motor do próprio host
+  (`uui-text-gdi`), nos tamanhos que o tema usa, e gravadas num arquivo de cache fora do repositório. Nenhuma fonte
+  entra no repositório (`AGENTS.md`).
+- **Ganho:** a partida lê o cache em vez de rasterizar.
+- **Limite:** uma unidade vira um glifo; não há escrita complexa.
+
+**Cache de glifos:**
+- chave: (`FontId`, unidade ou glifo, suavização);
+- as máscaras ficam numa arena com orçamento fixo **[P]**: 128 KB no perfil de 16 MB, com descarte do menos usado.
+
+**Personalidade:** nos testes sem janela, a fonte sintética do `ubox-win-draw` é embrulhada num `TextEngine`.
+
+## 6. Plano de medição
+
+### 6.1 O programa
+
+- **O que é:** `uui-bench-dialog`, um programa nosso, i586, compilado com o rust9x, com um diálogo de N controles.
+- **Composição:** linhas de rótulo, campo, check box, rádio e botão, e uma caixa de grupo a cada dez linhas.
+- **N:** 10, 50, 200 e 500.
+- **Layout fixo:** os retângulos vêm de uma fórmula de grade, iguais em todos os modos. A medição não espera o
+  `uui-layout`.
+
+| modo | o que desenha |
+|---|---|
+| **A, nativo** | `CreateDialogIndirect` com o modelo montado na memória: controles reais do host, no visual do host |
+| **B, GDI** | a cena com o tema 9x do `ubox-ui-era`, pelo `uui-render-gdi`; diretamente e por DC de memória |
+| **C, faixa** | a mesma cena pelo `uui-render-soft` por faixas (h = 8, 16, 32 e 64) |
+| **D, buffer** | a mesma cena pelo software com buffer retido |
+
+B, C e D usam o mesmo texto (`uui-text-gdi`, com a fonte de GUI do host).
+
+**Tema:** B, C e D rodam com três temas.
+- 9x;
+- XP-like, quando existir, nos dois modos (moderno e época);
+- `.msstyles`, só na máquina de quem tiver o arquivo: o arquivo nunca vai para a VM versionada nem para o
+  repositório.
+
+### 6.2 Operações
+
+| id | operação | repetições |
+|---|---|---|
+| O1 | criar e primeira pintura: do `CreateWindow` até a pintura acabar (`GdiFlush`) | 10 |
+| O2 | repintura completa: invalidar tudo e `UpdateWindow` | 20 |
+| O3 | um controle: alternar uma check box e repintar | 100 |
+| O4 | percorrer o foco com Tab por todos os controles | 1 volta |
+| O5 | exposição: tirar de cima uma janela que cobria metade do diálogo | 20 |
+| M | memória do processo depois de O1, e o tamanho do executável | 1 |
+
+A memória é a privada no NT e a diferença do `GlobalMemoryStatus` no 9x.
+
+### 6.3 Onde roda
+
+| onde | como | o que vale |
+|---|---|---|
+| QEMU `-cpu pentium -m 16`, Windows 95 local | `-icount shift=4` (relógio virtual por instrução, ~62 M instruções por segundo; a potência de 2 mais perto de um Pentium 75). Duas placas: `-vga std` e `-vga cirrus` | números repetíveis em instruções, não em ciclos. Cache e latência de memória não são imitados, então a vantagem da faixa aparece menor do que é |
+| a mesma VM, placa `std` | o driver do 95 desenha em software dentro do convidado | limite de baixo do GDI: nenhuma aceleração |
+| a mesma VM, placa `cirrus` | o QEMU imita o motor de blit da Cirrus, mas com `-icount` esse trabalho não custa instruções ao convidado | limite de cima do GDI: aceleração de graça. **Por isso o GDI no QEMU é só indicativo** |
+| Windows 11 local | nativo | ordem de grandeza moderna; nenhuma regressão no host atual |
+| Windows 9x embutido no Rust-DOS | o método `/time` de contar instruções (`workflows.md`, trilha de desempenho) | confirmação do QEMU com outro emulador |
+| **[P]** 86Box, Pentium 75 com S3 Trio64 ou Cirrus | emula a época com tempos de placa. É ferramenta, não fonte | a única resposta séria para "GDI acelerado contra faixa". Fora da matriz hoje (`workflows.md` P8) |
+
+### 6.4 Medida e artefatos
+
+- **Relógio:** `QueryPerformanceCounter` onde existir; senão `GetTickCount` sobre muitas repetições. No QEMU com
+  `-icount`, o RDTSC dá o mesmo relógio virtual.
+- **Estatística:** uma rodada de aquecimento, depois dez; registra a mediana e o p90.
+- **`BENCH.TXT`:** uma linha por `host modo N h operação mediana_us p90_us execuções`, com data, host e método
+  (`workflows.md` P10).
+- **`BENCH-<modo>-<N>.BMP`:** a janela copiada pelo próprio programa.
+- **Paridade:** B, C e D têm de dar zero pixel de diferença entre si, com o texto mascarado se o caminho do texto
+  diferir. Isso testa o renderer GDI. A nunca é comparado por pixel, só por tempo.
+
+### 6.5 Hipóteses e o que cada resultado decide
+
+| hipótese | se confirmar | se não |
+|---|---|---|
+| H1: C fica a até 1,25× de A com N = 10 e é mais rápido com N ≥ 50 | a faixa é o padrão no 9x | procurar o custo por primitiva antes de qualquer trabalho no GDI |
+| H2: B ganha de C em preenchimentos grandes com aceleração e perde com muitas primitivas pequenas | GDI como opção, ou escolhido por faixa pela área média das primitivas | GDI fica fora do perfil padrão |
+| H3: a faixa ótima está entre 16 e 32 linhas | fixar o padrão | o padrão vem da medida |
+| H4: C acrescenta menos de 200 KB ao processo a 1024×768 | o perfil de 16 MB está de pé | rever o cache de glifos e a cena |
+| H5: D ganha de C em O5 (exposição) | buffer retido opcional onde houver memória | a faixa basta |
+| H6: o XP-like custa até 1,5× o 9x em O2, em 16 bpp | o XP-like fica como padrão do XP também no i586 | simplificar o desenho (menos gradiente, menos cantos) antes de mexer no renderer |
+| H7: o `.msstyles` com o cache quente custa até 2× o XP-like em O2, e o cache cabe em 512 KB com N = 200 | suportado no perfil de 16 MB | no perfil de 16 MB, o `.msstyles` fica desligado por padrão ou com cache maior, por decisão do Eric |
+
+## 7. O que fazer primeiro
+
+1. **Compilar os esqueletos** `uui-scene`, `uui-theme` e `uui-text`, no alvo da máquina e no i586 (orquestrador).
+2. **O `ubox-ui-era` implementar `Target` e `Theme`** (`estrutura-e-fronteira.md` §6). Isso destrava a
+   personalidade, que é o consumidor de agora.
+3. **`uui-render-soft` mínimo:**
+   - o `Canvas` imediato (o do era, movido);
+   - o gravador da `Scene`;
+   - o rasterizador por faixa em 32 bpp;
+   - o teste: faixa contra imediato, zero pixel de diferença.
+4. **O programa do §6 com os modos A, C e D**, no Windows 11 e no QEMU. Isso responde H1, H3, H4 e H5 sem
+   construir o GDI.
+5. **`uui-render-gdi` mínimo,** só se H1 deixar dúvida ou H2 parecer promissora: `fill`, `pattern`, `invert` e o
+   gancho do `ExtTextOutW`. Depois, rodar o modo B.
+6. **16 e 8 bpp**, com o pontilhado.
+7. **`uui-layout`, depois `uui-core`,** a caminho do configurador.
+
+Em paralelo, sem depender dos passos acima:
+- **o XP-like moderno no `ubox-ui-era`,** depois do passo 2, medido com H6;
+- **o `uui-theme-msstyles`,** quando a especificação da ponte chegar, medido com H7.
+8. **GPU por último.**
+
+**Por que nessa ordem:**
+- a personalidade precisa do tema já;
+- medir a faixa contra o nativo decide se vale construir o backend GDI;
+- a medição não precisa de layout.
+
+## 8. De onde vêm as ideias
+
+| ideia | origem | como entra |
+|---|---|---|
+| cena plana de primitivas | `Scene` do GPUI (Apache-2.0) | ideia; código portado leva aviso e atribuição |
+| Measure/Arrange, Grid, StackPanel, Repeater | WinUI 3 (MIT) | pode ser portado com aviso e atribuição no arquivo e no `ORIGEM.md` |
+| Slint | GPL-3.0, royalty-free ou comercial | só estudo do desenho; nada copiado |
+| faixas, retângulos sujos, pontilhado ordenado (Bayer), DDA inteiro, cache de glifos | algoritmos comuns | — |
+| primitivas do GDI e do DirectWrite citadas | contrato público das funções | registrar em `../../universal-box/docs/projeto/fontes-publicas.md` quando o backend for escrito |
+| rust9x | MIT/Apache-2.0 | cadeia de compilação |
+| cosmic-text | declara MIT/Apache-2.0 | dependência; licença conferida ao entrar |
+| XP-like moderno | desenho nosso, inspirado na época | nenhum recurso do Luna (decisão do Eric, 2026-12-08) |
+| leitor do `.msstyles` | só a especificação da ponte | o uxtheme do Wine é LGPL e fica fora; outro leitor só com licença compatível com a MPL-2.0 |
+
+## 9. Pendências para o Eric
+
+| marca | decisão |
+|---|---|
+| TD1 | a faixa sobre a região suja como renderer padrão, e o buffer retido como opção |
+| TD2 | o GDI como segundo backend, com "não fiz" por faixa, construído só depois da medição dos modos A, C e D |
+| TD3 | a cena não retida entre quadros (o replay é a gravação de novo a partir da árvore) |
+| TD4 | o layout em `i32` de 1/64 de pixel e a escala como fração inteira |
+| TD5 | o orçamento do cache de glifos no perfil de 16 MB |
+| TD6 | o `uui-text-bitmap` gerado do host na primeira execução |
+| TD7 | o 86Box na matriz, para a pergunta do GDI acelerado |
+| TD8 | a ordem do §7 |
+| TD9 | as regras de desenho do XP-like (degrau 0, máscaras de canto, cor sólida em 8 bpp, janela retangular) |
+| TD10 | o orçamento de 512 KB do cache de imagens do `.msstyles` no perfil de 16 MB |

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-theme"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Theme interface of universal-ui: chrome parts, states and the Theme trait a consumer calls"
+
+[dependencies]
+uui-scene = { path = "../uui-scene" }
+
+# Standalone workspace until universal-ui has a root workspace
+# (docs/estrutura-e-fronteira.md, FR7).
+[workspace]

@@ -9,6 +9,8 @@ extern crate alloc;
 
 pub mod app;
 pub mod canvas;
+pub mod components;
+pub mod configurator;
 pub mod demo;
 pub mod frame;
 pub mod icons;
@@ -19,7 +21,15 @@ pub mod lite_colors;
 pub mod lite_icons;
 pub mod m3;
 pub mod mail;
+pub mod os_icon;
+pub mod paint;
 pub mod scaffold;
+pub mod theme;
+pub mod theme_choice;
+pub mod theme_classic;
+pub mod theme_host;
+pub mod theme_material;
+pub mod tokens;
 pub mod vector;
 pub mod visual;
 #[cfg(windows)]

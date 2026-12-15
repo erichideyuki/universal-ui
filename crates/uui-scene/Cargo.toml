@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-scene"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Drawing target of universal-ui: rectangles, colours and the tier-0 primitives every renderer draws"
+
+[dependencies]
+
+# Standalone workspace until universal-ui has a root workspace
+# (docs/estrutura-e-fronteira.md, FR7).
+[workspace]

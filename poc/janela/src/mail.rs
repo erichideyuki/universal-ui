@@ -583,6 +583,7 @@ impl App for MailApp {
         let i = match key {
             Key::Up => self.selected.saturating_sub(1),
             Key::Down => (self.selected + 1).min(self.mails.len().saturating_sub(1)),
+            _ => return Reply::default(),
         };
         if i == self.selected || self.mails.is_empty() {
             return Reply::default();

@@ -185,7 +185,9 @@ fn caption_button_311(theme: &Theme, cv: &mut Canvas, r: Rect, kind: u8, pressed
 }
 
 fn paint_311(theme: &Theme, cv: &mut Canvas, font: &Font, l: &Layout, s: &State) {
-    let (ww, wh, f) = (cv.w, cv.h, l.f);
+    // o tamanho da janela vem do layout, não do canvas: a moldura pode ser desenhada numa área menor (a
+    // pré-visualização do configurador)
+    let (f, ww, wh) = (l.f, l.client[2] + l.f, l.client[3] + l.f);
     let black = theme.c(COLOR_WINDOWFRAME);
     // borda
     if f >= 2 {
@@ -248,7 +250,9 @@ fn glyph_9x(cv: &mut Canvas, r: Rect, rows: [&str; 7], o: i32, color: u32) {
 }
 
 fn paint_9x(theme: &Theme, cv: &mut Canvas, font: &Font, l: &Layout, s: &State) {
-    let (ww, wh, f) = (cv.w, cv.h, l.f);
+    // o tamanho da janela vem do layout, não do canvas: a moldura pode ser desenhada numa área menor (a
+    // pré-visualização do configurador)
+    let (f, ww, wh) = (l.f, l.client[2] + l.f, l.client[3] + l.f);
     let face = theme.c(COLOR_BTNFACE);
     if f > 0 {
         for e in [[0, 0, ww, f], [0, wh - f, ww, wh], [0, 0, f, wh], [ww - f, 0, ww, wh]] {
@@ -287,7 +291,9 @@ fn paint_9x(theme: &Theme, cv: &mut Canvas, font: &Font, l: &Layout, s: &State) 
 // ---------------------------------------------------------------------------------------------------------- 10/11
 
 fn paint_10(theme: &Theme, cv: &mut Canvas, font: &Font, l: &Layout, s: &State) {
-    let (ww, wh, f) = (cv.w, cv.h, l.f);
+    // o tamanho da janela vem do layout, não do canvas: a moldura pode ser desenhada numa área menor (a
+    // pré-visualização do configurador)
+    let (f, ww, wh) = (l.f, l.client[2] + l.f, l.client[3] + l.f);
     let dark = theme.c(COLOR_BTNFACE) < 0x404040;
     let (mut bar, mut text, mut dim) = if dark { (0x202020, 0xFFFFFF, 0x9A9A9A) } else { (0xFFFFFF, 0x000000, 0x999999) };
     let material = theme.visual == Visual::Material;

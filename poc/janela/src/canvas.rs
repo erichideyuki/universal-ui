@@ -316,6 +316,33 @@ impl<'a> Canvas<'a> {
             }
         }
     }
+
+    /// The image stretched to `r` as a nine-slice: the `caps` ([left, top, right, bottom], in pixels of the image)
+    /// stay as they are and the middle row and column repeat, so a surface painted once serves any size (`image3` only
+    /// stretches horizontally). At the size of the image it comes out as it is.
+    pub fn image9(&mut self, img: &Image, r: Rect, caps: [i32; 4]) {
+        let (w, h) = (r[2] - r[0], r[3] - r[1]);
+        if w <= 0 || h <= 0 || img.w <= 0 || img.h <= 0 {
+            return;
+        }
+        let Some([x0, y0, x1, y1]) = self.clipped(r) else { return };
+        let [ox, oy] = self.origin;
+        let (l, rt) = (caps[0].min(w / 2).min(img.w / 2), caps[2].min(w / 2).min(img.w / 2));
+        let (t, b) = (caps[1].min(h / 2).min(img.h / 2), caps[3].min(h / 2).min(img.h / 2));
+        let (midx, midy) = (((l + (img.w - rt)) / 2).clamp(0, img.w - 1), ((t + (img.h - b)) / 2).clamp(0, img.h - 1));
+        for py in y0..y1 {
+            let dy = py - oy - r[1];
+            let sy = if dy < t { dy } else if dy >= h - b { img.h - (h - dy) } else { midy };
+            let row = (py * self.w) as usize;
+            for px in x0..x1 {
+                let dx = px - ox - r[0];
+                let sx = if dx < l { dx } else if dx >= w - rt { img.w - (w - dx) } else { midx };
+                let s = img.px[(sy * img.w + sx) as usize];
+                let d = &mut self.pixels[row + px as usize];
+                *d = over(s, *d);
+            }
+        }
+    }
 }
 
 /// `s` (pré-multiplicado, 0xAARRGGBB) por cima de `d` (0x00RRGGBB).

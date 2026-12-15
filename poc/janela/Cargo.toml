@@ -17,6 +17,10 @@ path = "src/email.rs"
 name = "material"
 path = "src/material.rs"
 
+[[bin]]
+name = "configurator"
+path = "src/configurator_main.rs"
+
 [profile.release]
 opt-level = 2
 lto = true

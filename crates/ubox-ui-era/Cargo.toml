@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "ubox-ui-era"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Era visual themes (Windows 3.11, 9x and 10/11) for universal-ui"
+
+# Standalone workspace: the crate is consumable without the rest of the
+# repository and without the UniversalBox.
+[workspace]

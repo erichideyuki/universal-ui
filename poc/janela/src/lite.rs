@@ -14,7 +14,7 @@
 //! O que o mockup tem e aqui não há: digitar nos campos de texto, o painel do canto ampliado e a sombra borrada (a
 //! do Material 3 de referência é aproximada por faixas escurecidas).
 use crate::app::{App, Command, Host, Key, Mouse, Reply, Window};
-use crate::canvas::{Canvas, Font, Image, Rect, inside, over_colorref};
+use crate::canvas::{Canvas, Font, Rect, inside};
 use crate::frame::Part;
 use crate::layout::{self, Bar, BarDecl, Bg, Chrome, Config, Kind, Layout, PaneDecl, RailMode, TitleBar};
 use crate::lite_colors::{SCHEMES, SEEDS, Scheme};
@@ -22,81 +22,15 @@ use crate::lite_icons::{self as icons, Ic};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const FULL: i32 = 999;
+pub(crate) use crate::paint::{self, all, cut, inset};
+pub(crate) use crate::tokens::{FULL, STYLES, Tokens, mix};
+use crate::theme_host::{G_ACC, G_BTN, G_CB, G_CMB, G_RB, G_SL, G_TB, G_TG, G_THUMB, G_TS, G_TXT, Skin, SkinMeasures, T1, T2, TACC, TACC_DIS, TDIS, build_skin};
 /// A barra de título da moldura (separada ou reservada).
-const TITLE_H: i32 = 32;
+pub(crate) const TITLE_H: i32 = 32;
 /// Abaixo desta largura a tela é pequena (C5): um pane por vez, e o rail abre como modal.
-const NARROW: i32 = 620;
-
-pub struct Radii {
-    card: i32,
-    btn: i32,
-    ibtn: i32,
-    search: i32,
-    rail_open: i32,
-    rail_item: i32,
-    menu: i32,
-    menu_item: i32,
-    fab: i32,
-    field: i32,
-    chip: i32,
-    avatar: i32,
-    bar: i32,
-    sw: i32,
-    list: i32,
-}
-
-/// As dimensões de um estilo: as mesmas do mockup.
-pub struct Tokens {
-    btn: i32,
-    bpad: i32,
-    field: i32,
-    search: i32,
-    item: i32,
-    list: i32,
-    chip: i32,
-    icon: i32,
-    sicon: i32,
-    cb: i32,
-    row: i32,
-    bar: i32,
-    tab: i32,
-    pad: i32,
-    margin: i32,
-    gap: i32,
-    lgap: i32,
-    ui: i32,
-    body: i32,
-    small: i32,
-    title: i32,
-    av: i32,
-    rail: i32,
-    rail_open: i32,
-    nav_open: i32,
-    sw: [i32; 2],
-    shadow: bool,
-    r: Radii,
-}
+pub(crate) const NARROW: i32 = 620;
 
 pub const STYLE_NAMES: [&str; 3] = ["Material 3 (referência)", "Lite", "Lite superdenso"];
-
-static STYLES: [Tokens; 3] = [
-    Tokens {
-        btn: 40, bpad: 24, field: 56, search: 56, item: 48, list: 56, chip: 32, icon: 24, sicon: 18, cb: 18, row: 36, bar: 36, tab: 48,
-        pad: 16, margin: 24, gap: 16, lgap: 8, ui: 14, body: 14, small: 12, title: 22, av: 40, rail: 80, rail_open: 240, nav_open: 56, sw: [52, 32], shadow: true,
-        r: Radii { card: 12, btn: FULL, ibtn: FULL, search: FULL, rail_open: FULL, rail_item: FULL, menu: 4, menu_item: 0, fab: 16, field: 4, chip: 8, avatar: FULL, bar: 4, sw: FULL, list: 0 },
-    },
-    Tokens {
-        btn: 32, bpad: 16, field: 40, search: 40, item: 32, list: 36, chip: 28, icon: 20, sicon: 16, cb: 16, row: 28, bar: 32, tab: 40,
-        pad: 16, margin: 16, gap: 12, lgap: 8, ui: 13, body: 14, small: 12, title: 20, av: 36, rail: 76, rail_open: 216, nav_open: 40, sw: [40, 22], shadow: false,
-        r: Radii { card: 12, btn: 12, ibtn: 8, search: 12, rail_open: 12, rail_item: 8, menu: 8, menu_item: 8, fab: 8, field: 4, chip: 8, avatar: 8, bar: 4, sw: 8, list: 8 },
-    },
-    Tokens {
-        btn: 24, bpad: 12, field: 30, search: 30, item: 24, list: 26, chip: 22, icon: 16, sicon: 13, cb: 13, row: 22, bar: 24, tab: 30,
-        pad: 12, margin: 12, gap: 8, lgap: 6, ui: 12, body: 13, small: 11, title: 17, av: 28, rail: 64, rail_open: 176, nav_open: 30, sw: [30, 16], shadow: false,
-        r: Radii { card: 9, btn: 9, ibtn: 6, search: 9, rail_open: 9, rail_item: 6, menu: 6, menu_item: 6, fab: 6, field: 3, chip: 6, avatar: 6, bar: 3, sw: 6, list: 6 },
-    },
-];
 
 // COLORREF (0x00BBGGRR)
 const AVATAR: [u32; 6] = [0x85458E, 0x5C7A3D, 0x2A5AA6, 0xA56E3A, 0x1F6A7A, 0xA45067];
@@ -317,21 +251,21 @@ pub struct State {
     popup: Option<Popup>,
 }
 
-struct Fonts {
-    tiny: Font,
-    tiny_b: Font,
-    small: Font,
-    small_b: Font,
-    ui: Font,
-    ui_b: Font,
-    ui1: Font,
-    ui1_b: Font,
-    subj: Font,
-    body: Font,
-    title: Font,
+pub(crate) struct Fonts {
+    pub(crate) tiny: Font,
+    pub(crate) tiny_b: Font,
+    pub(crate) small: Font,
+    pub(crate) small_b: Font,
+    pub(crate) ui: Font,
+    pub(crate) ui_b: Font,
+    pub(crate) ui1: Font,
+    pub(crate) ui1_b: Font,
+    pub(crate) subj: Font,
+    pub(crate) body: Font,
+    pub(crate) title: Font,
 }
 
-fn fonts(host: &mut dyn Host, k: &Tokens) -> Fonts {
+pub(crate) fn fonts(host: &mut dyn Host, k: &Tokens) -> Fonts {
     // altura negativa: o tamanho da letra (o "px" do CSS), não o da linha
     let mut f = |size: i32, bold: bool| host.font("Segoe UI", -size, bold);
     Fonts {
@@ -378,56 +312,10 @@ pub struct LiteApp {
     native_missing: bool,
 }
 
-fn mix(a: u32, b: u32, pct: u32) -> u32 {
-    let ch = |shift: u32| {
-        let (p, q) = ((a >> shift & 0xFF) as i32, (b >> shift & 0xFF) as i32);
-        ((p + (q - p) * pct as i32 / 100) as u32) << shift
-    };
-    ch(0) | ch(8) | ch(16)
-}
-
-fn cut(r: Rect, by: Rect) -> Rect {
-    [r[0].max(by[0]), r[1].max(by[1]), r[2].min(by[2]), r[3].min(by[3])]
-}
-
-fn isqrt(n: i32) -> i32 {
-    if n <= 0 {
-        return 0;
-    }
-    let mut x = n;
-    let mut y = (x + 1) / 2;
-    while y < x {
-        x = y;
-        y = (x + n / x) / 2;
-    }
-    x
-}
-
-/// Quanto a linha `i` de um canto de raio `r` recua da borda, sem suavização.
-fn inset(r: i32, i: i32) -> i32 {
-    if i >= r {
-        return 0;
-    }
-    let d2 = 2 * r - 2 * i - 1;
-    r - (isqrt(4 * r * r - d2 * d2) + 1) / 2
-}
-
-const fn all(r: i32) -> [i32; 4] {
-    [r, r, r, r]
-}
-
-fn number(mut n: u32) -> String {
-    let mut digits = [0u8; 10];
-    let mut len = 0;
-    loop {
-        digits[len] = b'0' + (n % 10) as u8;
-        len += 1;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    digits[..len].iter().rev().map(|d| *d as char).collect()
+fn number(n: u32) -> String {
+    let mut s = String::new();
+    crate::rt::number(&mut s, n);
+    s
 }
 
 /// "#RRGGBB" de um COLORREF.
@@ -438,45 +326,6 @@ fn hex(c: u32) -> String {
     }
     out
 }
-
-// ---------------------------------------------------------------------------------------------------- o pintor do sistema
-
-/// Os controles desenhados pelo sistema, para o modo host (`docs\temas.md` §6.1): no Windows 11, o WinUI 3. Cada
-/// grupo é um controle em vários estados; o texto, o foco e o lugar de cada coisa continuam nossos.
-struct Skin {
-    /// Para que estilo e esquema as imagens foram feitas.
-    key: (usize, bool),
-    g: Vec<Vec<Image>>,
-    /// As cores de texto do tema do sistema, pré-multiplicadas (ver `TEXT`).
-    text: [u32; 5],
-}
-
-// os grupos
-const G_BTN: usize = 0;
-const G_ACC: usize = 1;
-const G_TXT: usize = 2;
-const G_CB: usize = 3; // + 1 marcado
-const G_RB: usize = 5;
-const G_TS: usize = 7;
-const G_TB: usize = 9;
-const G_CMB: usize = 10;
-const G_TG: usize = 11;
-const G_SL: usize = 13; // + 1 no máximo
-const G_THUMB: usize = 15;
-
-// as cores de texto
-const T1: usize = 0;
-const T2: usize = 1;
-const TDIS: usize = 2;
-const TACC: usize = 3;
-const TACC_DIS: usize = 4;
-const TEXT: [&str; 5] = [
-    "TextFillColorPrimaryBrush",
-    "TextFillColorSecondaryBrush",
-    "TextFillColorDisabledBrush",
-    "TextOnAccentFillColorPrimaryBrush",
-    "TextOnAccentFillColorDisabledBrush",
-];
 
 /// Estado de um controle de botão: desativado, pressionado, com o mouse em cima ou normal.
 fn state_of(st: St, disabled: bool) -> usize {
@@ -490,136 +339,6 @@ fn state_of(st: St, disabled: bool) -> usize {
         0
     }
 }
-
-/// Pede ao host os controles no tamanho do estilo e no esquema. Os de caixa (checkbox, radio, switch, slider) saem
-/// na escala do nosso checkbox e são recortados ao que tem desenho; os de largura variável saem na nossa altura e
-/// são esticados pelo miolo na hora de desenhar.
-fn build_skin(host: &mut dyn Host, style: usize, dark: bool) -> Option<Skin> {
-    let k = &STYLES[style];
-    let glyph = (k.cb * 1000 / 16) as u32;
-    let size = |w: i32, h: i32| {
-        let mut s = String::from(" Width='");
-        s.push_str(&number(w as u32));
-        s.push_str("' Height='");
-        s.push_str(&number(h as u32));
-        s.push_str("' MinWidth='0' MinHeight='0'");
-        s
-    };
-    let (btn, field, chip) = (size(k.btn * 4, k.btn), size(k.field * 4, k.field), size(k.chip * 4, k.chip));
-    // (XAML sem a tag de fechar, estados com "-" para desativado, se é de caixa)
-    let groups: [(String, &[&str], bool); 15] = [
-        (["<Button Padding='0'", &btn].concat(), &["", "PointerOver", "Pressed", "-"], false),
-        (["<Button Padding='0' Style='{StaticResource AccentButtonStyle}'", &btn].concat(), &["", "PointerOver", "Pressed", "-"], false),
-        (["<Button Padding='0' Background='Transparent' BorderBrush='Transparent'", &btn].concat(), &["", "PointerOver", "Pressed", "-"], false),
-        ("<CheckBox MinWidth='0' Width='40' Padding='0'".into(), &["", "UncheckedPointerOver", "UncheckedPressed", "-"], true),
-        ("<CheckBox MinWidth='0' Width='40' Padding='0' IsChecked='True'".into(), &["", "CheckedPointerOver", "CheckedPressed", "-"], true),
-        ("<RadioButton MinWidth='0' Width='40' Padding='0'".into(), &["", "PointerOver", "Pressed"], true),
-        ("<RadioButton MinWidth='0' Width='40' Padding='0' IsChecked='True'".into(), &["", "PointerOver", "Pressed"], true),
-        ("<ToggleSwitch MinWidth='0' Width='64' OnContent='' OffContent=''".into(), &["", "PointerOver", "Pressed"], true),
-        ("<ToggleSwitch MinWidth='0' Width='64' OnContent='' OffContent='' IsOn='True'".into(), &["", "PointerOver", "Pressed"], true),
-        (["<TextBox", &field].concat(), &["", "PointerOver", "Focused"], false),
-        (["<ComboBox", &field].concat(), &["", "PointerOver", "Pressed"], false),
-        (["<ToggleButton Padding='0'", &chip].concat(), &["", "PointerOver", "Pressed"], false),
-        (["<ToggleButton Padding='0' IsChecked='True'", &chip].concat(), &["", "CheckedPointerOver", "CheckedPressed"], false),
-        ("<Slider Width='200' Maximum='100' Value='0'".into(), &["", "PointerOver", "Pressed"], true),
-        ("<Slider Width='200' Maximum='100' Value='100'".into(), &[""], true),
-    ];
-    let mut xaml = String::from(concat!(
-        "<Canvas xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' ",
-        "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' Width='1560' Height='1100' RequestedTheme='"
-    ));
-    xaml.push_str(if dark { "Dark'>" } else { "Light'>" });
-    let mut names: Vec<String> = Vec::new();
-    let mut parts: Vec<(usize, &str, u32)> = Vec::new();
-    let place = |xaml: &mut String, n: usize| {
-        xaml.push_str(" Canvas.Left='");
-        xaml.push_str(&number((n % 6) as u32 * 250 + 8));
-        xaml.push_str("' Canvas.Top='");
-        xaml.push_str(&number((n / 6) as u32 * 72 + 8));
-        xaml.push('\'');
-    };
-    for (gi, (tag, states, boxed)) in groups.iter().enumerate() {
-        for state in states.iter() {
-            let n = names.len();
-            let mut name = String::from("p");
-            name.push_str(&number(n as u32));
-            xaml.push_str(tag);
-            xaml.push_str(" x:Name='");
-            xaml.push_str(&name);
-            xaml.push('\'');
-            place(&mut xaml, n);
-            if *state == "-" {
-                xaml.push_str(" IsEnabled='False'");
-            }
-            xaml.push_str("/>");
-            names.push(name);
-            parts.push((gi, if *state == "-" { "" } else { state }, if *boxed { glyph } else { 1000 }));
-        }
-    }
-    for brush in TEXT {
-        let n = names.len();
-        let mut name = String::from("p");
-        name.push_str(&number(n as u32));
-        xaml.push_str("<Rectangle Width='4' Height='4' x:Name='");
-        xaml.push_str(&name);
-        xaml.push_str("' Fill='{ThemeResource ");
-        xaml.push_str(brush);
-        xaml.push_str("}'");
-        place(&mut xaml, n);
-        xaml.push_str("/>");
-        names.push(name);
-        parts.push((usize::MAX, "", 1000));
-    }
-    xaml.push_str("</Canvas>");
-    let request: Vec<(&str, &str, u32)> = names.iter().zip(&parts).map(|(n, p)| (n.as_str(), p.1, p.2)).collect();
-    let images = host.native(&xaml, &request)?;
-    if images.len() != parts.len() {
-        return None;
-    }
-    let mut g: Vec<Vec<Image>> = (0..=G_THUMB).map(|_| Vec::new()).collect();
-    let mut text = [0u32; 5];
-    let mut ti = 0;
-    for (img, p) in images.into_iter().zip(&parts) {
-        if p.0 == usize::MAX {
-            text[ti] = img.px.get((img.w * (img.h / 2) + img.w / 2) as usize).copied().unwrap_or(0);
-            ti += 1;
-        } else {
-            g[p.0].push(img);
-        }
-    }
-    // os de caixa: recortados ao que tem desenho, com o mesmo retângulo em todos os estados do controle
-    for (gi, (_, _, boxed)) in groups.iter().enumerate() {
-        if !boxed {
-            continue;
-        }
-        let mut u = [i32::MAX, i32::MAX, 0, 0];
-        for img in &g[gi] {
-            let b = img.bounds();
-            u = [u[0].min(b[0]), u[1].min(b[1]), u[2].max(b[2]), u[3].max(b[3])];
-        }
-        for img in &mut g[gi] {
-            *img = img.crop(u);
-        }
-    }
-    // a alça do slider: o começo da imagem com o valor no mínimo, um quadrado da altura dela
-    g[G_THUMB] = g[G_SL].iter().map(|img| img.crop([0, 0, img.h, img.h])).collect();
-    Some(Skin { key: (style, dark), g, text })
-}
-
-impl Skin {
-    /// A cor de texto `i` do sistema por cima de `under`.
-    fn color(&self, i: usize, under: u32) -> u32 {
-        over_colorref(self.text[i], under)
-    }
-}
-
-impl Skin {
-    /// O que fica embaixo do texto: o meio da imagem por cima de `under`.
-    fn under(img: &Image, under: u32) -> u32 {
-        over_colorref(img.px.get((img.w * (img.h / 2) + img.w / 2) as usize).copied().unwrap_or(0), under)
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Variant {
     Filled,
@@ -682,7 +401,7 @@ impl P<'_, '_> {
     }
 
     fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
-        self.cv.fill([x, y, x + w, y + h], color);
+        paint::fill(self.cv, x, y, w, h, color);
     }
 
     /// Retângulo de cantos arredondados; `r` é [cima-esq, cima-dir, baixo-dir, baixo-esq]. Em baixa resolução é
@@ -702,17 +421,7 @@ impl P<'_, '_> {
                 self.cv.fill([x + inset(bl, i), y + h - 1 - i, x + w - inset(br, i), y + h - i], color);
             }
         } else {
-            self.cv.fill([x + tl, y, x + w - tr, y + top], color);
-            self.cv.fill([x, y + tl, x + tl, y + top], color);
-            self.cv.fill([x + w - tr, y + tr, x + w, y + top], color);
-            self.cv.fill([x + bl, y + h - bot, x + w - br, y + h], color);
-            self.cv.fill([x, y + h - bot, x + bl, y + h - bl], color);
-            self.cv.fill([x + w - br, y + h - bot, x + w, y + h - br], color);
-            for (bx, by, cx, cy, rad) in [(x, y, x + tl, y + tl, tl), (x + w - tr, y, x + w - tr, y + tr, tr), (x + w - br, y + h - br, x + w - br, y + h - br, br), (x, y + h - bl, x + bl, y + h - bl, bl)] {
-                if rad > 0 {
-                    self.cv.disc_in([bx, by, bx + rad, by + rad], cx * 16, cy * 16, rad * 16, color);
-                }
-            }
+            return paint::rr4(self.cv, x, y, w, h, r, color);
         }
         self.cv.fill([x, y + top, x + w, y + h - bot], color);
     }
@@ -731,54 +440,26 @@ impl P<'_, '_> {
 
     /// Escurece o que já está desenhado na forma (`alpha` de 256). Sem suavização: é para sombra e véu.
     fn shade(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, alpha: u32) {
-        let r = r.min(w.min(h) / 2).max(0);
-        let keep = 256 - alpha;
-        let clip = self.cv.clip;
-        for i in 0..h {
-            let py = y + i;
-            if py < clip[1] || py >= clip[3] {
-                continue;
-            }
-            let ins = if i < r { inset(r, i) } else if i >= h - r { inset(r, h - 1 - i) } else { 0 };
-            let (x0, x1) = ((x + ins).max(clip[0]), (x + w - ins).min(clip[2]));
-            if x0 >= x1 {
-                continue;
-            }
-            let row = (py * self.cv.w) as usize;
-            for p in &mut self.cv.pixels[row + x0 as usize..row + x1 as usize] {
-                *p = ((*p & 0xFF00FF) * keep >> 8 & 0xFF00FF) | ((*p & 0xFF00) * keep >> 8 & 0xFF00);
-            }
-        }
+        paint::shade(self.cv, x, y, w, h, r, alpha);
     }
 
     /// A sombra do Material 3 de referência (o Lite não tem: usa contorno), em faixas.
     fn shadow(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, level: i32) {
-        if !self.k.shadow {
-            return;
-        }
-        let r = r.min(w.min(h) / 2);
-        for g in [level * 2, level * 3 / 2, level, level / 2] {
-            self.shade(x - g, y - g + level, w + 2 * g, h + 2 * g, r + g, 14);
-        }
+        paint::shadow(self.cv, self.k.shadow, x, y, w, h, r, level);
     }
 
     /// Texto centrado na vertical em `cy`; `align` 0 começa em `x`, 1 é centrado em `x`, 2 acaba em `x`.
     fn t(&mut self, font: &Font, x: i32, cy: i32, text: &str, color: u32, align: u8) {
-        let x = match align {
-            0 => x,
-            1 => x - font.width(text) / 2,
-            _ => x - font.width(text),
-        };
-        self.cv.text(font, x, cy - (font.height + 1) / 2, text, color);
+        paint::text(self.cv, font, x, cy, text, color, align);
     }
 
     fn tf(&mut self, font: &Font, x: i32, cy: i32, width: i32, text: &str, color: u32) {
-        self.cv.text_fit(font, x, cy - (font.height + 1) / 2, width, text, color);
+        paint::text_fit(self.cv, font, x, cy, width, text, color);
     }
 
     /// Ícone de `size` pixels centrado na caixa.
     fn icon(&mut self, ic: Ic, x: i32, y: i32, w: i32, h: i32, color: u32, size: i32) {
-        icons::draw(self.cv, ic, (2 * x + w) * 8, (2 * y + h) * 8, size, color, false);
+        paint::icon(self.cv, ic, x, y, w, h, color, size);
     }
 
     // ---------- componentes ----------
@@ -1850,7 +1531,7 @@ impl LiteApp {
         // os controles do sistema: refeitos quando o estilo (as medidas) ou o esquema mudam
         let key = (self.s.style, self.s.dark);
         if self.s.native && self.skin.as_ref().map(|sk| sk.key) != Some(key) {
-            self.skin = build_skin(host, key.0, key.1);
+            self.skin = build_skin(host, &SkinMeasures { cb: STYLES[key.0].cb, btn: STYLES[key.0].btn, field: STYLES[key.0].field, chip: STYLES[key.0].chip }, key.1, key, false);
             if self.skin.is_none() {
                 (self.s.native, self.native_missing) = (false, true);
             }
@@ -2142,6 +1823,7 @@ impl App for LiteApp {
         let to = match key {
             Key::Up => self.s.sel.saturating_sub(1),
             Key::Down => (self.s.sel + 1).min(MAILS.len() - 1),
+            _ => return Reply::default(),
         };
         if to == self.s.sel {
             return Reply::default();

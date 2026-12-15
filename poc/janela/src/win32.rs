@@ -2,7 +2,7 @@
 //! sem moldura do sistema, os pixels do `Canvas` mostrados com `SetDIBitsToDevice`, o mouse, e a resposta ao
 //! `WM_NCHITTEST` com a parte da nossa moldura, para o sistema mover e redimensionar a janela do jeito dele.
 //!
-//! As fontes vêm do host pela técnica do cliente do UniversalBox (`font_data` em `host/windows/client`): cada
+//! As fontes vêm do host pela técnica do cliente do UniversalBox (`font_data` em `drivers/host/windows/client`): cada
 //! caractere é desenhado pelo GDI num bitmap em memória e o que fica é a cobertura de cada pixel; daí em diante quem
 //! desenha o texto é o `Canvas`, igual em todo host.
 use crate::app::{App, Command, Host, Key, Mouse, Reply, Window};
@@ -666,10 +666,12 @@ unsafe extern "system" fn window_proc(hwnd: Handle, msg: u32, wparam: usize, lpa
                 }
             }
             WM_KEYDOWN => {
-                // VK_UP e VK_DOWN
+                // VK_UP, VK_DOWN, VK_RETURN e VK_ESCAPE
                 let key = match wparam {
                     0x26 => Some(Key::Up),
                     0x28 => Some(Key::Down),
+                    0x0D => Some(Key::Enter),
+                    0x1B => Some(Key::Escape),
                     _ => None,
                 };
                 if let Some(key) = key {
@@ -731,6 +733,8 @@ impl Scripted {
         let vk = match key {
             Key::Up => 0x26,
             Key::Down => 0x28,
+            Key::Enter => 0x0D,
+            Key::Escape => 0x1B,
         };
         unsafe { SendMessageA(self.hwnd, WM_KEYDOWN, vk, 0) };
     }

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-text"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Text interface of universal-ui: font description, metrics and the TextEngine trait every text engine implements"
+
+[dependencies]
+uui-scene = { path = "../uui-scene" }
+
+# Standalone workspace until universal-ui has a root workspace
+# (docs/estrutura-e-fronteira.md, FR7).
+[workspace]

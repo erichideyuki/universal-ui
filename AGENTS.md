@@ -39,6 +39,43 @@ Marcas usadas abaixo: **[D]** diretiva do Eric; **[P]** proposta ainda não apro
 - **Tokens:** tokens de layout no modelo do Material 3; na web, são variáveis CSS.
 - **Componentes:** todos os do universal-material e do data-grid serão implementados, com a API pensada do zero.
 
+## Estrutura e fronteira com a personalidade [P] (2026-12-08)
+
+- **Crates em `crates\`, prefixo `uui-`.** A fronteira com as personalidades do UniversalBox são três crates
+  `no_std`, sem `unsafe`:
+  - `uui-scene`: o `Target`, as primitivas do degrau 0;
+  - `uui-theme`: o `Theme`, que pinta o cromo por parte e estado;
+  - `uui-text`: o `TextEngine`.
+- **Quem é dono de quê:** a personalidade é dona do que o programa observa; o universal-ui, dos pixels do cromo e
+  da rasterização do texto.
+- Contrato, estrutura de crates e o workflow F nessa fronteira: `docs\estrutura-e-fronteira.md`.
+- A lista curta para os prompts dos implementadores do Win32: `docs\regras-para-a-personalidade.md`.
+- Pipeline e renderers (software por faixa, GDI, GPU) e o plano de medição: `docs\tecnica-de-desenho.md`.
+- **Tema do XP [D] (2026-12-08):**
+  - o Luna não entra, porque nenhum recurso visual da Microsoft pode ser usado;
+  - o padrão é um "XP-like moderno", desenho nosso, que cabe no i586 com 16 MB. Vale para tudo, da moldura aos
+    controles, aos menus, à barra de tarefas e ao Iniciar, porque os controles também são protegidos. Nenhum bitmap,
+    medida ou cor exata do Luna; ícones e papel de parede nossos. Especificação: `docs\tema-xp-like.md`;
+  - um `.msstyles` fornecido pelo usuário é suportado como fonte de tema, lido em tempo de execução e nunca
+    versionado, nem como teste. O formato vem só pela ponte (`..\universal-box\docs\plataformas\xp\`).
+
+  Detalhes: `docs\estrutura-e-fronteira.md` §3.6 e `docs\tecnica-de-desenho.md` §3.7.
+- **Temas de época validados em mockup [D] (2026-12-08):** `docs\mockups\xp-like.html` e `docs\mockups\7-like.html`,
+  HTML autocontido.
+  - **XP-like:** o mockup segue o `docs\tema-xp-like.md`. O último botão do título termina na linha da área cliente,
+    sem invadir a borda.
+  - **7-like moderno**, especificado em `docs\tema-7-like.md`, desenho nosso:
+    - moldura de vidro claro azul-céu em quatro níveis (com desfoque na GPU, translúcido sem desfoque, opaco e sem
+      efeito);
+    - botões com brilho em dois tons;
+    - botões do título em grupo solto, centrado no título e alinhado à área cliente (a faixa colada no topo foi
+      descartada por ser o traço mais reconhecível do original);
+    - check box e rádio marcados cheios de azul.
+  - **O UniversalBox não tem área de trabalho, barra de tarefas nem Iniciar:** as janelas dos programas aparecem como
+    janelas no host.
+  - **Em aberto:** 7L6 a 7L10 do `tema-7-like.md`, entre elas o compositor do host para o vidro e a conferência pelo
+    lado sujo.
+
 ## Referências
 
 | caminho | o que tem |
@@ -63,11 +100,11 @@ Marcas usadas abaixo: **[D]** diretiva do Eric; **[P]** proposta ainda não apro
 
 Código do UniversalBox que já cobre parte do que este motor precisa (2026-12-02):
 
-| caminho em `...\universal-box\src` | o que é |
+| caminho em `...\universal-box` | o que é |
 |---|---|
 | `ui\core` (`ubox-ui-core`) | a lógica do configurador, sem interface; é o consumidor deste motor |
 | `personality\win16\src\user\visual.rs`, `frame.rs`, `menutrack.rs` | desenho dos visuais 3.11, 9x e 10/11, a moldura 3.11 e os menus |
-| `host\windows\client`, `host\linux\client` | janela, entrada e superfície no Windows e no X11 (roda em i586) |
+| `drivers\host\windows\client`, `drivers\host\linux\client` | janela, entrada e superfície no Windows e no X11 (roda em i586) |
 | `docs\configurador\prototipo-iced`, `tools\vm32\sonda-iced` | protótipo da tela em iced e a sonda de memória no Pentium emulado |
 
 O `universal-box` tem regra de clean room própria (o `CLAUDE.md` de lá). Daqui, leia só a documentação e o código
@@ -78,9 +115,15 @@ do lado limpo.
 - **Licença (2026-12-05):** MPL-2.0, a mesma do UniversalBox (`..\universal-box\docs\projeto\11-licencas-e-clean-room.md`),
   sem a marca "Incompatible With Secondary Licenses". O texto oficial está em `LICENSE`, e os manifestos
   (`Cargo.toml`, `package.json`) declaram `MPL-2.0`. Motivo, o mesmo do UniversalBox: não impedir ninguém de
-  publicar um app que use a biblioteca. Código de terceiros (de outra biblioteca de UI ou de qualquer outro projeto) não entra
-  copiado nem portado; dependência nova só com licença compatível com a MPL-2.0. Os céticos do workflow F revisam
-  isso (`docs\workflows.md`).
+  publicar um app que use a biblioteca.
+  - **Código de terceiros (2026-12-08):** de outra biblioteca de UI ou de qualquer outro projeto, entra copiado ou
+    portado só com licença compatível com a MPL-2.0 (MIT, Apache-2.0, BSD, MPL; o WinUI 3 é MIT, o GPUI é Apache-2.0),
+    com o aviso e a atribuição preservados no arquivo e no ORIGEM.
+  - **Licença incompatível ou sem licença clara:** não entra (o Slint é GPL-3.0/Royalty-free/comercial: só estudo do
+    desenho, sem copiar).
+  - **Dependência nova:** só com licença compatível.
+
+  Os céticos do workflow F revisam isso (`docs\workflows.md`).
 - **Formulários na web (2026-12-02):** os controles são form-associated custom elements (`ElementInternals`), sem
   input nativo escondido. Isso sobe o piso da web para Chrome 77, Firefox 98 e Safari 16.4 (onde `ElementInternals`
   existe), o que é aceito.
@@ -163,6 +206,20 @@ do lado limpo.
 - O toggle do rail só sai dele com o rail fechado, para o começo da primeira appbar. No macOS, com a barra lateral
   aberta, ele fica no fim da faixa dela, na linha das appbars.
 - Regras, exemplos e as perguntas ainda sem resposta estão em `docs\scaffold.md`.
+
+## Repositório e pacotes [D] (2026-12-09)
+
+- **Um repositório (monorepo), em pacotes por camada:** fundação, motor, temas, componentes, documentos e a fachada
+  `universal-ui`. Na raiz ficam um workspace cargo (fecha a FR7 de `docs\estrutura-e-fronteira.md`) e um workspace
+  npm, para os bindings.
+- **Componentes agrupados por área:** `uui-controls`, `uui-inputs`, `uui-pickers`, `uui-lists`, `uui-navigation`,
+  `uui-overlays`, `uui-surfaces`, `uui-grid` e `uui-grid-export`. A fachada liga uma feature por área.
+- **O Material é tema, não um conjunto de componentes.**
+- **A grade fica no monorepo,** em pacotes próprios.
+- **Os geradores de XLSX e PDF** vêm do `D:\Projects\data-grid` como crates sem dependência de UI, que a exportação
+  da grade usa.
+- **Bindings gerados de um manifesto dos componentes** continuam como proposta [P].
+- Árvore, mapa de cada componente, comparação com o mercado e pendências PK1–PK4: `docs\packages.md`.
 
 ## Ecossistemas [D] (2026-12-04)
 
