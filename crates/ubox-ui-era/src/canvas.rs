@@ -123,6 +123,32 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Blends a COLORREF over every pixel of `rect` with `alpha` (0 leaves the
+    /// pixel, 255 replaces it), per channel and rounded to the nearest value.
+    ///
+    /// The 10/11 frame uses it for its translucent border, drawn over whatever
+    /// the caller put behind the window.
+    pub fn blend(&mut self, rect: Rect, colorref: u32, alpha: u8) {
+        let Some([x0, y0, x1, y1]) = self.clipped(rect) else {
+            return;
+        };
+        let over = pixel(colorref);
+        let a = u32::from(alpha);
+        let width = self.width as usize;
+        for y in y0..y1 {
+            let row = y as usize * width;
+            for pixel in &mut self.pixels[row + x0 as usize..row + x1 as usize] {
+                let mut out = 0;
+                for shift in [16, 8, 0] {
+                    let below = (*pixel >> shift) & 0xFF;
+                    let above = (over >> shift) & 0xFF;
+                    out |= ((above * a + below * (255 - a) + 127) / 255) << shift;
+                }
+                *pixel = out;
+            }
+        }
+    }
+
     /// Draws the one-pixel outline of `rect`.
     pub fn outline(&mut self, rect: Rect, colorref: u32) {
         let [x0, y0, x1, y1] = rect;

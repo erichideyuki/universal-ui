@@ -7,7 +7,7 @@ MPL-2.0, the same as the library; see
 
 The module is the drawing half of the UniversalBox `Visual`: the selection among native, 3.11, 9x, XP,
 7 and 10/11, the palettes, the six control families of `user/visual.rs` and the 3.11 frame of
-`user/frame.rs`. It is consumed without the UniversalBox and carries no process, personality or
+`user/frame.rs`, and the 10/11 frame of bridge spec w11/01 (§2.5). It is consumed without the UniversalBox and carries no process, personality or
 guest-memory concept.
 
 ## 1. Scope and non-goals
@@ -138,6 +138,27 @@ what the reference does today. That
 choice is pending (§7). Menu tracking, the item widths and labels, title/menu fonts and frame
 hit-testing are outside this module; the selected item's highlight is in, from the caller's rectangle.
 
+### 2.5 Frame 10/11
+
+`src/frame10.rs`, from bridge spec w11/01 (the answer to request 022), measured on Windows 11 26200:
+
+```rust
+Frame10Metrics::for_dpi(dpi) -> Option<Frame10Metrics>   // 96, 120, 144, 168, 192 only
+Frame10Layout::new(width, height, metrics, Frame10WindowState::{Normal, Maximized}, icon)
+layout.hit(x, y) -> Frame10Part        // resize bands, caption, system menu, buttons = drawn boxes
+paint_10(&mut Canvas, &layout, &Frame10Style { dark, accent, active_bar, icon },
+         &Frame10State { active, buttons: [Frame10ButtonState { hover, pressed }; 3], close_disabled })
+    -> Frame10Text                     // icon cell, title rect, baseline, font px, colour, shadow
+hover_level(from, entering, elapsed_ms) -> u8
+```
+
+The layout is in window coordinates, the invisible resize bands included, as the spec measures. The
+painting covers the translucent border (blended over what the caller put behind), the rounded corners,
+the bar, the three caption buttons (hover with its fade, press, inactive, accent on, disabled close,
+restore when maximized). Icon, title text and shadow are the caller's. The choices the spec leaves open
+are in [`../crates/ubox-ui-era/ORIGEM.md`](../crates/ubox-ui-era/ORIGEM.md), "10/11 frame: our choices
+and gaps".
+
 ## 3. Where the expected values come from
 
 | value | origin |
@@ -147,6 +168,7 @@ hit-testing are outside this module; the selected item's highlight is in, from t
 | 9x and 10/11 palettes | **prior knowledge**, registered in `../../universal-box/docs/projeto/fontes-publicas.md` line 23 (public default `GetSysColor` schemes; no page opened), reproduced in the clean reference; **to be replaced** by a host `GetSysColor` test for 10/11 and a bridge request for 9x |
 | control drawing order and pixel tables | clean reference `visual.rs` |
 | 3.11 frame measures | bridge spec w311 T-07: `SM_CXFRAME` 4 = `BorderWidth` 3 + 1; `SM_CXBORDER` 1; also quoted by `../../universal-box/personality/win16/src/user/frame.rs` |
+| 10/11 frame measures, colours and states | bridge spec w11/01 (`../../universal-box/docs/plataformas/w11/01-moldura-de-janela.md`), section cited at each value; the open points in `ORIGEM.md` |
 | 3.11 frame chrome | clean reference `../../universal-box/personality/win16/src/user/frame.rs` |
 | reference images | **regression lock of this crate's own drawing**, generated from it; not an expected value from the bridge and not a capture of the original; no external image, font or theme |
 
@@ -184,6 +206,10 @@ No vendor bitmap, theme, icon or font enters the repository. The visuals are our
   the thick/fixed/dialog/thin/no-border variants, the maximized/minimized and no-caption layouts, the frame text
   contract, the push text offset, the canvas clip, the system-menu inversion and the selected menu
   item highlight.
+- `tests/frame10.rs` checks the 10/11 frame against the w11/01 tables: measures at the five DPIs,
+  boxes, glyph places, icon and title, maximized layout, resize bands and click zones, colours with the
+  accent off and on, the border blend, the corners and the painted states. Each expected value names
+  its section of the spec, or `nosso` for our own choice.
 - `tests/reference_images.rs` is the image artefact: twenty-five PPM images compared pixel by pixel.
   The 10/11 control images are in quarantine for the `visual.rs` rewrite and return with it.
 
@@ -319,11 +345,17 @@ text drawing. The crate replaces the drawing bodies and the palette arrays.
   (today's reference behaviour)? `temas.md` §2.1 has the background-from-controls proposal [P].
   The API accepts either.
 - **Frame text and tracking.** Menu tracking (which item is selected), item labels and title/menu
-  fonts, the close button and the button order of the later frames are pending. The highlight fill of
+  fonts, and the close button and button order of the 9x frame are pending (the 10/11 frame has them,
+  from w11/01). The highlight fill of
   the caller-provided selected rectangle is already covered; frame hit-testing is common behaviour.
 - **9x pressed push button.** The reference draws only a shadow outline, not a sunken bevel; changing it
   would be a new appearance.
-- **Hover state.** `../poc/janela` added a 10/11 hover; the reference `visual.rs` has none. If the
+- **10/11 frame gaps.** The spec's [H] points and our drawing choices (corner shape, smoothed stroke,
+  restore shape, other DPIs, other accent colours, Windows 10 itself) are listed in `ORIGEM.md`,
+  "10/11 frame: our choices and gaps". The two questions to the dirty side (the §1.4 coordinates and
+  row 8 over close) were answered in the corrected spec and are in the crate.
+- **Hover state.** The 10/11 frame buttons have the hover of w11/01. For the controls, `../poc/janela`
+  added a 10/11 hover; the reference `visual.rs` has none. If the
   engine needs it, it is a new state with its own reference images.
 - **Reference format.** PPM was chosen for exactness and zero dependencies. If the project prefers PNG,
   that is a tooling decision; the images themselves are ours either way.
