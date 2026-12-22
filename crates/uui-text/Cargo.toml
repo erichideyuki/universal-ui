@@ -10,7 +10,3 @@ description = "Text interface of universal-ui: font description, metrics and the
 
 [dependencies]
 uui-scene = { path = "../uui-scene" }
-
-# Standalone workspace until universal-ui has a root workspace
-# (docs/estrutura-e-fronteira.md, FR7).
-[workspace]

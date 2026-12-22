@@ -3,8 +3,7 @@
 > Licence: MPL-2.0, the same as `universal-ui` (`../../LICENSE`).
 
 Skeleton of the boundary between `universal-ui` and the UniversalBox personalities, 2026-12-08. Contract and
-reasons: [`../../docs/estrutura-e-fronteira.md`](../../docs/estrutura-e-fronteira.md). Not compiled yet
-(no-compile round; the orchestrator compiles).
+reasons: [`../../docs/estrutura-e-fronteira.md`](../../docs/estrutura-e-fronteira.md).
 
 ## Where each thing came from
 
@@ -21,3 +20,9 @@ reasons: [`../../docs/estrutura-e-fronteira.md`](../../docs/estrutura-e-fronteir
   interfaces (for example the documented `DrawThemeBackground` of `uxtheme`, which takes a part, a state and a
   rectangle). Only the idea of the interface is used; the `Part`, `State`, `Edge`, `Metric` and `Label` sets are
   ours, chosen from what our era themes and the Win32 personality draw.
+
+## 2026-12-21: `style`
+
+`Common`, `Style` and `nearest`: the common components of `docs/temas.md` §3.1 and the part names of `docs/tema-xp-like.md` §5.3 and `docs/tema-7-like.md` §5.3 (without task bar, Start and tray). Additive: the personality's `Theme` did not change. Compiled.
+
+`edge` (`draw_edge`, used by every theme): the order of the layers, who owns the corners and what a missing side does come from our `DrawEdge` test on the host (Windows 11, memory DC, 2026-12-21), recorded in `../uui-theme-era/ORIGEM-xp-like.md`.

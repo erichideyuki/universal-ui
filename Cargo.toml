@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MPL-2.0
+
+# Root workspace (docs/packages.md §1). `ubox-ui-era` stays a workspace of its
+# own while the UniversalBox consumes it by path.
+[workspace]
+resolver = "3"
+members = ["crates/uui-*"]
+exclude = ["crates/ubox-ui-era", "poc"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

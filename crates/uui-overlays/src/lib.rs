@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Layers of universal-ui: menus, popup lists, dialogs, snackbars, popovers.
+//!
+//! Every overlay is a [`uui_core::Widget`] that lives in a layer of the
+//! [`uui_core::Ui`] tree. Behaviour and geometry are here; every pixel comes
+//! from the theme.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+extern crate alloc;
+
+mod dialog;
+mod menu;
+mod popup_list;
+mod snackbar;
+mod surface;
+
+pub use dialog::{ButtonRole, Dialog, DialogButton, DialogNodes, DialogShape};
+pub use menu::{MenuButton, MenuEntry, MenuPopup};
+pub use popup_list::PopupList;
+pub use snackbar::Snackbar;
+pub use surface::{Drawer, Popover};

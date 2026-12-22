@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Segmented button: one choice among a few (WAI-ARIA "radio group"), or
+//! several toggles.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use uui_controls::items::{Pointer, Track, among};
+use uui_controls::{Icon, draw_icon};
+use uui_core::*;
+
+/// A row of joined segments.
+///
+/// Emits [`Action::Select`] with the segment chosen or, with
+/// [`SegmentedButton::multiple`], toggled.
+#[derive(Clone, Debug)]
+pub struct SegmentedButton {
+    name: String,
+    labels: Vec<String>,
+    icons: Vec<Icon>,
+    on: Vec<bool>,
+    multiple: bool,
+    /// The segment the keyboard is on.
+    cursor: usize,
+    track: Track,
+}
+
+impl SegmentedButton {
+    /// With nothing chosen.
+    pub fn new(name: &str, labels: &[&str]) -> SegmentedButton {
+        SegmentedButton {
+            name: name.into(),
+            labels: labels.iter().map(|s| (*s).into()).collect(),
+            icons: Vec::new(),
+            on: alloc::vec![false; labels.len()],
+            multiple: false,
+            cursor: 0,
+            track: Track::default(),
+        }
+    }
+
+    /// Starting choice; repeat it with [`SegmentedButton::multiple`].
+    pub fn selected(mut self, i: usize) -> SegmentedButton {
+        if i < self.on.len() {
+            if !self.multiple {
+                self.on.fill(false);
+                self.cursor = i;
+            }
+            self.on[i] = true;
+        }
+        self
+    }
+
+    /// Each segment turns on and off by itself.
+    pub fn multiple(mut self) -> SegmentedButton {
+        self.multiple = true;
+        self
+    }
+
+    /// An icon before each label.
+    pub fn icons(mut self, icons: &[Icon]) -> SegmentedButton {
+        self.icons = icons.into();
+        self
+    }
+
+    /// The first segment that is on.
+    pub fn chosen(&self) -> Option<usize> {
+        self.on.iter().position(|on| *on)
+    }
+
+    /// Whether a segment is on.
+    pub fn is_selected(&self, i: usize) -> bool {
+        self.on.get(i) == Some(&true)
+    }
+
+    /// Turns on exactly these segments (one, without `multiple`).
+    pub fn set_selected(&mut self, which: &[usize]) {
+        self.on.fill(false);
+        for &i in which {
+            if i < self.on.len() {
+                self.on[i] = true;
+                self.cursor = i;
+                if !self.multiple {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Width of one segment: all are equal.
+    fn segment_width(&self, env: &mut Env) -> i32 {
+        let pad = env.style.size(Size::ButtonPad);
+        let icon = if self.icons.is_empty() { 0 } else { env.style.size(Size::Icon) + env.style.size(Size::Gap) };
+        self.labels.iter().map(|l| env.width(TextRole::Button, l)).max().unwrap_or(0) + icon + 2 * pad
+    }
+
+    fn rects(&self, r: Rect) -> Vec<Rect> {
+        let n = self.labels.len() as i32;
+        let w = r[2] - r[0];
+        (0..n).map(|i| [r[0] + w * i / n, r[1], r[0] + w * (i + 1) / n, r[3]]).collect()
+    }
+
+    fn choose(&mut self, cx: &mut EventCx<'_>, i: usize) {
+        if i >= self.on.len() {
+            return;
+        }
+        self.cursor = i;
+        if self.multiple {
+            self.on[i] = !self.on[i];
+            cx.emit(Action::Select(i));
+        } else if !self.on[i] {
+            self.on.fill(false);
+            self.on[i] = true;
+            cx.emit(Action::Select(i));
+        }
+        cx.redraw();
+    }
+}
+
+impl Widget for SegmentedButton {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        let w = self.segment_width(cx.env) * self.labels.len() as i32;
+        (w.min(max.0), cx.size(Size::Segment))
+    }
+
+    fn focusable(&self) -> bool {
+        !self.labels.is_empty()
+    }
+
+    fn paint(&self, cx: &mut Paint<'_>) {
+        let r = cx.rect;
+        let base = cx.state.at_rest();
+        cx.common(Common::SegmentTrack, r, base);
+        let n = self.labels.len();
+        for (i, q) in self.rects(r).into_iter().enumerate() {
+            let st = base
+                .when(self.on[i], State::SELECTED)
+                .when(cx.state.has(State::FOCUSED) && self.cursor == i, State::FOCUSED);
+            let st = self.track.state(cx.state, st, i);
+            let part = Common::Segment(Place::of(i, n));
+            cx.common(part, q, st);
+            match self.icons.get(i) {
+                Some(&icon) => {
+                    let (side, gap) = (cx.size(Size::Icon), cx.size(Size::Gap));
+                    let width = cx.env.width(TextRole::Button, &self.labels[i]);
+                    let left = q[0] + ((q[2] - q[0] - side - gap - width) / 2).max(2);
+                    let color = cx.label(part, st);
+                    draw_icon(cx.target, icon, [left, q[1], left + side, q[3]], side, color, false);
+                    cx.label_text(TextRole::Button, part, st, &self.labels[i], [left + side + gap, q[1], q[2] - 2, q[3]], Align::Start);
+                }
+                None => cx.label_text(TextRole::Button, part, st, &self.labels[i], [q[0] + 2, q[1], q[2] - 2, q[3]], Align::Centre),
+            }
+        }
+    }
+
+    fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
+        let rects = self.rects(cx.rect);
+        if let Some(pointer) = self.track.pointer(cx, event, among(&rects)) {
+            if let Pointer::Activate(i) = pointer {
+                self.choose(cx, i);
+            }
+            return true;
+        }
+        let n = self.labels.len();
+        match event {
+            Event::Key(key, _) if n > 0 => {
+                let to = match key {
+                    Key::Left | Key::Up => (self.cursor + n - 1) % n,
+                    Key::Right | Key::Down => (self.cursor + 1) % n,
+                    Key::Home => 0,
+                    Key::End => n - 1,
+                    Key::Space | Key::Enter => {
+                        self.choose(cx, self.cursor);
+                        return true;
+                    }
+                    _ => return false,
+                };
+                // a single choice follows the arrows, as in a radio group
+                if self.multiple {
+                    self.cursor = to;
+                    cx.redraw();
+                } else {
+                    self.choose(cx, to);
+                }
+                true
+            }
+            Event::Item(i) => {
+                self.choose(cx, i);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn access(&self) -> Access {
+        let mut a = Access::new(Role::Group, &self.name);
+        a.active_item = Some(self.cursor);
+        a
+    }
+
+    fn access_items(&self, _: &mut Env, r: Rect) -> Vec<AccessItem> {
+        let n = self.labels.len() as u32;
+        self.rects(r)
+            .into_iter()
+            .enumerate()
+            .map(|(index, rect)| {
+                let role = if self.multiple { Role::Button } else { Role::Radio };
+                let mut access = Access::new(role, &self.labels[index]);
+                access.checked = Some(Checked::from(self.on[index]));
+                access.position = Some((index as u32 + 1, n));
+                AccessItem { index, rect, access }
+            })
+            .collect()
+    }
+}

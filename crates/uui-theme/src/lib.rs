@@ -19,6 +19,11 @@
 
 pub use uui_scene::{Rect, Rgb, Target};
 
+mod edge;
+mod style;
+pub use edge::*;
+pub use style::*;
+
 /// A colour as `0x00BBGGRR`, the public Windows `COLORREF` layout; the colour
 /// tables a consumer passes use it.
 pub type ColorRef = u32;
@@ -54,10 +59,35 @@ impl State {
     pub const ACTIVE: State = State(1 << 7);
     /// Selected (menu item, list row).
     pub const SELECTED: State = State(1 << 8);
+    /// Expanded (combo with the list open, tree node, expander).
+    pub const OPEN: State = State(1 << 9);
+    /// Its value is invalid (fields).
+    pub const ERROR: State = State(1 << 10);
 
     /// True when every bit of `other` is set.
     pub const fn has(self, other: State) -> bool {
         self.0 & other.0 == other.0
+    }
+
+    /// The bits of `self` that are not in `other`.
+    pub const fn without(self, other: State) -> State {
+        State(self.0 & !other.0)
+    }
+
+    /// The bits of `self` that are also in `mask`.
+    pub const fn only(self, mask: State) -> State {
+        State(self.0 & mask.0)
+    }
+
+    /// Without hot, pushed and focused, which belong to one item of a
+    /// component and not to its other parts.
+    pub const fn at_rest(self) -> State {
+        self.without(State::HOT.with(State::PUSHED).with(State::FOCUSED))
+    }
+
+    /// `other` added when `on`.
+    pub const fn when(self, on: bool, other: State) -> State {
+        if on { self.with(other) } else { self }
     }
 
     /// Both sets of bits.
@@ -207,6 +237,9 @@ pub enum Part {
     MenuCheck,
     /// Submenu arrow of a menu item.
     MenuArrow,
+    /// A part of the common components (`docs/temas.md` §3.1), beyond what a
+    /// personality paints.
+    Common(Common),
 }
 
 /// Answer of [`Theme::draw`].

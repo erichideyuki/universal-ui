@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-overlays"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Layers of universal-ui: menus, popup lists, dialogs, snackbars, popovers"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-controls = { path = "../uui-controls" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }

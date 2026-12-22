@@ -10,7 +10,3 @@ description = "Theme interface of universal-ui: chrome parts, states and the The
 
 [dependencies]
 uui-scene = { path = "../uui-scene" }
-
-# Standalone workspace until universal-ui has a root workspace
-# (docs/estrutura-e-fronteira.md, FR7).
-[workspace]

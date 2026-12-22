@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-theme-era"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Era themes of universal-ui: XP-like, 7-like and the classic Windows looks"
+
+[dependencies]
+uui-scene = { path = "../uui-scene" }
+uui-theme = { path = "../uui-theme" }
+ubox-ui-era = { path = "../ubox-ui-era" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }

@@ -24,6 +24,12 @@
       "runtimeExecutable": "python",
       "runtimeArgs": ["-m", "http.server", "8330", "--bind", "127.0.0.1", "--directory", "poc/scaffold"],
       "port": 8330
+    },
+    {
+      "name": "docs-site",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "8340", "--bind", "127.0.0.1", "--directory", "docs/site"],
+      "port": 8340
     }
   ]
 }

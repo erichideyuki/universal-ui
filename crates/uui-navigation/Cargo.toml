@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-navigation"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Navigation of universal-ui: scaffold, window frame, bars, tabs, rail and side bar"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-controls = { path = "../uui-controls" }
+uui-overlays = { path = "../uui-overlays" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }

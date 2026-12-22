@@ -9,7 +9,3 @@ publish = false
 description = "Drawing target of universal-ui: rectangles, colours and the tier-0 primitives every renderer draws"
 
 [dependencies]
-
-# Standalone workspace until universal-ui has a root workspace
-# (docs/estrutura-e-fronteira.md, FR7).
-[workspace]

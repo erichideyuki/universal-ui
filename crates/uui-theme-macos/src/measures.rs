@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Every number and colour of the theme, each tagged with its origin as
+//! `docs/temas.md` marks it:
+//!
+//! - `[capture (P13)]`: measured on captures of the original sent by Eric
+//!   (`docs/temas.md` §3.2). Their provenance is the open item P13 of
+//!   `docs/workflows.md`.
+//! - `[published measurement]`: measurements published by developers, cited in
+//!   the same section.
+//! - `[from memory, to be checked]`: the document says so.
+//! - `[prior knowledge via the mockup]`: a colour of our own `THEMES.mac` in
+//!   `poc/temas-desktop/temas.js`, which names no source for it. To be replaced
+//!   (`ORIGEM.md`).
+//! - `[our choice]`: ours, to be reviewed. "mockup" means the measure comes
+//!   from the same `THEMES.mac`.
+
+use uui_theme::{CaptionAlign, CaptionButton, CaptionShape, Rgb, Side, Size, TextRole};
+
+/// The default accent. `[prior knowledge via the mockup]`
+pub const ACCENT: Rgb = 0x007AFF;
+/// The accent the mockup uses with the dark scheme.
+/// `[prior knowledge via the mockup]`
+pub const ACCENT_DARK: Rgb = 0x0A84FF;
+
+/// The colours of one scheme. Alphas are 0 to 255.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub struct Palette {
+    pub window: Rgb,
+    pub view: Rgb,
+    pub side_bar: Rgb,
+    pub side_selected: Rgb,
+    pub text: Rgb,
+    pub text_dim: Rgb,
+    pub text_disabled: Rgb,
+    pub title_text: Rgb,
+    pub line: Rgb,
+    pub border: Rgb,
+    pub button: Rgb,
+    pub field: Rgb,
+    pub field_line: Rgb,
+    pub track: Rgb,
+    pub card: Rgb,
+    pub card_line: Rgb,
+    pub menu: Rgb,
+    pub menu_line: Rgb,
+    pub tool_icon: Rgb,
+    pub glass: Rgb,
+    pub segment_on: Rgb,
+    /// Colour of the translucent layers (hover, press): black on light.
+    pub ink: Rgb,
+    pub glass_line_alpha: u8,
+    pub search_fill_alpha: u8,
+    pub contour: Rgb,
+    pub contour_alpha: u8,
+    /// Light hairline inside the contour; 0 for none.
+    pub inner_line_alpha: u8,
+    pub error: Rgb,
+}
+
+/// Light scheme. `[prior knowledge via the mockup]`, except where noted.
+pub const LIGHT: Palette = Palette {
+    window: 0xECECEC,
+    view: 0xFFFFFF,
+    side_bar: 0xEBEBEB,
+    side_selected: 0xE0E0E0, // [capture (P13)] "about 4% darker"
+    text: 0x262626,
+    text_dim: 0x7F7F82,
+    text_disabled: 0xB4B4B6,
+    title_text: 0x4C4C4C,
+    line: 0xE3E3E3,
+    border: 0xB3B3B5,
+    button: 0xE3E3E5, // [capture (P13)] "flat grey"; the value is the mockup's
+    field: 0xFFFFFF,  // [from memory, to be checked]
+    field_line: 0xD6D6D8, // [from memory, to be checked]
+    track: 0xE0E0E2,
+    card: 0xF4F4F5,
+    card_line: 0xE1E1E3,
+    menu: 0xF1F1F1,
+    menu_line: 0xC9C9C9,
+    tool_icon: 0x6E6E72,
+    glass: 0xF8F8F8, // [capture (P13)] "almost white"; the value is the mockup's
+    segment_on: 0xFFFFFF,
+    ink: 0x000000,
+    glass_line_alpha: 23,  // 9%
+    search_fill_alpha: 23, // [capture (P13)] "about 9% darker"
+    contour: 0x000000,
+    contour_alpha: 51,     // [capture (P13)] "about 20% black"
+    inner_line_alpha: 0,
+    error: 0xE0444E, // the rim of the red light, reused; the mockup's value, not a capture
+};
+
+/// Dark scheme. `[prior knowledge via the mockup]`, except where noted.
+pub const DARK: Palette = Palette {
+    window: 0x2B2B2D,
+    view: 0x1E1E1E,
+    side_bar: 0x262628,
+    side_selected: 0x38383B,
+    text: 0xE6E6E6,
+    text_dim: 0x9A9A9D,
+    text_disabled: 0x5F5F61,
+    title_text: 0xD8D8D8,
+    line: 0x3A3A3C,
+    border: 0x6A6A6D,
+    button: 0x3E3E41,
+    field: 0x2A2A2C,
+    field_line: 0x4C4C4F,
+    track: 0x3E3E41,
+    card: 0x262628,
+    card_line: 0x3A3A3C,
+    menu: 0x2F2F31,
+    menu_line: 0x505053,
+    tool_icon: 0xB4B4B6,
+    glass: 0x38383B,
+    segment_on: 0x636366,
+    ink: 0xFFFFFF,
+    glass_line_alpha: 26,
+    search_fill_alpha: 26,
+    contour: 0x000000,
+    contour_alpha: 217,
+    inner_line_alpha: 33, // [capture (P13)] "a light hairline inside"
+    error: 0xFF5A5F,      // [capture (P13)] the red light, reused
+};
+
+/// Text on the accent and on the error colour. `[our choice]` (mockup).
+pub const ON_ACCENT: Rgb = 0xFFFFFF;
+/// Darkening of the track of sliders and progress, which otherwise hardly
+/// shows on the window colour. `[our choice]`
+pub const TRACK_SHADE: u8 = 16;
+/// The knob of the switch and of the slider. `[our choice]` (mockup).
+pub const KNOB: Rgb = 0xFFFFFF;
+
+/// A traffic light: face and rim. Faces and "darker rim" are
+/// `[capture (P13)]`; the rim values are `[prior knowledge via the mockup]`.
+pub type Light = (Rgb, Rgb);
+/// Close.
+pub const RED: Light = (0xFF5A5F, 0xE0444E);
+/// Minimize.
+pub const YELLOW: Light = (0xFCC800, 0xDFB320);
+/// Maximize and restore.
+pub const GREEN: Light = (0x33C95A, 0x24AD4C);
+/// A light of an inactive window or a disabled button, light and dark.
+/// `[our choice]`.
+pub const GREY_LIGHT: (Light, Light) = ((0xD6D6D8, 0xC3C3C6), (0x55555A, 0x66666B));
+/// Glyph shown on a light under the pointer: black at this alpha.
+/// `[our choice]` (mockup).
+pub const GLYPH_ALPHA: u8 = 140;
+
+/// Diameter of a light. `[capture (P13)]` `[published measurement]`
+pub const LIGHT_SIZE: i32 = 14;
+/// Distance from one light to the next is 23. Same origin.
+pub const LIGHT_GAP: i32 = 23 - LIGHT_SIZE;
+/// Separate title bar. `[published measurement]`
+pub const TITLE_BAR: i32 = 32;
+/// Window corner. `[capture (P13)]`
+pub const WINDOW_RADIUS: i32 = 16;
+
+/// Corner of a regular button and of a field. `[capture (P13)]`
+pub const CONTROL_RADIUS: i32 = 6;
+/// From this height a button is a capsule. `[published measurement]`
+pub const CAPSULE_FROM: i32 = 28;
+/// Corner of a side-bar item. `[capture (P13)]`
+pub const ITEM_RADIUS: i32 = 8;
+/// Inset of a side-bar item from the edges. `[capture (P13)]` "about 10".
+pub const ITEM_INSET: i32 = 10;
+/// Width of the focus ring, rounded from 3.5. `[from memory, to be checked]`
+pub const FOCUS_RING: i32 = 3;
+/// Opacity of the focus ring. `[from memory, to be checked]` "50%".
+pub const FOCUS_ALPHA: u8 = 128;
+/// Corner of a menu. `[our choice]` (mockup).
+pub const MENU_RADIUS: i32 = 10;
+/// Corner of the highlight of a menu item and of a list row. `[our choice]`
+pub const HIGHLIGHT_RADIUS: i32 = 6;
+/// Corner of a card and of a group box. `[our choice]` (mockup).
+pub const CARD_RADIUS: i32 = 12;
+/// Corner of a check box. `[our choice]` (mockup).
+pub const CHECK_RADIUS: i32 = 4;
+/// Corner of a chip. `[our choice]` (mockup).
+pub const CHIP_RADIUS: i32 = 7;
+/// Corner of a dialog. `[our choice]` (mockup).
+pub const DIALOG_RADIUS: i32 = 22;
+/// Height of the slider and progress tracks. `[our choice]` (mockup).
+pub const SLIDER_LINE: i32 = 4;
+
+/// Shadows as blur, vertical offset and alpha. `[our choice]`: softer than the
+/// mockup's, whose numbers come out much darker with this renderer.
+pub type Shadow = (i32, i32, u8);
+/// Menus and tooltips.
+pub const MENU_SHADOW: Shadow = (16, 5, 52);
+/// Dialogs.
+pub const DIALOG_SHADOW: Shadow = (28, 9, 66);
+/// Elevated cards and snackbars.
+pub const CARD_SHADOW: Shadow = (8, 2, 40);
+/// The dimming layer behind a modal dialog, black. `[our choice]`
+pub const SCRIM_ALPHA: u8 = 51;
+
+/// Face names, in order. `docs/temas.md` §7.
+pub const FACES: &[&str] = &["-apple-system", "Helvetica Neue", "Segoe UI"];
+
+/// Character height, weight and line height of a role. 13 (body, button,
+/// title of the window in semibold) is `[published measurement]` and
+/// `[capture (P13)]`; 11 and 17 are the mockup's; the others `[our choice]`.
+pub const fn font(role: TextRole) -> (i32, u16, i32) {
+    match role {
+        TextRole::Body | TextRole::Button | TextRole::Menu => (13, 400, 16),
+        TextRole::Strong | TextRole::Caption => (13, 600, 16),
+        TextRole::Small => (11, 400, 14),
+        TextRole::Title => (17, 600, 22),
+        TextRole::Headline => (22, 700, 28),
+    }
+}
+
+/// The measures of the components, in points.
+pub const fn size(size: Size) -> i32 {
+    match size {
+        Size::Button => 24,      // [capture (P13)]
+        Size::ButtonPad => 14,   // [our choice] (mockup)
+        Size::ButtonMin => 68,   // [our choice]
+        Size::IconButton => 28,  // [our choice] (mockup); 36 in a glass group
+        Size::Icon => 16,        // [our choice]
+        Size::Fab => 48,         // [our choice]
+        Size::Field => 24,       // [from memory, to be checked]
+        Size::FieldPad => 7,     // [our choice] (mockup)
+        Size::Check => 14,       // [our choice] (mockup)
+        Size::SwitchWidth => 32, // [our choice] (mockup)
+        Size::SwitchHeight => 18, // [our choice] (mockup)
+        Size::SliderThumb | Size::SliderThumbHeight | Size::SliderTrack => 20, // [our choice] (mockup)
+        Size::Progress => 6,     // [our choice] (mockup)
+        Size::Tab | Size::Segment => 24, // [our choice]: tabs are segments
+        Size::TabPad => 14,      // [our choice]
+        Size::Chip => 24,        // [our choice]
+        Size::Row => 26,         // [our choice] (mockup)
+        Size::ColumnHeader => 24, // [our choice] (mockup)
+        Size::MenuItem => 22,    // [our choice]
+        Size::MenuSeparator => 11, // [our choice] (mockup)
+        Size::MenuPad => 5,      // [our choice] (mockup)
+        Size::MenuLead => 22,    // [our choice]: room for the check mark
+        Size::MenuBar => 24,     // [our choice] (mockup)
+        Size::ToolBar => 52,     // [capture (P13)]
+        Size::StatusBar => 22,   // [our choice] (mockup)
+        Size::SideItem => 32,    // [capture (P13)]
+        Size::RailItem => 52,    // [our choice]
+        Size::Rail => 76,        // [our choice]
+        Size::SideBar => 220,    // [our choice]
+        Size::NavigationBar => 56, // [our choice]
+        Size::ScrollBar => 14,   // [our choice]
+        Size::CardPad => 12,     // [our choice]
+        Size::Gap => 8,          // [our choice]
+        Size::Spacing => 16,     // [our choice]
+        Size::CalendarDay => 28, // [our choice]
+        _ => 24,
+    }
+}
+
+/// The window buttons: on the left, centred in the row (`docs/temas.md` §2.1,
+/// `docs/scaffold.md` T1 and T2).
+pub const CAPTION: CaptionShape = CaptionShape {
+    height: TITLE_BAR,
+    side: Side::Left,
+    order: &[CaptionButton::Close, CaptionButton::Minimize, CaptionButton::Maximize],
+    system_box: false,
+    width: LIGHT_SIZE,
+    close_width: LIGHT_SIZE,
+    button_height: LIGHT_SIZE,
+    gap: LIGHT_GAP,
+    margin: 9,          // [published measurement] same margin above and left
+    unified_margin: 19, // [capture (P13)] centre at 26 from the left
+    align: CaptionAlign::Centre,
+    centre_title: true,
+    icon: false,
+    unified: true,
+    radius: WINDOW_RADIUS,
+    bottom_radius: WINDOW_RADIUS,
+    border: 1, // [our choice]: the contour line is the whole border
+    group_hover: true,
+};

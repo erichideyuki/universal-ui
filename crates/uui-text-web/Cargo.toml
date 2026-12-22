@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-text-web"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Text engine of universal-ui for the web: the page's 2D canvas makes the glyph masks"
+
+[dependencies]
+uui-scene = { path = "../uui-scene" }
+uui-text = { path = "../uui-text" }

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Element tree of `universal-ui`.
+//!
+//! A [`Ui`] owns a tree of [`Widget`]s, lays it out, routes input, keeps focus,
+//! opens layers above the screen (menus, lists, dialogs) and paints everything
+//! on a [`Target`] through the current [`Style`]. A component is one `Widget`;
+//! it holds behaviour and state, and asks the theme for every pixel, so the
+//! same component works in every theme (`docs/temas.md` §3).
+//!
+//! What a component does comes out as [`UiEvent`]s, read with [`Ui::poll`]:
+//! plain data, with no callbacks, so other languages can wrap it.
+//! The API is a first version, open to review.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+extern crate alloc;
+
+mod env;
+mod event;
+mod layout;
+mod ui;
+
+pub use env::{Align, Env};
+pub use event::{Access, AccessItem, AccessNode, Action, Button, Checked, Cursor, Event, Key, Mods, Role, UiEvent};
+pub use layout::{Flex, Flow, Justify, Scroll, ScrollBar, Spacer, Stack};
+pub use ui::{Anchor, Arrange, EventCx, Layer, Measure, NodeId, Paint, Ui, Widget};
+pub use uui_scene::{Rect, Rgb, Target, shape};
+pub use uui_theme::*;
+
+/// A size in pixels, width and height.
+pub type Extent = (i32, i32);
+
+/// "No limit" in a measure.
+pub const UNBOUNDED: i32 = 1 << 20;

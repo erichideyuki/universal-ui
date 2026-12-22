@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-controls"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Basic controls of universal-ui: buttons, boxes, switches, sliders, progress, icons"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }

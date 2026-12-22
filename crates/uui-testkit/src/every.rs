@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Every part a theme can be asked for, and the checks common to all themes.
+
+use uui_theme::*;
+
+use crate::{Shot, shot};
+
+/// What is behind the painted parts.
+pub const BACK: Rgb = 0x00FF_00FF;
+
+/// Every caption button.
+pub const BUTTONS: [CaptionButton; 6] = [
+    CaptionButton::SystemMenu,
+    CaptionButton::Minimize,
+    CaptionButton::Maximize,
+    CaptionButton::Restore,
+    CaptionButton::Close,
+    CaptionButton::Help,
+];
+
+const PLACES: [Place; 4] = [Place::Only, Place::First, Place::Middle, Place::Last];
+
+/// Every part of the common components, with some values of each.
+pub fn every_common() -> Vec<Common> {
+    use Common as C;
+    let mut v = vec![
+        C::Fab, C::ToolGroup, C::Switch { position: 0 }, C::Switch { position: 1000 }, C::SliderTrack { value: 400 }, C::SliderThumb,
+        C::Progress { value: 600 }, C::ProgressBusy { phase: 100 }, C::ProgressRing { value: 700 }, C::ProgressRingBusy { phase: 30 },
+        C::WindowBack { caption: 20, border: 4 }, C::CaptionGroup, C::TabStrip, C::Tab, C::TabPanel, C::SegmentTrack, C::Chip, C::Badge,
+        C::ListRow, C::ColumnHeader, C::Divider, C::ToolBar, C::StatusBar, C::SideBar, C::SideItem, C::RailItem, C::NavigationBar,
+        C::NavigationItem, C::Tooltip, C::Dialog, C::Snackbar, C::Scrim, C::ExpanderHeader, C::ExpanderBody, C::TreeToggle, C::CalendarDay,
+        C::TaskPane, C::TaskPaneHeader, C::TaskPaneBody, C::NavButton, C::Breadcrumb, C::BreadcrumbSegment, C::CommandBar,
+        C::MenuTitle, C::PopupList,
+    ];
+    v.extend([ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Outlined, ButtonKind::Text, ButtonKind::Elevated].map(C::Button));
+    v.extend([IconButtonKind::Standard, IconButtonKind::Filled, IconButtonKind::Tonal, IconButtonKind::Outlined].map(C::IconButton));
+    v.extend([CardKind::Filled, CardKind::Elevated, CardKind::Outlined].map(C::Card));
+    for kind in [FieldKind::Filled, FieldKind::Outlined, FieldKind::Search] {
+        v.extend([None, Some((10, 20))].map(|notch| C::Field { kind, notch }));
+    }
+    v.extend(PLACES.map(C::Segment));
+    for button in BUTTONS {
+        v.extend(PLACES.map(|place| C::CaptionButton(button, place)));
+    }
+    v
+}
+
+/// Every part, with the common ones.
+pub fn every_part() -> Vec<Part> {
+    use Part as P;
+    let mut v = vec![
+        P::DialogFace, P::PushButton, P::CheckBox, P::RadioButton, P::GroupBox, P::FieldFrame, P::DropButton, P::SizeGrip, P::FocusRect,
+        P::Caption, P::MenuBar, P::MenuItem, P::MenuPopup, P::MenuSeparator, P::MenuCheck, P::MenuArrow,
+    ];
+    for (outer, inner) in [(Bevel::Raised, Bevel::Sunken), (Bevel::Sunken, Bevel::Raised)] {
+        v.push(P::Edge(Edge { outer, inner, sides: Sides::ALL, fill: true }));
+    }
+    v.extend([BorderKind::Sizing, BorderKind::Fixed, BorderKind::Dialog, BorderKind::Thin].map(|kind| P::WindowBorder { kind, width: 4 }));
+    for vertical in [false, true] {
+        v.extend([ScrollPart::ArrowStart, ScrollPart::ArrowEnd, ScrollPart::Track, ScrollPart::Thumb].map(|part| P::Scroll { part, vertical }));
+    }
+    v.extend(BUTTONS.map(P::CaptionButton));
+    v.extend(every_common().into_iter().map(P::Common));
+    v
+}
+
+/// Paints whole and in clipped tiles and asserts that both are the same.
+pub fn assert_tiles_equal(size: (i32, i32), tile: (i32, i32), what: &str, paint: impl Fn(&mut dyn Target)) -> Shot {
+    let whole = shot(size.0, size.1, BACK, |t| paint(t));
+    let tiles = shot(size.0, size.1, BACK, |t| {
+        for y in (0..size.1).step_by(tile.1 as usize) {
+            for x in (0..size.0).step_by(tile.0 as usize) {
+                t.set_clip([x, y, x + tile.0, y + tile.1]);
+                paint(t);
+            }
+        }
+    });
+    let differs = whole.pixels.iter().zip(&tiles.pixels).position(|(a, b)| a != b);
+    assert_eq!(differs.map(|i| (i as i32 % size.0, i as i32 / size.0)), None, "{what}: tiles differ from the whole");
+    whole
+}
+
+/// The generic bevel: the bottom and right own the corners, and only the sides
+/// asked move the next layer and the face in (`DrawEdge`, measured).
+pub fn assert_edges(theme: &dyn Theme) {
+    let paint = |sides, fill| {
+        shot(12, 12, BACK, |t| {
+            let edge = Edge { outer: Bevel::Raised, inner: Bevel::Raised, sides, fill };
+            theme.draw(t, Part::Edge(edge), [2, 2, 10, 10], State::NONE, theme.default_colors());
+        })
+    };
+    let line = paint(Sides::BOTTOM, false);
+    for y in 0..12 {
+        for x in 0..12 {
+            assert_eq!(line.at(x, y) != BACK, (2..10).contains(&x) && (8..10).contains(&y), "bottom side alone at {x},{y}");
+        }
+    }
+    let foot = paint(Sides::BOTTOM, true);
+    assert_eq!((foot.at(2, 8), foot.at(2, 9)), (line.at(2, 8), line.at(2, 9)), "the face stops at the lines");
+    assert_eq!((foot.at(2, 2), foot.at(9, 7)), (foot.at(5, 5), foot.at(5, 5)), "the face reaches the sides not drawn");
+    let all = paint(Sides::ALL, false);
+    assert_eq!((all.at(2, 9), all.at(9, 2)), (all.at(5, 9), all.at(5, 9)), "outer corners");
+    assert_eq!((all.at(3, 8), all.at(8, 3)), (all.at(5, 8), all.at(5, 8)), "inner corners");
+}
+
+/// The four layers `DrawEdge` paints, for a theme that uses the system colours.
+pub fn assert_edge_colours(theme: &dyn Theme) {
+    // SHADOW, HIGHLIGHT, 3DDKSHADOW, 3DLIGHT
+    let (shadow, highlight, dark, light) = (0x10_10_10, 0x20_20_20, 0x30_30_30, 0x40_40_40);
+    let mut colors = theme.default_colors().to_vec();
+    (colors[16], colors[20], colors[21], colors[22]) = (shadow, highlight, dark, light);
+    for (bevel, want) in [(Bevel::Raised, [light, highlight, shadow, dark]), (Bevel::Sunken, [shadow, dark, light, highlight])] {
+        let s = shot(10, 10, BACK, |t| {
+            let edge = Edge { outer: bevel, inner: bevel, sides: Sides::ALL, fill: false };
+            theme.draw(t, Part::Edge(edge), [0, 0, 10, 10], State::NONE, &colors);
+        });
+        assert_eq!([0, 1, 8, 9].map(|x| s.at(x, 5)), want, "{bevel:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Common` and `Part` are `non_exhaustive`, so no `match` here could notice a
+    /// new variant; their source does.
+    #[test]
+    fn the_lists_have_every_variant() {
+        let variants = |source: &str, name: &str| -> Vec<String> {
+            let body = source.split(&format!("pub enum {name} {{")).nth(1).unwrap().split("\n}").next().unwrap();
+            let names = body.lines().filter_map(|l| l.strip_prefix("    ")).filter(|l| l.starts_with(char::is_uppercase));
+            names.map(|l| l.chars().take_while(char::is_ascii_alphanumeric).collect()).collect()
+        };
+        let head = |debug: String| debug.chars().take_while(char::is_ascii_alphanumeric).collect::<String>();
+        let commons: Vec<String> = every_common().iter().map(|c| head(format!("{c:?}"))).collect();
+        let parts: Vec<String> = every_part().iter().map(|p| head(format!("{p:?}"))).collect();
+        let style = variants(include_str!("../../uui-theme/src/style.rs"), "Common");
+        let lib = variants(include_str!("../../uui-theme/src/lib.rs"), "Part");
+        assert!(style.len() > 40 && lib.len() > 20, "{} {}", style.len(), lib.len());
+        assert_eq!(style.iter().find(|v| !commons.contains(v)), None);
+        assert_eq!(lib.iter().find(|v| !parts.contains(v)), None);
+    }
+}

@@ -83,6 +83,7 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 | `docs\aprendizados.md` (this repository) | what the POCs measured and what remained open; starting point of the spec |
 | `docs\temas.md` (this repository) | host, control theme and frame as separate choices; the common components; each platform's conventions and host mode |
 | `docs\scaffold.md` (this repository) | the scaffold model: panes, `scaffold-spacing`, appbars in rows and columns, title bar and rail toggle; examples and open questions |
+| `docs\site\` (this repository) | documentation page with live examples of every component in every theme; how to build, serve and test it: `docs\packages.md` §6 |
 | `docs\wrappers.md` (this repository) | entry into existing ecosystems: thin wrappers, the embedding API, per-host fitting and host content inside our components |
 | `poc\scaffold\` (this repository) | the scaffold engine (`scaffold.js`), the page with the situations in the style of the M3 grid (`index.html`) and the live Mail app in a resizable window (`live.html`) |
 | `poc\temas-desktop\` (this repository) | canvas mockup of the same app in each system theme, with a separate frame and a simulated or detected host; the screen is built by the scaffold engine (page at `/temas-desktop/`, the server serves `poc`) |
@@ -217,7 +218,7 @@ documentation and code.
 - **The XLSX and PDF writers** come from `D:\Projects\data-grid` as crates with no UI dependency, used by the grid
   export.
 - **Bindings generated from a component manifest** remain a proposal [P].
-- Tree, per-component map, market comparison and open items PK1–PK4: `docs\packages.md`.
+- Tree, per-component map, market comparison, open items PK1–PK10 and what is built so far: `docs\packages.md`.
 
 ## Ecosystems [D] (2026-12-04)
 

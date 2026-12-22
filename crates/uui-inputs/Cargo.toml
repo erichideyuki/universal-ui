@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-inputs"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Fields of universal-ui: text, search, select, combo box, chips, segmented buttons"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-controls = { path = "../uui-controls" }
+uui-overlays = { path = "../uui-overlays" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }

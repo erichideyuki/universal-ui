@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-docs"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Live examples of the documentation page of universal-ui"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+uui-controls = { path = "../uui-controls" }
+uui-core = { path = "../uui-core" }
+uui-inputs = { path = "../uui-inputs" }
+uui-lists = { path = "../uui-lists" }
+uui-navigation = { path = "../uui-navigation" }
+uui-overlays = { path = "../uui-overlays" }
+uui-pickers = { path = "../uui-pickers" }
+uui-render-soft = { path = "../uui-render-soft" }
+uui-scene = { path = "../uui-scene" }
+uui-surfaces = { path = "../uui-surfaces" }
+uui-text-web = { path = "../uui-text-web" }
+uui-theme-era = { path = "../uui-theme-era" }
+uui-theme-macos = { path = "../uui-theme-macos" }
+uui-theme-material = { path = "../uui-theme-material" }

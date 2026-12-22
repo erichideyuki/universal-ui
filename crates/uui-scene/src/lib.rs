@@ -127,3 +127,5 @@ pub trait Target {
     /// Fills `r` with a linear gradient from `from` to `to` along `axis`.
     fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis);
 }
+
+pub mod shape;

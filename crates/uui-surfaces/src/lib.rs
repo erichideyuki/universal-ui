@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Surfaces of universal-ui: cards, group boxes, expansion panels.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+extern crate alloc;
+
+mod card;
+mod expander;
+mod group;
+
+pub use card::Card;
+pub use expander::{Expander, close_others};
+pub use group::GroupBox;

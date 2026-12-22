@@ -113,6 +113,7 @@ pub trait TextEngine {
     /// Draws `text` with its baseline at `baseline` and its origin at `x`.
     /// `dx`, when given, fixes the advance of each code unit instead of the
     /// font's own.
+    #[allow(clippy::too_many_arguments)]
     fn draw(
         &mut self,
         t: &mut dyn Target,

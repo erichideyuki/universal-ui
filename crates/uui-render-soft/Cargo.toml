@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-render-soft"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Software renderer of universal-ui: a 32-bit pixel buffer that implements the drawing target"
+
+[dependencies]
+uui-scene = { path = "../uui-scene" }

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-pickers"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Pickers of universal-ui: calendar and date field"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-controls = { path = "../uui-controls" }
+uui-inputs = { path = "../uui-inputs" }
+uui-overlays = { path = "../uui-overlays" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }

@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Basic controls of universal-ui: labels, buttons, boxes, switches, sliders,
+//! progress, badges, dividers, avatars and icons.
+//!
+//! A component holds state and behaviour and asks the theme for every pixel.
+//! What it does comes out as [`uui_core::UiEvent`]s.
+//!
+//! [`Button`] and [`Label`] have the names of items `uui_core` re-exports (the
+//! pointer button and the label colour of a part): import them by name.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+extern crate alloc;
+
+mod button;
+mod common;
+mod deco;
+mod icon;
+mod item;
+pub mod items;
+mod label;
+mod range;
+mod toggle;
+
+pub use button::{Button, Fab, IconButton, ToolGroup};
+pub use deco::{Avatar, Badge, Divider};
+pub use icon::*;
+pub use item::ListItem;
+pub use label::Label;
+pub use range::{Progress, Slider};
+pub use toggle::{CheckBox, RadioGroup, Switch};

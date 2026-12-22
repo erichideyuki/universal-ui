@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-testkit"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Test support of universal-ui: a synthetic text engine, windowless painting and reference images"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-render-soft = { path = "../uui-render-soft" }
+uui-text = { path = "../uui-text" }
+uui-theme = { path = "../uui-theme" }

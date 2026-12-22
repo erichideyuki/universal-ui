@@ -1,0 +1,706 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! One-line fields: text, search and number (WAI-ARIA "textbox", "searchbox"
+//! and "spinbutton" patterns).
+
+use alloc::format;
+use alloc::string::{String, ToString};
+
+use uui_controls::{Icon, draw_icon};
+use uui_core::{Button as Pointer, shape::contains, *};
+
+use crate::edit::{Edited, Editor};
+use crate::field::{Blink, Frame, Line, byte_at, scroll_for, x_of};
+
+/// Character shown for each one of a password.
+const BULLET: char = '•';
+
+/// Buttons an owner draws at the end of the box.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Reserve {
+    None,
+    /// The two spin buttons.
+    Spin,
+    /// The drop button of a combo box.
+    Drop,
+}
+
+impl Reserve {
+    pub fn width(self, env: &Env) -> i32 {
+        match self {
+            Reserve::None => 0,
+            Reserve::Spin => env.style.size(Size::IconButton) * 3 / 4,
+            Reserve::Drop => crate::select::drop_width(env),
+        }
+    }
+}
+
+/// A field with one line of text.
+///
+/// Emits [`Action::Edit`] when the user changes the text. Enter is left to the
+/// parents (the default button of a dialog).
+#[derive(Clone, Debug)]
+pub struct TextField {
+    pub(crate) frame: Frame,
+    pub(crate) editor: Editor,
+    placeholder: String,
+    password: bool,
+    read_only: bool,
+    leading: Option<Icon>,
+    trailing: Option<(Icon, String)>,
+    /// Space kept at the end of the box for the owner's own buttons.
+    pub(crate) reserve: Reserve,
+    scroll: i32,
+    dragging: bool,
+    blink: Blink,
+    over: bool,
+}
+
+impl TextField {
+    /// An empty field; the label may be empty.
+    pub fn new(label: &str) -> TextField {
+        TextField {
+            frame: Frame::new(label),
+            editor: Editor::default(),
+            placeholder: String::new(),
+            password: false,
+            read_only: false,
+            leading: None,
+            trailing: None,
+            reserve: Reserve::None,
+            scroll: 0,
+            dragging: false,
+            blink: Blink::default(),
+            over: false,
+        }
+    }
+
+    /// Starting text.
+    pub fn text(mut self, text: &str) -> TextField {
+        self.editor.set(text);
+        self
+    }
+
+    /// Text shown while it is empty.
+    pub fn placeholder(mut self, text: &str) -> TextField {
+        self.placeholder = text.into();
+        self
+    }
+
+    /// A line below the field.
+    pub fn helper(mut self, text: &str) -> TextField {
+        self.frame.helper = text.into();
+        self
+    }
+
+    /// Hides the characters; copy and cut do nothing.
+    pub fn password(mut self) -> TextField {
+        self.password = true;
+        self
+    }
+
+    /// Selects and copies, never changes.
+    pub fn read_only(mut self) -> TextField {
+        self.read_only = true;
+        self
+    }
+
+    /// Most characters it takes.
+    pub fn max_length(mut self, chars: usize) -> TextField {
+        self.editor.max = Some(chars);
+        self
+    }
+
+    /// The look of the box; outlined by default.
+    pub fn kind(mut self, kind: FieldKind) -> TextField {
+        self.frame.kind = kind;
+        self
+    }
+
+    /// Width it asks for; 200 by default.
+    pub fn width(mut self, px: i32) -> TextField {
+        self.frame.width = px;
+        self
+    }
+
+    /// An icon before the text.
+    pub fn leading(mut self, icon: Icon) -> TextField {
+        self.leading = Some(icon);
+        self
+    }
+
+    /// A button at the end of the box; the owner asks [`TextField::hits_trailing`].
+    /// Alone, the field emits [`Action::Click`] when it is pressed.
+    pub fn trailing(mut self, icon: Icon, name: &str) -> TextField {
+        self.trailing = Some((icon, name.into()));
+        self
+    }
+
+    /// The text.
+    pub fn value(&self) -> &str {
+        self.editor.text()
+    }
+
+    /// Replaces the text; the caret goes to the end.
+    pub fn set_text(&mut self, text: &str) {
+        self.editor.set(text);
+        self.scroll = 0;
+    }
+
+    /// Byte range of the selection; empty at the caret.
+    pub fn selection(&self) -> (usize, usize) {
+        self.editor.selection()
+    }
+
+    /// Selects a byte range; the caret goes to `to`.
+    pub fn select(&mut self, from: usize, to: usize) {
+        self.editor.select(from, to);
+    }
+
+    /// The error shown below, which also marks the box.
+    pub fn error(&self) -> Option<&str> {
+        self.frame.error.as_deref()
+    }
+
+    /// Sets or clears the error.
+    pub fn set_error(&mut self, error: Option<&str>) {
+        self.frame.error = error.map(Into::into);
+    }
+
+    /// Replaces the line below the field.
+    pub fn set_helper(&mut self, text: &str) {
+        self.frame.helper = text.into();
+    }
+
+    /// Whether the text cannot be changed.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// The box, without label and helper, in a field at `r`.
+    pub fn box_rect(&self, env: &Env, r: Rect) -> Rect {
+        self.frame.boxes(env, r, self.frame.line_box(env)).boxed
+    }
+
+    fn button_side(env: &Env, boxed: Rect) -> i32 {
+        env.style.size(Size::IconButton).min(boxed[3] - boxed[1])
+    }
+
+    fn trailing_rect(&self, env: &Env, r: Rect) -> Option<Rect> {
+        self.trailing.as_ref()?;
+        let b = self.box_rect(env, r);
+        let side = Self::button_side(env, b);
+        let y = b[1] + (b[3] - b[1] - side) / 2;
+        let end = b[2] - 1;
+        Some([end - side, y, end, y + side])
+    }
+
+    /// True when the point is on the trailing button of a field at `r`.
+    pub fn hits_trailing(&self, env: &Env, r: Rect, x: i32, y: i32) -> bool {
+        self.trailing_rect(env, r).is_some_and(|q| contains(q, x, y))
+    }
+
+    /// The text as painted, and a byte position of the text in it.
+    fn shown(&self) -> String {
+        if self.password { self.editor.text().chars().map(|_| BULLET).collect() } else { self.editor.text().into() }
+    }
+
+    fn to_shown(&self, at: usize) -> usize {
+        if self.password { self.editor.text()[..at].chars().count() * BULLET.len_utf8() } else { at }
+    }
+
+    fn typed_position(&self, shown: usize) -> usize {
+        if !self.password {
+            return shown;
+        }
+        let n = shown / BULLET.len_utf8();
+        self.editor.text().char_indices().nth(n).map_or(self.editor.text().len(), |c| c.0)
+    }
+
+    fn area(&self, env: &Env, r: Rect) -> Rect {
+        let b = self.frame.boxes(env, r, self.frame.line_box(env));
+        let mut a = self.frame.value_area(env, &b);
+        let gap = env.style.size(Size::Gap);
+        if self.leading.is_some() {
+            a[0] += env.style.size(Size::Icon) + gap;
+        }
+        if let Some(q) = self.trailing_rect(env, r) {
+            a[2] = a[2].min(q[0] - gap / 2);
+        }
+        a[2] -= self.reserve.width(env);
+        a
+    }
+
+    /// Scrolls so that the caret shows.
+    fn follow(&mut self, env: &mut Env, r: Rect) {
+        let area = self.area(env, r);
+        let shown = self.shown();
+        let caret = x_of(env, &shown, self.to_shown(self.editor.caret()));
+        let width = env.width(TextRole::Body, &shown);
+        self.scroll = scroll_for(self.scroll, caret, width, area[2] - area[0]);
+    }
+
+    fn position_at(&self, env: &mut Env, r: Rect, x: i32) -> usize {
+        let area = self.area(env, r);
+        let shown = self.shown();
+        let at = byte_at(env, &shown, x - area[0] + self.scroll);
+        self.typed_position(at)
+    }
+
+    fn done(&mut self, cx: &mut EventCx<'_>, edited: Edited) {
+        if edited == Edited::Changed {
+            cx.emit(Action::Edit);
+        }
+        self.follow(cx.env, cx.rect);
+        self.blink.restart(cx);
+    }
+}
+
+impl Widget for TextField {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        self.frame.measure(cx.env, max, self.frame.line_box(cx.env))
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn cursor(&self, _: Rect, _: i32, _: i32) -> Cursor {
+        // the theme decides where the box is, which the tree cannot tell here
+        if self.over { Cursor::Arrow } else { Cursor::Text }
+    }
+
+    fn paint(&self, cx: &mut Paint<'_>) {
+        let r = cx.rect;
+        let b = self.frame.boxes(cx.env, r, self.frame.line_box(cx.env));
+        let state = self.frame.state(cx.state, cx.focused);
+        let area = self.area(cx.env, r);
+        let empty = self.editor.text().is_empty();
+        let pad = cx.size(Size::FieldPad);
+        let start = b.boxed[0] + pad + if self.leading.is_some() { cx.size(Size::Icon) + cx.size(Size::Gap) } else { 0 };
+        let raised = cx.focused || !empty;
+        self.frame.paint(cx, &b, state, raised, start);
+        let part = Common::Field { kind: self.frame.kind, notch: None };
+        let color = cx.label(part, state);
+        let dim = cx.color(if state.has(State::DISABLED) { ColorRole::TextDisabled } else { ColorRole::TextDim });
+        if let Some(icon) = self.leading {
+            let side = cx.size(Size::Icon);
+            draw_icon(cx.target, icon, [b.boxed[0] + pad, b.boxed[1], b.boxed[0] + pad + side, b.boxed[3]], side, dim, false);
+        }
+        // a label resting in the box takes the place of the placeholder
+        let resting = b.inside && !raised;
+        if empty && !resting && !self.placeholder.is_empty() {
+            let hint = cx.color(ColorRole::Placeholder);
+            cx.text(TextRole::Body, &self.placeholder, area, Align::Start, hint);
+        }
+        if !resting {
+            let shown = self.shown();
+            let (from, to) = self.editor.selection();
+            let caret = (cx.focused && self.blink.shown() && !state.has(State::DISABLED)).then(|| self.to_shown(self.editor.caret()));
+            let selection = if cx.focused { (self.to_shown(from), self.to_shown(to)) } else { (0, 0) };
+            let scroll = if cx.focused { self.scroll } else { 0 };
+            Line { text: &shown, area, scroll, selection, caret, color }.paint(cx);
+        }
+        if let (Some((icon, _)), Some(q)) = (&self.trailing, self.trailing_rect(cx.env, r)) {
+            let hot = State::NONE.when(state.has(State::DISABLED), State::DISABLED).when(self.over && cx.state.has(State::HOT), State::HOT);
+            cx.common(Common::IconButton(IconButtonKind::Standard), q, hot);
+            let color = if state.has(State::DISABLED) { dim } else { cx.label(Common::IconButton(IconButtonKind::Standard), hot) };
+            let side = cx.size(Size::Icon).min(q[3] - q[1]);
+            draw_icon(cx.target, *icon, q, side, color, false);
+        }
+    }
+
+    fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
+        match event {
+            Event::Down { x, y, count, button: Pointer::Main, mods } => {
+                if self.hits_trailing(cx.env, cx.rect, x, y) {
+                    cx.emit(Action::Click);
+                    return true;
+                }
+                let at = self.position_at(cx.env, cx.rect, x);
+                self.dragging = self.editor.press(at, count, mods.shift, self.password);
+                self.done(cx, Edited::Moved);
+                true
+            }
+            Event::Move { x, y } => {
+                let over = self.hits_trailing(cx.env, cx.rect, x, y);
+                if over != self.over {
+                    self.over = over;
+                    cx.redraw();
+                }
+                if self.dragging {
+                    let at = self.position_at(cx.env, cx.rect, x);
+                    self.editor.move_to(at, true);
+                    self.done(cx, Edited::Moved);
+                }
+                true
+            }
+            Event::Leave => {
+                self.over = false;
+                true
+            }
+            Event::Up { .. } => {
+                self.dragging = false;
+                true
+            }
+            Event::Key(key, mods) => match self.editor.key(cx, key, mods, self.read_only, self.password) {
+                Some(edited) => {
+                    self.done(cx, edited);
+                    true
+                }
+                None => false,
+            },
+            Event::Text(c) => {
+                let edited = if !self.read_only && self.editor.insert(c.encode_utf8(&mut [0; 4])) { Edited::Changed } else { Edited::Moved };
+                self.done(cx, edited);
+                true
+            }
+            Event::Focus(on) => {
+                if on {
+                    self.blink.restart(cx);
+                    self.follow(cx.env, cx.rect);
+                } else {
+                    self.blink.stop();
+                    self.dragging = false;
+                    self.scroll = 0;
+                    cx.redraw();
+                }
+                true
+            }
+            Event::Tick => {
+                self.blink.tick(cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn paste(&mut self, cx: &mut EventCx<'_>, text: &str) {
+        if !self.read_only && self.editor.insert(text) {
+            self.done(cx, Edited::Changed);
+        }
+    }
+
+    fn access(&self) -> Access {
+        let mut a = Access::new(Role::TextField, &self.frame.name());
+        if self.frame.label.is_empty() {
+            a.name = self.placeholder.clone();
+        }
+        a.value = Some(if self.password { self.shown() } else { self.value().into() });
+        a
+    }
+}
+
+/// A search field: a magnifier, a button that clears it, Escape that clears it.
+///
+/// Emits [`Action::Edit`] on change and [`Action::Click`] on Enter.
+#[derive(Clone, Debug)]
+pub struct SearchField {
+    field: TextField,
+}
+
+impl SearchField {
+    /// An empty one; `name` is also the placeholder.
+    pub fn new(name: &str) -> SearchField {
+        let mut field = TextField::new("").placeholder(name).kind(FieldKind::Search).leading(Icon::Search);
+        field.frame.label = name.into();
+        SearchField { field }
+    }
+
+    /// Starting text.
+    pub fn text(mut self, text: &str) -> SearchField {
+        self.field.set_text(text);
+        self.sync();
+        self
+    }
+
+    /// Width it asks for.
+    pub fn width(mut self, px: i32) -> SearchField {
+        self.field.frame.width = px;
+        self
+    }
+
+    /// The text.
+    pub fn value(&self) -> &str {
+        self.field.value()
+    }
+
+    /// Replaces the text.
+    pub fn set_text(&mut self, text: &str) {
+        self.field.set_text(text);
+        self.sync();
+    }
+
+    /// The clear button is there only when there is something to clear.
+    fn sync(&mut self) {
+        self.field.trailing = (!self.field.value().is_empty()).then(|| (Icon::Close, "Clear".into()));
+        if self.field.trailing.is_none() {
+            self.field.over = false;
+        }
+    }
+
+    fn clear(&mut self, cx: &mut EventCx<'_>) {
+        self.field.set_text("");
+        self.sync();
+        cx.emit(Action::Edit);
+        self.field.blink.restart(cx);
+    }
+}
+
+impl Widget for SearchField {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        self.field.measure(cx, max)
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn cursor(&self, r: Rect, x: i32, y: i32) -> Cursor {
+        self.field.cursor(r, x, y)
+    }
+
+    fn paint(&self, cx: &mut Paint<'_>) {
+        self.field.paint(cx);
+    }
+
+    fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
+        match event {
+            Event::Down { x, y, button: Pointer::Main, .. } if self.field.hits_trailing(cx.env, cx.rect, x, y) => {
+                self.clear(cx);
+                true
+            }
+            Event::Key(Key::Escape, _) if !self.value().is_empty() => {
+                self.clear(cx);
+                true
+            }
+            Event::Key(Key::Enter, _) => {
+                cx.emit(Action::Click);
+                true
+            }
+            _ => {
+                let used = self.field.event(cx, event);
+                self.sync();
+                used
+            }
+        }
+    }
+
+    fn paste(&mut self, cx: &mut EventCx<'_>, text: &str) {
+        self.field.paste(cx, text);
+        self.sync();
+    }
+
+    fn access(&self) -> Access {
+        Access { role: Role::SearchField, ..self.field.access() }
+    }
+}
+
+/// Wait before a held spin button repeats, and between repeats.
+const REPEAT: (u32, u32) = (400, 60);
+
+/// A whole number with two buttons to step it.
+///
+/// Emits [`Action::Value`] when the number changes: by a step, or when what was
+/// typed is taken (Enter, or the focus leaving). While typing it emits
+/// [`Action::Edit`].
+#[derive(Clone, Debug)]
+pub struct NumberField {
+    field: TextField,
+    min: i32,
+    max: i32,
+    value: i32,
+    step: i32,
+    page: i32,
+    /// Direction of the button held down.
+    held: Option<i32>,
+}
+
+impl NumberField {
+    /// From `min` to `max`, starting at 0 or the nearest limit.
+    pub fn new(label: &str, min: i32, max: i32) -> NumberField {
+        let max = max.max(min);
+        let mut field = TextField::new(label);
+        field.reserve = Reserve::Spin;
+        let mut n = NumberField { field, min, max, value: 0, step: 1, page: 10, held: None };
+        n.set_value(0);
+        n
+    }
+
+    /// Starting value.
+    pub fn value(mut self, value: i32) -> NumberField {
+        self.set_value(value);
+        self
+    }
+
+    /// What the buttons and the arrows add.
+    pub fn step(mut self, step: i32) -> NumberField {
+        self.step = step.max(1);
+        self
+    }
+
+    /// What PageUp and PageDown add; 10 by default.
+    pub fn page(mut self, page: i32) -> NumberField {
+        self.page = page.max(1);
+        self
+    }
+
+    /// A line below the field.
+    pub fn helper(mut self, text: &str) -> NumberField {
+        self.field.frame.helper = text.into();
+        self
+    }
+
+    /// Width it asks for.
+    pub fn width(mut self, px: i32) -> NumberField {
+        self.field.frame.width = px;
+        self
+    }
+
+    /// The number.
+    pub fn current(&self) -> i32 {
+        self.value
+    }
+
+    /// Replaces the number, inside the limits.
+    pub fn set_value(&mut self, value: i32) {
+        self.value = value.clamp(self.min, self.max);
+        self.field.set_text(&self.value.to_string());
+    }
+
+    /// The up and down buttons of a field at `r`.
+    fn buttons(&self, env: &Env, r: Rect) -> [Rect; 2] {
+        let b = self.field.box_rect(env, r);
+        let (w, mid, end) = (self.field.reserve.width(env), b[1] + (b[3] - b[1]) / 2, b[2] - 1);
+        [[end - w, b[1] + 1, end, mid], [end - w, mid, end, b[3] - 1]]
+    }
+
+    fn put(&mut self, cx: &mut EventCx<'_>, value: i32) {
+        let value = value.clamp(self.min, self.max);
+        let changed = value != self.value;
+        self.set_value(value);
+        if changed {
+            cx.emit(Action::Value(value));
+        }
+        self.field.follow(cx.env, cx.rect);
+        cx.redraw();
+    }
+
+    fn commit(&mut self, cx: &mut EventCx<'_>) {
+        let typed = self.field.value().trim().parse::<i64>().ok();
+        let value = typed.map_or(self.value, |v| v.clamp(i64::from(self.min), i64::from(self.max)) as i32);
+        self.put(cx, value);
+    }
+
+    /// Steps from what is typed, so that typing and then an arrow adds to it.
+    fn add(&mut self, cx: &mut EventCx<'_>, by: i32) {
+        let from = self.field.value().trim().parse::<i32>().unwrap_or(self.value);
+        self.put(cx, from.saturating_add(by));
+    }
+}
+
+impl Widget for NumberField {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        self.field.measure(cx, max)
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn cursor(&self, r: Rect, x: i32, y: i32) -> Cursor {
+        self.field.cursor(r, x, y)
+    }
+
+    fn paint(&self, cx: &mut Paint<'_>) {
+        self.field.paint(cx);
+        for (i, q) in self.buttons(cx.env, cx.rect).into_iter().enumerate() {
+            let limit = if i == 0 { self.value >= self.max } else { self.value <= self.min };
+            let state = cx
+                .state
+                .at_rest()
+                .when(limit, State::DISABLED)
+                .when(self.held == Some(if i == 0 { 1 } else { -1 }), State::PUSHED);
+            cx.common(Common::IconButton(IconButtonKind::Standard), q, state);
+            let color = cx.label(Common::IconButton(IconButtonKind::Standard), state);
+            let side = (q[3] - q[1]).min(q[2] - q[0]).min(cx.size(Size::Icon) * 3 / 4);
+            draw_icon(cx.target, if i == 0 { Icon::Up } else { Icon::Chevron }, q, side, color, false);
+        }
+    }
+
+    fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
+        let writable = !self.field.is_read_only();
+        match event {
+            Event::Down { x, y, button: Pointer::Main, .. } => {
+                let [up, down] = self.buttons(cx.env, cx.rect);
+                let by = if contains(up, x, y) {
+                    1
+                } else if contains(down, x, y) {
+                    -1
+                } else {
+                    0
+                };
+                if by == 0 {
+                    return self.field.event(cx, event);
+                }
+                if writable {
+                    self.held = Some(by);
+                    self.add(cx, by * self.step);
+                    cx.wake_at(cx.env.clock.wrapping_add(REPEAT.0));
+                }
+                true
+            }
+            Event::Up { .. } if self.held.is_some() => {
+                self.held = None;
+                self.field.blink.restart(cx);
+                true
+            }
+            Event::Tick if self.held.is_some() => {
+                let by = self.held.unwrap_or(0);
+                self.add(cx, by * self.step);
+                cx.wake_at(cx.env.clock.wrapping_add(REPEAT.1));
+                true
+            }
+            Event::Key(key, _) if writable && matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown) => {
+                let by = match key {
+                    Key::Up => self.step,
+                    Key::Down => -self.step,
+                    Key::PageUp => self.page,
+                    _ => -self.page,
+                };
+                self.add(cx, by);
+                true
+            }
+            Event::Key(Key::Home | Key::End, mods) if writable && !mods.shift => {
+                let to = if matches!(event, Event::Key(Key::Home, _)) { self.min } else { self.max };
+                self.put(cx, to);
+                true
+            }
+            Event::Key(Key::Enter, _) => {
+                self.commit(cx);
+                false
+            }
+            Event::Focus(false) => {
+                self.held = None;
+                self.commit(cx);
+                self.field.event(cx, event)
+            }
+            Event::Text(c) if !(c.is_ascii_digit() || c == '-' && self.min < 0) => true,
+            _ => self.field.event(cx, event),
+        }
+    }
+
+    fn paste(&mut self, cx: &mut EventCx<'_>, text: &str) {
+        let text = text.trim();
+        if text.parse::<i64>().is_ok() {
+            self.field.paste(cx, text);
+        }
+    }
+
+    fn access(&self) -> Access {
+        // there is no spin button role: a text field whose value is the number
+        let mut a = self.field.access();
+        a.value = Some(format!("{}", self.value));
+        a
+    }
+}

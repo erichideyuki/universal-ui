@@ -4,8 +4,7 @@
 
 Skeleton of the boundary between `universal-ui` and the UniversalBox personalities, 2026-12-08. Contract and
 reasons: [`../../docs/estrutura-e-fronteira.md`](../../docs/estrutura-e-fronteira.md); engines planned:
-[`../../docs/tecnica-de-desenho.md`](../../docs/tecnica-de-desenho.md) §5. Not compiled yet (no-compile round; the
-orchestrator compiles).
+[`../../docs/tecnica-de-desenho.md`](../../docs/tecnica-de-desenho.md) §5.
 
 ## Where each thing came from
 

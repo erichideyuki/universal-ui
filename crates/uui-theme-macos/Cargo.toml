@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-theme-macos"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "macOS-like theme of universal-ui, light and dark"
+
+[dependencies]
+uui-scene = { path = "../uui-scene" }
+uui-theme = { path = "../uui-theme" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }
+uui-core = { path = "../uui-core" }
+uui-render-soft = { path = "../uui-render-soft" }

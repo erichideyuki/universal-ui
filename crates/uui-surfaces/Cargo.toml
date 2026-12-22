@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-surfaces"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Surfaces of universal-ui: cards, group boxes, expansion panels"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-controls = { path = "../uui-controls" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }
