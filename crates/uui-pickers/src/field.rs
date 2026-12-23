@@ -36,7 +36,7 @@ impl DateField {
     pub fn new(label: &str, today: Date) -> DateField {
         let format = DateFormat::default();
         DateField {
-            field: TextField::new(label).trailing(Icon::Calendar, "Open calendar").placeholder(&format.pattern()),
+            field: TextField::new(label).drop_down().trailing(Icon::Calendar, "Open calendar").placeholder(&format.pattern()),
             format,
             value: None,
             today,

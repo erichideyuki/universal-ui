@@ -1,6 +1,7 @@
 # Tema "XP-like moderno"
 
-Estado: **aprovado pelo Eric** (protótipo aprovado, registrado em 2026-12-09). Nada foi implementado nem medido.
+Estado: **aprovado pelo Eric** (protótipo aprovado, registrado em 2026-12-09). Implemented in `crates/uui-theme-era`
+(`src/xp_like.rs`, `src/xp_like/`); the source of every value is in its `ORIGEM-xp-like.md`.
 
 O que este documento propõe: as medidas, a paleta e as regras de desenho de cada controle do tema padrão do XP.
 O lugar dele na arquitetura está em [`estrutura-e-fronteira.md`](estrutura-e-fronteira.md) §3.6, e o custo no
@@ -8,18 +9,25 @@ hardware mínimo em [`tecnica-de-desenho.md`](tecnica-de-desenho.md) §3.7.
 
 ## 1. Decisões que valem aqui (Eric, 2026-12-08)
 
+- **Dimensions follow the original (Eric, 2026-12-22).** This replaces the part of the rules below that forbade every
+  measure of the original:
+  - the controls and the frame have the **dimensions** of the original system (height, width, padding, font, border);
+  - the **drawing, the colours and the shapes stay ours**: palette (§3), gradients, radii, marks, glyphs, caption buttons;
+  - a dimension enters only with an allowed source (the bridge, what the vendor published, the public interface of
+    the host). What has none stays our own choice and is marked so (§4). Values that come from the Luna look itself,
+    or from prior knowledge, are not used as facts.
 - **O Luna não entra, em nada.** Os controles também são protegidos, não só a moldura. O tema é desenho original
   nosso em tudo: moldura, barra de título, botões, check box, rádio, campos, combo, barra de progresso, grupos,
   menus, barra de tarefas e botão Iniciar.
-- **Nenhum bitmap, medida ou cor exata do Luna.**
-  - Cada número deste documento é escolha nossa, tirado de uma escala nossa (§3).
+- **No bitmap, shape or exact colour of Luna** (dimensions: see the item above).
+  - Every colour of this document is our choice, from a scale of ours (§3).
   - Onde o resultado lembra a época (título azul em degradê, Iniciar verde, cantos arredondados, foco laranja), é
     escolha nossa inspirada na referência abaixo, e está dito assim.
-  - Nenhum número foi tirado de captura do original, nem medido em pixels da imagem de referência.
+  - No number was taken from a screenshot of the original, nor measured on the reference image.
 - **Ícones e papel de parede são nossos.**
   - Nada que lembre o "Bliss" nem os ícones do XP.
   - Nenhum logotipo do Windows, nem no botão Iniciar.
-  - Os glifos do tema (setas, marca, X de fechar, minimizar, maximizar, restaurar) são tabelas de pixels nossas.
+  - Os glifos do tema (setas, marca, X de fechar, minimizar, maximizar, restaurar) são nossos, gerados de poucos parâmetros.
 - **Tem de caber no i586 com 16 MB.** Tudo é desenhável pelas primitivas do degrau 0 do `Target`: `fill`,
   `gradient` em faixas, máscaras de canto com pouco ou nenhum anti-aliasing, e `pattern`.
 
@@ -99,37 +107,59 @@ Os valores estão em `0x00RRGGBB` (`Rgb`).
 - O resto (bordas, degradês de botão, acentos) é cor própria do desenho e não muda com `SetSysColors`.
 - **Na box,** o que o programa vê no `GetSysColor` com este visual é a pergunta FR11 de `estrutura-e-fronteira.md`.
 
-## 4. Medidas
+## 4. Dimensions
 
-Na box, as medidas que o programa observa (altura do título, borda, barra de rolagem, menu) vêm do bridge pela
-personalidade, e o tema desenha no retângulo que recebe. Os números abaixo são os padrões do tema (`Theme::metric`,
-`Theme::preferred`) para os apps do universal-ui. Também dizem como o desenho se distribui dentro de um retângulo de
-qualquer tamanho.
+In the box, what the program observes (caption height, border, scroll bar, menu) comes from the bridge through the
+personality, and the theme draws in the rectangle it receives. The numbers below are the answers of the theme
+(`Theme::metric`, `Theme::preferred`, `Style::size`) for the apps of universal-ui, in logical pixels. Each one is a
+token (`uui.size.*`, `uui.corner.*`, `uui.text.*`), so an app can change it.
 
-| medida | valor | observação |
+Sources, in short (the full list is in `ORIGEM-xp-like.md`): **bridge** = measured on XP by the bridge; **vendor** =
+published by the vendor; **host** = the classic controls (version 5) of the host, whose layout agrees with the one
+measured on XP; **ours** = no allowed source, our choice.
+
+| measure | value | source |
 |---|---|---|
-| altura do título | 28 | |
-| botão do título | 22 × 20, a 2 px um do outro; o último termina na linha da área cliente, sem invadir a borda (a borda de fora fica à espessura da borda: 5 na redimensionável, 3 na fixa) | centrado na altura do título: 4 px acima e abaixo. A regra do alinhamento é do Eric (2026-12-08) |
-| borda redimensionável | 5 | 1 px escuro por fora + o resto na cor do título |
-| borda fixa e de diálogo | 3 | |
-| raio dos cantos de cima da janela | 6 | os cantos de baixo são retos |
-| altura da barra de menus | 22 | |
-| barra de rolagem | 16 | |
-| altura mínima do botão | 24 | |
-| raio do botão | 3 | |
-| caixa da check box | 14 × 14, raio 2 | |
-| rádio | 14 de diâmetro | |
-| raio e borda do campo | 2; 1 px de borda | `FieldInset` = 2 (borda + 1 px de folga) |
-| raio da barra de progresso | 3 por fora, 2 na parte cheia | |
-| raio do cabeçalho do grupo do painel | 5, só em cima | |
-| altura da barra de tarefas | 32 | |
-| Iniciar | altura 26, raio 8 (pílula) | |
-| botão da barra de tarefas | altura 24, raio 3 | |
-| contorno de foco | 2 px, a 1 px por dentro da borda, raio do controle menos 1 | |
+| caption height | 26 | bridge |
+| sizing border | 4: 1 dark outside, the rest in the title colour | bridge |
+| fixed and dialog border | 3 | bridge |
+| caption button | 22 x 20, 2 apart; the last one ends on the client line (Eric's rule, 2026-12-08); centred in the caption | ours |
+| radius of the top corners of the window | 6; the bottom ones are square | ours |
+| menu bar | 20 | bridge |
+| scroll bar | 17 | bridge |
+| button | 23 high, at least 75 wide, 10 on each side of the label | bridge, vendor; the padding is ours |
+| tool-bar button | 23 x 22 | bridge |
+| check box, radio | 13; the radio has the size of the box, so that both have one centre | host; the radio is ours (12 there, half a pixel off its cell) |
+| row of a check box | 16; 5 from the box to the label | vendor |
+| field | 23 high, 3 from the edge to the text | vendor, bridge |
+| drop-down list | 21 high; drop button 17 wide | bridge |
+| slider | thumb 11 x 22 in an area of 24, groove of 4 | bridge |
+| tab | 20 for the current one, 2 less for the others; 6 on each side of the label | bridge |
+| list row, column header | 17 | host |
+| tree row | 16, 19 per level | bridge |
+| tool bar | 23 | vendor |
+| status bar | 23 | bridge |
+| calendar day | 23 x 15 | bridge |
+| between related controls; dialog margin | 6; 11 | vendor |
+| side of a group box | 14 | vendor |
+| progress bar | 16 | ours (the program chooses it) |
+| menu item, separator, margin, column of marks | 22, 7, 3, 24 | ours |
+| segment, side-bar item; chip | 23; 21 | ours, from the button and the drop-down list |
+| radius: button and most controls; check box, field, tooltip; group box | 3; 2; 4 | ours |
+| progress bar radius | 3 outside, 2 in the filled part | ours |
+| task pane header | radius 5, on top only | ours |
+| focus outline | 2 thick, 1 inside the border, radius of the control less 1 | ours |
 
-**Fontes** (`temas.md` §7):
-- **Lista de reserva:** Segoe UI, depois Tahoma, depois a sem serifa do host. Nenhuma fonte entra no repositório.
-- **Título:** a mesma família, em negrito, sem sombra.
+**Fonts** (`temas.md` §7), measured by the bridge: controls in Tahoma 11, regular, line 13; window caption in Trebuchet
+MS 13 bold, line 18. Segoe UI, then the sans serif of the host, are our fallbacks. No font enters the repository.
+
+**Scale and marks.** Every measure is converted once with `Tuning::scale`. A mark made of whole pixels takes the parity
+of its box, so it leaves the same space on both sides at any scale; the dot of the radio is drawn around the exact centre
+of its ring. At 100 % a mark may thus be one pixel larger or smaller than its nominal size.
+
+**Tokens.** `uui.color.accent` recolours all the blues of §3, in the same steps; the other colours, the corners and the
+`smooth` effect change what their names say. The theme has no shadow of its own; `uui.effect.shadow` gives one to menus,
+dialogs and tooltips.
 
 ## 5. Regras de desenho por controle
 
@@ -143,12 +173,14 @@ Convenções da tabela:
 | **botão** (`PushButton`) | degradê `branco`→`frio-100`; borda `frio-500`, raio 3 | borda `azul-400` | degradê `frio-200`→`frio-50`; rótulo desce 1 px | contorno `laranja-foco` | face `frio-50` lisa; borda `frio-300`; texto `cinza-texto` |
 | **botão padrão** (`State::DEFAULT`) | o normal, mais uma segunda borda de 1 px `azul-500` por dentro | — | — | — | — |
 | **check box** | caixa: degradê `branco`→`frio-100`; borda `frio-600`, raio 2 | borda `azul-400` | degradê invertido | contorno de foco em volta do rótulo (a personalidade dá o retângulo) | borda `frio-300`, marca `cinza-texto` |
-| marcada / mista | marca nossa de 2 px em `azul-600`; misto: quadrado `azul-600` de 6 × 6 centrado | | | | |
+| marcada / mista | marca nossa de 2 px em `azul-600`; misto: quadrado `azul-600` de cerca de 6 × 6 centrado | | | | |
 | **rádio** | círculo com o mesmo degradê; borda `frio-600` | borda `azul-400` | degradê invertido | como a check box | borda `frio-300` |
-| marcado | ponto `azul-600` de 6 px de diâmetro | | | | |
+| marcado | ponto `azul-600` de 5 px de diâmetro | | | | |
 | **caixa de grupo** | borda 1 px `frio-300`, raio 4; a legenda interrompe a linha de cima, em `azul-700` | — | — | — | legenda `cinza-texto` |
 | **campo** (`FieldFrame`) | interior `COLOR_WINDOW`; borda `frio-500`, raio 2 | borda `azul-400` | — | borda `azul-500` | borda `frio-300`, interior `frio-50` |
 | **combo** (`DropButton`) | segmento à direita, dentro do campo, largura = barra de rolagem; degradê de botão, sem borda própria, linha de 1 px `frio-200` à esquerda; seta `frio-600` | degradê `azul-50`→`azul-200` | degradê invertido | — | seta `cinza-texto` |
+| **buttons of a number field** | two, one above the other, each with the face, the line on the left and the arrow of the combo button; one more line of 1 px `frio-200` between them | as the combo button | as the combo button | — | as the combo button |
+| **list of the combo** | the option the pointer or the keyboard is on is solid `COLOR_HIGHLIGHT` with `COLOR_HIGHLIGHTTEXT`, as the selected row of a list, and not as a menu item | — | — | — | — |
 | **barra de rolagem** | trilho `frio-100`. Polegar e setas: degradê `azul-200`→`azul-300`, borda `azul-400`, raio 3; no polegar, 3 traços de 1 px `azul-50` no centro | degradê mais claro um passo | degradê invertido | — | trilho só, sem polegar |
 | **barra de progresso** | trilho `branco` com borda `frio-400`, raio 3; parte cheia contínua (sem blocos, escolha nossa), degradê `verde-alto`→`verde-baixo`, raio 2, a 1 px da borda | — | — | — | — |
 | **alça de tamanho** | 6 pontos de 2 × 2 `frio-500` em diagonal | — | — | — | — |
@@ -166,7 +198,7 @@ Convenções da tabela:
 | botões sob o mouse | um passo mais claro | — |
 | **menu de sistema** (`CaptionButton::SystemMenu`) | o ícone da janela, que é do consumidor; sem caixa | — |
 
-Os glifos são tabelas nossas de pixels, centradas:
+Os glifos são nossos, centrados, gerados de parâmetros (`src/pixel.rs`); os tamanhos nominais são:
 - **minimizar:** uma barra de 8 × 2 em baixo;
 - **maximizar:** um quadrado de 9 × 8 com 2 px em cima;
 - **restaurar:** dois quadrados de 7 × 6 deslocados;
@@ -192,7 +224,7 @@ São partes que o `uui_theme::Part` ainda não tem. Entram numa rodada F, com os
 | parte | desenho |
 |---|---|
 | **fundo do painel lateral** | degradê `azul-200`→`azul-300` |
-| **cabeçalho do grupo** | degradê `branco`→`azul-100`, raio 5 só em cima; título `azul-900` negrito; à direita, um círculo de 16 com borda `azul-400` e a seta (para cima ou para baixo) em `azul-700` |
+| **cabeçalho do grupo** | degradê `branco`→`azul-100`, raio 5 só em cima; título `azul-900` negrito; à direita, um círculo de 16 com borda `azul-400` e a seta (para cima ou para baixo), que é o ícone do componente |
 | **corpo do grupo** | `azul-50`, borda 1 px `branco`, cantos de baixo retos |
 | **barra de tarefas** | degradê `azul-600`→`azul-700`; 1 px `azul-400` na primeira linha |
 | **Iniciar** | pílula, degradê `verde-alto`→`verde-baixo`, borda `verde-borda`; rótulo "Iniciar" `branco` negrito; à esquerda, uma marca nossa (um círculo de 12 px `branco` com um ponto `verde-baixo`), nunca o logotipo do Windows |
@@ -219,16 +251,18 @@ sem imagem.
 
 - **Imagens de referência:** uma por parte, estado e modo (moderno e época), em `tests/reference/` do crate do
   tema. São trava de regressão do nosso desenho.
-- **Contrato:** um teste por cor e por medida deste documento. A mudança passa pelo documento e pelo teste juntos.
+- **Marks:** at 100 to 300 %, every mark is in the exact middle of its box (`tests/scaled.rs`).
+- **Contrato:** um teste por cor e por medida deste documento, with the source of each dimension. A mudança passa pelo documento e pelo teste juntos.
 - **Coincidência com o Luna:** este lado não conhece os valores do Luna e não deve conhecer. A conferência é um
-  pedido em `../../pedidos/`: o lado sujo compara as listas das §3 e §4 com o original e devolve só os nomes que
-  coincidem, sem o valor do original. Cada nome devolvido muda de valor aqui. **[P]** (XL7)
+  pedido em `../../pedidos/`: o lado sujo compara a lista da §3 com o original e devolve só os nomes que
+  coincidem, sem o valor do original. Cada nome devolvido muda de valor aqui. The dimensions of §4 are out of it: since
+  2026-12-22 they follow the original on purpose. **[P]** (XL7)
 
 ## 8. Pendências
 
 | marca | decisão |
 |---|---|
-| XL1 | a paleta da §3 e as medidas da §4 |
+| XL1 | a paleta da §3; the dimensions of §4 were settled on 2026-12-22 (§1), and those marked ours change if the bridge answers them (caption buttons, popup menu, themed column header) |
 | XL2 | os dois modos (moderno e época) e a escolha pela profundidade da tela |
 | XL3 | foco como contorno laranja sólido (não pontilhado) em todos os controles |
 | XL4 | barra de progresso contínua e menu suspenso de cantos retos |

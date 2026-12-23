@@ -36,6 +36,61 @@ enum Hit {
     Day(Date),
 }
 
+/// Where things are: the two buttons, and the days of the month shown in rows
+/// of seven.
+#[derive(Clone, Copy)]
+struct Grid {
+    steps: [Rect; 2],
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+    first: Date,
+    /// Empty cells before the first day.
+    lead: i32,
+    days: i32,
+    min: Date,
+    max: Date,
+}
+
+impl Grid {
+    /// The cell of a day, counted from 0.
+    fn rect(self, day: i32) -> Rect {
+        let slot = self.lead + day;
+        let (x, y) = (self.left + slot % 7 * self.width, self.top + slot / 7 * self.height);
+        [x, y, x + self.width, y + self.height]
+    }
+
+    fn days(self) -> impl Iterator<Item = (Date, Rect)> {
+        (0..self.days).map(move |i| (self.first.add_days(i), self.rect(i)))
+    }
+
+    /// What can be pressed at a point.
+    fn at(self, x: i32, y: i32) -> Option<Hit> {
+        let inside = |q: Rect| shape::contains(q, x, y);
+        match () {
+            () if inside(self.steps[0]) => Some(Hit::Previous),
+            () if inside(self.steps[1]) => Some(Hit::Next),
+            () => self.days().find(|(d, q)| inside(*q) && (self.min..=self.max).contains(d)).map(|(d, _)| Hit::Day(d)),
+        }
+    }
+
+    fn place(self, hit: Hit) -> Rect {
+        match hit {
+            Hit::Previous => self.steps[0],
+            Hit::Next => self.steps[1],
+            // the pointer may have been on a day of another month
+            Hit::Day(d) => Some(d.days() - self.first.days()).filter(|i| (0..self.days).contains(i)).map_or([0; 4], |i| self.rect(i)),
+        }
+    }
+}
+
+/// The numbers of the days, so that painting makes no text.
+const NUMBERS: [&str; 31] = [
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27",
+    "28", "29", "30", "31",
+];
+
 /// One month, with buttons to change it.
 ///
 /// Emits [`Action::Value`] with [`Date::days`] of the day chosen.
@@ -131,42 +186,36 @@ impl Calendar {
     }
 
     fn pad(env: &Env) -> i32 {
-        env.style.size(Size::Gap)
+        env.size(Size::Gap)
     }
 
     /// Heights of the title row and of the weekday row.
     fn rows(env: &Env) -> (i32, i32) {
-        (env.style.size(Size::IconButton), env.line(TextRole::Small) + 4)
+        (env.size(Size::IconButton), env.line(TextRole::Small) + env.px(4))
     }
 
     fn step_rects(&self, env: &Env, r: Rect) -> [Rect; 2] {
-        let (pad, side) = (Self::pad(env), env.style.size(Size::IconButton));
+        let (pad, w, h) = (Self::pad(env), env.size(Size::IconButtonWidth), env.size(Size::IconButton));
         let y = r[1] + pad;
-        [[r[0] + pad, y, r[0] + pad + side, y + side], [r[2] - pad - side, y, r[2] - pad, y + side]]
+        [[r[0] + pad, y, r[0] + pad + w, y + h], [r[2] - pad - w, y, r[2] - pad, y + h]]
     }
 
-    /// The days of the month shown and their cells.
-    fn cells(&self, env: &Env, r: Rect) -> Vec<(Date, Rect)> {
-        let (pad, side) = (Self::pad(env), env.style.size(Size::CalendarDay));
+    fn grid(&self, env: &Env, r: Rect) -> Grid {
+        let (width, height) = (env.size(Size::CalendarDayWidth), env.size(Size::CalendarDay));
         let (head, week) = Self::rows(env);
         let first = Date::new(self.cursor.year(), self.cursor.month(), 1).unwrap_or(self.cursor);
-        let lead = (first.weekday() + 7 - self.first) % 7;
-        let left = r[0] + (r[2] - r[0] - 7 * side) / 2;
-        let top = r[1] + pad + head + week;
-        (0..Date::length(first.year(), first.month()))
-            .map(|i| {
-                let slot = (lead + i) as i32;
-                let (x, y) = (left + slot % 7 * side, top + slot / 7 * side);
-                (first.add_days(i as i32), [x, y, x + side, y + side])
-            })
-            .collect()
-    }
-
-    /// What can be pressed, and where.
-    fn targets(&self, env: &Env, r: Rect) -> Vec<(Hit, Rect)> {
-        let [previous, next] = self.step_rects(env, r);
-        let days = self.cells(env, r).into_iter().filter(|(d, _)| self.allowed(*d)).map(|(d, q)| (Hit::Day(d), q));
-        [(Hit::Previous, previous), (Hit::Next, next)].into_iter().chain(days).collect()
+        Grid {
+            steps: self.step_rects(env, r),
+            min: self.min,
+            max: self.max,
+            left: mid(r[0], r[2], 7 * width),
+            top: r[1] + Self::pad(env) + head + week,
+            width,
+            height,
+            first,
+            lead: ((first.weekday() + 7 - self.first) % 7) as i32,
+            days: Date::length(first.year(), first.month()) as i32,
+        }
     }
 
     fn go(&mut self, cx: &mut EventCx<'_>, to: Date) {
@@ -194,10 +243,10 @@ impl Calendar {
 
 impl Widget for Calendar {
     fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
-        let (pad, side) = (Self::pad(cx.env), cx.size(Size::CalendarDay));
+        let pad = Self::pad(cx.env);
         let (head, week) = Self::rows(cx.env);
         // room for six weeks, so that changing the month does not move things
-        (7 * side + 2 * pad, head + week + 6 * side + 2 * pad)
+        (7 * cx.size(Size::CalendarDayWidth) + 2 * pad, head + week + 6 * cx.size(Size::CalendarDay) + 2 * pad)
     }
 
     fn focusable(&self) -> bool {
@@ -216,25 +265,34 @@ impl Widget for Calendar {
         }
         let dim = cx.color(if base.has(State::DISABLED) { ColorRole::TextDisabled } else { ColorRole::TextDim });
         let text = cx.color(if base.has(State::DISABLED) { ColorRole::TextDisabled } else { ColorRole::Text });
-        let (pad, side) = (Self::pad(cx.env), cx.size(Size::CalendarDay));
-        let (head, week) = Self::rows(cx.env);
-        let [previous, next] = self.step_rects(cx.env, r);
+        // what a day or a button may paint around itself
+        let clip = shape::inset(cx.target.clip(), -cx.env.spill());
+        let seen = |q: Rect| !shape::is_empty(shape::intersect(clip, q));
+        let grid = self.grid(cx.env, r);
+        let week = Self::rows(cx.env).1;
+        let [previous, next] = grid.steps;
         for (q, hit, icon) in [(previous, Hit::Previous, Icon::Left), (next, Hit::Next, Icon::Right)] {
+            if !seen(q) {
+                continue;
+            }
             let st = self.track.state(cx.state, base, hit);
             let part = Common::IconButton(IconButtonKind::Standard);
             cx.common(part, q, st);
             let color = cx.label(part, st);
-            let glyph = cx.size(Size::Icon);
+            let glyph = cx.size(Size::IconButtonIcon);
             draw_icon(cx.target, icon, q, glyph, color, false);
         }
         cx.text(TextRole::Strong, &self.title(), [previous[2], previous[1], next[0], previous[3]], Align::Centre, text);
-        let left = r[0] + (r[2] - r[0] - 7 * side) / 2;
         for i in 0..7 {
-            let x = left + i * side;
+            let x = grid.left + i * grid.width;
+            let q = [x, grid.top - week, x + grid.width, grid.top];
+            if !seen(q) {
+                continue;
+            }
             let name = self.names.weekdays[((self.first + i as u32) % 7) as usize];
-            cx.text(TextRole::Small, name, [x, r[1] + pad + head, x + side, r[1] + pad + head + week], Align::Centre, dim);
+            cx.text(TextRole::Small, name, q, Align::Centre, dim);
         }
-        for (day, q) in self.cells(cx.env, r) {
+        for (day, q) in grid.days().filter(|(_, q)| seen(*q)) {
             let st = base
                 .when(!self.allowed(day), State::DISABLED)
                 .when(self.selected == Some(day), State::SELECTED)
@@ -242,14 +300,13 @@ impl Widget for Calendar {
                 .when(cx.state.has(State::FOCUSED) && self.cursor == day, State::FOCUSED);
             let st = self.track.state(cx.state, st, Hit::Day(day));
             cx.common(Common::CalendarDay, q, st);
-            cx.label_text(TextRole::Body, Common::CalendarDay, st, &format!("{}", day.day()), q, Align::Centre);
+            cx.label_text(TextRole::Body, Common::CalendarDay, st, NUMBERS[day.day() as usize - 1], q, Align::Centre);
         }
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let targets = self.targets(cx.env, cx.rect);
-        let at = |x, y| targets.iter().find(|(_, q)| shape::contains(*q, x, y)).map(|(hit, _)| *hit);
-        if let Some(pointer) = self.track.pointer(cx, event, at) {
+        let grid = self.grid(cx.env, cx.rect);
+        if let Some(pointer) = self.track.follow(cx, event, |x, y| grid.at(x, y), |hit| grid.place(hit)) {
             match pointer {
                 Pointer::Activate(Hit::Previous) => self.go(cx, self.cursor.add_months(-1)),
                 Pointer::Activate(Hit::Next) => self.go(cx, self.cursor.add_months(1)),
@@ -304,8 +361,8 @@ impl Widget for Calendar {
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
         let month = self.names.months[self.cursor.month() as usize - 1];
-        self.cells(env, r)
-            .into_iter()
+        self.grid(env, r)
+            .days()
             .map(|(day, rect)| {
                 let mut access = Access::new(Role::Button, &format!("{} {month} {}", day.day(), day.year()));
                 access.selected = Some(self.selected == Some(day));

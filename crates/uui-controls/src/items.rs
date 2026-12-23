@@ -7,7 +7,7 @@
 use alloc::string::String;
 use core::ops::Range;
 
-use uui_core::shape::contains;
+use uui_core::shape::{contains, intersect, is_empty};
 use uui_core::{Button, Env, Event, EventCx, Key, Rect, ScrollBar, State};
 
 /// What a button-like component makes of an event: `Some(true)` activate,
@@ -55,39 +55,49 @@ pub enum Pointer<T = usize> {
 
 impl<T: Copy + PartialEq> Track<T> {
     /// Follows the pointer; `at` tells the item under a point. `None` when the
-    /// event is not of the pointer, or is of another button.
+    /// event is not of the pointer, or is of another button. The whole
+    /// component is painted again; [`Track::follow`] is cheaper.
     pub fn pointer(&mut self, cx: &mut EventCx<'_>, event: Event, at: impl Fn(i32, i32) -> Option<T>) -> Option<Pointer<T>> {
-        Some(match event {
+        self.track(cx, event, at, |cx, _| cx.redraw())
+    }
+
+    /// The same, but only the items involved are painted again; `rect` tells
+    /// where an item is.
+    pub fn follow(&mut self, cx: &mut EventCx<'_>, event: Event, at: impl Fn(i32, i32) -> Option<T>, rect: impl Fn(T) -> Rect) -> Option<Pointer<T>> {
+        self.track(cx, event, at, |cx, item| cx.redraw_in(rect(item)))
+    }
+
+    fn track(&mut self, cx: &mut EventCx<'_>, event: Event, at: impl Fn(i32, i32) -> Option<T>, redraw: impl Fn(&mut EventCx<'_>, T)) -> Option<Pointer<T>> {
+        let before = *self;
+        let what = match event {
             Event::Down { x, y, button: Button::Main, .. } => {
                 self.hot = at(x, y);
                 self.pressed = self.hot;
-                cx.redraw();
+                // also when it was the hot one: a new press is shown on it
                 self.pressed.map_or(Pointer::Pass, Pointer::Down)
             }
             Event::Move { x, y } => {
-                let now = at(x, y);
-                if now != self.hot {
-                    self.hot = now;
-                    cx.redraw();
-                }
-                if now.is_some() || self.pressed.is_some() { Pointer::Used } else { Pointer::Pass }
+                self.hot = at(x, y);
+                if self.hot.is_some() || self.pressed.is_some() { Pointer::Used } else { Pointer::Pass }
             }
             Event::Leave => {
                 self.hot = None;
-                cx.redraw();
                 Pointer::Used
             }
-            Event::Up { x, y, .. } => {
-                let now = at(x, y);
-                cx.redraw();
-                match self.pressed.take() {
-                    Some(i) if now == Some(i) => Pointer::Activate(i),
-                    Some(_) => Pointer::Used,
-                    None => Pointer::Pass,
-                }
-            }
+            Event::Up { x, y, .. } => match self.pressed.take() {
+                Some(i) if at(x, y) == Some(i) => Pointer::Activate(i),
+                Some(_) => Pointer::Used,
+                None => Pointer::Pass,
+            },
             _ => return None,
-        })
+        };
+        if before.hot != self.hot {
+            before.hot.into_iter().chain(self.hot).for_each(|i| redraw(cx, i));
+        }
+        if before.pressed != self.pressed || matches!(what, Pointer::Down(_)) {
+            before.pressed.into_iter().chain(self.pressed).for_each(|i| redraw(cx, i));
+        }
+        Some(what)
     }
 
     /// The pointer state of an item added to `base`, for a component whose own
@@ -173,16 +183,18 @@ pub struct Rows {
     pub height: i32,
     /// Number of rows.
     pub count: usize,
-    /// Space around the rows, inside the view.
+    /// Space before the first row and after the last one.
     pub pad: i32,
     offset: i32,
     bar: i32,
+    /// How far around a row its theme or its letters may paint.
+    reach: i32,
 }
 
 impl Rows {
     /// The rows as `bar` scrolls them now.
     pub fn new(env: &Env, bar: &ScrollBar, view: Rect, height: i32, count: usize, pad: i32) -> Rows {
-        let mut rows = Rows { view, height: height.max(1), count, pad, offset: 0, bar: 0 };
+        let mut rows = Rows { view, height: height.max(1), count, pad, offset: 0, bar: 0, reach: env.px(2) };
         rows.offset = bar.offset(view, rows.content());
         rows.bar = bar.thickness(env, view, rows.content());
         rows
@@ -193,18 +205,37 @@ impl Rows {
         self.count as i32 * self.height + 2 * self.pad
     }
 
-    /// Rectangle of row `i`, which may be out of view.
+    /// Rectangle of row `i`, from side to side of the view and clear of the
+    /// scroll bar. It may be out of view.
     pub fn rect(&self, i: usize) -> Rect {
         let y = self.view[1] + self.pad + i as i32 * self.height - self.offset;
-        [self.view[0] + self.pad, y, self.view[2] - self.pad - self.bar, y + self.height]
+        [self.view[0], y, self.view[2] - self.bar, y + self.height]
     }
 
     /// The rows that touch the view.
     pub fn shown(&self) -> Range<usize> {
-        let top = self.offset - self.pad;
-        let first = (top / self.height).max(0) as usize;
-        let end = (top + self.view[3] - self.view[1] + self.height - 1).max(0) / self.height;
-        first.min(self.count)..(end as usize).min(self.count)
+        self.between(self.view[1], self.view[3])
+    }
+
+    /// The rows to paint when only `clip` is painted (see `Target::clip`).
+    pub fn painted(&self, clip: Rect) -> Range<usize> {
+        let clip = intersect(clip, self.view);
+        if is_empty(clip) {
+            return 0..0;
+        }
+        self.between((clip[1] - self.reach).max(self.view[1]), (clip[3] + self.reach).min(self.view[3]))
+    }
+
+    fn between(&self, top: i32, bottom: i32) -> Range<usize> {
+        let start = self.view[1] + self.pad - self.offset;
+        let first = (top - start).max(0) / self.height;
+        let end = ((bottom - start).max(0) + self.height - 1) / self.height;
+        (first as usize).min(self.count)..(end as usize).min(self.count)
+    }
+
+    /// True when these are the same rows at the same places.
+    pub fn same_place(&self, other: &Rows) -> bool {
+        self.rect(0) == other.rect(0) && self.height == other.height
     }
 
     /// The row under a point.
@@ -212,7 +243,7 @@ impl Rows {
         if !contains(self.view, x, y) {
             return None;
         }
-        self.shown().find(|i| contains(self.rect(*i), x, y))
+        self.between(y, y + 1).find(|i| contains(self.rect(*i), x, y))
     }
 
     /// Scrolls `bar` the least needed to show row `i`; these rows stay as they

@@ -4,9 +4,7 @@
 
 use alloc::string::String;
 
-use uui_core::{Access, Align, Common, Extent, IconButtonKind, Measure, Paint, Role, Size, State, TextRole, Widget};
-
-use crate::common::middle;
+use uui_core::{Access, Align, Common, Extent, IconButtonKind, Measure, Paint, Role, Size, State, TextRole, Widget, fit, shape};
 
 /// A small mark with a count or a short word, or a dot.
 #[derive(Clone, Debug, Default)]
@@ -36,26 +34,36 @@ impl Badge {
         self.text = text.into();
     }
 
-    /// The size it takes.
+    /// The size it is drawn at.
     pub fn extent(&self, env: &mut uui_core::Env) -> Extent {
         if self.text.is_empty() {
-            let side = env.style.size(Size::Gap);
+            let side = env.size(Size::Gap);
             return (side, side);
         }
         let height = env.line(TextRole::Small);
-        let pad = env.style.size(Size::Gap);
+        let pad = env.size(Size::Gap);
         ((env.width(TextRole::Small, &self.text) + pad).max(height), height)
     }
 }
 
 impl Widget for Badge {
     fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
-        self.extent(cx.env)
+        let (w, h) = self.extent(cx.env);
+        if !self.text.is_empty() {
+            return (w, h);
+        }
+        // a dot takes the line of the text beside it, and is in its middle
+        let line = cx.env.line(TextRole::Small).max(h);
+        (fit(line, w * 16), line)
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        let (w, h) = self.extent(cx.env);
-        let r = middle(cx.rect, cx.rect[0] + (cx.rect[2] - cx.rect[0] - w) / 2, w, h);
+        let (mut w, mut h) = self.extent(cx.env);
+        if self.text.is_empty() {
+            w = fit(cx.rect[3] - cx.rect[1], w * 16);
+            h = w;
+        }
+        let r = shape::centred(cx.rect, w, h);
         cx.common(Common::Badge, r, cx.state);
         if !self.text.is_empty() {
             cx.label_text(TextRole::Small, Common::Badge, cx.state, &self.text, r, Align::Centre);
@@ -115,7 +123,7 @@ impl Avatar {
         Avatar { name: name.into(), side: None }
     }
 
-    /// Diameter; an icon button's side by default.
+    /// Diameter in logical pixels; an icon button's side by default.
     pub fn side(mut self, side: i32) -> Avatar {
         self.side = Some(side);
         self
@@ -132,16 +140,14 @@ impl Avatar {
 
 impl Widget for Avatar {
     fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
-        let side = self.side.unwrap_or_else(|| cx.size(Size::IconButton));
+        let side = self.side.map_or_else(|| cx.size(Size::IconButton), |s| cx.px(s));
         (side, side)
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
         // there is no avatar part: the tonal icon button is the soft round surface of a theme
         let part = Common::IconButton(IconButtonKind::Tonal);
-        let r = cx.rect;
-        let side = (r[2] - r[0]).min(r[3] - r[1]);
-        let r = middle(r, r[0] + (r[2] - r[0] - side) / 2, side, side);
+        let r = shape::square(cx.rect, i32::MAX);
         let state = cx.state.without(State::HOT.with(State::PUSHED));
         cx.common(part, r, state);
         cx.label_text(TextRole::Strong, part, state, &self.initials(), r, Align::Centre);

@@ -9,10 +9,12 @@
 #![warn(missing_docs)]
 
 mod examples;
+mod meanings;
 mod stage;
 mod themes;
 mod web;
 
 pub use examples::{EXAMPLES, Example};
+pub use meanings::{UNDRAWN, meanings};
 pub use stage::Stage;
 pub use themes::{Choice, THEMES, make};

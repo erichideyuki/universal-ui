@@ -5,7 +5,12 @@
 use uui_core::*;
 use uui_testkit::{assert_partial_repaint, click, press, shot, shot_ui, ui};
 
-struct Plain;
+#[derive(Default)]
+struct Plain {
+    tuning: Tuning,
+    /// How far the focus ring of a button could go.
+    spill: i32,
+}
 
 impl Theme for Plain {
     fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, s: State, _: &[ColorRef]) -> Drawn {
@@ -44,17 +49,46 @@ impl Style for Plain {
     fn name(&self) -> &'static str {
         "Plain"
     }
-    fn text(&self, _: TextRole) -> TextStyle {
+    fn tuning(&self) -> &Tuning {
+        &self.tuning
+    }
+    fn tuning_mut(&mut self) -> &mut Tuning {
+        &mut self.tuning
+    }
+    fn spill(&self) -> i32 {
+        self.spill
+    }
+    fn reach(&self, part: Part) -> i32 {
+        if part == Part::PushButton { 0 } else { self.spill }
+    }
+    fn takes_ink(&self, part: Part, _: State) -> bool {
+        part == Part::PushButton
+    }
+    /// A bar that grows 1 pixel in 10 ms up to 10, and goes 100 ms after the
+    /// release.
+    fn draw_ink(&self, t: &mut dyn Target, _: Part, r: Rect, _: State, ink: &Ink) -> InkStep {
+        t.fill(r, 0xFFFFFF);
+        if ink.left.is_some_and(|l| l >= 100) {
+            return InkStep::Done;
+        }
+        let grown = (ink.age / 10).min(10) as i32;
+        t.fill([r[0], r[1], r[0] + grown, r[3]], 0x00FF00);
+        if grown == 10 && ink.left.is_none() { InkStep::Held } else { InkStep::Moving }
+    }
+    fn own_corner(&self, _: Corner) -> i32 {
+        4
+    }
+    fn own_text(&self, _: TextRole) -> TextStyle {
         TextStyle { faces: &["x"], size: 12, weight: 400, line: 16, smooth: true }
     }
-    fn size(&self, _: Size) -> i32 {
-        16
+    fn own_size(&self, _: Size) -> Option<i32> {
+        Some(16)
     }
-    fn color(&self, _: ColorRole) -> Rgb {
+    fn own_color(&self, _: ColorRole) -> Rgb {
         0
     }
     fn caption(&self) -> CaptionShape {
-        unimplemented!()
+        CaptionShape::BASE
     }
 }
 
@@ -102,7 +136,7 @@ fn down(ui: &mut Ui, x: i32, y: i32) {
 }
 
 fn tree(root: impl Widget) -> Ui {
-    ui(Box::new(Plain), Box::new(Plain), (200, 100), root)
+    ui(Box::new(Plain::default()), Box::new(Plain::default()), (200, 100), root)
 }
 
 #[test]
@@ -403,4 +437,393 @@ fn lines_break_at_spaces_and_inside_long_words() {
     assert_eq!(lines("a abcdefgh", 30), ["a ", "abcde", "fgh"]);
     assert_eq!(lines("éééé", 12), ["éé", "éé"]);
     assert_eq!(lines("", 12), [""]);
+}
+
+#[test]
+fn a_press_is_shown_until_its_theme_ends_it() {
+    let mut ui = tree(Press);
+    let green = |ui: &mut Ui| {
+        let damage = ui.take_damage();
+        let s = shot(200, 100, 0, |t| ui.paint(t));
+        ((0..200).filter(|x| s.at(*x, 10) == 0x00FF00).count(), damage)
+    };
+    ui.tick(1000);
+    green(&mut ui);
+    down(&mut ui, 30, 10);
+    ui.tick(1050);
+    assert_eq!(green(&mut ui).0, 5);
+    ui.tick(1100);
+    assert!(ui.needs_paint());
+    assert_eq!(green(&mut ui), (10, vec![[0, 0, 200, 100]]));
+    // held: nothing moves, and nothing is painted
+    ui.tick(1500);
+    assert!(!ui.needs_paint());
+    ui.pointer_up(30, 10);
+    ui.tick(1550);
+    assert_eq!(green(&mut ui).0, 10);
+    ui.tick(1600);
+    assert_eq!(green(&mut ui).0, 0);
+    green(&mut ui);
+    assert!(!ui.needs_paint());
+    // from the keyboard it is released at once; with less motion there is none
+    ui.env.motion = false;
+    down(&mut ui, 30, 10);
+    assert_eq!(green(&mut ui).0, 0);
+}
+
+#[test]
+fn the_scale_keeps_equal_things_equal() {
+    for percent in [100, 125, 150, 175, 200, 300] {
+        let mut ui = tree(Flex::column().pad(3).gap(5));
+        let boxes: Vec<NodeId> = (0..9).map(|_| ui.add(ui.root(), Flex::row().width(7).height(11))).collect();
+        ui.set_scale(Scale::ratio(percent, 100));
+        ui.resize(2000, 2000);
+        ui.layout();
+        let height = ui.env.px(11);
+        let gap = ui.env.px(5);
+        for pair in boxes.windows(2) {
+            let (a, b) = (ui.rect(pair[0]), ui.rect(pair[1]));
+            assert_eq!((a[3] - a[1], b[1] - a[3]), (height, gap), "at {percent} %");
+        }
+    }
+}
+
+#[test]
+fn capitals_are_in_the_middle() {
+    let mut ui = tree(Stack);
+    for percent in [100, 125, 150, 175, 200] {
+        ui.set_scale(Scale::ratio(percent, 100));
+        for height in 12..80 {
+            let r = [0, 7, 100, 7 + height];
+            let s = shot(100, 100, 0xFFFFFF, |t| ui.env.draw_text(t, TextRole::Body, "H", r, Align::Start, 0));
+            let rows: Vec<i32> = (0..100).filter(|y| s.at(1, *y) == 0).collect();
+            let (above, below) = (rows[0] - r[1], r[3] - 1 - rows[rows.len() - 1]);
+            assert!((above - below).abs() <= 1, "{above} above and {below} below in {height} at {percent} %");
+        }
+    }
+}
+
+#[test]
+fn a_token_changes_the_layout_and_comes_back() {
+    let mut ui = tree(Stack);
+    assert!(ui.set_token("uui.size.button", Some(Value::Px(30))));
+    assert_eq!((ui.env.size(Size::Button), ui.env.size(Size::Row)), (30, 16));
+    assert!(!ui.set_token("uui.size.nothing", Some(Value::Px(30))));
+    assert!(!ui.set_token("uui.size.button", Some(Value::Color(0))));
+    assert!(ui.set_token("uui.size.button", None));
+    assert_eq!(ui.env.size(Size::Button), 16);
+}
+
+/// Paints what changed until nothing moves; false when it never ends.
+fn settles(ui: &mut Ui, from: u32) -> bool {
+    (1..200).any(|i| {
+        ui.tick(from + i * 10);
+        for d in ui.take_damage() {
+            let _ = shot(200, 100, 0, |t| {
+                t.set_clip(d);
+                ui.paint(t);
+            });
+        }
+        !ui.needs_paint()
+    })
+}
+
+#[test]
+fn a_press_that_shows_no_more_ends() {
+    let rows = |ui: &mut Ui| {
+        let root = ui.root();
+        let column = ui.add(root, Flex::column().gap(4));
+        (0..12).map(|_| ui.add(column, Press)).collect::<Vec<_>>()
+    };
+    // scrolled away while its theme still moves it
+    let mut ui = tree(Scroll::new());
+    rows(&mut ui);
+    let _ = shot_ui(&mut ui, (200, 100));
+    down(&mut ui, 10, 10);
+    ui.pointer_up(10, 10);
+    let _ = shot_ui(&mut ui, (200, 100));
+    assert!(ui.needs_paint());
+    ui.wheel(10, 10, 150);
+    assert!(settles(&mut ui, 0));
+    // out of a window that got smaller
+    let mut ui = tree(Flex::column().gap(4));
+    let root = ui.root();
+    let ids: Vec<_> = (0..4).map(|_| ui.add(root, Press)).collect();
+    let _ = shot_ui(&mut ui, (200, 100));
+    let y = ui.rect(ids[3])[1] + 5;
+    down(&mut ui, 10, y);
+    let _ = shot_ui(&mut ui, (200, 100));
+    ui.resize(200, y - 10);
+    assert!(settles(&mut ui, 0));
+}
+
+/// Tells when it lets go, and what it was asked.
+#[derive(Default)]
+struct Held {
+    ups: Vec<(i32, i32, bool)>,
+    quiet: bool,
+}
+
+impl Widget for Held {
+    fn measure(&self, _: &mut Measure<'_>, _: Extent) -> Extent {
+        (60, 20)
+    }
+    fn paint(&self, cx: &mut Paint<'_>) {
+        cx.common(Common::Button(ButtonKind::Outlined), cx.rect, cx.state);
+    }
+    fn focusable(&self) -> bool {
+        true
+    }
+    fn tip(&self) -> Option<&str> {
+        Some("Held")
+    }
+    fn event(&mut self, cx: &mut EventCx<'_>, e: Event) -> bool {
+        match e {
+            Event::Down { .. } if self.quiet => cx.no_ink(),
+            Event::Up { x, y, inside } => self.ups.push((x, y, inside)),
+            _ => {}
+        }
+        matches!(e, Event::Down { .. } | Event::Up { .. })
+    }
+}
+
+#[test]
+fn a_press_ends_without_acting_when_its_widget_cannot_answer() {
+    type Way<'a> = &'a dyn Fn(&mut Ui, NodeId);
+    let ways: [Way; 4] = [
+        &|ui, id| ui.set_enabled(id, false),
+        &|ui, id| ui.set_visible(id, false),
+        &|ui, _| _ = ui.open_layer(Box::new(Press), layer(true, false, true), None),
+        // the release was lost: the button went up outside of the window
+        &|ui, _| down(ui, 150, 90),
+    ];
+    for (i, way) in ways.into_iter().enumerate() {
+        let mut ui = tree(Flex::column().align(Align::Start));
+        let root = ui.root();
+        let id = ui.add(root, Held::default());
+        ui.layout();
+        down(&mut ui, 10, 10);
+        way(&mut ui, id);
+        let ups = ui.get::<Held>(id).unwrap().ups.clone();
+        assert!(matches!(ups[..], [(x, y, false)] if x < -1000 && y < -1000), "way {i}: {ups:?}");
+        ui.pointer_up(10, 10);
+        assert_eq!(ui.get::<Held>(id).unwrap().ups.len(), 1, "way {i}");
+    }
+}
+
+#[test]
+fn a_press_may_ask_not_to_be_shown() {
+    for quiet in [false, true] {
+        let mut ui = tree(Held { quiet, ..Held::default() });
+        let _ = shot_ui(&mut ui, (200, 100));
+        down(&mut ui, 30, 10);
+        ui.tick(50);
+        let s = shot_ui(&mut ui, (200, 100));
+        assert_eq!(s.at(2, 50) == 0x00FF00, !quiet);
+    }
+}
+
+#[test]
+fn what_comes_under_a_resting_pointer_is_hot() {
+    let mut ui = tree(Scroll::new());
+    let root = ui.root();
+    let column = ui.add(root, Flex::column());
+    (0..12).for_each(|_| _ = ui.add(column, Press));
+    let hot = |ui: &mut Ui| {
+        let _ = ui.take_damage();
+        ui.pointer_move(10, 11);
+        // nothing changes when it was hot already
+        ui.take_damage().is_empty()
+    };
+    ui.pointer_move(10, 10);
+    ui.wheel(10, 10, 40);
+    assert!(hot(&mut ui));
+    // a component that goes gives its place to the next
+    let first = ui.children(column)[0];
+    ui.remove(first);
+    ui.layout();
+    assert!(hot(&mut ui));
+}
+
+#[test]
+fn the_tooltip_of_a_hidden_component_goes() {
+    let mut ui = tree(Flex::column().align(Align::Start));
+    let root = ui.root();
+    let id = ui.add(root, Held::default());
+    ui.layout();
+    let before = shot_ui(&mut ui, (200, 100));
+    ui.pointer_move(10, 10);
+    ui.tick(1000);
+    let shown = shot_ui(&mut ui, (200, 100));
+    assert!(shown != before);
+    ui.set_visible(id, false);
+    assert!(shot_ui(&mut ui, (200, 100)).pixels.iter().all(|c| *c == before.at(150, 90)));
+}
+
+/// Wants 90 high, and takes less down to its own least.
+struct Shrinks(i32);
+
+impl Widget for Shrinks {
+    fn measure(&self, _: &mut Measure<'_>, max: Extent) -> Extent {
+        (40, 90.min(max.1).max(self.0))
+    }
+}
+
+#[test]
+fn a_popup_shrinks_to_one_side_of_its_field() {
+    let place = |least, r| {
+        let mut ui = tree(Press);
+        let how = Layer { anchor: Anchor::Below { r, match_width: false }, modal: false, light: true, takes_focus: false };
+        let id = ui.open_layer(Box::new(Shrinks(least)), how, None);
+        ui.rect(id)
+    };
+    assert_eq!(place(20, [0, 30, 60, 50]), [0, 50, 40, 100]);
+    assert_eq!(place(20, [0, 60, 60, 80]), [0, 0, 40, 60]);
+    // one that cannot be that short stays in the window
+    assert_eq!(place(80, [0, 30, 60, 50]), [0, 10, 40, 100]);
+}
+
+#[test]
+fn a_bar_in_no_room_does_nothing() {
+    let env = tree(Press).env;
+    for h in -40..40 {
+        for content in [-5, 0, 1, 30, 1000] {
+            let mut bar = ScrollBar::default();
+            let view = [0, 10, 100, 10 + h];
+            bar.scroll_to(20);
+            assert!((0..=content.max(0)).contains(&bar.offset(view, content)));
+            assert_eq!(bar.thickness(&env, view, content) > 0, content > h.max(0));
+            bar.event(&env, view, content, Event::Wheel(10));
+            bar.event(&env, view, content, Event::Down { x: 95, y: 10, count: 1, button: Button::Main, mods: Mods::default() });
+        }
+    }
+}
+
+/// Opens a box, and presses it with an arrow key.
+struct Teller;
+
+impl Widget for Teller {
+    fn measure(&self, _: &mut Measure<'_>, _: Extent) -> Extent {
+        (60, 20)
+    }
+    fn focusable(&self) -> bool {
+        true
+    }
+    fn event(&mut self, cx: &mut EventCx<'_>, e: Event) -> bool {
+        match e {
+            Event::Key(Key::Space, _) => {
+                cx.open(Press, Layer { anchor: Anchor::Below { r: cx.rect, match_width: true }, modal: false, light: true, takes_focus: false });
+            }
+            Event::Key(Key::Down, _) => cx.tell_owned(Event::Up { x: 0, y: 0, inside: true }),
+            Event::Layer(a) => cx.emit(a),
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[test]
+fn a_field_talks_to_the_list_it_opened() {
+    let mut ui = tree(Teller);
+    let root = ui.root();
+    ui.layout();
+    ui.focus_on(Some(root));
+    press(&mut ui, Key::Down);
+    press(&mut ui, Key::Space);
+    assert!(ui.poll().is_none());
+    press(&mut ui, Key::Down);
+    assert_eq!(ui.poll(), Some(UiEvent { source: root, action: Action::Click }));
+    assert_eq!((ui.layer_count(), ui.focus()), (1, Some(root)));
+}
+
+#[test]
+fn a_hover_paints_no_more_than_the_part_reaches() {
+    let mut ui = ui(Box::new(Plain { spill: 30, ..Plain::default() }), Box::new(Plain::default()), (200, 100), Flex::column().align(Align::Start));
+    let root = ui.root();
+    let id = ui.add(root, Press);
+    let hover = |ui: &mut Ui| {
+        ui.take_damage();
+        ui.pointer_move(10, 10);
+        let on = ui.take_damage();
+        ui.pointer_leave();
+        on
+    };
+    // not known before all of it is painted
+    assert_eq!(hover(&mut ui), [[0, 0, 90, 50]]);
+    let _ = shot_ui(&mut ui, (200, 100));
+    assert_eq!(hover(&mut ui), [[0, 0, 64, 24]]);
+    // the app may have changed what it paints
+    ui.get_mut::<Press>(id);
+    assert_eq!(hover(&mut ui), [[0, 0, 90, 50]]);
+}
+
+/// The bar is told of the pointer anywhere over it, and of its thumb while it
+/// is dragged; only the bar is painted again.
+#[test]
+fn a_scroll_bar_knows_that_the_pointer_is_over_it() {
+    let look = uui_testkit::Recorder::default();
+    let mut ui = ui(Box::new(look.clone()), Box::new(Plain::default()), (200, 100), Scroll::new());
+    let column = ui.add(ui.root(), Flex::column().gap(4));
+    (0..12).for_each(|_| _ = ui.add(column, Press));
+    let near = |ui: &mut Ui| -> Vec<bool> {
+        look.log.borrow_mut().clear();
+        let _ = shot_ui(ui, (200, 100));
+        look.log.borrow().iter().filter(|(p, ..)| matches!(p, Part::Scroll { .. })).map(|(.., s)| s.has(State::NEAR)).collect()
+    };
+    let rest = near(&mut ui);
+    assert!(rest.len() >= 2 && rest.iter().all(|n| !n), "{rest:?}");
+    ui.pointer_move(10, 50);
+    ui.take_damage();
+    // the end of the track, far from the thumb
+    ui.pointer_move(195, 95);
+    let changed = ui.take_damage();
+    assert!(changed.iter().any(|r| r[2] == 200) && near(&mut ui).iter().all(|n| *n));
+    // the bar is 15 wide
+    assert!(changed.iter().filter(|r| r[2] == 200).all(|r| r[0] >= 200 - 15 - 2), "{changed:?}");
+    // more movement over it changes nothing
+    ui.take_damage();
+    ui.pointer_move(194, 90);
+    assert!(ui.take_damage().is_empty());
+    // held, it stays open away from the bar
+    ui.pointer_move(195, 5);
+    ui.pointer_down(195, 5, 1, Button::Main, Mods::default());
+    ui.pointer_move(100, 20);
+    assert!(near(&mut ui).iter().all(|n| *n));
+    ui.pointer_up(100, 20);
+    assert!(near(&mut ui).iter().all(|n| !n));
+    ui.pointer_move(195, 95);
+    ui.pointer_leave();
+    assert!(near(&mut ui).iter().all(|n| !n));
+}
+
+/// A widget that says it is a card.
+struct Carded;
+
+impl Widget for Carded {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        Flex::column().measure(cx, max)
+    }
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        Flex::column().arrange(cx, r);
+    }
+    fn paint(&self, cx: &mut Paint<'_>) {
+        cx.common(Common::Card(CardKind::Filled), cx.rect, cx.state);
+    }
+    fn card_under(&self, _: &Env, _: Rect, _: NodeId) -> bool {
+        true
+    }
+}
+
+/// What stands on a card is told so, at any depth, and the card itself is not.
+#[test]
+fn what_stands_on_a_card_is_told() {
+    let look = uui_testkit::Recorder::default();
+    let mut ui = ui(Box::new(look.clone()), Box::new(Plain::default()), (200, 100), Flex::column());
+    let card = ui.add(ui.root(), Carded);
+    let deep = ui.add(card, Flex::column());
+    let inner = ui.add(deep, Carded);
+    ui.add(inner, Press);
+    let _ = shot_ui(&mut ui, (200, 100));
+    let cards = look.painted(|c| matches!(c, Common::Card(_)));
+    assert_eq!(cards.iter().map(|(_, s)| s.has(State::NESTED)).collect::<Vec<_>>(), [false, true]);
 }

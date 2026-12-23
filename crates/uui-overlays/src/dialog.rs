@@ -6,11 +6,13 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use uui_controls::items::press;
 use uui_controls::{Icon, draw_icon};
 use uui_core::shape::{Corners, contains, intersect, is_empty};
 use uui_core::*;
+
 
 /// The host convention of a dialog.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,6 +29,10 @@ pub enum DialogShape {
     Gnome,
     /// Framed box, buttons at the right, affirmative first.
     Kde,
+    /// Narrow centred alert without an icon. The actions are text buttons from
+    /// edge to edge with lines between them: two side by side, cancel first, and
+    /// more, or longer ones, below each other, affirmative first.
+    Ios,
 }
 
 impl DialogShape {
@@ -36,7 +42,7 @@ impl DialogShape {
     }
 
     const fn cancel_first(self) -> bool {
-        matches!(self, DialogShape::Macos | DialogShape::Gnome)
+        matches!(self, DialogShape::Macos | DialogShape::Gnome | DialogShape::Ios)
     }
 }
 
@@ -63,12 +69,14 @@ pub struct DialogButton {
     pub command: u32,
     /// Meaning.
     pub role: ButtonRole,
+    /// A text button from edge to edge ([`DialogShape::Ios`]).
+    flat: bool,
 }
 
 impl DialogButton {
     /// A button.
     pub fn new(command: u32, label: &str, role: ButtonRole) -> DialogButton {
-        DialogButton { label: label.into(), command, role }
+        DialogButton { label: label.into(), command, role, flat: false }
     }
 
     fn is_default(&self) -> bool {
@@ -76,11 +84,19 @@ impl DialogButton {
     }
 
     fn part(&self) -> Common {
-        Common::Button(if self.is_default() { ButtonKind::Filled } else { ButtonKind::Outlined })
+        Common::Button(match () {
+            () if self.flat => ButtonKind::Text,
+            () if self.is_default() => ButtonKind::Filled,
+            () => ButtonKind::Outlined,
+        })
     }
 
-    fn natural(&self, cx: &mut Measure<'_>) -> i32 {
-        (cx.env.width(TextRole::Button, &self.label) + 2 * cx.size(Size::ButtonPad)).max(cx.size(Size::ButtonMin))
+    fn text(&self) -> TextRole {
+        if self.flat && self.is_default() { TextRole::Strong } else { TextRole::Button }
+    }
+
+    fn natural(&self, env: &mut Env) -> i32 {
+        (env.width(self.text(), &self.label) + 2 * env.size(Size::ButtonPad)).max(env.size(Size::ButtonMin))
     }
 
     fn activate(&self, cx: &mut EventCx<'_>) {
@@ -91,7 +107,7 @@ impl DialogButton {
 
 impl Widget for DialogButton {
     fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
-        (self.natural(cx), cx.size(Size::Button))
+        (self.natural(cx.env), button_height(cx.env, self.flat))
     }
 
     fn focusable(&self) -> bool {
@@ -99,15 +115,16 @@ impl Widget for DialogButton {
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        let st = cx.state.when(self.is_default(), State::DEFAULT).when(self.role == ButtonRole::Destructive, State::ERROR);
-        let r = cx.rect;
+        let st = cx.state.when(self.is_default() && !self.flat, State::DEFAULT).when(self.role == ButtonRole::Destructive, State::ERROR);
+        // the marks of the pointer and of the focus stay inside the corners of the dialog
+        let r = if self.flat { shape::inset(cx.rect, cx.px(FLAT_INSET)) } else { cx.rect };
         cx.common(self.part(), r, st);
         // the error colour says it loses data even where the theme ignores the state
         if self.role == ButtonRole::Destructive && !st.has(State::DISABLED) {
             let color = cx.color(ColorRole::Error);
-            cx.text(TextRole::Button, &self.label, r, Align::Centre, color);
+            cx.text(self.text(), &self.label, r, Align::Centre, color);
         } else {
-            cx.label_text(TextRole::Button, self.part(), st, &self.label, r, Align::Centre);
+            cx.label_text(self.text(), self.part(), st, &self.label, r, Align::Centre);
         }
     }
 
@@ -121,6 +138,32 @@ impl Widget for DialogButton {
 
     fn access(&self) -> Access {
         Access::new(Role::Button, &self.label)
+    }
+}
+
+/// Smallest height of an action of [`DialogShape::Ios`], in logical pixels:
+/// `_kDialogMinButtonHeight` of dialog.dart (Flutter, BSD-3-Clause; see
+/// `ORIGEM.md`).
+const FLAT_HEIGHT: i32 = 45;
+
+/// From the edges of such an action to what its button paints, in logical
+/// pixels (our choice).
+const FLAT_INSET: i32 = 4;
+
+fn button_height(env: &Env, flat: bool) -> i32 {
+    env.row(Size::Button, TextRole::Button).max(if flat { env.px(FLAT_HEIGHT) } else { 0 })
+}
+
+/// Place of a role in a row: from the affirmative to the cancel button, or the
+/// cancel one before the affirmative.
+fn rank(role: ButtonRole, cancel_first: bool) -> i32 {
+    match (role, cancel_first) {
+        (ButtonRole::Affirmative | ButtonRole::Destructive, false) => 0,
+        (ButtonRole::Other, false) => 1,
+        (ButtonRole::Cancel, false) => 2,
+        (ButtonRole::Other, true) => 0,
+        (ButtonRole::Cancel, true) => 1,
+        (ButtonRole::Affirmative | ButtonRole::Destructive, true) => 2,
     }
 }
 
@@ -150,10 +193,18 @@ pub struct Dialog {
     buttons: Vec<DialogButton>,
     /// The title button held down.
     pressed: Option<CaptionButton>,
+    /// The buttons are one below the other: the last layout had no room for
+    /// them side by side.
+    stacked: Cell<bool>,
 }
 
-/// Width a dialog aims at, when the window allows it (our choice).
+/// Width a dialog aims at, when the window allows it, in logical pixels (our
+/// choice).
 const WIDTH: i32 = 340;
+
+/// Width of [`DialogShape::Ios`]: `_kCupertinoDialogWidth` of dialog.dart
+/// (Flutter).
+const IOS_WIDTH: i32 = 270;
 
 /// Places inside a dialog, from its rectangle.
 struct Places {
@@ -167,28 +218,13 @@ struct Places {
 /// Paints with a clip that follows the corners of `r`. A pixel the curve
 /// touches is painted, for a border drawn later to go over it.
 fn in_corners(t: &mut dyn Target, r: Rect, corners: Corners, paint: &mut dyn FnMut(&mut dyn Target)) {
-    let most = ((r[2] - r[0]).min(r[3] - r[1]) / 2).max(0);
-    let [tl, tr, br, bl] = [corners.tl, corners.tr, corners.br, corners.bl].map(|c| c.clamp(0, most));
-    // pixels left out of a row `from` rows away from the edge
-    let cut = |radius: i32, from: i32| {
-        let up = radius - from - 1;
-        if up < 0 { 0 } else { (0..radius).take_while(|x| (radius - x - 1).pow(2) + up.pow(2) >= radius.pow(2)).count() as i32 }
-    };
-    let (top, bottom) = (r[1] + tl.max(tr), r[3] - bl.max(br));
     let old = t.clip();
-    let mut pass = |area: Rect| {
-        let clip = intersect(old, area);
+    for clip in corner_clips(r, corners, true) {
+        let clip = intersect(old, clip);
         if !is_empty(clip) {
             t.set_clip(clip);
             paint(t);
         }
-    };
-    for y in r[1]..top {
-        pass([r[0] + cut(tl, y - r[1]), y, r[2] - cut(tr, y - r[1]), y + 1]);
-    }
-    pass([r[0], top, r[2], bottom]);
-    for y in bottom..r[3] {
-        pass([r[0] + cut(bl, r[3] - 1 - y), y, r[2] - cut(br, r[3] - 1 - y), y + 1]);
     }
     t.set_clip(old);
 }
@@ -196,7 +232,7 @@ fn in_corners(t: &mut dyn Target, r: Rect, corners: Corners, paint: &mut dyn FnM
 impl Dialog {
     /// A dialog with a title and a text.
     pub fn new(title: &str, text: &str) -> Dialog {
-        Dialog { title: title.into(), text: text.into(), icon: None, shape: DialogShape::default(), buttons: Vec::new(), pressed: None }
+        Dialog { title: title.into(), text: text.into(), icon: None, shape: DialogShape::default(), buttons: Vec::new(), pressed: None, stacked: Cell::new(false) }
     }
 
     /// The host convention.
@@ -217,19 +253,28 @@ impl Dialog {
         self
     }
 
-    /// The buttons in the order the shape shows them.
+    /// The buttons in the order the shape shows them side by side, or below
+    /// each other where it always has that many so.
     pub fn ordered(&self) -> Vec<DialogButton> {
+        self.order(self.flat() && self.buttons.len() > 2)
+    }
+
+    fn order(&self, stacked: bool) -> Vec<DialogButton> {
         let mut out = self.buttons.clone();
-        let rank = |r: ButtonRole| match (r, self.shape.cancel_first()) {
-            (ButtonRole::Affirmative | ButtonRole::Destructive, false) => 0,
-            (ButtonRole::Other, false) => 1,
-            (ButtonRole::Cancel, false) => 2,
-            (ButtonRole::Other, true) => 0,
-            (ButtonRole::Cancel, true) => 1,
-            (ButtonRole::Affirmative | ButtonRole::Destructive, true) => 2,
-        };
-        out.sort_by_key(|b| rank(b.role));
+        out.sort_by_key(|b| rank(b.role, self.shape.cancel_first() && !stacked));
         out
+    }
+
+    /// The actions are text buttons from edge to edge.
+    fn flat(&self) -> bool {
+        self.shape == DialogShape::Ios
+    }
+
+    /// Whether flat actions go below each other. It does not depend on the room
+    /// in the window, so the order of the nodes is the one shown.
+    fn flat_stack(env: &Env, widths: &[i32]) -> bool {
+        let widest = widths.iter().max().copied().unwrap_or(0);
+        widths.len() > 2 || (widths.len() == 2 && 2 * widest + env.stroke(1) > env.px(IOS_WIDTH))
     }
 
     /// The layer of a dialog: modal, not closed by a press outside.
@@ -239,8 +284,11 @@ impl Dialog {
 
     /// Opens the dialog over the window. The focus goes to the default
     /// button, or to the cancel button when the action is destructive.
-    pub fn show(self, ui: &mut Ui) -> DialogNodes {
-        let buttons = self.ordered();
+    pub fn show(mut self, ui: &mut Ui) -> DialogNodes {
+        let flat = self.flat();
+        self.buttons.iter_mut().for_each(|b| b.flat = flat);
+        let widths: Vec<i32> = self.buttons.iter().map(|b| b.natural(&mut ui.env)).collect();
+        let buttons = self.order(flat && Dialog::flat_stack(&ui.env, &widths));
         let dialog = ui.open_layer(alloc::boxed::Box::new(self), Dialog::layer(), None);
         let body = ui.add(dialog, Flex::column().gap(ui.env.style.size(Size::Gap)));
         let ids: Vec<NodeId> = buttons.iter().map(|b| ui.add(dialog, b.clone())).collect();
@@ -253,30 +301,53 @@ impl Dialog {
     }
 
     fn shown_icon(&self) -> Option<Icon> {
-        self.icon.or((self.shape == DialogShape::Macos).then_some(Icon::App))
+        self.icon.or((self.shape == DialogShape::Macos).then_some(Icon::App)).filter(|_| !self.flat())
     }
 
     fn places(&self, env: &Env, r: Rect) -> Places {
-        let pad = env.style.size(Size::CardPad) + env.style.size(Size::Gap) / 2;
+        let pad = env.size(Size::DialogPad);
         let mut inner = r;
         if self.shape.framed() {
             inner = shape::inset(r, Dialog::border(env));
-            inner[1] += env.frame.caption().height;
+            inner[1] += env.caption().height;
         }
-        Places { inner, foot: env.style.size(Size::Button) + 2 * pad, pad }
+        let rows = if self.stacked.get() { self.buttons.len() as i32 } else { 1 };
+        let height = button_height(env, self.flat());
+        let foot = match () {
+            () if !self.flat() => rows * height + (rows - 1) * env.size(Size::Gap) + 2 * pad,
+            () if self.buttons.is_empty() => 0,
+            // each row has a line above it
+            () => rows * (height + env.stroke(1)),
+        };
+        Places { inner, foot, pad }
+    }
+
+    /// Decides whether buttons of these widths fit side by side in `room`.
+    fn stack(&self, env: &Env, widths: &[i32], room: i32) {
+        if self.flat() {
+            self.stacked.set(Dialog::flat_stack(env, widths));
+            return;
+        }
+        let n = widths.len() as i32;
+        let labels = match self.shape {
+            DialogShape::WindowsClassic | DialogShape::Kde => widths.iter().sum(),
+            // these have the same width
+            _ => widths.iter().max().map_or(0, |w| w * n),
+        };
+        self.stacked.set(n > 1 && labels + env.size(Size::Gap) * (n - 1) > room);
     }
 
     /// Border of a framed dialog: a dialog is not resizable.
     fn border(env: &Env) -> i32 {
-        env.frame.metric(Metric::FixedBorder).unwrap_or(env.frame.caption().border)
+        env.frame.metric(Metric::FixedBorder).map_or_else(|| env.caption().border, |b| env.px(b))
     }
 
     /// The buttons the frame theme gives a window that only closes: its close
     /// button, its system box, or both. Each of them closes the dialog.
     fn title_buttons(env: &Env, r: Rect) -> Vec<(CaptionButton, Rect)> {
-        let c = env.frame.caption();
+        let c = env.caption();
         let inner = shape::inset(r, Dialog::border(env));
-        let top = inner[1] + if !matches!(c.align, CaptionAlign::Stretch { .. }) { (c.height - c.button_height).max(0) / 2 } else { 0 };
+        let top = inner[1] + if !matches!(c.align, CaptionAlign::Stretch { .. }) { mid(0, c.height, c.button_height).max(0) } else { 0 };
         let at = |x: i32, w: i32| [x, top, x + w, top + c.button_height];
         let mut out = Vec::new();
         if c.system_box {
@@ -300,15 +371,16 @@ impl Dialog {
     fn paint_frame(&self, cx: &mut Paint<'_>, client: Rect) {
         let r = cx.rect;
         let active = cx.state.only(State::ACTIVE);
-        let c = cx.env.frame.caption();
+        let c = cx.env.caption();
         let border = Dialog::border(cx.env);
         // the parts of a window leave the cut at its corners to who shows it;
         // the face goes first: a curved border covers its corners
+        let gap = cx.px(6);
         let env = &*cx.env;
         in_corners(cx.target, client, Corners::bottom(c.bottom_radius - border), &mut |t| env.part(t, Part::DialogFace, client, active));
         let back = Part::Common(Common::WindowBack { caption: c.height, border });
         in_corners(cx.target, r, Corners::bottom(c.bottom_radius), &mut |t| env.frame_part(t, back, r, active));
-        let (mut from, mut to) = (client[0] + 6, client[2] - 6);
+        let (mut from, mut to) = (client[0] + gap, client[2] - gap);
         for (button, q) in Dialog::title_buttons(cx.env, r) {
             if button == CaptionButton::Close {
                 cx.env.frame_part(cx.target, Part::Common(Common::CaptionGroup), q, active);
@@ -316,9 +388,9 @@ impl Dialog {
             let state = active.when(self.pressed == Some(button), State::PUSHED);
             cx.env.frame_part(cx.target, Part::Common(Common::CaptionButton(button, Place::Only)), q, state);
             if button == CaptionButton::SystemMenu || c.side == Side::Left {
-                from = from.max(q[2] + 6);
+                from = from.max(q[2] + gap);
             } else {
-                to = to.min(q[0] - 6);
+                to = to.min(q[0] - gap);
             }
         }
         let look = cx.env.frame.label(Part::Caption, active, cx.env.frame.default_colors());
@@ -327,13 +399,37 @@ impl Dialog {
         cx.env.draw_frame_text(cx.target, TextRole::Caption, &self.title, band, align, rgb(look.color));
     }
 
+    /// Text of the message.
+    fn message(&self) -> TextRole {
+        if self.flat() { TextRole::Small } else { TextRole::Body }
+    }
+
+    /// The surface of a dialog without a frame.
+    fn surface(&self, p: &Places) -> Common {
+        Common::Dialog { foot: if self.buttons.is_empty() { 0 } else { p.foot } }
+    }
+
+    /// The lines above and between flat actions.
+    fn paint_lines(&self, cx: &mut Paint<'_>, p: &Places, state: State) {
+        let (line, height) = (cx.env.stroke(1), button_height(cx.env, true));
+        let ([x0, _, x1, y1], n) = (p.inner, self.buttons.len() as i32);
+        for row in 0..if self.stacked.get() { n } else { n.min(1) } {
+            let y = y1 - p.foot + row * (height + line);
+            cx.common(Common::Divider, [x0, y, x1, y + line], state);
+        }
+        if n == 2 && !self.stacked.get() {
+            let x = mid(x0, x1, line);
+            cx.common(Common::Divider, [x, y1 - height, x + line, y1], state);
+        }
+    }
+
     fn icon_column(&self, cx: &mut Measure<'_>) -> i32 {
         if self.shown_icon().is_some() { 2 * cx.size(Size::Icon) + cx.size(Size::Gap) * 2 } else { 0 }
     }
 
     /// Height of the title line inside the client area, when there is one.
     fn heading(&self, env: &Env) -> i32 {
-        if self.shape.framed() || self.title.is_empty() { 0 } else { env.line(TextRole::Title) + env.style.size(Size::Gap) }
+        if self.shape.framed() || self.title.is_empty() { 0 } else { env.line(TextRole::Title) + env.size(Size::Gap) }
     }
 
     fn cancel(&mut self, cx: &mut EventCx<'_>) {
@@ -345,55 +441,82 @@ impl Dialog {
 
 impl Widget for Dialog {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let places = self.places(cx.env, [0, 0, 1000, 1000]);
-        let pad = places.pad;
-        let gap = cx.size(Size::Gap);
-        let natural: i32 = self.buttons.iter().map(|b| b.natural(cx)).max().unwrap_or(0);
-        let n = self.buttons.len() as i32;
-        let row = natural * n + gap * (n - 1).max(0) + 2 * pad;
-        let width = WIDTH.max(row).min(max.0 - 16).max(0);
+        let (pad, gap) = (cx.size(Size::DialogPad), cx.size(Size::Gap));
+        let widths: Vec<i32> = self.buttons.iter().map(|b| b.natural(cx.env)).collect();
+        let n = widths.len() as i32;
+        let row = widths.iter().max().unwrap_or(&0) * n + gap * (n - 1).max(0) + 2 * pad;
+        let edges = if self.shape.framed() { 2 * Dialog::border(cx.env) } else { 0 };
+        let wanted = if self.flat() { cx.px(IOS_WIDTH) } else { cx.px(WIDTH).max(row) };
+        let width = wanted.min(max.0 - 2 * cx.px(8) - edges).max(0);
+        self.stack(cx.env, &widths, width - 2 * pad);
+        let places = self.places(cx.env, [0; 4]);
         let icon = self.icon_column(cx);
-        let lines = cx.env.wrap(TextRole::Body, &self.text, (width - 2 * pad - icon).max(1)).len() as i32;
-        let mut text = self.heading(cx.env) + lines * cx.env.line(TextRole::Body);
+        let lines = cx.env.wrap(self.message(), &self.text, (width - 2 * pad - icon).max(1)).len() as i32;
+        let mut text = self.heading(cx.env) + lines * cx.env.line(self.message());
         text = text.max(if icon > 0 { 2 * cx.size(Size::Icon) } else { 0 });
         let body = cx.children().first().map_or(0, |b| cx.child(*b, (width - 2 * pad, UNBOUNDED)).1);
         let body = if body > 0 { body + gap } else { 0 };
         // the line is where the content ends and needs its own margin
-        if self.shape == DialogShape::Windows {
+        if matches!(self.shape, DialogShape::Windows | DialogShape::Ios) {
             text += pad;
         }
-        let frame = if self.shape.framed() {
-            let edges = 2 * Dialog::border(cx.env);
-            (edges, cx.env.frame.caption().height + edges)
-        } else {
-            (0, 0)
-        };
-        (width + frame.0, (pad + text + body + places.foot + frame.1).min(max.1))
+        let frame = if self.shape.framed() { cx.env.caption().height + edges } else { 0 };
+        (width + edges, (pad + text + body + places.foot + frame).min(max.1))
     }
 
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
         let kids = cx.children();
         let Some((body, buttons)) = kids.split_first() else { return };
+        let height = button_height(cx.env, self.flat());
+        let widths: Vec<i32> = buttons.iter().map(|b| cx.child(*b, (UNBOUNDED, height)).0).collect();
         let p = self.places(cx.env, r);
         let (pad, gap) = (p.pad, cx.size(Size::Gap));
         let left = p.inner[0] + pad;
         let right = p.inner[2] - pad;
-        let height = cx.size(Size::Button);
+        self.stack(cx.env, &widths, right - left);
+        let p = self.places(cx.env, r);
         let foot = p.inner[3] - p.foot;
         let body_h = cx.child(*body, (right - left, UNBOUNDED)).1;
-        cx.place(*body, [left, foot - body_h, right, foot]);
+        let end = if self.flat() { foot - pad } else { foot };
+        cx.place(*body, [left, end - body_h, right, end]);
         let n = buttons.len() as i32;
         if n == 0 {
             return;
         }
-        let widths: Vec<i32> = buttons.iter().map(|b| cx.child(*b, (UNBOUNDED, height)).0).collect();
         let widest = widths.iter().copied().max().unwrap_or(0);
+        if self.flat() {
+            // `show` added them in the order of the places
+            let ([x0, _, x1, _], line) = (p.inner, cx.env.stroke(1));
+            let middle = mid(x0, x1, line);
+            for (i, b) in buttons.iter().enumerate() {
+                let q = match i {
+                    _ if self.stacked.get() || n == 1 => {
+                        let y = foot + line + i as i32 * (height + line);
+                        [x0, y, x1, y + height]
+                    }
+                    0 => [x0, foot + line, middle, foot + line + height],
+                    _ => [middle + line, foot + line, x1, foot + line + height],
+                };
+                cx.place(*b, q);
+            }
+            return;
+        }
         let y = foot + pad;
+        if self.stacked.get() {
+            // the main action on top and the cancel button at the end, in any shape
+            let mut order: Vec<(usize, DialogButton)> = self.ordered().into_iter().enumerate().collect();
+            order.sort_by_key(|(_, b)| rank(b.role, false));
+            for (row, (i, _)) in order.into_iter().enumerate() {
+                let y = y + row as i32 * (height + gap);
+                cx.place(buttons[i], [left, y, right, y + height]);
+            }
+            return;
+        }
         let place = |cx: &mut Arrange<'_>, i: usize, x: i32, w: i32| cx.place(buttons[i], [x, y, x + w, y + height]);
         match self.shape {
             DialogShape::WindowsClassic | DialogShape::Kde => {
                 let total: i32 = widths.iter().sum::<i32>() + gap * (n - 1);
-                let mut x = if self.shape == DialogShape::Kde { right - total } else { (p.inner[0] + p.inner[2] - total) / 2 };
+                let mut x = if self.shape == DialogShape::Kde { right - total } else { mid(p.inner[0], p.inner[2], total) };
                 for (i, w) in widths.iter().enumerate() {
                     place(cx, i, x, *w);
                     x += w + gap;
@@ -407,7 +530,7 @@ impl Widget for Dialog {
                     place(cx, i, start + i as i32 * (w + gap), w);
                 }
             }
-            DialogShape::Macos | DialogShape::Gnome => {
+            DialogShape::Macos | DialogShape::Gnome | DialogShape::Ios => {
                 let room = right - left - gap * (n - 1);
                 for i in 0..buttons.len() {
                     let a = left + room * i as i32 / n + gap * i as i32;
@@ -425,13 +548,17 @@ impl Widget for Dialog {
         if self.shape.framed() {
             self.paint_frame(cx, p.inner);
         } else {
-            cx.common(Common::Dialog, r, active);
+            cx.common(self.surface(&p), r, active);
         }
-        let surface = if self.shape.framed() { Part::DialogFace } else { Part::Common(Common::Dialog) };
+        let surface = if self.shape.framed() { Part::DialogFace } else { Part::Common(self.surface(&p)) };
         let color = cx.env.label(surface, active);
-        if self.shape == DialogShape::Windows {
+        if self.shape == DialogShape::Windows && cx.env.style.dialog_line() {
             let top = p.inner[3] - p.foot;
-            cx.common(Common::Divider, [p.inner[0] + p.pad, top, p.inner[2] - p.pad, top + 1], active);
+            let line = cx.env.stroke(1);
+            cx.common(Common::Divider, [p.inner[0] + p.pad, top, p.inner[2] - p.pad, top + line], active);
+        }
+        if self.flat() {
+            self.paint_lines(cx, &p, active);
         }
         let mut left = p.inner[0] + p.pad;
         let right = p.inner[2] - p.pad;
@@ -442,15 +569,15 @@ impl Widget for Dialog {
             draw_icon(cx.target, icon, [left, top, left + side, top + side], side, accent, false);
             left += side + 2 * cx.size(Size::Gap);
         }
-        let align = if self.shape == DialogShape::Gnome { Align::Centre } else { Align::Start };
+        let align = if matches!(self.shape, DialogShape::Gnome | DialogShape::Ios) { Align::Centre } else { Align::Start };
         if self.heading(cx.env) > 0 {
             let h = cx.env.line(TextRole::Title);
             cx.text(TextRole::Title, &self.title, [left, top, right, top + h], align, color);
             top += self.heading(cx.env);
         }
-        let h = cx.env.line(TextRole::Body);
-        for (from, to) in cx.env.wrap(TextRole::Body, &self.text, (right - left).max(1)) {
-            cx.text(TextRole::Body, self.text[from..to].trim_end_matches(' '), [left, top, right, top + h], align, color);
+        let (role, h) = (self.message(), cx.env.line(self.message()));
+        for (from, to) in cx.env.wrap(role, &self.text, (right - left).max(1)) {
+            cx.text(role, self.text[from..to].trim_end_matches(' '), [left, top, right, top + h], align, color);
             top += h;
         }
     }

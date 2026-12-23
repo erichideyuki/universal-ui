@@ -59,8 +59,9 @@ decisão depende de número, está o plano da medição (§6). A fronteira com a
   - measure pulado quando a restrição não mudou;
   - teto de iterações para layouts que se realimentam.
 - **Portes:** Grid, StackPanel e Repeater. O scaffold (`docs/scaffold.md`) fica por cima deles.
-- **Unidades:** `i32` em 1/64 de pixel. A escala do host entra como fração inteira (por exemplo 5/4 a 120 dpi). O
-  Arrange arredonda para pixel inteiro antes da cena, para os temas de época receberem retângulos exatos.
+- **Unidades (como foi implementado, 2026-12-22):** o layout corre em pixels inteiros da tela. O tema e o app falam em
+  pixels lógicos, e cada medida é convertida uma única vez pela escala do host (`uui_scene::Scale`, ponto fixo 16.16).
+  Somar medidas já convertidas evita que dois controles iguais saiam de tamanhos diferentes. Só o texto usa 1/64.
 
 ### 2.3 Cena plana
 
@@ -164,11 +165,12 @@ não só ao tema do host. Os temas de época são quase só `fill`, `pattern` e 
 | degrau | primitivas | quem desenha |
 |---|---|---|
 | 0 | `fill`, `pattern`, `invert`, `mask` (A1, A8), `image`, `gradient` (o trait `Target` de hoje) | todos os renderers |
-| 1 | retângulo arredondado com borda suave (por máscara de canto em cache, por raio) e imagem com alfa | software com custo (e com o parâmetro de baixa resolução do Material Lite, `AGENTS.md`); GPU |
+| 1 | retângulo arredondado com borda suave (por máscara de canto em cache, por raio) e imagem com alfa | software com custo (e com o parâmetro de baixa resolução dos cantos, `AGENTS.md`); GPU |
 | 2 | SDF, sombra com desfoque, fundo com desfoque | só GPU |
 
 - **Degradação:** o tema pergunta ao renderer o degrau disponível e cai no desenho do degrau de baixo. O Material
-  Lite fica nos degraus 0 e 1; os temas de época, no 0.
+  fica nos degraus 0 e 1, e os tokens `uui.effect.shadow`, `ripple` e `smooth` desligam o que pesa; os temas de época
+  ficam no 0.
 - **Entrada no `Target`:** as operações dos degraus 1 e 2 entram em rodadas F próprias, quando um tema precisar.
 - **Temas de arquivo:** um tema de arquivo (o `.msstyles`, §3.7) entra pelo mesmo `Target`: pinta com `image`. O
   custo dele é o da rasterização da parte no tamanho pedido, feita uma vez e guardada em cache, mais a cópia com
@@ -180,7 +182,7 @@ não só ao tema do host. Os temas de época são quase só `fill`, `pattern` e 
 - **Caminhos quentes:** layout, cena, rasterização, pontilhado, gradiente e mistura de alfa usam só inteiros.
 - **Alfa:** `(a·x + (255−a)·y + 127) / 255`, com a divisão trocada por multiplicação e deslocamento.
 - **Gradiente:** DDA inteiro.
-- **Unidades:** layout em 1/64 de pixel; a cena em pixel inteiro.
+- **Unidades:** layout e cena em pixel inteiro da tela; texto em 1/64 de pixel (§2.2).
 - **Motores de texto que devolvem frações** (DirectWrite, cosmic-text): convertem na borda do motor.
 - **Ponto flutuante:** só fora do piso, em código que roda em host com SSE2 (o renderer de GPU, por exemplo).
 
@@ -438,7 +440,7 @@ Em paralelo, sem depender dos passos acima:
 | TD1 | a faixa sobre a região suja como renderer padrão, e o buffer retido como opção |
 | TD2 | o GDI como segundo backend, com "não fiz" por faixa, construído só depois da medição dos modos A, C e D |
 | TD3 | a cena não retida entre quadros (o replay é a gravação de novo a partir da árvore) |
-| TD4 | o layout em `i32` de 1/64 de pixel e a escala como fração inteira |
+| TD4 | respondida pela implementação (2026-12-22): layout em pixel inteiro da tela, escala 16.16 aplicada uma vez por medida |
 | TD5 | o orçamento do cache de glifos no perfil de 16 MB |
 | TD6 | o `uui-text-bitmap` gerado do host na primeira execução |
 | TD7 | o 86Box na matriz, para a pergunta do GDI acelerado |

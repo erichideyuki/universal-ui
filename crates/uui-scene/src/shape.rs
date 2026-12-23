@@ -6,7 +6,7 @@
 //!
 //! Coordinates with a `16` suffix are in sixteenths of a pixel.
 
-use crate::{Mask, MaskDepth, Rect, Rgb, Target};
+use crate::{Mask, MaskDepth, Rect, Rgb, Target, mid};
 
 /// Pixels a coverage row holds before it is sent to the target.
 const RUN: usize = 128;
@@ -29,7 +29,7 @@ pub const fn inset(r: Rect, d: i32) -> Rect {
 
 /// A rectangle of this size in the middle of `r`.
 pub const fn centred(r: Rect, w: i32, h: i32) -> Rect {
-    let (x, y) = (r[0] + (r[2] - r[0] - w) / 2, r[1] + (r[3] - r[1] - h) / 2);
+    let (x, y) = (mid(r[0], r[2], w), mid(r[1], r[3], h));
     [x, y, x + w, y + h]
 }
 
@@ -288,13 +288,37 @@ pub fn blend_round(t: &mut dyn Target, r: Rect, corners: Corners, color: Rgb, al
         return;
     }
     let c = corners.fit(r);
-    for y in clip[1]..clip[3] {
-        let mut run = Run::new(clip[0], y);
-        for x in clip[0]..clip[2] {
-            let full = u32::from(cover(r, c, x, y, s));
-            run.push(t, ((full * u32::from(alpha) + 127) / 255) as u8, color);
+    let mut y = clip[1];
+    while y < clip[3] {
+        let (x0, x1) = solid_span(r, c, y);
+        // the rows without a corner go together
+        let mut end = y + 1;
+        while (x0, x1) == (r[0], r[2]) && end < clip[3] && solid_span(r, c, end) == (x0, x1) {
+            end += 1;
         }
-        run.flush(t, color);
+        veil(t, intersect([x0, y, x1, end], clip), color, alpha);
+        for (from, to) in [(r[0], x0), (x1, r[2])] {
+            let (from, to) = (from.max(clip[0]), to.min(clip[2]));
+            let mut run = Run::new(from, y);
+            for x in from..to {
+                run.push(t, ((u32::from(cover(r, c, x, y, s)) * u32::from(alpha) + 127) / 255) as u8, color);
+            }
+            run.flush(t, color);
+        }
+        y = end;
+    }
+}
+
+/// A translucent rectangle: the same coverage in every row.
+fn veil(t: &mut dyn Target, r: Rect, color: Rgb, alpha: u8) {
+    let row = [alpha; RUN];
+    for y in r[1]..r[3] {
+        let mut x = r[0];
+        while x < r[2] {
+            let width = (r[2] - x).min(RUN as i32);
+            t.mask(x, y, &Mask { width, height: 1, stride: width as usize, depth: MaskDepth::A8, bits: &row[..width as usize] }, color);
+            x += width;
+        }
     }
 }
 
@@ -356,7 +380,8 @@ pub fn shadow(t: &mut dyn Target, r: Rect, radius: i32, blur: i32, dy: i32, alph
             // distance, in 1/16 pixel, from the pixel centre to the rounded border
             let dx = (core[0] - x).max(x + 1 - core[2]).max(0) * 16;
             let dy = (core[1] - y).max(y + 1 - core[3]).max(0) * 16;
-            let d = isqrt((dx * dx + dy * dy) as u32) as i32 - rad * 16;
+            // most pixels are straight above, below or beside the border
+            let d = if dx == 0 || dy == 0 { dx + dy } else { isqrt((dx * dx + dy * dy) as u32) as i32 } - rad * 16;
             let left = (blur * 16 - d.max(0)).max(0);
             // quadratic falloff
             let a = i64::from(left) * i64::from(left) * i64::from(alpha) / i64::from(blur * 16 * blur * 16);
@@ -493,21 +518,64 @@ pub fn line16(t: &mut dyn Target, from: (i32, i32), to: (i32, i32), w: i32, colo
     sampled(t, area, color, s, quick, |x, y| within(x, y, h));
 }
 
-/// A filled polygon (even-odd rule).
+/// Most sides of a polygon.
+const SIDES: usize = 32;
+
+/// A filled polygon (even-odd rule) of at most 32 sides; more are ignored.
 pub fn polygon16(t: &mut dyn Target, points: &[(i32, i32)], color: Rgb, s: Smoothing) {
+    let points = &points[..points.len().min(SIDES)];
     let Some(&last) = points.last() else { return };
     let (mut x0, mut y0, mut x1, mut y1) = (last.0, last.1, last.0, last.1);
     for p in points {
         (x0, y0, x1, y1) = (x0.min(p.0), y0.min(p.1), x1.max(p.0), y1.max(p.1));
     }
-    sampled(t, around(x0, y0, x1, y1), color, s, |_, _| None, |x, y| {
-        let (mut a, mut odd) = (last, false);
-        for &b in points {
-            if (a.1 > y) != (b.1 > y) && x < a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1) {
-                odd = !odd;
+    let clip = intersect(around(x0, y0, x1, y1), t.clip());
+    for y in clip[1]..clip[3] {
+        // where each of the four lines of samples of this row enters and leaves
+        let mut cross = [[i32::MAX; SIDES]; 4];
+        let mut count = [0; 4];
+        for (row, sy) in [2, 6, 10, 14].into_iter().enumerate() {
+            let y = y * 16 + sy;
+            let mut a = last;
+            for &b in points {
+                if (a.1 > y) != (b.1 > y) {
+                    cross[row][count[row]] = a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1);
+                    count[row] += 1;
+                }
+                a = b;
             }
-            a = b;
+            cross[row][..count[row]].sort_unstable();
         }
-        odd
-    });
+        let mut x = clip[0];
+        let mut run = Run::new(x, y);
+        while x < clip[2] {
+            // up to the next pixel a border crosses, all pixels are the same
+            let mut n = 0;
+            let mut same = clip[2];
+            for (row, cross) in cross.iter().enumerate() {
+                let cross = &cross[..count[row]];
+                for sx in [2, 6, 10, 14] {
+                    n += (cross.partition_point(|c| *c <= x * 16 + sx) & 1) as u32;
+                }
+                let next = cross.partition_point(|c| *c < x * 16);
+                if let Some(c) = cross.get(next) {
+                    same = same.min(c >> 4);
+                }
+            }
+            if n == 16 && same > x + 1 {
+                run.flush(t, color);
+                t.fill([x, y, same, y + 1], color);
+                x = same;
+                run = Run::new(x, y);
+            } else if n == 0 && same > x + 1 {
+                run.flush(t, color);
+                x = same;
+                run = Run::new(x, y);
+            } else {
+                run.push(t, level(n, s), color);
+                x += 1;
+            }
+        }
+        run.flush(t, color);
+    }
 }

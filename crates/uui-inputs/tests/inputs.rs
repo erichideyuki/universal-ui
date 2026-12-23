@@ -3,16 +3,19 @@
 //! Behaviour of the fields, through the tree.
 
 use uui_core::{
-    Action, Align, Arrange, Button as Pointer, Checked, ColorRole, Extent, Flex, Key, Measure, Mods, NodeId, Paint, Rect, Role, Ui, UiEvent, Widget,
+    Action, Align, Arrange, Button as Pointer, Checked, ColorRole, Common, Extent, Flex, Key, Measure, Mods, NodeId, Paint, Part, Rect, Rgb, Role, Scale, Size, State, TextRole, Ui, UiEvent, Value,
+    Widget,
 };
+use uui_controls::ListItem;
 use uui_inputs::{Chip, ChipField, ComboBox, NumberField, SearchField, SegmentedButton, Select, TextArea, TextField};
-use uui_testkit::{Plain, assert_partial_repaint, check, click, press, shot_ui};
+use uui_testkit::marks::SCALES;
+use uui_testkit::{Plain, Recorder, Shot, assert_partial_repaint, check, click, press, shot_ui};
 
 const SHIFT: Mods = Mods { shift: true, ctrl: false, alt: false, meta: false };
 const CTRL: Mods = Mods { shift: false, ctrl: true, alt: false, meta: false };
 
 fn ui() -> Ui {
-    uui_testkit::ui(Box::new(Plain), Box::new(Plain), (400, 400), Flex::column().pad(8).gap(8).align(Align::Start))
+    uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (400, 400), Flex::column().pad(8).gap(8).align(Align::Start))
 }
 
 fn one(widget: impl Widget) -> (Ui, NodeId) {
@@ -361,6 +364,32 @@ fn combo_box_filters_while_the_focus_stays() {
 }
 
 #[test]
+fn combo_box_takes_what_is_highlighted_and_keeps_its_list() {
+    let (mut ui, id) = focused(ComboBox::new("Number", (0..20).map(|i| ListItem::new(&i.to_string()))));
+    let list = |ui: &mut Ui| ui.access().into_iter().find(|n| n.access.role == Role::List).expect("open").id;
+    let row = |ui: &mut Ui, name: &str| ui.access().into_iter().find(|n| n.access.role == Role::ListItem && n.access.name == name).map(|n| n.rect);
+    press(&mut ui, Key::Down);
+    let first = list(&mut ui);
+    // the last row with the pointer over it, and the key after it
+    let r = row(&mut ui, "3").unwrap();
+    ui.pointer_move(r[0] + 5, r[1] + 5);
+    assert_eq!(shown(&ui, id).1, Some(3));
+    press(&mut ui, Key::Down);
+    assert_eq!(shown(&ui, id).1, Some(4));
+    for _ in 0..8 {
+        press(&mut ui, Key::Down);
+    }
+    // going back up inside the rows in view does not scroll
+    let top = row(&mut ui, "10").unwrap();
+    press(&mut ui, Key::Up);
+    assert_eq!((row(&mut ui, "10"), shown(&ui, id).1), (Some(top), Some(11)));
+    assert_eq!(list(&mut ui), first);
+    ui.pointer_move(top[0] + 5, top[1] + 5);
+    press(&mut ui, Key::Enter);
+    assert_eq!((ui.get::<ComboBox>(id).unwrap().value(), ui.layer_count()), ("10", 0));
+}
+
+#[test]
 fn combo_box_escape_click_and_restriction() {
     let (mut ui, id) = combo();
     typed(&mut ui, "b");
@@ -485,7 +514,7 @@ impl Widget for Back {
 
 #[test]
 fn sheet() {
-    let mut ui = uui_testkit::ui(Box::new(Plain), Box::new(Plain), (760, 620), Back);
+    let mut ui = uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (760, 620), Back);
     let root = ui.root();
     let [a, b, c] = [0, 1, 2].map(|_| ui.add(root, Flex::column().gap(8).align(Align::Start)));
     ui.add(a, TextField::new("Label").placeholder("Placeholder"));
@@ -585,4 +614,262 @@ fn the_mouse_selects_in_a_chip_field_as_in_a_text_field() {
     ui.pointer_up(r[2] - 10, y);
     press(&mut ui, Key::Delete);
     assert_eq!(ui.get::<ChipField>(id).unwrap().typed(), "");
+}
+
+fn pixels_that_differ(a: &Shot, b: &Shot) -> Option<Rect> {
+    let mut out: Option<Rect> = None;
+    for y in 0..a.height {
+        for x in 0..a.width {
+            if a.at(x, y) != b.at(x, y) {
+                let r = out.get_or_insert([x, y, x + 1, y + 1]);
+                *r = [r[0].min(x), r[1].min(y), r[2].max(x + 1), r[3].max(y + 1)];
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_caret_and_the_selection_fit_the_letters() {
+    const TEXT: Rgb = 0x202020;
+    for scale in SCALES {
+        let widgets: [fn(&mut Ui) -> NodeId; 3] = [
+            |ui| ui.add(ui.root(), TextField::new("Name")),
+            |ui| ui.add(ui.root(), TextArea::new("Name")),
+            |ui| ui.add(ui.root(), ChipField::new("Name")),
+        ];
+        for add in widgets {
+            let mut ui = ui();
+            ui.set_scale(scale);
+            let id = add(&mut ui);
+            ui.resize(900, 400);
+            ui.focus_on(Some(id));
+            typed(&mut ui, "abcdef");
+            for _ in 0..3 {
+                press(&mut ui, Key::Left);
+            }
+            let lit = shot_ui(&mut ui, (900, 400));
+            ui.take_damage();
+            let due = ui.next_wake().expect("blinks");
+            ui.tick(due);
+            let damage = ui.take_damage();
+            let dark = shot_ui(&mut ui, (900, 400));
+            let caret = pixels_that_differ(&lit, &dark).expect("a caret");
+            assert_eq!(caret[2] - caret[0], ui.env.stroke(1), "{scale:?}");
+            assert!(damage.len() == 1 && damage[0][2] - damage[0][0] < ui.env.px(10), "only the caret is painted again: {damage:?}");
+            // the letters are blocks with a pixel between them
+            let r = ui.rect(id);
+            let foot = (caret[1]..caret[3]).rev().find(|y| (r[0]..r[2]).filter(|x| dark.at(*x, *y) == TEXT).count() > 6).expect("letters");
+            let starts: Vec<i32> = (r[0] + 1..r[2]).filter(|x| dark.at(*x, foot) == TEXT && dark.at(x - 1, foot) != TEXT).collect();
+            assert_eq!((starts.len(), starts[3]), (6, caret[0]), "{scale:?}");
+            // ascent above the baseline and descent below it
+            let m = ui.env.metrics(uui_core::TextRole::Body);
+            assert_eq!([caret[1], caret[3]], [foot + 1 - m.ascent, foot + 1 + m.descent], "{scale:?}");
+            ui.key(Key::End, SHIFT);
+            ui.tick(due + 1);
+            let band = shot_ui(&mut ui, (900, 400));
+            let (x, y) = (starts[4], caret[1]);
+            assert_eq!([band.at(x, y), band.at(starts[2], y)], [0x3060C0, 0xFFFFFF], "{scale:?}");
+            assert_ne!(band.at(x, y - 1), 0x3060C0, "{scale:?}");
+        }
+    }
+}
+
+#[test]
+fn a_drop_down_list_has_its_own_height() {
+    for scale in SCALES {
+        let mut ui = ui();
+        ui.set_scale(scale);
+        ui.set_token("uui.size.select", Some(Value::Px(31)));
+        let ids = [
+            ui.add(ui.root(), TextField::new("")),
+            ui.add(ui.root(), Select::new("", ["One"])),
+            ui.add(ui.root(), ComboBox::new("", ["One"])),
+        ];
+        ui.layout();
+        let heights = ids.map(|id| ui.rect(id)[3] - ui.rect(id)[1]);
+        assert_eq!(heights, [scale.px(25), scale.px(31), scale.px(31)]);
+        assert_eq!(ui.rect(ids[1])[2] - ui.rect(ids[1])[0], scale.px(200).min(400 - 2 * scale.px(8)));
+    }
+}
+
+#[test]
+fn hovering_paints_only_the_two_segments_again() {
+    let (mut ui, id) = one(SegmentedButton::new("Day", &["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]));
+    let r = ui.rect(id);
+    let width = (r[2] - r[0]) / 7;
+    ui.pointer_move(r[0] + 3, r[1] + 5);
+    ui.take_damage();
+    for i in 1..7 {
+        ui.pointer_move(r[0] + i * width + 3, r[1] + 5);
+        let d: i32 = ui.take_damage().iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum();
+        assert!(d > 0 && d < 3 * width * (r[3] - r[1]), "{d}");
+    }
+}
+
+#[test]
+fn the_arrows_of_a_number_field_are_a_mirror() {
+    for scale in SCALES {
+        for height in 20..34 {
+            let (mut ui, id) = one(NumberField::new("", -9, 9));
+            ui.set_scale(scale);
+            ui.set_token("uui.size.field", Some(Value::Px(height)));
+            ui.layout();
+            let r = ui.rect(id);
+            let s = shot_ui(&mut ui, (r[2] + 20, r[3] + 20));
+            let mid = r[2] - ui.env.size(Size::IconButtonWidth) * 3 / 8;
+            for dy in 0..(r[3] - r[1]) / 2 {
+                for x in mid - 4..mid + 4 {
+                    assert_eq!(s.at(x, r[1] + dy), s.at(x, r[3] - 1 - dy), "{x}, {dy} of {r:?} at {scale:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_field_without_the_focus_lets_the_host_sleep() {
+    type Add<'a> = &'a dyn Fn(&mut Ui, NodeId) -> NodeId;
+    let fields: [Add; 4] = [
+        &|ui, r| ui.add(r, TextField::new("Name")),
+        &|ui, r| ui.add(r, TextArea::new("Notes")),
+        &|ui, r| ui.add(r, NumberField::new("Copies", 0, 9)),
+        &|ui, r| ui.add(r, ChipField::new("Tags")),
+    ];
+    for add in fields {
+        let mut ui = ui();
+        let root = ui.root();
+        let id = add(&mut ui, root);
+        ui.layout();
+        ui.focus_on(Some(id));
+        for t in 1..5 {
+            ui.tick(t * 1000);
+        }
+        assert!(ui.next_wake().is_some());
+        ui.focus_on(None);
+        ui.tick(6000);
+        let _ = shot_ui(&mut ui, (400, 400));
+        assert_eq!((ui.next_wake(), ui.needs_paint()), (None, false));
+    }
+}
+
+#[test]
+fn an_edit_paints_its_lines_only() {
+    let size = (400, 400);
+    for scale in [Scale::ONE, Scale::ratio(3, 2)] {
+        let (mut ui, id) = focused(TextArea::new("Notes").width(160).rows(6).text("one two three four\nfive\nsix"));
+        ui.set_scale(scale);
+        ui.layout();
+        ui.focus_on(None);
+        ui.focus_on(Some(id));
+        let mut kept = shot_ui(&mut ui, size);
+        let mut act = |ui: &mut Ui, name: &str| -> i32 {
+            let mut tall = 0;
+            for d in ui.take_damage() {
+                tall = tall.max(d[3] - d[1]);
+                let part = uui_testkit::shot(size.0, size.1, 0xff00ff, |t| {
+                    t.set_clip(d);
+                    ui.paint(t);
+                });
+                for y in d[1]..d[3] {
+                    for x in d[0]..d[2] {
+                        kept.pixels[(y * size.0 + x) as usize] = part.at(x, y);
+                    }
+                }
+            }
+            let whole = shot_ui(ui, size);
+            assert_eq!(pixels_that_differ(&kept, &whole), None, "{name} at {scale:?}");
+            tall
+        };
+        let r = ui.rect(id);
+        let line = ui.env.line(TextRole::Body);
+        ui.type_char('a');
+        assert!(act(&mut ui, "a letter") <= 3 * line, "of {r:?}");
+        type Act<'a> = &'a dyn Fn(&mut Ui);
+        let few: [(&str, Act); 14] = [
+            ("wrapping", &|ui| typed(ui, "bcd efgh ijkl")),
+            ("down", &|ui| _ = press(ui, Key::Down)),
+            ("select", &|ui| _ = ui.key(Key::Down, SHIFT)),
+            ("select more", &|ui| _ = ui.key(Key::Left, SHIFT)),
+            ("replace", &|ui| _ = ui.type_char('Z')),
+            ("new line", &|ui| _ = press(ui, Key::Enter)),
+            ("back", &|ui| _ = press(ui, Key::Backspace)),
+            ("blink", &|ui| ui.tick(ui.env.clock + 700)),
+            ("after the blink", &|ui| _ = press(ui, Key::Left)),
+            ("press", &|ui| tap(ui, r[0] + 30, r[1] + 50, 1)),
+            ("word", &|ui| tap(ui, r[0] + 30, r[1] + 50, 2)),
+            ("many lines", &|ui| ui.paste("1\n2\n3\n4\n5\n6\n7\n8")),
+            ("all", &|ui| _ = ui.key(Key::Letter('a'), CTRL)),
+            ("nothing", &|ui| _ = press(ui, Key::Delete)),
+        ];
+        for (name, f) in few {
+            f(&mut ui);
+            act(&mut ui, name);
+        }
+        assert_eq!(text_of_area(&ui, id), "");
+    }
+}
+
+fn text_of_area(ui: &Ui, id: NodeId) -> String {
+    ui.get::<TextArea>(id).unwrap().value().into()
+}
+
+/// The arrow of a held spin button goes where the theme moves its content.
+#[test]
+fn a_pushed_spin_button_moves_its_arrow() {
+    let (mut ui, id) = one(NumberField::new("", -9, 9));
+    let r = ui.rect(id);
+    let size = (r[2] + 20, r[3] + 20);
+    let x = r[2] - ui.env.size(Size::IconButtonWidth) * 3 / 8;
+    // the ink of the arrow in the upper half, away from the lines around it
+    let top = |s: &Shot| (r[1] + 3..(r[1] + r[3]) / 2).find(|y| (x - 5..x + 5).any(|x| s.at(x, *y) & 0xFF < 0x60)).expect("an arrow");
+    let rest = top(&shot_ui(&mut ui, size));
+    ui.pointer_down(x, r[1] + 5, 1, uui_core::Button::Main, Mods::default());
+    assert_eq!(top(&shot_ui(&mut ui, size)), rest + 1);
+}
+
+/// With a theme that draws it, a list to choose from is a button: it has the
+/// states of one, and its drop button none. The others get a field.
+#[test]
+fn a_select_is_a_part_of_its_own() {
+    let look = Recorder::default();
+    let mut ui = uui_testkit::ui(Box::new(look.clone()), Box::new(Plain::default()), (400, 400), Flex::column().pad(8).align(Align::Start));
+    let id = ui.add(ui.root(), Select::new("Size", ["Small", "Large"]));
+    let combo = ui.add(ui.root(), ComboBox::new("Name", ["Ann", "Bob"]));
+    ui.layout();
+    let state = |ui: &mut Ui| {
+        look.log.borrow_mut().clear();
+        let _ = shot_ui(ui, (400, 400));
+        let drop = look.log.borrow().iter().filter(|(p, ..)| *p == Part::DropButton).map(|d| d.2).collect::<Vec<_>>();
+        (look.painted(|c| matches!(c, Common::Select { .. })), drop)
+    };
+    let (select, _) = state(&mut ui);
+    assert!(!select.is_empty());
+    // what can be typed in stays a field
+    assert!(!look.painted(|c| matches!(c, Common::Combo { .. })).is_empty());
+    let combo = ui.rect(combo);
+    assert!(select.iter().all(|(r, _)| r[1] < combo[1]));
+    let r = select[0].0;
+    ui.pointer_move((r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
+    let (select, drop) = state(&mut ui);
+    assert!(select[0].1.has(State::HOT) && !drop[0].has(State::HOT));
+    click(&mut ui, id);
+    let (select, drop) = state(&mut ui);
+    assert!(select[0].1.has(State::OPEN) && !drop[0].has(State::OPEN));
+}
+
+/// The segment after the chosen one is told, for the line between them, and the
+/// labels have a text of their own.
+#[test]
+fn segments_know_of_the_chosen_neighbour() {
+    let look = Recorder::default();
+    let mut ui = uui_testkit::ui(Box::new(look.clone()), Box::new(Plain::default()), (400, 100), Flex::column().align(Align::Start));
+    let id = ui.add(ui.root(), SegmentedButton::new("Range", &["Day", "Week", "Month"]).selected(1));
+    let _ = shot_ui(&mut ui, (400, 100));
+    let after: Vec<bool> = look.painted(|c| matches!(c, Common::Segment(_))).iter().map(|(_, s)| s.has(State::AFTER_SELECTED)).collect();
+    assert_eq!(after, [false, false, true]);
+    let before = ui.rect(id);
+    assert!(ui.set_token("uui.text.segment.size", Some(Value::Px(24))));
+    ui.layout();
+    assert!(ui.rect(id)[2] > before[2]);
 }

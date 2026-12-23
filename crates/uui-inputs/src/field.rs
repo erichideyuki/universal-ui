@@ -8,7 +8,7 @@ use alloc::string::String;
 use uui_core::shape::{intersect, is_empty};
 use uui_core::*;
 
-/// Width of a field that was not given one.
+/// Width of a field that was not given one, in logical pixels.
 pub(crate) const WIDTH: i32 = 200;
 
 /// Half a blink of the caret, in milliseconds.
@@ -21,7 +21,14 @@ pub(crate) struct Frame {
     pub helper: String,
     pub error: Option<String>,
     pub kind: FieldKind,
+    /// In logical pixels.
     pub width: i32,
+    /// Height of the box: a field, or a drop-down list.
+    pub height: Size,
+    /// It is a list to choose from, and not a box to type in.
+    pub list: bool,
+    /// It is the box of a combo box: text, and something that drops.
+    pub combo: bool,
 }
 
 /// Where the pieces are.
@@ -35,7 +42,7 @@ pub(crate) struct Boxes {
 
 impl Frame {
     pub fn new(label: &str) -> Frame {
-        Frame { label: label.into(), helper: String::new(), error: None, kind: FieldKind::default(), width: WIDTH }
+        Frame { label: label.into(), helper: String::new(), error: None, kind: FieldKind::default(), width: WIDTH, height: Size::Field, list: false, combo: false }
     }
 
     /// The label is in the box, or over its border.
@@ -48,7 +55,7 @@ impl Frame {
         if self.label.is_empty() || self.kind == FieldKind::Search {
             0
         } else if !self.inside(env) {
-            env.line(TextRole::Body) + 2
+            env.line(TextRole::Body) + env.px(2)
         } else if self.kind == FieldKind::Outlined {
             // the floating label straddles the top border
             env.line(TextRole::Small) / 2
@@ -59,17 +66,31 @@ impl Frame {
 
     /// Height of a one-line box.
     pub fn line_box(&self, env: &Env) -> i32 {
-        let body = env.line(TextRole::Body);
-        let own = if self.inside(env) && self.kind == FieldKind::Filled { env.line(TextRole::Small) + body + 4 } else { body + 4 };
-        env.style.size(Size::Field).max(own)
+        env.size(self.height).max(self.lines(env) + env.px(4))
+    }
+
+    /// Height of the value and of the label above it inside the box.
+    fn lines(&self, env: &Env) -> i32 {
+        let label = if self.inside(env) && self.kind == FieldKind::Filled { env.line(TextRole::Small) } else { 0 };
+        label + env.line(TextRole::Body)
     }
 
     fn foot(&self, env: &Env) -> i32 {
-        if self.helper.is_empty() && self.error.is_none() { 0 } else { env.line(TextRole::Small) + 2 }
+        if self.helper.is_empty() && self.error.is_none() { 0 } else { env.line(TextRole::Small) + env.px(2) }
     }
 
     pub fn measure(&self, env: &Env, max: Extent, boxed: i32) -> Extent {
-        (self.width.min(max.0), self.head(env) + boxed + self.foot(env))
+        (env.px(self.width).min(max.0), self.head(env) + boxed + self.foot(env))
+    }
+
+    /// The part of the box.
+    pub fn part(&self, notch: Option<(i16, i16)>) -> Common {
+        let kind = self.kind;
+        match () {
+            () if self.list => Common::Select { kind, notch },
+            () if self.combo => Common::Combo { kind, notch },
+            () => Common::Field { kind, notch },
+        }
     }
 
     /// The box takes what the label and the helper leave, up to `boxed`.
@@ -78,13 +99,20 @@ impl Frame {
         let top = r[1] + head;
         let bottom = (top + boxed).min(r[3] - self.foot(env));
         let inside = self.inside(env);
-        let pad = env.style.size(Size::FieldPad);
+        let pad = env.size(Size::FieldPad);
         Boxes {
             label: if inside { [r[0], r[1], r[0], r[1]] } else { [r[0], r[1], r[2], top] },
             boxed: [r[0], top, r[2], bottom],
             helper: [r[0] + if inside { pad } else { 0 }, bottom, r[2], r[3].min(bottom + self.foot(env))],
             inside,
         }
+    }
+
+    /// `inner`, a rectangle for what works inside the box, cut above the line at the foot of the box. The line is taken
+    /// as thick as it is with the focus, so that nothing moves when the focus comes.
+    pub fn above_line(&self, env: &Env, boxed: Rect, inner: Rect) -> Rect {
+        let bottom = env.content(Part::Common(self.part(None)), boxed, State::FOCUSED)[3];
+        [inner[0], inner[1], inner[2], inner[3].min(bottom)]
     }
 
     pub fn state(&self, state: State, focused: bool) -> State {
@@ -95,7 +123,7 @@ impl Frame {
     /// Area of the value inside the box: below a floating label when the box
     /// is filled.
     pub fn value_area(&self, env: &Env, b: &Boxes) -> Rect {
-        let pad = env.style.size(Size::FieldPad);
+        let pad = env.size(Size::FieldPad);
         let r = b.boxed;
         let top = if b.inside && self.kind == FieldKind::Filled { r[1] + env.line(TextRole::Small) } else { r[1] };
         [r[0] + pad, top, r[2] - pad, r[3]]
@@ -115,19 +143,27 @@ impl Frame {
         let floats = b.inside && raised && self.kind == FieldKind::Outlined;
         let width = if floats { cx.env.width(TextRole::Small, &self.label) } else { 0 };
         let left = start - b.boxed[0];
-        let notch = floats.then(|| ((left - 4) as i16, (width + 8) as i16));
-        cx.common(Common::Field { kind: self.kind, notch }, b.boxed, state);
+        let around = cx.px(4);
+        let notch = floats.then(|| ((left - around) as i16, (width + 2 * around) as i16));
+        cx.common(self.part(notch), b.boxed, state);
         if !self.label.is_empty() && self.kind != FieldKind::Search {
             let (role, r, color) = if !b.inside {
                 (TextRole::Body, b.label, if state.has(State::DISABLED) { ColorRole::TextDisabled } else { ColorRole::Text })
             } else if floats {
-                (TextRole::Small, [start, b.boxed[1] - small / 2, start + width, b.boxed[1] - small / 2 + small], tint)
+                {
+                let top = mid(b.boxed[1], b.boxed[1] + cx.env.stroke(1), small);
+                (TextRole::Small, [start, top, start + width, top + small], tint)
+            }
             } else if raised {
-                (TextRole::Small, [start, b.boxed[1] + 2, b.boxed[2] - 4, b.boxed[1] + 2 + small], tint)
+                {
+                // the label and the value together are in the middle of the box
+                let top = mid(b.boxed[1], b.boxed[1] + self.line_box(cx.env), self.lines(cx.env));
+                (TextRole::Small, [start, top, b.boxed[2] - around, top + small], tint)
+            }
             } else {
                 // in a tall box it rests on the first line
                 let bottom = b.boxed[3].min(b.boxed[1] + self.line_box(cx.env));
-                (TextRole::Body, [start, b.boxed[1], b.boxed[2] - 4, bottom], dim)
+                (TextRole::Body, [start, b.boxed[1], b.boxed[2] - around, bottom], dim)
             };
             let color = cx.color(color);
             cx.text(role, &self.label, r, Align::Start, color);
@@ -155,26 +191,32 @@ impl Frame {
 
 /// Horizontal distance from the start of `text` to the byte `at`.
 pub(crate) fn x_of(env: &mut Env, text: &str, at: usize) -> i32 {
-    env.advances(TextRole::Body, text)[..at].iter().sum()
+    env.edges(TextRole::Body, text)[at]
 }
 
 /// The byte position nearest to `x` pixels from the start of `text`.
 pub(crate) fn byte_at(env: &mut Env, text: &str, x: i32) -> usize {
-    let advances = env.advances(TextRole::Body, text);
-    let mut left = 0;
+    let edges = env.edges(TextRole::Body, text);
     for (i, c) in text.char_indices() {
-        let w: i32 = advances[i..i + c.len_utf8()].iter().sum();
-        if x < left + (w + 1) / 2 {
+        if x < (edges[i] + edges[i + c.len_utf8()] + 1) / 2 {
             return i;
         }
-        left += w;
     }
     text.len()
 }
 
 /// Scroll of a line that keeps the caret inside `room`, starting at `from`.
-pub(crate) fn scroll_for(from: i32, caret: i32, text: i32, room: i32) -> i32 {
-    from.max(caret + 1 - room).min(caret).clamp(0, (text + 1 - room).max(0))
+pub(crate) fn scroll_for(env: &Env, from: i32, caret: i32, text: i32, room: i32) -> i32 {
+    // the caret stands after the last letter
+    let room = room - env.stroke(1);
+    from.max(caret - room).min(caret).clamp(0, (text - room).max(0))
+}
+
+/// Where the caret of a line painted by [`Line`] is.
+pub(crate) fn caret_rect(env: &mut Env, area: Rect, scroll: i32, text: &str, at: usize) -> Rect {
+    let x = area[0] - scroll + x_of(env, text, at);
+    let (top, bottom) = env.letters(TextRole::Body, area);
+    [x, top, x + env.stroke(1), bottom]
 }
 
 /// One line of editable text.
@@ -187,6 +229,8 @@ pub(crate) struct Line<'a> {
     /// Byte position of a caret to show.
     pub caret: Option<usize>,
     pub color: Rgb,
+    /// One of several lines: the selection reaches the next one.
+    pub joined: bool,
 }
 
 impl Line<'_> {
@@ -197,17 +241,18 @@ impl Line<'_> {
         if is_empty(clip) {
             return;
         }
-        let height = cx.env.line(TextRole::Body);
-        let top = self.area[1] + (self.area[3] - self.area[1] - height) / 2;
+        let (top, bottom) = cx.env.letters(TextRole::Body, self.area);
         let left = self.area[0] - self.scroll;
+        let edges = cx.env.edges(TextRole::Body, self.text);
         let width = cx.env.width(TextRole::Body, self.text);
-        let whole = [left, self.area[1], left + width + 1, self.area[3]];
+        // the room past the text is for a last letter that leans out
+        let whole = [left, self.area[1], (left + width).max(self.area[2]), self.area[3]];
         cx.target.set_clip(clip);
         cx.env.draw_text(cx.target, TextRole::Body, self.text, whole, Align::Start, self.color);
         let (a, b) = self.selection;
         if a != b {
-            let (from, to) = (left + x_of(cx.env, self.text, a), left + x_of(cx.env, self.text, b));
-            let mark = intersect(clip, [from, top, to, top + height]);
+            let end = if self.joined { top + self.area[3] - self.area[1] } else { bottom };
+            let mark = intersect(clip, [left + edges[a], top, left + edges[b], end]);
             if !is_empty(mark) {
                 let (back, over) = (cx.color(ColorRole::Selection), cx.color(ColorRole::OnSelection));
                 cx.target.set_clip(mark);
@@ -217,8 +262,9 @@ impl Line<'_> {
             }
         }
         if let Some(at) = self.caret {
-            let x = left + x_of(cx.env, self.text, at);
-            cx.target.fill([x, top + 1, x + 1, top + height - 1], self.color);
+            let x = left + edges[at];
+            let thick = cx.env.stroke(1);
+            cx.target.fill([x, top, x + thick, bottom], self.color);
         }
         cx.target.set_clip(old);
     }
@@ -228,6 +274,8 @@ impl Line<'_> {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Blink {
     off: bool,
+    /// From the first press or key in the field until the focus leaves.
+    running: bool,
 }
 
 impl Blink {
@@ -235,24 +283,35 @@ impl Blink {
         !self.off
     }
 
-    /// Shows the caret and starts again; after a key or a press.
+    /// Shows the caret and starts again, after a key or a press; the field is
+    /// painted again.
     pub fn restart(&mut self, cx: &mut EventCx<'_>) {
-        self.off = false;
-        if cx.env.motion {
-            cx.wake_at(cx.env.clock.wrapping_add(BLINK));
-        }
+        self.show(cx);
         cx.redraw();
     }
 
-    pub fn tick(&mut self, cx: &mut EventCx<'_>) {
+    /// The same, for a field that asks for the paint of its caret.
+    pub fn show(&mut self, cx: &mut EventCx<'_>) {
+        (self.off, self.running) = (false, true);
+        if cx.env.motion {
+            cx.wake_at(cx.env.clock.wrapping_add(BLINK));
+        }
+    }
+
+    /// `caret` is where it is, for only that to be painted.
+    pub fn tick(&mut self, cx: &mut EventCx<'_>, caret: Rect) {
+        // asked before the focus left: nothing wakes the host any more
+        if !self.running {
+            return;
+        }
         self.off = !self.off && cx.env.motion;
         if cx.env.motion {
             cx.wake_at(cx.env.clock.wrapping_add(BLINK));
         }
-        cx.redraw();
+        cx.redraw_in(caret);
     }
 
     pub fn stop(&mut self) {
-        self.off = false;
+        (self.off, self.running) = (false, false);
     }
 }

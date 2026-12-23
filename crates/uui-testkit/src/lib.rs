@@ -12,8 +12,11 @@
 #![warn(missing_docs)]
 
 pub mod every;
+pub mod marks;
 mod plain;
+mod recorder;
 pub use plain::Plain;
+pub use recorder::Recorder;
 
 use std::path::Path;
 
@@ -22,7 +25,8 @@ use uui_render_soft::Pixels;
 use uui_text::{FontId, FontMetrics, FontSpec, Text, TextEngine};
 
 /// A text engine with synthetic glyphs: each character is a block half as wide
-/// as the font size (a space is empty).
+/// as the font size and 7/10 as high (a space is empty). Everything is in whole
+/// pixels, so an advance never depends on what comes before.
 #[derive(Default)]
 pub struct BlockText {
     fonts: Vec<(i32, u16)>,
@@ -37,7 +41,7 @@ impl BlockText {
 
 impl TextEngine for BlockText {
     fn open(&mut self, spec: &FontSpec<'_>) -> FontId {
-        self.fonts.push((spec.height.abs(), spec.weight));
+        self.fonts.push(((spec.height64.abs() + 32) >> 6, spec.weight));
         FontId(self.fonts.len() as u32 - 1)
     }
 
@@ -46,11 +50,11 @@ impl TextEngine for BlockText {
     fn metrics(&self, font: FontId) -> FontMetrics {
         let size = self.fonts[font.0 as usize].0;
         let (ascent, descent) = (size, size / 4);
-        FontMetrics { height: ascent + descent, ascent, descent, average_width: self.advance(font), max_width: self.advance(font), ..FontMetrics::default() }
+        FontMetrics { height: ascent + descent, ascent, descent, cap64: size * 7 / 10 * 64, average_width: self.advance(font), max_width: self.advance(font), ..FontMetrics::default() }
     }
 
     fn advances(&mut self, font: FontId, text: Text<'_>, out: &mut [i32]) {
-        let w = self.advance(font);
+        let w = self.advance(font) * 64;
         match text {
             Text::Utf8(s) => {
                 out.fill(0);

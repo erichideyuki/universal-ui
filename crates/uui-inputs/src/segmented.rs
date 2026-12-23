@@ -90,9 +90,9 @@ impl SegmentedButton {
 
     /// Width of one segment: all are equal.
     fn segment_width(&self, env: &mut Env) -> i32 {
-        let pad = env.style.size(Size::ButtonPad);
-        let icon = if self.icons.is_empty() { 0 } else { env.style.size(Size::Icon) + env.style.size(Size::Gap) };
-        self.labels.iter().map(|l| env.width(TextRole::Button, l)).max().unwrap_or(0) + icon + 2 * pad
+        let pad = env.size(Size::ButtonPad);
+        let icon = if self.icons.is_empty() { 0 } else { env.size(Size::ButtonIcon) + env.size(Size::Gap) };
+        self.labels.iter().map(|l| env.width(TextRole::Segment, l)).max().unwrap_or(0) + icon + 2 * pad
     }
 
     fn rects(&self, r: Rect) -> Vec<Rect> {
@@ -121,7 +121,7 @@ impl SegmentedButton {
 impl Widget for SegmentedButton {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let w = self.segment_width(cx.env) * self.labels.len() as i32;
-        (w.min(max.0), cx.size(Size::Segment))
+        (w.min(max.0), cx.env.row(Size::Segment, TextRole::Segment))
     }
 
     fn focusable(&self) -> bool {
@@ -133,30 +133,32 @@ impl Widget for SegmentedButton {
         let base = cx.state.at_rest();
         cx.common(Common::SegmentTrack, r, base);
         let n = self.labels.len();
+        let edge = cx.px(2);
         for (i, q) in self.rects(r).into_iter().enumerate() {
             let st = base
                 .when(self.on[i], State::SELECTED)
+                .when(i > 0 && self.on[i - 1], State::AFTER_SELECTED)
                 .when(cx.state.has(State::FOCUSED) && self.cursor == i, State::FOCUSED);
             let st = self.track.state(cx.state, st, i);
             let part = Common::Segment(Place::of(i, n));
             cx.common(part, q, st);
             match self.icons.get(i) {
                 Some(&icon) => {
-                    let (side, gap) = (cx.size(Size::Icon), cx.size(Size::Gap));
-                    let width = cx.env.width(TextRole::Button, &self.labels[i]);
-                    let left = q[0] + ((q[2] - q[0] - side - gap - width) / 2).max(2);
+                    let (side, gap) = (cx.size(Size::ButtonIcon), cx.size(Size::Gap));
+                    let width = cx.env.width(TextRole::Segment, &self.labels[i]);
+                    let left = mid(q[0], q[2], side + gap + width).max(q[0] + edge);
                     let color = cx.label(part, st);
                     draw_icon(cx.target, icon, [left, q[1], left + side, q[3]], side, color, false);
-                    cx.label_text(TextRole::Button, part, st, &self.labels[i], [left + side + gap, q[1], q[2] - 2, q[3]], Align::Start);
+                    cx.label_text(TextRole::Segment, part, st, &self.labels[i], [left + side + gap, q[1], q[2] - edge, q[3]], Align::Start);
                 }
-                None => cx.label_text(TextRole::Button, part, st, &self.labels[i], [q[0] + 2, q[1], q[2] - 2, q[3]], Align::Centre),
+                None => cx.label_text(TextRole::Segment, part, st, &self.labels[i], [q[0] + edge, q[1], q[2] - edge, q[3]], Align::Centre),
             }
         }
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let rects = self.rects(cx.rect);
-        if let Some(pointer) = self.track.pointer(cx, event, among(&rects)) {
+        if let Some(pointer) = self.track.follow(cx, event, among(&rects), |i| rects[i]) {
             if let Pointer::Activate(i) = pointer {
                 self.choose(cx, i);
             }

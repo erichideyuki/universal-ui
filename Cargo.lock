@@ -38,10 +38,14 @@ dependencies = [
  "uui-render-soft",
  "uui-scene",
  "uui-surfaces",
+ "uui-testkit",
+ "uui-text",
  "uui-text-web",
  "uui-theme-era",
+ "uui-theme-ios",
  "uui-theme-macos",
  "uui-theme-material",
+ "uui-theme-winui",
 ]
 
 [[package]]
@@ -60,6 +64,7 @@ version = "0.0.0"
 dependencies = [
  "uui-controls",
  "uui-core",
+ "uui-render-soft",
  "uui-testkit",
 ]
 
@@ -70,7 +75,9 @@ dependencies = [
  "uui-controls",
  "uui-core",
  "uui-overlays",
+ "uui-render-soft",
  "uui-testkit",
+ "uui-theme-material",
 ]
 
 [[package]]
@@ -156,6 +163,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "uui-theme-ios"
+version = "0.0.0"
+dependencies = [
+ "uui-core",
+ "uui-render-soft",
+ "uui-scene",
+ "uui-testkit",
+ "uui-theme",
+]
+
+[[package]]
 name = "uui-theme-macos"
 version = "0.0.0"
 dependencies = [
@@ -171,6 +189,18 @@ name = "uui-theme-material"
 version = "0.0.0"
 dependencies = [
  "uui-core",
+ "uui-render-soft",
+ "uui-scene",
+ "uui-testkit",
+ "uui-theme",
+]
+
+[[package]]
+name = "uui-theme-winui"
+version = "0.0.0"
+dependencies = [
+ "uui-core",
+ "uui-render-soft",
  "uui-scene",
  "uui-testkit",
  "uui-theme",

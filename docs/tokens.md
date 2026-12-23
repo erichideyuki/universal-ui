@@ -1,0 +1,201 @@
+# Tokens
+
+A token is a value of the theme with a name, as in Material 3. An app changes the look and the layout by setting tokens,
+without writing a theme. The Tokens page of `docs/site` lists the ones of each theme and changes them live.
+
+## The names
+
+| names | where they exist | example |
+|---|---|---|
+| `uui.size.*`, `uui.corner.*`, `uui.color.*`, `uui.text.<role>.{size,line,weight}`, `uui.effect.*` | every theme | `uui.size.button` |
+| `md.ref.*` (reference), `md.sys.*` (role), `md.comp.*` (component) | the Material theme, with the names and values Material publishes (version 42.1.24) | `md.sys.color.primary` |
+| `md.density`, `md.ripple.*` | the Material theme; the names are ours | `md.density` |
+
+- In Material, a component token points to a role, and a role to the reference: changing `md.sys.color.primary` changes
+  every component that uses it.
+- A `uui.*` name stands for the `md.*` one of the same thing. When an app sets both, the `md.*` one wins, because it is
+  more specific.
+
+## The values
+
+| kind | written as |
+|---|---|
+| measure, in logical pixels | `32px`; `full` for the roundest corner |
+| colour | `#6750A4` or `#abc` |
+| number: a weight, a time in milliseconds, a step, on (1) or off (0) | `500` |
+| share | `8%` or `0.08` |
+
+A name the theme does not have, or a value of another kind, is refused and changes nothing. The theme converts
+measures to display pixels, so a token never has to know the scale.
+
+## In Rust
+
+```rust
+ui.set_token("uui.size.button", Some(Value::Px(34)));
+ui.set_token("uui.size.button", None); // back to the value of the theme
+```
+
+A new theme starts without changes: a host that keeps its tokens sets them again. `Style::token` reads one, and `Style::own_tokens` lists the names a theme has besides the `uui.*` ones. Tokens are
+resolved when something changes, never while painting.
+
+## On the web
+
+A token is a CSS variable, with hyphens in place of the dots:
+
+```css
+.stage { --uui-size-button: 34px; --md-sys-color-primary: #415F91; }
+```
+
+The documentation page reads the variables when an example gets its theme or its size, not on every frame. A page that
+changes a class at run time has to ask for them to be read again; there is no public call for that yet.
+
+## Density and effects
+
+- **`md.density`**, 0 to 3: each step takes 4 px of height from fields, menus and rows. Text, icons and corners stay.
+  Material is 0 and Material dense is 2.
+- **Buttons do not shrink by steps.** They only change which published size is the default one: `small` (40), or
+  `xsmall` (32) from step 2 on, with the padding, gap and icon Material publishes for it. `uui.size.button` changes the
+  button in use, whichever it is; `md.comp.button.small.*` and `md.comp.button.xsmall.*` (and those of `icon-button`)
+  change one size.
+- **`uui.effect.ripple`**: 0 leaves a flat pressed layer, for weak hardware. The times of the ripple are
+  `md.ripple.{grow,fade-in,least,fade-out}.duration`.
+- **`uui.effect.shadow`** and **`uui.effect.smooth`**: 0 drops the shadows, and cuts the corners hard.
+
+## The `uui.*` tokens
+
+The same texts are on the Tokens page, which also shows the values of each theme.
+
+| token | meaning |
+|---|---|
+| `uui.size.button` | Height of a button |
+| `uui.size.button-pad` | Space on each side of a button's label |
+| `uui.size.button-icon` | Side of the icon in a button |
+| `uui.size.button-gap` | Space between the icon and the label of a button |
+| `uui.size.button-min` | Smallest width of a button |
+| `uui.size.icon-button` | Side of an icon button |
+| `uui.size.icon-button-width` | Width of an icon button, when it is not square |
+| `uui.size.icon-button-icon` | Side of the icon in an icon button |
+| `uui.size.navigation-icon` | Side of the icon of an item of a navigation bar |
+| `uui.size.icon` | Side of an icon |
+| `uui.size.fab` | Side of a floating action button |
+| `uui.size.fab-pad` | Space on each side of the contents of a floating action button with a label |
+| `uui.size.fab-gap` | Space between the icon and the label of a floating action button |
+| `uui.size.field` | Height of a field, without a label above it |
+| `uui.size.select` | Height of a drop-down list |
+| `uui.size.field-pad` | Space on each side of a field's text |
+| `uui.size.check` | Side of the box of a check box |
+| `uui.size.radio` | Side of the circle of a radio button |
+| `uui.size.check-row` | Smallest height of the row of a check box, a radio button or a switch |
+| `uui.size.label-gap` | Space between the box of a check box or a radio button and its label |
+| `uui.size.switch-width` | Width of a switch |
+| `uui.size.switch-height` | Height of a switch |
+| `uui.size.slider-thumb` | Diameter or width of a slider thumb |
+| `uui.size.slider-thumb-height` | Height of a slider thumb |
+| `uui.size.slider-track` | Height of the area of a slider track |
+| `uui.size.progress` | Height of a progress bar |
+| `uui.size.tab` | Height of a tab |
+| `uui.size.tab-pad` | Space on each side of a tab's label |
+| `uui.size.segment` | Height of a segment |
+| `uui.size.chip` | Height of a chip |
+| `uui.size.row` | Height of a list row with one line |
+| `uui.size.row-2` | Height of a list row with two lines |
+| `uui.size.row-3` | Height of a list row with three lines |
+| `uui.size.tree-row` | Height of a tree row |
+| `uui.size.table-row` | Height of a table row |
+| `uui.size.list-inset` | Space between the highlight of a row and the sides of its list |
+| `uui.size.row-pad` | Space on each side of what is in a row of a list, a tree or a table, inside its highlight |
+| `uui.size.column-header` | Height of a column header |
+| `uui.size.menu-item` | Height of a menu item |
+| `uui.size.menu-separator` | Height of a menu separator |
+| `uui.size.menu-pad` | Space between the border of a menu and its items, above and below |
+| `uui.size.menu-pad-x` | Space between the border of a menu and its items, at the sides; 0 when the highlight goes from edge to edge |
+| `uui.size.menu-lead` | Column before the label of a menu item (check mark, icon) |
+| `uui.size.menu-bar` | Height of a menu bar |
+| `uui.size.tool-bar` | Height of a tool bar or app bar |
+| `uui.size.tool-group-pad` | Space inside a group of tool-bar buttons |
+| `uui.size.tool-group-gap` | Space between two groups of tool-bar buttons; 0 when a line separates them |
+| `uui.size.status-bar` | Height of a status bar |
+| `uui.size.side-item` | Height of a side-bar item |
+| `uui.size.side-section` | Height of the title of a section of a side bar |
+| `uui.size.side-inset` | Space between the highlight of a side-bar item and the sides of the bar |
+| `uui.size.side-indent` | Indent of each level of a side bar or a tree |
+| `uui.size.rail-item` | Height of a rail item |
+| `uui.size.rail` | Width of a rail |
+| `uui.size.side-bar` | Width of an open side bar |
+| `uui.size.navigation-bar` | Height of a navigation bar |
+| `uui.size.scroll-bar` | Thickness of a scroll bar |
+| `uui.size.expander-header` | Height of the header of an expansion panel |
+| `uui.size.card-pad` | Space inside a card or a panel |
+| `uui.size.dialog-pad` | Space inside a dialog |
+| `uui.size.gap` | Space between related controls |
+| `uui.size.spacing` | Space around the panes of a window and between its cards: the scaffold-spacing of docs/scaffold.md (P2) |
+| `uui.size.calendar-day` | Height of a calendar day |
+| `uui.size.calendar-day-width` | Width of a calendar day, when it is not square |
+| `uui.corner.button` | Corner radius: buttons |
+| `uui.corner.icon-button` | Corner radius: icon buttons |
+| `uui.corner.fab` | Corner radius: floating action button |
+| `uui.corner.field` | Corner radius: text fields and selects |
+| `uui.corner.chip` | Corner radius: chips |
+| `uui.corner.segment` | Corner radius: outer corners of a row of segments |
+| `uui.corner.check` | Corner radius: the box of a check box |
+| `uui.corner.card` | Corner radius: cards and panels |
+| `uui.corner.dialog` | Corner radius: dialogs |
+| `uui.corner.menu` | Corner radius: menus and drop-down lists |
+| `uui.corner.menu-item` | Corner radius: the highlight of a menu item |
+| `uui.corner.row` | Corner radius: the highlight of a list row |
+| `uui.corner.side-item` | Corner radius: the highlight of a side-bar item |
+| `uui.corner.tooltip` | Corner radius: tooltips |
+| `uui.corner.snackbar` | Corner radius: snackbars |
+| `uui.color.window` | Background of a window |
+| `uui.color.backdrop` | Background of a window whose panes are cards |
+| `uui.color.view` | Background of contents (lists, documents) |
+| `uui.color.text` | Text of controls and contents |
+| `uui.color.text-dim` | Secondary text |
+| `uui.color.placeholder` | Hint in an empty field |
+| `uui.color.text-disabled` | Disabled text |
+| `uui.color.accent` | Accent: main buttons, marks that are on, progress |
+| `uui.color.on-accent` | Text and icons on the accent |
+| `uui.color.link` | Links and text buttons |
+| `uui.color.line` | Separators and quiet borders |
+| `uui.color.selection` | Selection background |
+| `uui.color.on-selection` | Text on the selection |
+| `uui.color.error` | Errors and destructive actions |
+| `uui.color.on-error` | Text on the error colour |
+| `uui.color.side-bar` | Side bar background |
+| `uui.color.inverse-link` | The action of a snackbar: a link on a surface that may be the reverse of the window |
+| `uui.text.body.size` | Text of controls and rows: height of the characters |
+| `uui.text.body.line` | Text of controls and rows: height of a line |
+| `uui.text.body.weight` | Text of controls and rows: weight, 1 to 1000 |
+| `uui.text.strong.size` | Body with emphasis: height of the characters |
+| `uui.text.strong.line` | Body with emphasis: height of a line |
+| `uui.text.strong.weight` | Body with emphasis: weight, 1 to 1000 |
+| `uui.text.button.size` | Label of buttons: height of the characters |
+| `uui.text.button.line` | Label of buttons: height of a line |
+| `uui.text.button.weight` | Label of buttons: weight, 1 to 1000 |
+| `uui.text.small.size` | Secondary text: height of the characters |
+| `uui.text.small.line` | Secondary text: height of a line |
+| `uui.text.small.weight` | Secondary text: weight, 1 to 1000 |
+| `uui.text.title.size` | Title of a pane, a dialog or a card: height of the characters |
+| `uui.text.title.line` | Title of a pane, a dialog or a card: height of a line |
+| `uui.text.title.weight` | Title of a pane, a dialog or a card: weight, 1 to 1000 |
+| `uui.text.headline.size` | Large heading: height of the characters |
+| `uui.text.headline.line` | Large heading: height of a line |
+| `uui.text.headline.weight` | Large heading: weight, 1 to 1000 |
+| `uui.text.caption.size` | Title of a window: height of the characters |
+| `uui.text.caption.line` | Title of a window: height of a line |
+| `uui.text.caption.weight` | Title of a window: weight, 1 to 1000 |
+| `uui.text.menu.size` | Menu items: height of the characters |
+| `uui.text.menu.line` | Menu items: height of a line |
+| `uui.text.menu.weight` | Menu items: weight, 1 to 1000 |
+| `uui.text.tab.size` | Label of a tab: height of the characters |
+| `uui.text.tab.line` | Label of a tab: height of a line |
+| `uui.text.tab.weight` | Label of a tab: weight, 1 to 1000 |
+| `uui.text.segment.size` | Label of a segment: height of the characters |
+| `uui.text.segment.line` | Label of a segment: height of a line |
+| `uui.text.segment.weight` | Label of a segment: weight, 1 to 1000 |
+| `uui.text.navigation.size` | Label below the icon in a rail or in a navigation bar: height of the characters |
+| `uui.text.navigation.line` | Label below the icon in a rail or in a navigation bar: height of a line |
+| `uui.text.navigation.weight` | Label below the icon in a rail or in a navigation bar: weight, 1 to 1000 |
+| `uui.effect.shadow` | Shadows; 0 is off |
+| `uui.effect.ripple` | The ripple of a press; 0 is off |
+| `uui.effect.smooth` | Smooth corners, in place of hard ones; 0 is off |

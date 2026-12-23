@@ -9,7 +9,7 @@ use uui_core::{
 use uui_testkit::{Plain, assert_partial_repaint, check, click, press, shot, shot_ui};
 
 fn ui() -> Ui {
-    uui_testkit::ui(Box::new(Plain), Box::new(Plain), (400, 300), Flex::column().pad(8).gap(8).align(uui_core::Align::Start))
+    uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (400, 300), Flex::column().pad(8).gap(8).align(uui_core::Align::Start))
 }
 
 fn one(widget: impl Widget) -> (Ui, NodeId) {
@@ -242,7 +242,7 @@ fn text_and_decorations() {
 #[test]
 fn reference_sheet() {
     const SIZE: (i32, i32) = (560, 470);
-    let mut ui = uui_testkit::ui(Box::new(Plain), Box::new(Plain), SIZE, Flex::column().pad(12).gap(10));
+    let mut ui = uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), SIZE, Flex::column().pad(12).gap(10));
     let root = ui.root();
     let row = |ui: &mut Ui| {
         let root = ui.root();
@@ -312,15 +312,15 @@ fn keyboard_focus_shows_beside_the_box_and_the_mark_is_centred() {
     ui.focus_on(Some(id));
     press(&mut ui, Key::Function(1));
     let after = shot_ui(&mut ui, (400, 300));
-    let side = ui.env.style.size(uui_core::Size::Check);
+    let side = ui.env.size(uui_core::Size::Check);
     let changed = (r[1]..r[3]).any(|y| (r[0] + side + 2..r[2]).any(|x| before.at(x, y) != after.at(x, y)));
     assert!(changed, "the focus is around the label, whatever the theme does to the box");
-    // rows of the box and of the label: the same middle, to a pixel
+    // rows of the box and of the label: the same middle, to half a pixel
     let rows = |from: i32, to: i32| {
         let drawn: Vec<i32> = (r[1]..r[3]).filter(|y| (from..to).any(|x| before.at(x, *y) != before.at(399, 299))).collect();
         drawn[0] + drawn[drawn.len() - 1]
     };
-    assert!((rows(r[0], r[0] + side) - rows(r[0] + side + 2, r[2])).abs() <= 2);
+    assert!((rows(r[0], r[0] + side) - rows(r[0] + side + 2, r[2])).abs() <= 1);
 }
 
 mod items {
@@ -345,5 +345,32 @@ mod items {
         assert_eq!(typed.find(0, 'b', Some(0), 3, label), Some(1), "one letter moves on");
         assert_eq!(typed.find(500, 'E', Some(1), 3, label), Some(0));
         assert_eq!(typed.find(2000, 'a', Some(0), 3, label), None, "an item without a label is skipped");
+    }
+}
+
+#[test]
+fn a_control_disabled_while_pressed_does_not_act() {
+    let kinds: [&dyn Fn(&mut Ui) -> NodeId; 4] = [
+        &|ui| ui.add(ui.root(), Button::new("Save")),
+        &|ui| ui.add(ui.root(), CheckBox::new("Mark")),
+        &|ui| ui.add(ui.root(), RadioGroup::new("Radio", &["One", "Two"])),
+        &|ui| ui.add(ui.root(), Slider::new("Slider", 0, 100)),
+    ];
+    for (i, add) in kinds.into_iter().enumerate() {
+        for hide in [false, true] {
+            let mut ui = ui();
+            let id = add(&mut ui);
+            ui.layout();
+            let r = ui.rect(id);
+            ui.pointer_down(r[0] + 4, r[1] + 4, 1, Pointer::Main, Mods::default());
+            events(&mut ui);
+            if hide { ui.set_visible(id, false) } else { ui.set_enabled(id, false) }
+            ui.pointer_move(r[0] + 60, r[1] + 4);
+            ui.pointer_up(r[0] + 4, r[1] + 4);
+            ui.set_enabled(id, true);
+            ui.set_visible(id, true);
+            ui.pointer_move(r[0] + 90, r[1] + 4);
+            assert_eq!(events(&mut ui), [], "control {i}");
+        }
     }
 }

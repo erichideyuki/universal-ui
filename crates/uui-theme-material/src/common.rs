@@ -2,384 +2,421 @@
 
 //! The parts of the common components, and the ink of every label.
 
-use uui_scene::shape::{Corners, arc16, blend, centred, inset, intersect, mix, ring16};
-use uui_theme::{ButtonKind, CardKind, ColorRef, Common, FieldKind, IconButtonKind, Part, Place, Rect, Rgb, ScrollPart, State, Target};
+use uui_scene::shape::{Corners, arc16, blend, centred, disc16, intersect, mix, ring16};
+use uui_scene::{fit, mid};
+use uui_theme::{
+    ButtonKind, CardKind, ColorRef, Common, FieldKind, IconButtonKind, Ink, Part, Place, Rect, Rgb, ScrollPart, State, Style, Target, TextRole,
+};
 
 use crate::draw::Glyph;
-use crate::measures::{FULL, layer};
-use crate::{Flavour, Material, index};
-
-/// Width of the slider thumb part; the bar it shows is narrower.
-pub(crate) const THUMB: i32 = 12;
+use crate::ripple::Layer;
+use crate::tokens::T;
+use crate::{WINDOW_RADIUS, Material, index};
 
 /// Chosen: a toggle or a selected item.
 fn chosen(s: State) -> bool {
     s.has(State::SELECTED) || s.has(State::CHECKED)
 }
 
-/// Part of `r` from `a` to `b`, in pixels from its left.
-fn span(r: Rect, a: i32, b: i32) -> Rect {
-    let w = r[2] - r[0];
-    [r[0] + a.clamp(0, w), r[1], r[0] + b.clamp(0, w), r[3]]
+/// Colours of a button: container, if any, content, and opacity of the container when disabled.
+type Look = (Option<T>, T, T);
+
+fn button_look(kind: ButtonKind, on: bool) -> Look {
+    match (kind, on) {
+        (ButtonKind::Filled, false) => (Some(T::FilledFace), T::FilledInk, T::FilledOff),
+        (ButtonKind::Filled, true) => (Some(T::FilledOnFace), T::FilledOnInk, T::FilledOff),
+        (ButtonKind::Tonal, false) => (Some(T::TonalFace), T::TonalInk, T::TonalOff),
+        (ButtonKind::Tonal, true) => (Some(T::TonalOnFace), T::TonalOnInk, T::TonalOff),
+        (ButtonKind::Elevated, false) => (Some(T::ElevatedFace), T::ElevatedInk, T::ElevatedOff),
+        (ButtonKind::Elevated, true) => (Some(T::ElevatedOnFace), T::ElevatedOnInk, T::ElevatedOff),
+        (ButtonKind::Outlined, false) => (None, T::OutlinedInk, T::OutlinedOff),
+        (ButtonKind::Outlined, true) => (Some(T::OutlinedOnFace), T::OutlinedOnInk, T::OutlinedOff),
+        (ButtonKind::Text, false) => (None, T::TextInk, T::TonalOff),
+        // Material has no chosen text button: it is a tonal one
+        (ButtonKind::Text, true) => (Some(T::TonalFace), T::TonalInk, T::TonalOff),
+    }
+}
+
+fn icon_look(kind: IconButtonKind, on: bool) -> Look {
+    match (kind, on) {
+        (IconButtonKind::Standard, false) => (None, T::IconInk, T::IconTonalOff),
+        (IconButtonKind::Standard, true) => (None, T::IconOnInk, T::IconTonalOff),
+        (IconButtonKind::Filled, false) => (Some(T::IconFilledFace), T::IconFilledInk, T::IconFilledOff),
+        (IconButtonKind::Filled, true) => (Some(T::IconFilledOnFace), T::IconFilledOnInk, T::IconFilledOff),
+        (IconButtonKind::Tonal, false) => (Some(T::IconTonalFace), T::IconTonalInk, T::IconTonalOff),
+        (IconButtonKind::Tonal, true) => (Some(T::IconTonalOnFace), T::IconTonalOnInk, T::IconTonalOff),
+        (IconButtonKind::Outlined, false) => (None, T::IconOutlinedInk, T::IconOutlinedOff),
+        (IconButtonKind::Outlined, true) => (Some(T::IconOutlinedOnFace), T::IconOutlinedOnInk, T::IconOutlinedOff),
+    }
+}
+
+/// An item of a list, a bar or a row of items: container when chosen, content, and content when chosen.
+struct Item {
+    shape: Corners,
+    on_face: T,
 }
 
 impl Material {
     /// Colour of the label or icon on a part, as `0x00RRGGBB`. It follows
     /// what `draw` paints for the same state.
     pub(crate) fn ink(&self, part: Part, s: State, colors: &[ColorRef]) -> Rgb {
-        let c = self.c;
-        let selected = chosen(s);
-        let hovered_close = |b| b == uui_theme::CaptionButton::Close && (s.has(State::HOT) || s.has(State::PUSHED));
-        let ink = match part {
-            Part::PushButton => return self.ink(Part::Common(Common::Button(if s.has(State::DEFAULT) { ButtonKind::Filled } else { ButtonKind::Outlined })), s, colors),
-            Part::CaptionButton(b) | Part::Common(Common::CaptionButton(b, _)) => {
-                if hovered_close(b) { c.on_error } else { self.caption_ink(s, colors) }
-            }
+        let on = chosen(s);
+        let pick = |rest: T, selected: T| if on { selected } else { rest };
+        let token = match part {
+            Part::PushButton => button_look(if s.has(State::DEFAULT) { ButtonKind::Filled } else { ButtonKind::Outlined }, on).1,
+            Part::CaptionButton(_) | Part::Common(Common::CaptionButton(..)) => return self.dim(self.caption_ink(s, colors), s),
             Part::Caption | Part::Common(Common::WindowBack { .. }) => return self.caption_ink(s, colors),
-            Part::MenuItem | Part::MenuCheck | Part::MenuArrow => {
-                if !(s.has(State::CHECKED) || s.has(State::OPEN)) {
-                    c.on_surface
-                } else if self.flavour() == Flavour::Reference {
-                    c.primary
-                } else {
-                    c.on_secondary_container
-                }
-            }
-            Part::DropButton | Part::Scroll { part: ScrollPart::ArrowStart | ScrollPart::ArrowEnd, .. } => c.on_surface_variant,
+            Part::MenuItem | Part::MenuCheck | Part::MenuArrow => if s.has(State::CHECKED) && part == Part::MenuItem || s.has(State::OPEN) { T::MenuOnInk } else { T::MenuInk },
+            Part::DropButton | Part::Scroll { part: ScrollPart::ArrowStart | ScrollPart::ArrowEnd, .. } => T::SysOnSurfaceVariant,
             Part::Common(common) => match common {
-                Common::Button(kind) => match kind {
-                    _ if selected => c.on_secondary_container,
-                    ButtonKind::Filled => c.on_primary,
-                    ButtonKind::Tonal => c.on_secondary_container,
-                    _ => c.primary,
-                },
-                Common::IconButton(kind) => match kind {
-                    IconButtonKind::Filled => c.on_primary,
-                    IconButtonKind::Tonal => c.on_secondary_container,
-                    _ if selected => c.on_secondary_container,
-                    _ => c.on_surface_variant,
-                },
-                Common::Fab => if self.flavour() == Flavour::Reference { c.on_primary_container } else { c.on_primary },
-                Common::Segment(_) | Common::ListRow | Common::Card(_) => if selected { c.on_secondary_container } else { c.on_surface },
-                Common::Chip => if selected { c.on_secondary_container } else { c.on_surface_variant },
-                Common::SideItem => if selected { c.on_secondary_container } else { c.on_surface_variant },
-                Common::RailItem | Common::NavigationItem => match (selected, self.flavour()) {
-                    // the reference pill covers only the icon; the label is below it
-                    (true, Flavour::Reference) => c.on_surface,
-                    (true, _) => c.on_secondary_container,
-                    _ => c.on_surface_variant,
-                },
-                Common::Tab => if selected { c.primary } else { c.on_surface_variant },
-                Common::CalendarDay => if selected { c.on_primary } else if s.has(State::DEFAULT) { c.primary } else { c.on_surface },
-                Common::Badge => c.on_error,
-                Common::Tooltip | Common::Snackbar => c.surface,
-                Common::ColumnHeader | Common::StatusBar | Common::TreeToggle | Common::BreadcrumbSegment | Common::NavButton => c.on_surface_variant,
-                _ => c.on_surface,
+                Common::Button(kind) => button_look(kind, on).1,
+                Common::IconButton(kind) => icon_look(kind, on).1,
+                Common::Fab => T::FabInk,
+                Common::Segment(_) => pick(T::SegmentInk, T::SegmentOnInk),
+                Common::ListRow | Common::Card(_) => pick(T::RowInk, T::RowOnInk),
+                Common::Chip => pick(T::ChipInk, T::ChipOnInk),
+                Common::SideItem | Common::RailItem => pick(T::RailInk, T::RailOnInk),
+                Common::NavigationItem => pick(T::NavInk, T::NavOnInk),
+                Common::Tab(_) => pick(T::TabInk, T::TabOnInk),
+                Common::CalendarDay => pick(if s.has(State::DEFAULT) { T::TodayInk } else { T::DayInk }, T::DayOnInk),
+                Common::Badge => T::BadgeInk,
+                Common::Tooltip => T::TooltipInk,
+                Common::Snackbar => T::SnackbarInk,
+                Common::ColumnHeader(_) | Common::StatusBar | Common::TreeToggle | Common::NavButton => T::SysOnSurfaceVariant,
+                Common::BreadcrumbSegment => pick(T::SysOnSurfaceVariant, T::RowOnInk),
+                _ => T::SysOnSurface,
             },
-            _ => c.on_surface,
+            _ => T::SysOnSurface,
         };
-        self.dim(ink, s)
+        self.dim(self.rgb(token), s)
     }
 
-    pub(crate) fn button(&self, t: &mut dyn Target, kind: ButtonKind, r: Rect, s: State) {
-        let (m, c) = (self.m, self.c);
-        let radius = m.r.btn;
-        let shape = Corners::all(radius);
-        let off = s.has(State::DISABLED);
-        let selected = chosen(s);
-        let face = match kind {
-            _ if selected => Some(c.secondary_container),
-            ButtonKind::Filled => Some(c.primary),
-            ButtonKind::Tonal => Some(c.secondary_container),
-            ButtonKind::Elevated => Some(c.surface_low),
-            ButtonKind::Outlined | ButtonKind::Text => None,
-        };
+    /// The container of a button with the layer of its state.
+    #[allow(clippy::too_many_arguments)]
+    fn container(&self, t: &mut dyn Target, r: Rect, shape: Corners, (face, ink, off): Look, s: State, press: Option<&Ink>) {
         match face {
-            Some(_) if off => blend_box(self, t, r, shape),
-            Some(face) if kind == ButtonKind::Elevated && !selected => self.surface(t, r, radius, face, 1),
-            Some(face) => self.fill(t, r, radius, face),
-            None => {}
+            Some(_) if s.has(State::DISABLED) => self.veil(t, r, shape, off),
+            _ => self.layer(t, Layer { r, shape, face: face.map(|f| self.rgb(f)), ink: self.rgb(ink) }, s, press),
         }
-        if kind == ButtonKind::Outlined && !selected {
+    }
+
+    pub(crate) fn button(&self, t: &mut dyn Target, kind: ButtonKind, r: Rect, s: State, press: Option<&Ink>) {
+        let (on, off) = (chosen(s), s.has(State::DISABLED));
+        let radius = self.px(if on { T::ButtonOnShape } else { T::ButtonShape });
+        let shape = Corners::all(radius);
+        let raised = kind == ButtonKind::Elevated && !off;
+        if raised {
+            self.elevate(t, r, radius, T::ElevatedLevel);
+        }
+        self.container(t, r, shape, button_look(kind, on), s, press);
+        if raised {
+            self.edge_of(t, r, radius, T::ElevatedLevel);
+        }
+        if kind == ButtonKind::Outlined && !on {
+            // the default button of a dialog, when it is not a filled one
             let default = s.has(State::DEFAULT) && !off;
-            let line = if off { mix(c.surface, c.on_surface, layer::DISABLED_BOX) } else if default { c.primary } else { c.outline };
-            self.stroke(t, r, radius, if default { 2 } else { 1 }, line);
+            let (width, color) = if default { (2 * self.px(T::ButtonLine), T::SysPrimary) } else { (self.px(T::ButtonLine), T::OutlinedLine) };
+            self.stroke(t, r, shape, width, self.rgb(color));
         }
-        let ink = self.ink(Part::Common(Common::Button(kind)), s, &[]);
-        self.state_layer(t, r, shape, ink, s);
-        // on a filled face the ring is inside, in the colour that reads there
-        if kind == ButtonKind::Filled && !selected {
-            self.focus(t, r, radius, c.on_primary, s, 2);
-        } else {
-            self.focus(t, r, radius, c.primary, s, 0);
+        self.focus(t, r, shape, s, false);
+    }
+
+    fn icon_button(&self, t: &mut dyn Target, kind: IconButtonKind, r: Rect, s: State, press: Option<&Ink>) {
+        let on = chosen(s);
+        let shape = Corners::all(self.px(if on { T::IconButtonOnShape } else { T::IconButtonShape }));
+        self.container(t, r, shape, icon_look(kind, on), s, press);
+        if kind == IconButtonKind::Outlined && !on {
+            self.stroke(t, r, shape, self.px(T::IconButtonLine), self.rgb(T::IconOutlinedLine));
         }
+        self.focus(t, r, shape, s, false);
+    }
+
+    /// The circle that shows the state around a mark smaller than the pointer's target.
+    fn halo(&self, t: &mut dyn Target, r: Rect, size: T, ink: Rgb, s: State) {
+        // the parity of the mark, for one centre
+        let grow = |from: i32, to: i32| self.px(size) + ((self.px(size) ^ (to - from)) & 1);
+        let around = centred(r, grow(r[0], r[2]), grow(r[1], r[3]));
+        // the focus has its ring
+        self.layer(t, Layer { r: around, shape: Corners::FULL, face: None, ink }, s.without(State::FOCUSED), None);
     }
 
     pub(crate) fn check_box(&self, t: &mut dyn Target, r: Rect, s: State) {
-        let c = self.c;
-        let side = (r[2] - r[0]).min(r[3] - r[1]);
-        let focused = s.has(State::FOCUSED) && !s.has(State::DISABLED);
-        // the focus ring takes the outer two pixels
-        let gap = if focused { 3 } else { 0 };
-        let b = centred(r, side - 2 * gap, side - 2 * gap);
+        let (off, error) = (s.has(State::DISABLED), s.has(State::ERROR));
         let on = s.has(State::CHECKED) || s.has(State::MIXED);
-        let fill = self.dim(if s.has(State::ERROR) { c.error } else { c.primary }, s);
+        let side = (r[2] - r[0]).min(r[3] - r[1]);
+        let b = centred(r, side, side);
+        let shape = Corners::all(self.px(T::CheckShape));
+        let active = s.has(State::HOT) || s.has(State::PUSHED) || s.has(State::FOCUSED);
         if on {
-            self.fill(t, b, 2, fill);
-            self.state_layer(t, b, Corners::all(2), c.on_primary, s);
+            let (face, ink) = if error { (T::CheckErrorFace, T::CheckErrorInk) } else { (T::CheckOnFace, T::CheckOnInk) };
+            self.halo(t, b, T::CheckLayer, self.rgb(face), s);
+            self.fill(t, b, shape, self.dim(self.rgb(face), s));
             let glyph = if s.has(State::MIXED) { Glyph::Dash } else { Glyph::Check };
-            self.glyph(t, glyph, b, b[2] - b[0], c.on_primary);
+            self.glyph(t, glyph, b, side, self.rgb(if off { T::CheckOffInk } else { ink }));
         } else {
-            self.state_layer(t, b, Corners::all(2), c.primary, s);
-            let line = if s.has(State::ERROR) { c.error } else { c.on_surface_variant };
-            self.stroke(t, b, 2, 2, self.dim(line, s));
+            let line = if error { T::CheckErrorLine } else if active { T::CheckHotLine } else { T::CheckLineColor };
+            self.halo(t, b, T::CheckLayer, self.rgb(if error { T::CheckErrorLine } else { T::SysOnSurface }), s);
+            self.stroke(t, b, shape, self.px(T::CheckLine), self.dim(self.rgb(line), s));
         }
-        self.focus(t, r, 4, c.primary, s, 0);
+        self.focus(t, b, shape, s, false);
     }
 
     pub(crate) fn radio(&self, t: &mut dyn Target, r: Rect, s: State) {
-        let c = self.c;
-        let side = (r[2] - r[0]).min(r[3] - r[1]);
-        let focused = s.has(State::FOCUSED) && !s.has(State::DISABLED);
-        let gap = if focused { 3 } else { 0 };
-        let b = centred(r, side - 2 * gap, side - 2 * gap);
         let on = s.has(State::CHECKED);
-        let line = self.dim(if on { c.primary } else { c.on_surface_variant }, s);
-        self.state_layer(t, b, Corners::FULL, c.primary, s);
-        self.stroke(t, b, FULL, 2, line);
+        let active = s.has(State::HOT) || s.has(State::PUSHED) || s.has(State::FOCUSED);
+        let ink = self.rgb(if on { T::RadioOnInk } else if active { T::RadioHotInk } else { T::RadioInk });
+        self.halo(t, r, T::RadioLayer, ink, s);
+        // ring and dot around one exact centre: 20 wide, a line of 2, a dot of 10
+        let (cx, cy) = Material::middle(r);
+        let d = (r[2] - r[0]).min(r[3] - r[1]) * 16;
+        let (line, color) = (self.tune.scale.stroke(2) * 16, self.dim(ink, s));
+        ring16(t, cx, cy, (d - line) / 2, line, color, self.smoothing());
         if on {
-            let dot = (b[2] - b[0]) / 2;
-            self.fill(t, centred(b, dot, dot), FULL, line);
+            disc16(t, cx, cy, d / 4, color, self.smoothing());
         }
-        self.focus(t, r, FULL, c.primary, s, 0);
+        self.focus(t, r, Corners::FULL, s, false);
     }
 
     fn switch(&self, t: &mut dyn Target, position: u16, r: Rect, s: State) {
-        let (m, c) = (self.m, self.c);
-        let off_state = s.has(State::DISABLED);
+        let off = s.has(State::DISABLED);
         let (w, h) = (r[2] - r[0], r[3] - r[1]);
         let pos = i32::from(position.min(1000));
         let on = pos >= 500;
-        let radius = m.r.sw;
+        let active = s.has(State::HOT) || s.has(State::PUSHED) || s.has(State::FOCUSED);
+        let shape = Corners::all(self.px(T::SwitchShape));
+        let faded = mix(self.rgb(T::SysSurface), self.rgb(T::SysOnSurface), self.alpha(T::SwitchOffTrack));
         if on {
-            let track = if off_state { mix(c.surface, c.on_surface, layer::DISABLED_BOX) } else { c.primary };
-            self.fill(t, r, radius, track);
+            self.fill(t, r, shape, if off { faded } else { self.rgb(T::SwitchOnTrack) });
         } else {
-            self.fill(t, r, radius, self.dim_box(c.surface_highest, s));
-            self.stroke(t, r, radius, 2, self.dim(c.outline, s));
+            let face = self.rgb(T::SwitchTrack);
+            self.fill(t, r, shape, if off { mix(self.rgb(T::SysSurface), face, self.alpha(T::SwitchOffTrack)) } else { face });
+            self.stroke(t, r, shape, self.px(T::SwitchLine), if off { faded } else { self.rgb(T::SwitchLineColor) });
         }
-        // the handle grows as it travels: h/2 off, 3h/4 on, more when held
-        let (small, big) = if self.flavour() == Flavour::Reference { (h / 2, h * 3 / 4) } else { (h - 10, h - 6) };
-        let size = if s.has(State::PUSHED) && !off_state { h - 4 } else { small + (big - small) * pos / 1000 };
-        let centre = r[0] + h / 2 + (w - h) * pos / 1000;
-        let handle = [centre - size / 2, r[1] + (h - size) / 2, centre - size / 2 + size, r[1] + (h - size) / 2 + size];
-        let color = match (on, off_state) {
-            (true, true) => c.surface,
-            (false, true) => self.disabled_ink(),
-            (true, false) => c.on_primary,
-            (false, false) if s.has(State::HOT) => c.on_surface_variant,
-            (false, false) => c.outline,
+        // the handle grows as it travels, around a centre in 1/16 of a pixel
+        let (small, big) = (self.px16(T::SwitchSize), self.px16(T::SwitchOnSize));
+        let size = (small + (big - small) * pos / 1000).min(h * 16);
+        let (cx, cy) = (r[0] * 16 + h * 8 + (w - h) * 16 * pos / 1000, (r[1] + r[3]) * 8);
+        if !off {
+            // the circle of the state goes around the handle; its place in whole pixels is enough
+            let (x, y) = ((cx + 8) >> 4, h & 1);
+            let square = [x - 1, mid(r[1], r[3], 2 + y), x + 1, mid(r[1], r[3], 2 + y) + 2 + y];
+            self.halo(t, square, T::SwitchLayer, self.rgb(if on { T::SwitchOnTrack } else { T::SysOnSurface }), s);
+        }
+        let color = match (on, off) {
+            (true, true) => self.rgb(T::SysSurface),
+            (false, true) => self.rgb(T::UTextDisabled),
+            (true, false) => self.rgb(if active { T::SwitchOnHotHandle } else { T::SwitchOnHandle }),
+            (false, false) => self.rgb(if active { T::SwitchHotHandle } else { T::SwitchHandle }),
         };
-        let knob = if radius == FULL { FULL } else { (radius - (h - size) / 2).max(2) };
-        self.fill(t, handle, knob, color);
-        self.focus(t, r, radius, if on { c.on_primary } else { c.primary }, s, if on { 2 } else { 0 });
+        disc16(t, cx, cy, size / 2, color, self.smoothing());
+        self.focus(t, r, shape, s, false);
     }
 
-    fn dim_box(&self, color: Rgb, s: State) -> Rgb {
-        if s.has(State::DISABLED) { mix(self.c.surface, self.c.on_surface, layer::DISABLED_BOX) } else { color }
+    /// The colour of a quiet part of a control, or what is left of it when disabled.
+    fn rest(&self, color: T, share: T, s: State) -> Rgb {
+        if s.has(State::DISABLED) { mix(self.rgb(T::SysSurface), self.rgb(T::SysOnSurface), self.alpha(share)) } else { self.rgb(color) }
     }
 
     fn slider_track(&self, t: &mut dyn Target, value: u16, r: Rect, s: State) {
-        let (m, c) = (self.m, self.c);
-        let w = r[2] - r[0];
-        // where the thumb's centre is: it travels inside the track
-        let at = THUMB / 2 + (w - THUMB) * i32::from(value.min(1000)) / 1000;
-        let h = m.track.min(r[3] - r[1]);
-        let bar = centred(r, w, h);
-        let active = self.dim(c.primary, s);
-        let rest = if s.has(State::DISABLED) { mix(c.surface, c.on_surface, layer::DISABLED_BOX) } else { c.secondary_container };
-        if self.flavour() == Flavour::Reference {
-            // a gap around the thumb, small corners next to it
-            let gap = THUMB / 2 + 2;
-            let done = span(bar, 0, at - gap);
-            if done[2] > done[0] {
-                self.fill_corners(t, done, Corners { tl: h / 2, bl: h / 2, tr: 2, br: 2 }, active);
-            }
-            let todo = span(bar, at + gap, w);
-            if todo[2] > todo[0] {
-                self.fill_corners(t, todo, Corners { tl: 2, bl: 2, tr: h / 2, br: h / 2 }, rest);
-            }
-        } else {
-            self.fill(t, bar, h / 2, rest);
-            self.fill(t, span(bar, 0, at), h / 2, active);
-        }
-    }
-
-    fn slider_thumb(&self, t: &mut dyn Target, r: Rect, s: State) {
-        let c = self.c;
-        let width = if self.flavour() == Flavour::Reference { 4 } else { 6 };
-        let focused = s.has(State::FOCUSED) && !s.has(State::DISABLED);
-        let inner = if focused { 4 } else { 0 };
-        let bar = centred(r, width, r[3] - r[1] - 2 * inner);
-        let color = if s.has(State::PUSHED) || s.has(State::HOT) { mix(c.primary, c.on_surface, 50) } else { c.primary };
-        self.fill(t, bar, 2, self.dim(color, s));
-        self.focus(t, r, FULL, c.primary, s, 0);
-    }
-
-    fn progress(&self, t: &mut dyn Target, r: Rect, from: i32, to: i32) {
-        let c = self.c;
-        let radius = (r[3] - r[1]) / 2;
-        self.fill(t, r, radius, c.secondary_container);
-        let done = span(r, from, to);
+        let thumb = self.px(T::SliderHandleWidth);
+        // where the component puts the handle: it travels inside the track
+        let at = r[0] + ((r[2] - r[0] - thumb) * i32::from(value.min(1000)) + 500) / 1000;
+        let bar = centred(r, r[2] - r[0], fit(r[3] - r[1], self.px16(T::SliderTrack)));
+        // a new value changes only what is beside the handle, the gap and the inner corner: it is all the slider repaints
+        let gap = self.px(T::SliderGap);
+        let near = self.px(T::SliderInner).min(self.dp(self.number(T::SliderGap) + self.number(T::SliderInner)) - gap);
+        let far = (bar[3] - bar[1]) / 2;
+        let old = t.clip();
+        let done = [bar[0], bar[1], at - gap, bar[3]];
         if done[2] > done[0] {
-            self.fill(t, done, radius, c.primary);
+            // a piece too short for its round end is a longer one, cut
+            let whole = [done[0], done[1], done[2].max(bar[0] + 2 * far), done[3]];
+            t.set_clip(intersect(old, done));
+            self.fill(t, whole, Corners { tl: far, bl: far, tr: near, br: near }, self.dim(self.rgb(T::SliderDone), s));
         }
+        let todo = [at + thumb + gap, bar[1], bar[2], bar[3]];
+        if todo[2] > todo[0] {
+            let whole = [todo[0].min(bar[2] - 2 * far), todo[1], todo[2], todo[3]];
+            t.set_clip(intersect(old, todo));
+            self.fill(t, whole, Corners { tl: near, bl: near, tr: far, br: far }, self.rest(T::SliderRest, T::SliderOffRest, s));
+            // a dot where the track ends
+            let (dot, space) = (self.px16(T::SliderStopSize), self.px16(T::SliderStopSpace));
+            disc16(t, todo[2] * 16 - space - dot / 2, Material::middle(bar).1, dot / 2, self.dim(self.rgb(T::SliderStop), s), self.smoothing());
+        }
+        t.set_clip(old);
+    }
+
+    /// The bar filled between two places, with a gap at each side of the filled part.
+    fn progress(&self, t: &mut dyn Target, r: Rect, from: i32, to: i32) {
+        let gap = self.px(T::ProgressGap);
+        let (from, to) = (r[0] + from, r[0] + to);
+        let (a, b) = (from.max(r[0]), to.min(r[2]));
+        let piece = |t: &mut dyn Target, a: i32, b: i32, color: T| {
+            if b > a {
+                self.fill(t, [a, r[1], b, r[3]], Corners::FULL, self.rgb(color));
+            }
+        };
+        if b <= a {
+            return piece(t, r[0], r[2], T::ProgressRest);
+        }
+        piece(t, r[0], from - gap, T::ProgressRest);
+        piece(t, a, b, T::ProgressDone);
+        piece(t, to + gap, r[2], T::ProgressRest);
+    }
+
+    /// The dot at the end of a bar whose end is known.
+    fn progress_stop(&self, t: &mut dyn Target, r: Rect) {
+        let d = self.px16(T::ProgressStopSize).min((r[3] - r[1]) * 16);
+        disc16(t, r[2] * 16 - d / 2, Material::middle(r).1, d / 2, self.rgb(T::ProgressStop), self.smoothing());
     }
 
     /// A ring from `from`, `sweep` long, in 1/256 of a turn.
     fn progress_ring(&self, t: &mut dyn Target, r: Rect, from: i32, sweep: i32) {
-        let c = self.c;
-        let d = (r[2] - r[0]).min(r[3] - r[1]);
-        let width = (d / 10).max(2) * 16;
-        let centre = ((r[0] + r[2]) * 8, (r[1] + r[3]) * 8);
-        let radius = d * 8 - width / 2 - 8;
-        ring16(t, centre.0, centre.1, radius, width, c.secondary_container, self.smoothing());
-        if sweep > 0 {
-            arc16(t, centre, radius, width, from, sweep, c.primary, self.smoothing());
+        let (done, rest) = (self.rgb(T::ProgressDone), self.rgb(T::ProgressRest));
+        let d = (r[2] - r[0]).min(r[3] - r[1]) * 16;
+        let width = self.px16(T::RingWidth).min(d / 4).max(16);
+        let (centre, radius) = (Material::middle(r), (d - width) / 2);
+        if sweep <= 0 || sweep >= 256 {
+            return ring16(t, centre.0, centre.1, radius, width, if sweep <= 0 { rest } else { done }, self.smoothing());
+        }
+        // the gap along the ring: its length over 2 pi r
+        let gap = (self.px16(T::RingGap) * 41 / radius.max(1)).max(1);
+        arc16(t, centre, radius, width, from, sweep, done, self.smoothing());
+        if sweep + 2 * gap < 256 {
+            arc16(t, centre, radius, width, from + sweep + gap, 256 - sweep - 2 * gap, rest, self.smoothing());
         }
     }
 
-    fn field(&self, t: &mut dyn Target, kind: FieldKind, notch: Option<(i16, i16)>, r: Rect, s: State) {
-        let (m, c) = (self.m, self.c);
+    fn field(&self, t: &mut dyn Target, kind: FieldKind, notch: Option<(i16, i16)>, r: Rect, s: State, press: Option<&Ink>) {
+        // the text cursor and the line say that the user is in the field
+        let over = s.only(State::HOT.with(State::DISABLED));
+        let ink = self.rgb(T::SysOnSurface);
         match kind {
             FieldKind::Filled => {
-                let shape = if self.flavour() == Flavour::Reference { Corners::top(m.r.field) } else { Corners::all(m.r.field) };
-                let rest = c.on_surface_variant;
-                let (line, width) = self.field_line(s, rest);
-                let back = self.dim_box(c.surface_highest, s);
-                // the line under the field follows the curve of its corners
-                self.fill_corners(t, r, shape, line);
-                self.fill_corners(t, [r[0], r[1], r[2], r[3] - width], shape, back);
-                self.state_layer(t, r, shape, c.on_surface, s.without(State::PUSHED));
+                let shape = Corners::top(self.px(T::FilledFieldShape));
+                let off = s.has(State::DISABLED);
+                let (color, thick) = if s.has(State::ERROR) {
+                    (T::FieldBarError, s.has(State::FOCUSED))
+                } else if s.has(State::FOCUSED) || s.has(State::OPEN) {
+                    (T::FieldBarFocusColor, true)
+                } else {
+                    (if s.has(State::HOT) { T::FieldBarHot } else { T::FieldBarColor }, false)
+                };
+                if off {
+                    self.veil(t, r, shape, T::FilledFieldOff);
+                } else {
+                    self.layer(t, Layer { r, shape, face: Some(self.rgb(T::FilledFieldFace)), ink }, over, press);
+                }
+                let width = self.px(if thick && !off { T::FieldBarFocus } else { T::FieldBar });
+                t.fill([r[0], r[3] - width, r[2], r[3]], self.rest(color, T::FieldBarOff, s));
             }
-            FieldKind::Outlined => {
-                let (line, width) = self.field_line(s, c.outline);
-                match notch {
-                    Some((start, w)) if w > 0 => {
-                        // the border is drawn around the gap in three clips
-                        let (from, to) = (r[0] + i32::from(start), r[0] + i32::from(start) + i32::from(w));
-                        let old = t.clip();
-                        for part in [[r[0], r[1], from, r[1] + width], [to, r[1], r[2], r[1] + width], [r[0], r[1] + width, r[2], r[3]]] {
-                            let clip = intersect(old, part);
-                            if clip[2] > clip[0] && clip[3] > clip[1] {
-                                t.set_clip(clip);
-                                self.stroke(t, r, m.r.field, width, line);
-                            }
+            FieldKind::Outlined => match notch {
+                Some((start, w)) if w > 0 => {
+                    // the border is drawn around the gap in three clips
+                    let width = self.outline_width(s);
+                    let (from, to) = (r[0] + i32::from(start), r[0] + i32::from(start) + i32::from(w));
+                    let old = t.clip();
+                    for part in [[r[0], r[1], from, r[1] + width], [to, r[1], r[2], r[1] + width], [r[0], r[1] + width, r[2], r[3]]] {
+                        let clip = intersect(old, part);
+                        if clip[2] > clip[0] && clip[3] > clip[1] {
+                            t.set_clip(clip);
+                            self.outline(t, r, s);
                         }
-                        t.set_clip(old);
                     }
-                    _ => self.stroke(t, r, m.r.field, width, line),
+                    t.set_clip(old);
                 }
-            }
+                _ => self.outline(t, r, s),
+            },
             FieldKind::Search => {
-                self.fill(t, r, m.r.search, self.dim_box(c.surface_high, s));
-                self.state_layer(t, r, Corners::all(m.r.search), c.on_surface, s.without(State::PUSHED));
-                if s.has(State::ERROR) {
-                    self.stroke(t, r, m.r.search, 1, c.error);
+                let shape = Corners::all(self.px(T::SearchShape));
+                if s.has(State::DISABLED) {
+                    self.veil(t, r, shape, T::FilledFieldOff);
+                } else {
+                    self.layer(t, Layer { r, shape, face: Some(self.rgb(T::SearchFace)), ink }, over, press);
                 }
-                self.focus(t, r, m.r.search, c.primary, s, 0);
+                if s.has(State::ERROR) {
+                    self.stroke(t, r, shape, self.px(T::FieldLine), self.rgb(T::SysError));
+                }
+                self.focus(t, r, shape, s, false);
             }
         }
     }
 
-    /// A row-like item: the chosen fill, the state layer and the focus ring.
-    fn item(&self, t: &mut dyn Target, r: Rect, radius: i32, s: State) {
-        let c = self.c;
-        let shape = Corners::all(radius);
-        let selected = chosen(s);
-        if selected {
-            if s.has(State::DISABLED) {
-                blend_box(self, t, r, shape);
-            } else {
-                self.fill(t, r, radius, c.secondary_container);
-            }
+    /// A row-like item: the chosen fill, the state layer and the focus ring inside it.
+    #[allow(clippy::too_many_arguments)]
+    fn item(&self, t: &mut dyn Target, r: Rect, look: Item, ink: Rgb, s: State, press: Option<&Ink>) {
+        let on = chosen(s);
+        if on && s.has(State::DISABLED) {
+            self.veil(t, r, look.shape, T::RowOff);
+        } else {
+            self.layer(t, Layer { r, shape: look.shape, face: on.then(|| self.rgb(look.on_face)), ink }, s, press);
         }
-        self.state_layer(t, r, shape, if selected { c.on_secondary_container } else { c.on_surface }, s);
-        self.focus(t, r, radius, c.primary, s, 0);
+        self.focus(t, r, look.shape, s, true);
     }
 
-    fn segment(&self, t: &mut dyn Target, place: Place, r: Rect, s: State) {
-        let (m, c) = (self.m, self.c);
-        let radius = m.r.btn.min((r[3] - r[1]) / 2);
-        let shape = place.corners(radius);
-        let off = s.has(State::DISABLED);
-        if chosen(s) {
-            if off {
-                blend_box(self, t, r, shape);
-            } else {
-                self.fill_corners(t, r, shape, c.secondary_container);
-            }
-        }
-        self.state_layer(t, r, shape, c.on_surface, s);
-        let line = if off { mix(c.surface, c.on_surface, layer::DISABLED_BOX) } else { c.outline };
+    fn segment(&self, t: &mut dyn Target, place: Place, r: Rect, s: State, press: Option<&Ink>) {
+        let shape = place.corners(self.px(T::SegmentShape).min((r[3] - r[1]) / 2));
+        let ink = self.ink(Part::Common(Common::Segment(place)), s, &[]);
+        self.item(t, r, Item { shape, on_face: T::SegmentOnFace }, ink, s, press);
         // each segment draws its right border; the left one of the next is
         // outside its rectangle and clipped away
+        let width = self.px(T::SegmentLine);
         let old = t.clip();
         t.set_clip(intersect(old, r));
-        let left = i32::from(matches!(place, Place::Middle | Place::Last));
-        uui_scene::shape::stroke_round(t, [r[0] - left, r[1], r[2], r[3]], shape, 1, line, self.smoothing());
+        let left = if matches!(place, Place::Middle | Place::Last) { width } else { 0 };
+        self.stroke(t, [r[0] - left, r[1], r[2], r[3]], shape, width, self.rest(T::SegmentLineColor, T::SegmentOffLine, s));
         t.set_clip(old);
-        if s.has(State::FOCUSED) && !off {
-            uui_scene::shape::stroke_round(t, inset(r, 2), shape.inner(2), 2, c.primary, self.smoothing());
-        }
+        self.focus(t, r, shape, s, true);
     }
 
-    pub(crate) fn common(&self, t: &mut dyn Target, part: Common, r: Rect, s: State, colors: &[ColorRef]) {
-        let (m, c) = (self.m, self.c);
+    /// The pill of an item with its icon above its label: around the icon, which is where the component puts it, with
+    /// the label 2 px below and the two in the middle of the item.
+    fn pill(&self, r: Rect, width: T, height: T) -> Rect {
+        let (icon, line) = (self.px(T::IconSize), self.dp(self.text(TextRole::Small).line));
+        let y = mid(r[1], r[3], icon + self.dp(2) + line).max(r[1]);
+        let (w, h) = (self.px(width).min(r[2] - r[0]), self.px(height));
+        let (x, y) = (mid(r[0], r[2], w), mid(y, y + icon, h));
+        [x, y.max(r[1]), x + w, (y + h).min(r[3])]
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn common(&self, t: &mut dyn Target, part: Common, r: Rect, s: State, colors: &[ColorRef], press: Option<&Ink>) {
         let (w, h) = (r[2] - r[0], r[3] - r[1]);
-        let bottom_line = |t: &mut dyn Target| t.fill([r[0], r[3] - 1, r[2], r[3]], c.outline_variant);
-        let top_line = |t: &mut dyn Target| t.fill([r[0], r[1], r[2], r[1] + 1], c.outline_variant);
+        let (line, line_color) = (self.px(T::DividerLine), self.rgb(T::DividerColor));
+        let bottom_line = |t: &mut dyn Target| t.fill([r[0], r[3] - line, r[2], r[3]], line_color);
+        let top_line = |t: &mut dyn Target| t.fill([r[0], r[1], r[2], r[1] + line], line_color);
+        let round = |token| Corners::all(self.px(token));
+        let ink = || self.ink(Part::Common(part), s, colors);
+        // a band or a mark with a state and nothing else
+        let plain = |t: &mut dyn Target, shape: Corners, face: Option<T>| {
+            self.layer(t, Layer { r, shape, face: face.map(|f| self.rgb(f)), ink: ink() }, s, press);
+        };
         match part {
-            Common::Button(kind) => self.button(t, kind, r, s),
-            Common::IconButton(kind) => {
-                let radius = m.r.ibtn;
-                let shape = Corners::all(radius);
-                let face = match kind {
-                    IconButtonKind::Filled => Some(c.primary),
-                    IconButtonKind::Tonal => Some(c.secondary_container),
-                    _ if chosen(s) => Some(c.secondary_container),
-                    _ => None,
-                };
-                match face {
-                    Some(_) if s.has(State::DISABLED) => blend_box(self, t, r, shape),
-                    Some(face) => self.fill(t, r, radius, face),
-                    None => {}
-                }
-                if kind == IconButtonKind::Outlined {
-                    self.stroke(t, r, radius, 1, self.dim_box(c.outline, s));
-                }
-                let ink = self.ink(Part::Common(part), s, colors);
-                self.state_layer(t, r, shape, ink, s);
-                let filled = kind == IconButtonKind::Filled;
-                self.focus(t, r, radius, if filled { c.on_primary } else { c.primary }, s, if filled { 2 } else { 0 });
-            }
+            Common::Button(kind) => self.button(t, kind, r, s, press),
+            Common::IconButton(kind) => self.icon_button(t, kind, r, s, press),
             Common::Fab => {
-                let face = if self.flavour() == Flavour::Reference { c.primary_container } else { c.primary };
+                let shape = round(T::FabShape);
                 if s.has(State::DISABLED) {
-                    blend_box(self, t, r, Corners::all(m.r.fab));
+                    self.veil(t, r, shape, T::FilledOff);
                 } else {
-                    self.elevate(t, r, m.r.fab, 3);
-                    self.fill(t, r, m.r.fab, face);
+                    let level = if s.has(State::HOT) { T::FabHotLevel } else { T::FabLevel };
+                    self.elevate(t, r, self.px(T::FabShape), level);
+                    plain(t, shape, Some(T::FabFace));
+                    self.edge_of(t, r, self.px(T::FabShape), level);
                 }
-                let ink = self.ink(Part::Common(part), s, colors);
-                self.state_layer(t, r, Corners::all(m.r.fab), ink, s);
-                self.focus(t, r, m.r.fab, ink, s, 2);
+                self.focus(t, r, shape, s, false);
             }
-            Common::ToolGroup => self.fill(t, r, m.r.ibtn, c.surface_high),
+            Common::ToolGroup => self.fill(t, r, round(T::IconButtonShape), self.rgb(T::SysSurfaceContainerHigh)),
             Common::Switch { position } => self.switch(t, position, r, s),
             Common::SliderTrack { value } => self.slider_track(t, value, r, s),
-            Common::SliderThumb => self.slider_thumb(t, r, s),
-            Common::Progress { value } => self.progress(t, r, 0, w * i32::from(value.min(1000)) / 1000),
+            Common::SliderThumb => {
+                self.fill(t, r, Corners::FULL, self.dim(self.rgb(T::SliderHandle), s));
+                self.focus(t, r, Corners::FULL, s, false);
+            }
+            Common::Progress { value } => {
+                self.progress(t, r, 0, w * i32::from(value.min(1000)) / 1000);
+                self.progress_stop(t, r);
+            }
             Common::ProgressBusy { phase } => {
                 let len = w * 2 / 5;
                 let start = (w + len) * i32::from(phase) / 256 - len;
@@ -391,165 +428,141 @@ impl Material {
                 let p = i32::from(phase);
                 self.progress_ring(t, r, p, 64 + (128 - (p - 128).abs()));
             }
-            Common::Field { kind, notch } => self.field(t, kind, notch, r, s),
+            Common::Field { kind, notch } => self.field(t, kind, notch, r, s, press),
             Common::WindowBack { caption, border } => {
-                let back = self.caption_back(s, colors);
+                // the contents go up to a thin contour; a maximized window has square corners and no contour
                 let border = border.max(0);
-                let band = (border + caption).min(h);
-                t.fill([r[0], r[1], r[2], r[1] + band], back);
+                let radius = if border > 0 { self.dp(WINDOW_RADIUS) } else { 0 };
+                let bottom = (r[1] + border + caption).min(r[3]);
+                if caption > 0 {
+                    self.fill(t, [r[0], r[1], r[2], bottom], Corners::top(radius), self.caption_back(s, colors));
+                }
                 if border > 0 {
-                    t.fill([r[0], r[1] + band, r[0] + border, r[3]], back);
-                    t.fill([r[2] - border, r[1] + band, r[2], r[3]], back);
-                    t.fill([r[0] + border, r[3] - border, r[2] - border, r[3]], back);
-                    self.stroke(t, r, 0, 1, if s.has(State::ACTIVE) { c.outline } else { c.outline_variant });
+                    self.stroke(t, r, Corners::all(radius), border, line_color);
                 }
             }
             // the buttons sit on the band itself
             Common::CaptionGroup | Common::SegmentTrack => {}
             Common::CaptionButton(button, _) => self.caption_button(t, button, r, s, colors),
             Common::TabStrip => bottom_line(t),
-            Common::Tab => {
-                let shape = Corners::top(m.r.bar);
-                self.state_layer(t, r, shape, if chosen(s) { c.primary } else { c.on_surface }, s);
+            Common::Tab(_) => {
+                let shape = round(T::TabShape);
+                plain(t, shape, None);
                 if chosen(s) {
-                    let bar = [r[0] + 8.min(w / 4), r[3] - 3, r[2] - 8.min(w / 4), r[3]];
-                    let radius = if self.flavour() == Flavour::Reference { 3 } else { 0 };
-                    self.fill_corners(t, bar, Corners::top(radius), self.dim(c.primary, s));
+                    // as wide as the label but for 2 at each side, and at least 24
+                    let bar = (w - 2 * (self.px(T::UTabPad) + self.dp(2))).max(self.dp(24)).min(w);
+                    let x = mid(r[0], r[2], bar);
+                    self.fill(t, [x, r[3] - self.px(T::TabBar), x + bar, r[3]], Corners::top(self.px(T::TabBarShape)), self.dim(self.rgb(T::TabBarColor), s));
                 }
-                self.focus(t, r, m.r.bar, c.primary, s, 1);
+                self.focus(t, r, shape, s, true);
             }
-            Common::TabPanel => t.fill(r, c.surface),
-            Common::Segment(place) => self.segment(t, place, r, s),
+            Common::TabPanel => t.fill(r, self.rgb(T::UView)),
+            Common::Segment(place) => self.segment(t, place, r, s, press),
             Common::Chip => {
-                let shape = Corners::all(m.r.chip);
-                let off = s.has(State::DISABLED);
-                if chosen(s) {
-                    if off {
-                        blend_box(self, t, r, shape);
-                    } else {
-                        self.fill(t, r, m.r.chip, c.secondary_container);
-                    }
-                } else {
-                    let line = if off { mix(c.surface, c.on_surface, layer::DISABLED_BOX) } else { c.outline };
-                    self.stroke(t, r, m.r.chip, 1, line);
+                let (shape, on) = (round(T::ChipShape), chosen(s));
+                self.container(t, r, shape, if on { (Some(T::ChipOnFace), T::ChipOnInk, T::ChipOnOff) } else { (None, T::ChipInk, T::ChipOnOff) }, s, press);
+                if !on {
+                    self.stroke(t, r, shape, self.px(T::ChipLine), self.rest(T::ChipLineColor, T::ChipOffLine, s));
                 }
-                self.state_layer(t, r, shape, c.on_surface_variant, s);
-                self.focus(t, r, m.r.chip, c.primary, s, 0);
+                self.focus(t, r, shape, s, false);
             }
-            Common::Badge => self.fill(t, r, FULL, c.error),
+            Common::Badge => self.fill(t, r, Corners::FULL, self.rgb(T::BadgeFace)),
             Common::Card(kind) => {
-                let radius = m.r.card;
-                let selected = chosen(s);
-                let face = if selected { c.secondary_container } else if kind == CardKind::Elevated { c.surface_low } else { c.surface };
-                match kind {
-                    CardKind::Elevated => self.surface(t, r, radius, face, 1),
-                    CardKind::Filled => self.fill(t, r, radius, face),
-                    CardKind::Outlined => {
-                        self.fill(t, r, radius, face);
-                        self.stroke(t, r, radius, 1, c.outline_variant);
-                    }
+                let (face, radius) = match kind {
+                    CardKind::Elevated => (T::ElevatedCardFace, T::ElevatedCardShape),
+                    CardKind::Filled => (T::FilledCardFace, T::FilledCardShape),
+                    CardKind::Outlined => (T::OutlinedCardFace, T::OutlinedCardShape),
+                    // apart by the colour alone, over the backdrop
+                    CardKind::Pane => (T::UView, T::FilledCardShape),
+                };
+                let (shape, level) = (round(radius), if s.has(State::HOT) { T::ElevatedCardHotLevel } else { T::ElevatedCardLevel });
+                if kind == CardKind::Elevated {
+                    self.elevate(t, r, self.px(radius), level);
                 }
-                self.state_layer(t, r, Corners::all(radius), c.on_surface, s);
-                self.focus(t, r, radius, c.primary, s, 0);
+                plain(t, shape, Some(if chosen(s) { T::RowOnFace } else { face }));
+                match kind {
+                    CardKind::Elevated => self.edge_of(t, r, self.px(radius), level),
+                    CardKind::Outlined => self.stroke(t, r, shape, self.px(T::OutlinedCardLine), self.rgb(T::OutlinedCardLineColor)),
+                    CardKind::Filled | CardKind::Pane => {}
+                }
+                self.focus(t, r, shape, s, false);
             }
-            Common::ListRow => self.item(t, r, m.r.list, s),
-            Common::ColumnHeader => {
-                t.fill(r, c.surface);
-                self.state_layer(t, r, Corners::NONE, c.on_surface, s);
+            Common::ListRow => self.item(t, r, Item { shape: round(T::RowShape), on_face: T::RowOnFace }, ink(), s, press),
+            Common::ColumnHeader(place) => {
+                plain(t, Corners::NONE, Some(T::UView));
                 bottom_line(t);
-                t.fill([r[2] - 1, r[1] + h / 4, r[2], r[3] - h / 4], c.outline_variant);
-                self.focus(t, r, 0, c.primary, s, 0);
+                if !place.is_last() {
+                    t.fill([r[2] - line, r[1] + h / 4, r[2], r[3] - h / 4], line_color);
+                }
+                self.focus(t, r, Corners::NONE, s, true);
             }
             Common::Divider => {
                 if w >= h {
-                    let y = r[1] + (h - 1) / 2;
-                    t.fill([r[0], y, r[2], y + 1], c.outline_variant);
+                    self.line(t, r, T::DividerLine, T::DividerColor);
                 } else {
-                    let x = r[0] + (w - 1) / 2;
-                    t.fill([x, r[1], x + 1, r[3]], c.outline_variant);
+                    let x = mid(r[0], r[2], line);
+                    t.fill([x, r[1], x + line, r[3]], line_color);
                 }
             }
-            Common::ToolBar | Common::CommandBar => t.fill(r, c.surface_low),
+            Common::ToolBar | Common::CommandBar => t.fill(r, self.rgb(T::ToolBarFace)),
             Common::StatusBar => {
-                t.fill(r, c.surface_low);
+                t.fill(r, self.rgb(T::SysSurfaceContainerLow));
                 top_line(t);
             }
-            Common::SideBar | Common::TaskPane => t.fill(r, c.surface_low),
-            Common::SideItem => self.item(t, r, m.r.rail_open, s),
-            Common::RailItem | Common::NavigationItem => {
-                if self.flavour() == Flavour::Reference {
-                    // a pill around the icon; the label goes below it
-                    let pw = 56.min(w);
-                    let x = r[0] + (w - pw) / 2;
-                    let y = r[1] + 4.min(h / 8);
-                    self.item(t, [x, y, x + pw, (y + 32).min(r[3])], FULL, s);
-                } else {
-                    self.item(t, r, m.r.rail_item, s);
-                }
-            }
+            Common::SideBar | Common::TaskPane => t.fill(r, self.rgb(T::USideBar)),
+            Common::SideItem => self.item(t, r, Item { shape: round(T::RailShape), on_face: T::RailOnFace }, ink(), s, press),
+            Common::RailItem => self.item(t, self.pill(r, T::RailPillWidth, T::RailPillHeight), Item { shape: round(T::RailShape), on_face: T::RailOnFace }, ink(), s, press),
+            Common::NavigationItem => self.item(t, self.pill(r, T::NavPillWidth, T::NavPillHeight), Item { shape: round(T::NavShape), on_face: T::NavOnFace }, ink(), s, press),
             Common::NavigationBar => {
-                t.fill(r, c.surface_low);
+                t.fill(r, self.rgb(T::NavBarFace));
                 top_line(t);
             }
-            // inverse surface, so that it stands out in light and dark
-            Common::Tooltip => {
-                self.elevate(t, r, m.r.bar, 2);
-                self.fill(t, r, m.r.bar, c.on_surface);
-            }
-            Common::Snackbar => {
-                self.elevate(t, r, m.r.bar, 3);
-                self.fill(t, r, m.r.bar, c.on_surface);
-            }
-            Common::Dialog => self.surface(t, r, m.dialog_radius, c.surface_high, 3),
-            Common::Scrim => blend(t, r, 0, layer::SCRIM),
+            Common::Tooltip => self.fill(t, r, round(T::TooltipShape), self.rgb(T::TooltipFace)),
+            Common::Snackbar => self.surface(t, r, self.px(T::SnackbarShape), self.rgb(T::SnackbarFace), T::SnackbarLevel),
+            Common::Dialog { .. } => self.surface(t, r, self.px(T::DialogShape), self.rgb(T::DialogFace), T::DialogLevel),
+            Common::PopupList => self.surface(t, r, self.px(T::MenuShape), self.rgb(T::MenuFace), T::MenuLevel),
+            Common::Scrim => blend(t, r, self.rgb(T::SysScrim), SCRIM),
             Common::ExpanderHeader => {
-                t.fill(r, c.surface);
-                self.state_layer(t, r, Corners::NONE, c.on_surface, s);
+                plain(t, Corners::NONE, Some(T::UView));
                 if !s.has(State::OPEN) {
                     bottom_line(t);
                 }
-                self.focus(t, r, 0, c.primary, s, 0);
+                self.focus(t, r, Corners::NONE, s, true);
             }
             Common::ExpanderBody => {
-                t.fill(r, c.surface);
+                t.fill(r, self.rgb(T::UView));
                 bottom_line(t);
             }
             Common::TreeToggle => {
-                self.state_layer(t, r, Corners::FULL, c.on_surface, s);
+                plain(t, Corners::FULL, None);
                 let glyph = if s.has(State::OPEN) { Glyph::Down } else { Glyph::Right };
-                self.glyph(t, glyph, r, m.sicon, self.ink(Part::Common(part), s, colors));
-                self.focus(t, r, FULL, c.primary, s, 0);
+                self.glyph(t, glyph, r, self.px(T::ButtonIconSize), ink());
+                self.focus(t, r, Corners::FULL, s, true);
             }
             Common::CalendarDay => {
-                let radius = m.r.ibtn;
-                if chosen(s) {
-                    self.fill(t, r, radius, self.dim(c.primary, s));
-                } else if s.has(State::DEFAULT) {
-                    self.stroke(t, r, radius, 1, self.dim(c.primary, s));
+                let (shape, on) = (round(T::DayShape), chosen(s));
+                self.container(t, r, shape, (on.then_some(T::DayOnFace), if on { T::DayOnInk } else { T::DayInk }, T::RowOff), s, press);
+                if !on && s.has(State::DEFAULT) {
+                    self.stroke(t, r, shape, self.px(T::TodayLine), self.dim(self.rgb(T::TodayLineColor), s));
                 }
-                self.state_layer(t, r, Corners::all(radius), if chosen(s) { c.on_primary } else { c.on_surface }, s);
-                self.focus(t, r, radius, if chosen(s) { c.on_primary } else { c.primary }, s, if chosen(s) { 2 } else { 0 });
+                self.focus(t, r, shape, s, true);
             }
-            Common::TaskPaneHeader => {
-                self.item(t, r, m.r.rail_item, s);
-            }
-            Common::TaskPaneBody => self.fill(t, r, m.r.card, c.surface),
+            Common::TaskPaneHeader => self.item(t, r, Item { shape: round(T::RailShape), on_face: T::RailOnFace }, ink(), s, press),
+            Common::TaskPaneBody => self.fill(t, r, round(T::FilledCardShape), self.rgb(T::UView)),
             Common::NavButton => {
-                self.state_layer(t, r, Corners::FULL, c.on_surface, s);
-                self.focus(t, r, FULL, c.primary, s, 0);
+                plain(t, Corners::FULL, None);
+                self.focus(t, r, Corners::FULL, s, true);
             }
             Common::Breadcrumb => {
-                self.fill(t, r, m.r.search, c.surface_high);
-                self.focus(t, r, m.r.search, c.primary, s, 0);
+                self.fill(t, r, round(T::SearchShape), self.rgb(T::SearchFace));
+                self.focus(t, r, round(T::SearchShape), s, false);
             }
-            Common::BreadcrumbSegment => self.item(t, r, m.r.ibtn, s),
+            Common::BreadcrumbSegment => self.item(t, r, Item { shape: round(T::IconButtonShape), on_face: T::RowOnFace }, ink(), s, press),
             // `Common` may grow: leave a visible outline until it is designed
-            _ => self.stroke(t, r, m.r.bar, 1, self.system(colors, index::BTNSHADOW)),
+            _ => self.stroke(t, r, round(T::CornerExtraSmall), line, self.system(colors, index::BTNSHADOW)),
         }
     }
 }
 
-/// The container of a disabled filled control.
-fn blend_box(theme: &Material, t: &mut dyn Target, r: Rect, shape: Corners) {
-    uui_scene::shape::blend_round(t, r, shape, theme.c.on_surface, layer::DISABLED_BOX, theme.smoothing());
-}
+/// The scrim: 32 %.
+const SCRIM: u8 = 82;

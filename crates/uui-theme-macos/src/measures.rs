@@ -6,6 +6,8 @@
 //! - `[capture (P13)]`: measured on captures of the original sent by Eric
 //!   (`docs/temas.md` §3.2). Their provenance is the open item P13 of
 //!   `docs/workflows.md`.
+//! - `[HIG typography]`: the table of text styles of macOS in Apple's Human
+//!   Interface Guidelines (`ORIGEM.md`).
 //! - `[published measurement]`: measurements published by developers, cited in
 //!   the same section.
 //! - `[from memory, to be checked]`: the document says so.
@@ -15,7 +17,7 @@
 //! - `[our choice]`: ours, to be reviewed. "mockup" means the measure comes
 //!   from the same `THEMES.mac`.
 
-use uui_theme::{CaptionAlign, CaptionButton, CaptionShape, Rgb, Side, Size, TextRole};
+use uui_theme::{CaptionAlign, CaptionButton, CaptionShape, Corner, Rgb, Side, Size, TextRole};
 
 /// The default accent. `[prior knowledge via the mockup]`
 pub const ACCENT: Rgb = 0x007AFF;
@@ -61,7 +63,7 @@ pub struct Palette {
 
 /// Light scheme. `[prior knowledge via the mockup]`, except where noted.
 pub const LIGHT: Palette = Palette {
-    window: 0xECECEC,
+    window: 0xF5F5F5, // [our choice]: apart enough from the side bar to read as another surface
     view: 0xFFFFFF,
     side_bar: 0xEBEBEB,
     side_selected: 0xE0E0E0, // [capture (P13)] "about 4% darker"
@@ -75,7 +77,7 @@ pub const LIGHT: Palette = Palette {
     field: 0xFFFFFF,  // [from memory, to be checked]
     field_line: 0xD6D6D8, // [from memory, to be checked]
     track: 0xE0E0E2,
-    card: 0xF4F4F5,
+    card: 0xFAFAFB, // [our choice]: between the window and the view
     card_line: 0xE1E1E3,
     menu: 0xF1F1F1,
     menu_line: 0xC9C9C9,
@@ -156,30 +158,31 @@ pub const TITLE_BAR: i32 = 32;
 /// Window corner. `[capture (P13)]`
 pub const WINDOW_RADIUS: i32 = 16;
 
-/// Corner of a regular button and of a field. `[capture (P13)]`
-pub const CONTROL_RADIUS: i32 = 6;
 /// From this height a button is a capsule. `[published measurement]`
 pub const CAPSULE_FROM: i32 = 28;
-/// Corner of a side-bar item. `[capture (P13)]`
-pub const ITEM_RADIUS: i32 = 8;
-/// Inset of a side-bar item from the edges. `[capture (P13)]` "about 10".
-pub const ITEM_INSET: i32 = 10;
 /// Width of the focus ring, rounded from 3.5. `[from memory, to be checked]`
 pub const FOCUS_RING: i32 = 3;
 /// Opacity of the focus ring. `[from memory, to be checked]` "50%".
 pub const FOCUS_ALPHA: u8 = 128;
-/// Corner of a menu. `[our choice]` (mockup).
-pub const MENU_RADIUS: i32 = 10;
-/// Corner of the highlight of a menu item and of a list row. `[our choice]`
-pub const HIGHLIGHT_RADIUS: i32 = 6;
-/// Corner of a card and of a group box. `[our choice]` (mockup).
-pub const CARD_RADIUS: i32 = 12;
-/// Corner of a check box. `[our choice]` (mockup).
-pub const CHECK_RADIUS: i32 = 4;
-/// Corner of a chip. `[our choice]` (mockup).
-pub const CHIP_RADIUS: i32 = 7;
-/// Corner of a dialog. `[our choice]` (mockup).
-pub const DIALOG_RADIUS: i32 = 22;
+
+/// The radius of each corner. A button as high as [`CAPSULE_FROM`] is a capsule
+/// unless the app gives it a radius.
+pub const fn corner(corner: Corner) -> i32 {
+    match corner {
+        Corner::Button | Corner::Field => 6, // [capture (P13)]
+        Corner::IconButton | Corner::Fab | Corner::Segment => i32::MAX, // [our choice] (mockup)
+        Corner::Chip => 7,                   // [our choice] (mockup)
+        Corner::Check => 4,                  // [our choice] (mockup)
+        Corner::Card | Corner::Snackbar => 12, // [our choice] (mockup)
+        Corner::Dialog => 22,                // [our choice] (mockup)
+        Corner::Menu => 10,                  // [our choice] (mockup)
+        Corner::MenuItem | Corner::Tooltip => 6, // [our choice]
+        Corner::SideItem => 8,               // [capture (P13)]
+        Corner::Row => 8,                    // [our choice]: one radius for both selections
+        _ => 0,
+    }
+}
+
 /// Height of the slider and progress tracks. `[our choice]` (mockup).
 pub const SLIDER_LINE: i32 = 4;
 
@@ -198,26 +201,26 @@ pub const SCRIM_ALPHA: u8 = 51;
 /// Face names, in order. `docs/temas.md` §7.
 pub const FACES: &[&str] = &["-apple-system", "Helvetica Neue", "Segoe UI"];
 
-/// Character height, weight and line height of a role. 13 (body, button,
-/// title of the window in semibold) is `[published measurement]` and
-/// `[capture (P13)]`; 11 and 17 are the mockup's; the others `[our choice]`.
+/// Character height, weight and line height of a role: the text styles of
+/// macOS. `[HIG typography]`; which style a role takes is `[our choice]`.
 pub const fn font(role: TextRole) -> (i32, u16, i32) {
     match role {
-        TextRole::Body | TextRole::Button | TextRole::Menu => (13, 400, 16),
-        TextRole::Strong | TextRole::Caption => (13, 600, 16),
-        TextRole::Small => (11, 400, 14),
-        TextRole::Title => (17, 600, 22),
-        TextRole::Headline => (22, 700, 28),
+        TextRole::Body | TextRole::Button | TextRole::Menu | TextRole::Tab | TextRole::Segment => (13, 400, 16), // Body
+        TextRole::Strong | TextRole::Caption => (13, 600, 16),               // Body, emphasized
+        TextRole::Small | TextRole::Navigation => (11, 400, 14),                                    // Subheadline
+        TextRole::Title => (17, 700, 22),                                    // Title 2, emphasized
+        TextRole::Headline => (22, 700, 26),                                 // Title 1, emphasized
     }
 }
 
-/// The measures of the components, in points.
-pub const fn size(size: Size) -> i32 {
-    match size {
+/// The measures of the components, in points. Apple publishes none of them.
+/// Those left out are the ones of [`Size::parent`].
+pub const fn size(size: Size) -> Option<i32> {
+    Some(match size {
         Size::Button => 24,      // [capture (P13)]
         Size::ButtonPad => 14,   // [our choice] (mockup)
         Size::ButtonMin => 68,   // [our choice]
-        Size::IconButton => 28,  // [our choice] (mockup); 36 in a glass group
+        Size::IconButton => 28,  // [our choice] (mockup); 36 with the room of its group
         Size::Icon => 16,        // [our choice]
         Size::Fab => 48,         // [our choice]
         Size::Field => 24,       // [from memory, to be checked]
@@ -231,6 +234,9 @@ pub const fn size(size: Size) -> i32 {
         Size::TabPad => 14,      // [our choice]
         Size::Chip => 24,        // [our choice]
         Size::Row => 26,         // [our choice] (mockup)
+        Size::Row2 => 48,        // [our choice]: a line of 14 and a gap of 8 more
+        Size::Row3 => 62,        // [our choice]: another line of 14
+        Size::ListInset => 8,    // [our choice]: with a gap of 8, text starts where the bars' does
         Size::ColumnHeader => 24, // [our choice] (mockup)
         Size::MenuItem => 22,    // [our choice]
         Size::MenuSeparator => 11, // [our choice] (mockup)
@@ -238,19 +244,25 @@ pub const fn size(size: Size) -> i32 {
         Size::MenuLead => 22,    // [our choice]: room for the check mark
         Size::MenuBar => 24,     // [our choice] (mockup)
         Size::ToolBar => 52,     // [capture (P13)]
+        Size::ToolGroupPad => 4, // [capture (P13), derived]: the capsule of 36 of the document around 28
+        Size::ToolGroupGap => 8, // [our choice]
         Size::StatusBar => 22,   // [our choice] (mockup)
-        Size::SideItem => 32,    // [capture (P13)]
+        Size::SideItem => 28,    // [our choice]
+        Size::SideInset => 8,    // [our choice]: as ListInset
+        Size::SideIndent => 16,  // [our choice]
         Size::RailItem => 52,    // [our choice]
         Size::Rail => 76,        // [our choice]
         Size::SideBar => 220,    // [our choice]
         Size::NavigationBar => 56, // [our choice]
         Size::ScrollBar => 14,   // [our choice]
         Size::CardPad => 12,     // [our choice]
+        Size::DialogPad => 16,   // [our choice]
         Size::Gap => 8,          // [our choice]
+        Size::ButtonGap => 6,    // [our choice]
         Size::Spacing => 16,     // [our choice]
         Size::CalendarDay => 28, // [our choice]
-        _ => 24,
-    }
+        _ => return None,
+    })
 }
 
 /// The window buttons: on the left, centred in the row (`docs/temas.md` §2.1,
@@ -269,7 +281,8 @@ pub const CAPTION: CaptionShape = CaptionShape {
     align: CaptionAlign::Centre,
     centre_title: true,
     icon: false,
-    unified: true,
+    title_margin: 0,
+    joins: true,
     radius: WINDOW_RADIUS,
     bottom_radius: WINDOW_RADIUS,
     border: 1, // [our choice]: the contour line is the whole border

@@ -2,7 +2,7 @@
 
 //! Dates, the calendar and the date field, through the tree.
 
-use uui_core::{Action, Align, Arrange, Button as Pointer, ColorRole, Extent, Flex, Key, Measure, Mods, NodeId, Paint, Rect, Role, Ui, UiEvent, Widget};
+use uui_core::{Action, Align, Arrange, Button as Pointer, ColorRole, Extent, Flex, Key, Measure, Mods, NodeId, Paint, Rect, Role, Ui, UiEvent, Value, Widget};
 use uui_pickers::{Calendar, Date, DateField, DateFormat, DateOrder};
 use uui_testkit::{Plain, assert_partial_repaint, check, press, shot_ui};
 
@@ -35,7 +35,7 @@ fn day(y: i32, m: u32, d: u32) -> Date {
 }
 
 fn one(widget: impl Widget) -> (Ui, NodeId) {
-    let mut ui = uui_testkit::ui(Box::new(Plain), Box::new(Plain), (500, 400), Back);
+    let mut ui = uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (500, 400), Back);
     let root = ui.root();
     let id = ui.add(root, widget);
     ui.layout();
@@ -181,7 +181,7 @@ fn the_date_field_picks_from_its_calendar() {
 
 #[test]
 fn sheet() {
-    let mut ui = uui_testkit::ui(Box::new(Plain), Box::new(Plain), (760, 560), Back);
+    let mut ui = uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (760, 560), Back);
     let root = ui.root();
     let cal = ui.add(root, Calendar::new(day(2026, 12, 21)).selected(Some(day(2026, 12, 15))).today(day(2026, 12, 21)).limits(day(2026, 12, 4), Date::MAX));
     let column = ui.add(root, Flex::column().gap(8).align(Align::Start));
@@ -201,4 +201,31 @@ fn sheet() {
     assert!(ui.rect(other)[2] <= 760);
     check(env!("CARGO_MANIFEST_DIR"), "pickers", &shot_ui(&mut ui, (760, 560)));
     assert_partial_repaint(&mut ui, (760, 560));
+}
+
+#[test]
+fn hovering_paints_only_the_two_days_again() {
+    let (mut ui, _) = one(Calendar::new(day(2026, 12, 21)));
+    ui.set_token("uui.size.calendar-day-width", Some(Value::Px(37)));
+    let size = |r: Rect| (r[2] - r[0]) * (r[3] - r[1]);
+    let cell = named(&mut ui, "1 December 2026");
+    assert_eq!((cell[2] - cell[0], cell[3] - cell[1]), (37, 29));
+    ui.pointer_move(cell[0] + 3, cell[1] + 3);
+    ui.take_damage();
+    for name in ["2 December 2026", "10 December 2026", "31 December 2026"] {
+        let q = named(&mut ui, name);
+        ui.pointer_move(q[0] + 3, q[1] + 3);
+        let damage: i32 = ui.take_damage().into_iter().map(size).sum();
+        assert!(damage > 0 && damage < 3 * size(cell), "{name}: {damage}");
+        ui.pointer_move(q[0] + 4, q[1] + 3);
+        assert!(ui.take_damage().is_empty());
+    }
+}
+
+#[test]
+fn the_field_is_as_high_as_a_drop_down_list() {
+    let (mut ui, id) = one(DateField::new("", day(2026, 12, 21)));
+    ui.set_token("uui.size.select", Some(Value::Px(31)));
+    ui.layout();
+    assert_eq!(ui.rect(id)[3] - ui.rect(id)[1], 31);
 }

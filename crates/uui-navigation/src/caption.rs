@@ -6,7 +6,7 @@
 
 use alloc::vec::Vec;
 
-use uui_core::{CaptionAlign, CaptionButton, CaptionShape, Place, Rect, Side};
+use uui_core::{CaptionAlign, CaptionButton, CaptionShape, Place, Rect, Side, mid};
 
 /// Which buttons the window offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,26 +26,22 @@ impl Default for CaptionButtons {
 }
 
 /// The buttons in a first row of height `row` at the top of `inner` (the
-/// window without its border), from left to right.
+/// window without its border), from left to right. The shape is that of
+/// `Env::caption`: everything here is in display pixels.
 pub fn caption_buttons(shape: &CaptionShape, inner: Rect, row: i32, unified: bool, offer: CaptionButtons) -> Vec<(CaptionButton, Place, Rect)> {
-    let (h, scale) = match shape.align {
-        CaptionAlign::Stretch { most } if unified => {
-            let h = row.min(most).max(0);
-            (h, (h, shape.button_height.max(1)))
-        }
-        _ => (shape.button_height.min(row).max(0), (1, 1)),
+    // only the height follows the row: the width is that of the display scale
+    let tall = match shape.align {
+        CaptionAlign::Stretch { most } if unified => most,
+        _ => shape.button_height,
     };
-    let y = inner[1]
-        + match shape.align {
-            CaptionAlign::Centre => (row - h) / 2,
-            // where they are in the separate bar, however tall the row
-            CaptionAlign::Top => (shape.height.min(row) - h).max(0) / 2,
-            CaptionAlign::Stretch { .. } => 0,
-        };
-    let wide = |b: CaptionButton| {
-        let w = if b == CaptionButton::Close { shape.close_width } else { shape.width };
-        (w * scale.0 + scale.1 / 2) / scale.1
+    let h = tall.min(row).max(0);
+    let y = match shape.align {
+        CaptionAlign::Centre => mid(inner[1], inner[1] + row, h),
+        // where they are in the separate bar, however tall the row
+        CaptionAlign::Top => mid(inner[1], inner[1] + shape.height.min(row), h).max(inner[1]),
+        CaptionAlign::Stretch { .. } => inner[1],
     };
+    let wide = |b: CaptionButton| if b == CaptionButton::Close { shape.close_width } else { shape.width };
     let buttons: Vec<CaptionButton> = shape
         .order
         .iter()

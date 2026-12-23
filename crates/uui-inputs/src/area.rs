@@ -5,11 +5,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use uui_core::shape::intersect;
+use uui_core::shape::{inset, intersect};
 use uui_core::{Button as Pointer, *};
 
 use crate::edit::{Edited, Editor};
-use crate::field::{Blink, Frame, Line, byte_at, x_of};
+use crate::field::{Blink, Frame, Line, byte_at, caret_rect, x_of};
 
 /// A multiline text field: lines wrap at spaces and it scrolls vertically.
 ///
@@ -27,6 +27,27 @@ pub struct TextArea {
     blink: Blink,
     /// Column that Up and Down try to keep, in pixels.
     column: Option<i32>,
+}
+
+/// What the area shows, to paint again only what is different after an edit.
+struct Look {
+    text: String,
+    lines: Vec<(usize, usize)>,
+    selection: (usize, usize),
+    caret: usize,
+    offset: i32,
+    /// Length of the content, which the bar shows.
+    content: i32,
+}
+
+impl Look {
+    /// What line `i` shows: its text, and the selection and the caret in it.
+    fn line(&self, i: usize) -> Option<(&str, (usize, usize), Option<usize>)> {
+        let &(a, z) = self.lines.get(i)?;
+        let inside = |at: usize| at.clamp(a, z) - a;
+        let caret = (i == line_of(&self.lines, self.caret)).then(|| inside(self.caret));
+        Some((&self.text[a..z], (inside(self.selection.0), inside(self.selection.1)), caret))
+    }
 }
 
 fn line_of(lines: &[(usize, usize)], at: usize) -> usize {
@@ -118,18 +139,18 @@ impl TextArea {
 
     fn box_height(&self, env: &Env) -> i32 {
         let floating = if self.frame.inside(env) && self.frame.kind == FieldKind::Filled { env.line(TextRole::Small) } else { 0 };
-        self.rows * env.line(TextRole::Body) + 2 * env.style.size(Size::FieldPad) + floating
+        self.rows * env.line(TextRole::Body) + 2 * env.size(Size::FieldPad) + floating
     }
 
     /// The area of the text, its wrapped lines and the height of one.
     fn layout(&self, env: &mut Env, r: Rect) -> (Rect, Vec<(usize, usize)>, i32) {
         let b = self.frame.boxes(env, r, self.box_height(env));
         let mut area = self.frame.value_area(env, &b);
-        let pad = env.style.size(Size::FieldPad);
+        let pad = env.size(Size::FieldPad);
         area[1] += pad;
         area[3] -= pad;
         // the bar's room is always kept, so that the wrap does not jump
-        area[2] -= env.style.size(Size::ScrollBar);
+        area[2] -= env.size(Size::ScrollBar);
         let lines = env.wrap(TextRole::Body, self.editor.text(), area[2] - area[0]);
         (area, lines, env.line(TextRole::Body))
     }
@@ -137,7 +158,7 @@ impl TextArea {
     /// The view the scroll bar works in: the box, inside its border.
     fn view(&self, env: &Env, r: Rect) -> Rect {
         let b = self.frame.boxes(env, r, self.box_height(env)).boxed;
-        [b[0] + 1, b[1] + 1, b[2] - 1, b[3] - 1]
+        self.frame.above_line(env, b, inset(b, env.stroke(1)))
     }
 
     /// Height of the content as the bar sees it, the padding included.
@@ -154,6 +175,15 @@ impl TextArea {
         self.on_line(&lines, i, a + byte_at(env, &self.editor.text()[a..b], x - area[0]))
     }
 
+    fn caret_rect(&self, env: &mut Env, r: Rect) -> Rect {
+        let (area, lines, height) = self.layout(env, r);
+        let view = self.view(env, r);
+        let i = line_of(&lines, self.editor.caret());
+        let (a, z) = lines[i];
+        let y = area[1] + i as i32 * height - self.bar.offset(view, self.content(view, area, lines.len(), height));
+        caret_rect(env, [area[0], y, area[2], y + height], 0, &self.editor.text()[a..z], self.editor.caret().min(z) - a)
+    }
+
     /// The end of a wrapped line is also the start of the next one: the caret
     /// stays on line `i` one character before it.
     fn on_line(&self, lines: &[(usize, usize)], i: usize, at: usize) -> usize {
@@ -161,16 +191,44 @@ impl TextArea {
         if next { self.editor.prev(at) } else { at }
     }
 
-    fn done(&mut self, cx: &mut EventCx<'_>, edited: Edited) {
+    /// What it shows now, the area of the text and the height of a line.
+    fn look(&self, env: &mut Env, r: Rect) -> (Look, Rect, i32) {
+        let (area, lines, height) = self.layout(env, r);
+        let view = self.view(env, r);
+        let content = self.content(view, area, lines.len(), height);
+        let look = Look { text: self.editor.text().into(), lines, selection: self.editor.selection(), caret: self.editor.caret(), offset: self.bar.offset(view, content), content };
+        (look, area, height)
+    }
+
+    /// Does something with the text, then scrolls to the caret and asks for the
+    /// paint of the lines that look different. True when it was for the area.
+    fn edit(&mut self, cx: &mut EventCx<'_>, act: impl FnOnce(&mut TextArea, &mut EventCx<'_>) -> Option<Edited>) -> bool {
+        let old = self.look(cx.env, cx.rect).0;
+        let Some(edited) = act(self, cx) else { return false };
         if edited == Edited::Changed {
             cx.emit(Action::Edit);
         }
-        let (area, lines, height) = self.layout(cx.env, cx.rect);
+        let (mut new, area, height) = self.look(cx.env, cx.rect);
         let view = self.view(cx.env, cx.rect);
-        let content = self.content(view, area, lines.len(), height);
-        let top = line_of(&lines, self.editor.caret()) as i32 * height;
-        self.bar.show(view, content, top, top + height + (view[3] - view[1]) - (area[3] - area[1]));
-        self.blink.restart(cx);
+        let top = line_of(&new.lines, new.caret) as i32 * height;
+        self.bar.show(view, new.content, top, top + height + (view[3] - view[1]) - (area[3] - area[1]));
+        new.offset = self.bar.offset(view, new.content);
+        self.blink.show(cx);
+        let bar = |look: &Look| (look.content > view[3] - view[1]).then_some(look.content);
+        if old.offset != new.offset || bar(&old) != bar(&new) || old.text.is_empty() != new.text.is_empty() {
+            cx.redraw();
+            return true;
+        }
+        // the caret may have been in the dark half of its blink
+        let caret = line_of(&new.lines, new.caret);
+        let mut other = (0..old.lines.len().max(new.lines.len())).filter(|i| *i == caret || old.line(*i) != new.line(*i));
+        let first = other.next().unwrap_or(caret);
+        let last = other.next_back().unwrap_or(first);
+        let row = |i: usize| area[1] + i as i32 * height - new.offset;
+        // the letters may be higher than a line
+        let (top, bottom) = cx.env.letters(TextRole::Body, [area[0], row(first), area[2], row(last + 1)]);
+        cx.redraw_only(intersect([area[0], row(first).min(top) - height / 2, area[2], row(last + 1).max(bottom) + height / 2], view));
+        true
     }
 
     /// Moves `by` lines, keeping the column.
@@ -192,7 +250,7 @@ impl TextArea {
         self.column = Some(column);
     }
 
-    fn key(&mut self, cx: &mut EventCx<'_>, key: Key, mods: Mods) -> bool {
+    fn key(&mut self, cx: &mut EventCx<'_>, key: Key, mods: Mods) -> Option<Edited> {
         let command = mods.ctrl || mods.meta;
         let page = self.rows.max(1);
         match key {
@@ -204,8 +262,7 @@ impl TextArea {
                     _ => page,
                 };
                 self.move_lines(cx.env, cx.rect, by, mods.shift);
-                self.done(cx, Edited::Moved);
-                return true;
+                return Some(Edited::Moved);
             }
             _ => self.column = None,
         }
@@ -216,22 +273,19 @@ impl TextArea {
                 let (a, b) = lines[at];
                 let to = if key == Key::Home { a } else { self.on_line(&lines, at, b) };
                 self.editor.move_to(to, mods.shift);
-                self.done(cx, Edited::Moved);
-                true
+                Some(Edited::Moved)
             }
             Key::Enter if !command => {
-                let edited = if !self.read_only && self.editor.insert("\n") { Edited::Changed } else { Edited::Moved };
-                self.done(cx, edited);
-                true
+                // it is text here, and not a press
+                cx.no_ink();
+                Some(self.insert("\n"))
             }
-            _ => match self.editor.key(cx, key, mods, self.read_only, false) {
-                Some(edited) => {
-                    self.done(cx, edited);
-                    true
-                }
-                None => false,
-            },
+            _ => self.editor.key(cx, key, mods, self.read_only, false),
         }
+    }
+
+    fn insert(&mut self, text: &str) -> Edited {
+        if !self.read_only && self.editor.insert(text) { Edited::Changed } else { Edited::Moved }
     }
 }
 
@@ -271,25 +325,28 @@ impl Widget for TextArea {
         }
         let caret_line = line_of(&lines, self.editor.caret());
         let (from, to) = self.editor.selection();
+        // letters may go a little over the lines beside theirs
+        let shown = cx.target.clip();
         for (i, &(a, z)) in lines.iter().enumerate() {
             let y = area[1] + i as i32 * height - offset;
-            if y + height <= area[1] || y >= area[3] || resting {
+            if y + height <= area[1] || y >= area[3] || resting || y - height >= shown[3] || y + 2 * height <= shown[1] {
                 continue;
             }
             let caret = (i == caret_line && cx.focused && self.blink.shown() && !state.has(State::DISABLED)).then(|| self.editor.caret().min(z) - a);
             let selection = if cx.focused { (from.clamp(a, z) - a, to.clamp(a, z) - a) } else { (0, 0) };
             let row = [area[0], y, area[2], y + height];
-            Line { text: &self.editor.text()[a..z], area: row, scroll: 0, selection, caret, color }.paint(cx);
+            Line { text: &self.editor.text()[a..z], area: row, scroll: 0, selection, caret, color, joined: true }.paint(cx);
         }
         cx.target.set_clip(old);
         self.bar.paint(cx, view, content);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        if matches!(event, Event::Wheel(_) | Event::Down { .. } | Event::Move { .. } | Event::Up { .. }) && !self.dragging {
+        if matches!(event, Event::Wheel(_) | Event::Down { .. } | Event::Move { .. } | Event::Up { .. } | Event::Leave) && !self.dragging {
             let (area, lines, height) = self.layout(cx.env, cx.rect);
             let view = self.view(cx.env, cx.rect);
             let content = self.content(view, area, lines.len(), height);
+            self.bar.follow(cx, view, content, event);
             if let Some(used) = self.bar.event(cx.env, view, content, event) {
                 cx.redraw();
                 return used;
@@ -297,29 +354,29 @@ impl Widget for TextArea {
         }
         match event {
             Event::Down { x, y, count, button: Pointer::Main, mods } => {
-                self.column = None;
-                let at = self.position_at(cx.env, cx.rect, x, y);
-                self.dragging = self.editor.press(at, count, mods.shift, false);
-                self.done(cx, Edited::Moved);
-                true
+                self.edit(cx, |area, cx| {
+                    area.column = None;
+                    let at = area.position_at(cx.env, cx.rect, x, y);
+                    area.dragging = area.editor.press(at, count, mods.shift, false);
+                    Some(Edited::Moved)
+                })
             }
             Event::Move { x, y } if self.dragging => {
-                let at = self.position_at(cx.env, cx.rect, x, y);
-                self.editor.move_to(at, true);
-                self.done(cx, Edited::Moved);
-                true
+                self.edit(cx, |area, cx| {
+                    let at = area.position_at(cx.env, cx.rect, x, y);
+                    area.editor.move_to(at, true);
+                    Some(Edited::Moved)
+                })
             }
             Event::Up { .. } => {
                 self.dragging = false;
                 true
             }
-            Event::Key(key, mods) => self.key(cx, key, mods),
-            Event::Text(c) => {
-                self.column = None;
-                let edited = if !self.read_only && self.editor.insert(c.encode_utf8(&mut [0; 4])) { Edited::Changed } else { Edited::Moved };
-                self.done(cx, edited);
-                true
-            }
+            Event::Key(key, mods) => self.edit(cx, |area, cx| area.key(cx, key, mods)),
+            Event::Text(c) => self.edit(cx, |area, _| {
+                area.column = None;
+                Some(area.insert(c.encode_utf8(&mut [0; 4])))
+            }),
             Event::Focus(on) => {
                 if on {
                     self.blink.restart(cx);
@@ -331,7 +388,8 @@ impl Widget for TextArea {
                 true
             }
             Event::Tick => {
-                self.blink.tick(cx);
+                let caret = self.caret_rect(cx.env, cx.rect);
+                self.blink.tick(cx, caret);
                 true
             }
             _ => false,
@@ -339,9 +397,7 @@ impl Widget for TextArea {
     }
 
     fn paste(&mut self, cx: &mut EventCx<'_>, text: &str) {
-        if !self.read_only && self.editor.insert(text) {
-            self.done(cx, Edited::Changed);
-        }
+        self.edit(cx, |area, _| Some(area.insert(text)));
     }
 
     fn access(&self) -> Access {

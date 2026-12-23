@@ -85,7 +85,7 @@ pub trait Theme {
     fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, s: State, colors: &[ColorRef]) -> Drawn;
     fn content(&self, part: Part, r: Rect, s: State) -> Rect;   // onde vai o rótulo
     fn label(&self, part: Part, s: State, colors: &[ColorRef]) -> Label; // cor e relevo do rótulo
-    fn preferred(&self, part: Part) -> Option<(i32, i32)>;       // tamanho natural (a caixa do check box)
+    fn preferred(&self, part: Part) -> Option<(i32, i32)>;       // tamanho natural (a caixa do check box), em pixels lógicos
     fn metric(&self, m: Metric) -> Option<i32>;                  // padrão da época, quando o bridge não fixa
     fn default_colors(&self) -> &[ColorRef];                     // a tabela inicial do GetSysColor
 }
@@ -110,7 +110,7 @@ pub trait TextEngine {
     fn open(&mut self, spec: &FontSpec) -> FontId;
     fn close(&mut self, font: FontId);
     fn metrics(&self, font: FontId) -> FontMetrics;
-    fn advances(&mut self, font: FontId, text: Text, out: &mut [i32]); // um avanço por unidade de código
+    fn advances(&mut self, font: FontId, text: Text, out: &mut [i32]); // um avanço por unidade de código, em 1/64 de pixel
     fn draw(&mut self, t: &mut dyn Target, font: FontId, x: i32, baseline: i32, text: Text,
             dx: Option<&[i32]>, color: Rgb);
 }
@@ -119,7 +119,8 @@ pub trait TextEngine {
 - **`Text`** aceita UTF-8 (apps nossos) ou UTF-16 (a personalidade, que é Unicode por dentro): não há conversão no
   caminho quente, e um texto UTF-16 malformado do convidado passa sem perda.
 - **`dx`** são as posições explícitas que o programa pode dar (`ExtTextOut`).
-- **Unidades:** pixels inteiros. As frações ficam dentro do motor.
+- **Unidades:** tamanho da fonte e avanços em 1/64 de pixel, para o texto acompanhar escalas como 125 %; as posições e
+  as outras medidas em pixels inteiros da tela.
 - **Implementações previstas:** `uui-text-gdi`, `uui-text-dwrite`, `uui-text-cosmic` e `uui-text-bitmap`
   (`tecnica-de-desenho.md` §5). Nos testes sem janela, a personalidade embrulha a fonte sintética do
   `ubox-win-draw` num `TextEngine`.
@@ -168,7 +169,8 @@ O `ubox-ui-era` ainda não implementa `Theme` (§6).
 - **Vale para tudo, não só para a moldura (Eric, 2026-12-08):** os controles do XP também são protegidos. O
   XP-like cobre moldura, título, botões, check box, rádio, campos, combo, barra de progresso, grupos, menus, painel
   lateral, barra de tarefas e Iniciar.
-  - Nenhum bitmap, medida ou cor exata do Luna.
+  - Nenhum bitmap, forma ou cor exata do Luna. As dimensões são as do sistema de origem (Eric, 2026-12-22), cada uma
+    com fonte permitida ou marcada como nossa.
   - Ícones e papel de parede são nossos: nada do "Bliss" nem dos ícones do XP, e nenhum logotipo do Windows.
   - Medidas, paleta e regras de cada controle: [`tema-xp-like.md`](tema-xp-like.md).
 - **Partes novas para o `Part`:** o XP-like pede partes que o esqueleto não tem: barra de progresso, painel lateral
@@ -237,7 +239,7 @@ com quatro ajustes:
 | `uui-text` | `TextEngine`, `FontSpec`, `FontMetrics`, `Text` | motores de texto, personalidade, `uui-core` | **esqueleto agora** |
 | `ubox-ui-era` → **[P]** `uui-theme-era` | temas de época 3.11, 9x, XP-like, 7 e 10/11, paletas, moldura 3.11 | personalidade, apps | existe; o XP ainda resolve para o 9x e passa a ser o XP-like; renomear depois da quarentena do `visual.rs` |
 | `uui-theme-msstyles` | lê um `.msstyles` do usuário e pinta a partir dele, por cima do XP-like (§3.6) | personalidade, apps | lugar previsto; espera a especificação da ponte |
-| `uui-theme-material` | Material 3, Lite e superdenso | apps | depois |
+| `uui-theme-material` | Material 3 e Material denso, pelos tokens publicados | apps | existe |
 | `uui-theme-host` | pintor do host: `DrawFrameControl`, `uxtheme`, WinUI 3, GTK, `QStyle`, AppKit | apps; personalidade no visual nativo | depois |
 | `uui-layout` | Measure/Arrange, Grid, StackPanel, Repeater | `uui-core` | depois |
 | `uui-core` | árvore de elementos, estado, foco, entrada, acessibilidade, componentes comuns | apps | depois |

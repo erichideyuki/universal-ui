@@ -8,12 +8,14 @@ use alloc::vec::Vec;
 
 use uui_core::*;
 
+use crate::kept::lined;
+
 /// A field of the bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusField {
     /// Text.
     pub text: String,
-    /// Width in pixels; the fields without one share what is left.
+    /// Width in logical pixels; the fields without one share what is left.
     pub width: Option<i32>,
 }
 
@@ -55,16 +57,17 @@ impl StatusBar {
     }
 
     fn rects(&self, env: &Env, r: Rect) -> Vec<Rect> {
-        let grip = if self.grip { env.style.size(Size::StatusBar) } else { 0 };
+        // the grip is square
+        let grip = if self.grip { r[3] - r[1] } else { 0 };
         let end = r[2] - grip;
-        let fixed: i32 = self.fields.iter().filter_map(|f| f.width).sum();
+        let fixed: i32 = self.fields.iter().filter_map(|f| f.width).map(|w| env.px(w)).sum();
         let mut free = (end - r[0] - fixed).max(0);
         let mut shares = self.fields.iter().filter(|f| f.width.is_none()).count() as i32;
         let mut x = r[0];
         self.fields
             .iter()
             .map(|f| {
-                let w = f.width.unwrap_or_else(|| {
+                let w = f.width.map(|w| env.px(w)).unwrap_or_else(|| {
                     let share = free / shares;
                     free -= share;
                     shares -= 1;
@@ -79,18 +82,22 @@ impl StatusBar {
 
 impl Widget for StatusBar {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let gap = cx.size(Size::Gap);
-        let w = self.fields.iter().map(|f| f.width.unwrap_or_else(|| cx.env.width(TextRole::Small, &f.text) + 2 * gap)).sum::<i32>();
-        (w.min(max.0), cx.size(Size::StatusBar).min(max.1))
+        let (gap, h) = (cx.size(Size::Gap), lined(cx.env, Size::StatusBar, TextRole::Small).min(max.1));
+        let w = self.fields.iter().map(|f| match f.width {
+            Some(w) => cx.px(w),
+            None => cx.env.width(TextRole::Small, &f.text) + 2 * gap,
+        });
+        let w = w.sum::<i32>() + if self.grip { h } else { 0 };
+        (w.min(max.0), h)
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let (r, state) = (cx.rect, cx.state);
         cx.common(Common::StatusBar, r, state);
-        let gap = cx.size(Size::Gap);
+        let (gap, line, short) = (cx.size(Size::Gap), cx.env.stroke(1), cx.px(3));
         for (i, (f, q)) in self.fields.iter().zip(self.rects(cx.env, r)).enumerate() {
             if i > 0 {
-                cx.common(Common::Divider, [q[0], q[1] + 3, q[0] + 1, q[3] - 3], state);
+                cx.common(Common::Divider, [q[0], q[1] + short, q[0] + line, q[3] - short], state);
             }
             cx.label_text(TextRole::Small, Common::StatusBar, state, &f.text, [q[0] + gap, q[1], q[2] - gap / 2, q[3]], Align::Start);
         }

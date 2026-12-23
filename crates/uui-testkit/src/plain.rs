@@ -8,8 +8,8 @@ use uui_core::*;
 
 /// The theme. `Size`s are all different from each other where a component
 /// could mix them up.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Plain;
+#[derive(Clone, Debug, Default)]
+pub struct Plain(Tuning);
 
 const TEXT: Rgb = 0x202020;
 const LINE: Rgb = 0x909090;
@@ -26,8 +26,8 @@ impl Theme for Plain {
             () => 0xFFFFFF,
         };
         let boxed = |t: &mut dyn Target, face| {
-            fill_round(t, r, Corners::all(3), Brush::Solid(face), Smoothing::Smooth);
-            stroke_round(t, r, Corners::all(3), 1, LINE, Smoothing::Smooth);
+            fill_round(t, r, Corners::all(self.0.scale.px(self.corner(Corner::Button))), Brush::Solid(face), Smoothing::Smooth);
+            stroke_round(t, r, Corners::all(self.0.scale.px(self.corner(Corner::Button))), 1, LINE, Smoothing::Smooth);
         };
         let filled = |v: u16| [r[0], r[1], r[0] + (r[2] - r[0]) * i32::from(v) / 1000, r[3]];
         match part {
@@ -42,7 +42,7 @@ impl Theme for Plain {
                 boxed(t, 0xE0E0E0);
                 t.fill(inset(filled(value), 1), ACCENT);
             }
-            Part::Common(Common::ListRow | Common::SideItem | Common::RailItem | Common::Tab | Common::BreadcrumbSegment | Common::IconButton(_)) | Part::MenuItem => {
+            Part::Common(Common::ListRow | Common::SideItem | Common::RailItem | Common::Tab(_) | Common::BreadcrumbSegment | Common::IconButton(_)) | Part::MenuItem => {
                 if face != 0xFFFFFF {
                     t.fill(r, face);
                 }
@@ -51,7 +51,7 @@ impl Theme for Plain {
             _ => boxed(t, face),
         }
         if s.has(State::FOCUSED) {
-            stroke_round(t, r, Corners::all(3), 2, 0xE08020, Smoothing::Smooth);
+            stroke_round(t, r, Corners::all(self.0.scale.px(self.corner(Corner::Button))), 2, 0xE08020, Smoothing::Smooth);
         }
         Drawn::Done
     }
@@ -81,26 +81,38 @@ impl Theme for Plain {
 
 impl Style for Plain {
     fn draws(&self, part: Common) -> bool {
-        !matches!(part, Common::MenuTitle | Common::PopupList)
+        !matches!(part, Common::MenuTitle | Common::PopupList | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame | Common::SpinButton { .. })
     }
 
     fn name(&self) -> &'static str {
         "Plain"
     }
 
-    fn text(&self, role: TextRole) -> TextStyle {
+    fn tuning(&self) -> &Tuning {
+        &self.0
+    }
+
+    fn tuning_mut(&mut self) -> &mut Tuning {
+        &mut self.0
+    }
+
+    fn own_corner(&self, _: Corner) -> i32 {
+        3
+    }
+
+    fn own_text(&self, role: TextRole) -> TextStyle {
         let (size, weight) = match role {
             TextRole::Body | TextRole::Menu => (12, 400),
-            TextRole::Strong | TextRole::Button | TextRole::Caption => (12, 600),
-            TextRole::Small => (10, 400),
+            TextRole::Strong | TextRole::Button | TextRole::Caption | TextRole::Tab | TextRole::Segment => (12, 600),
+            TextRole::Small | TextRole::Navigation => (10, 400),
             TextRole::Title => (16, 600),
             TextRole::Headline => (22, 400),
         };
         TextStyle { faces: &["sans-serif"], size, weight, line: size + 6, smooth: true }
     }
 
-    fn size(&self, size: Size) -> i32 {
-        match size {
+    fn own_size(&self, size: Size) -> Option<i32> {
+        Some(match size {
             Size::Button => 26,
             Size::ButtonPad => 12,
             Size::ButtonMin => 60,
@@ -137,17 +149,19 @@ impl Style for Plain {
             Size::ScrollBar => 15,
             Size::CardPad => 13,
             Size::Gap => 8,
+            Size::ButtonGap => 6,
             Size::Spacing => 16,
             Size::CalendarDay => 29,
-            _ => 20,
-        }
+            _ => return None,
+        })
     }
 
-    fn color(&self, role: ColorRole) -> Rgb {
+    fn own_color(&self, role: ColorRole) -> Rgb {
         match role {
             ColorRole::Window => 0xF4F4F4,
+            ColorRole::Backdrop => self.color(ColorRole::Window),
             ColorRole::View => 0xFFFFFF,
-            ColorRole::Text => TEXT,
+            ColorRole::Text | ColorRole::InverseLink => TEXT,
             ColorRole::TextDim => 0x606060,
             ColorRole::Placeholder | ColorRole::TextDisabled => 0xA0A0A0,
             ColorRole::Accent | ColorRole::Link | ColorRole::Selection => ACCENT,

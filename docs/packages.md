@@ -33,7 +33,8 @@ universal-ui/
 │  │                uui-text-gdi · -dwrite · -cosmic · -bitmap
 │  │                uui-platform-win32 · -x11 · -wayland · -web
 │  ├─ themes ────── uui-theme-era (3.11, 9x, XP-like, 7-like, 10/11)
-│  │                uui-theme-material · uui-theme-host · uui-theme-msstyles
+│  │                uui-theme-material · uui-theme-macos · uui-theme-winui · uui-theme-ios
+│  │                uui-theme-host · uui-theme-msstyles
 │  ├─ components ── (section 3)
 │  ├─ documents ─── xlsx · pdf                                   (no UI; names open)
 │  └─ universal-ui                                               (facade: re-exports, one feature per area)
@@ -114,21 +115,20 @@ Sources: <https://github.com/mui/material-ui>, <https://github.com/mui/mui-x>, <
 | PK3 | when the npm workspace and the first binding start (after the first components exist) |
 | PK4 | if a paid tier ever exists (grid pro, charts, scheduler): split it as MUI X or AG Grid Enterprise do |
 
-## 6. State (2026-12-21)
+## 6. State (2026-12-22)
 
-First round, not committed and with an API still to be reviewed by Eric. Root cargo workspace, no external dependency.
+Second round, with an API still to be reviewed by Eric. Root cargo workspace, no external dependency.
 
 | layer | built | not built |
 |---|---|---|
 | foundation | `uui-scene`, `uui-theme`, `uui-text` | |
-| engine | `uui-core` (tree, layout, events, focus, layers, accessibility), `uui-render-soft`, `uui-text-web` | GPU and GDI renderers, native text engines, native window hosts, display scale, high contrast |
-| themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-material` (reference, lite, dense) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
+| engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple), `uui-render-soft`, `uui-text-web` | GPU and GDI renderers, native text engines, native window hosts, high contrast |
+| themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-winui` (WinUI 3), `uui-theme-ios`, `uui-theme-material` (Material and Material dense, from the published tokens) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
 | components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation` | grid, list virtualizer, time and colour pickers |
 | documents, facade, bindings | | all |
 
 Differences from the plan above, **[P]** until Eric confirms them:
 
-- `uui-theme-macos` is a crate of its own; section 2 does not name it.
 - Layout is a module of `uui-core`, not `uui-layout`. Tooltips and scrolling are also in `uui-core`.
 - `uui-testkit` (tests without a window, reference images) and `uui-docs` (the documentation page) are new.
 - The window frame (`WindowFrame`) is in `uui-navigation`, beside the scaffold.
@@ -141,8 +141,6 @@ The documentation page is `docs/site`: `node docs/site/build.mjs` compiles the e
 To settle in the API review:
 
 - a card cannot be given a fill colour, so a coloured app bar inside a card covers its border and corners;
-- the corner radius of `Common::Field` and `Common::Dialog` is not told, so the macOS table header has square top
-  corners and the Windows-shape dialog has a line instead of a footer band;
 - the macOS contour is missing along the bottom corners of a window, and 3.11 draws the notches of a resizable window on
   dialogs too: `WindowBack` does not say which border it is;
 - the place of the title buttons is computed both in `uui-navigation` and in `Dialog`.
@@ -152,8 +150,10 @@ To settle in the API review:
 | mark | question |
 |---|---|
 | PK5 | macOS-like: may the measures and button colours taken from screenshots stay (P13)? The accents and some greys of the mockup are recognisable system colours, declared as prior knowledge; replace them? |
-| PK6 | Material reference has fully rounded buttons, as M3 does; the "Material for desktop" directive asks for a smaller radius, which only lite and dense follow |
+| PK6 | closed on 2026-12-22: the Material theme follows the published tokens, so buttons are fully rounded in both levels; an app that wants another radius sets the token |
 | PK7 | the rail has a colour of its own in XP-like, 7-like and Material; `temas.md` §3.3 gives it the window background |
 | PK8 | requests to the dirty side for the accidental-match checks of XP-like (XL7) and 7-like (7L9): not written |
-| PK9 | width of the 10/11 title buttons at 48 high: 69 (`scaffold.md` A9) or 74 (in proportion to the bridge's 45 x 29) |
+| PK9 | closed on 2026-12-22: the width follows only the display scale, as the bridge measured (w11/01 §2); only the height stretches |
 | PK10 | one light and one dark theme in a unified bar: the frame paints a block of its own colour behind the window buttons; keep it? |
+| PK11 | closed by Eric on 2026-12-22: density only picks the default button, the published `small` (40) or, in dense, `xsmall` (32); Material has no button of 28. Menu rows stay at step -2 (40) |
+| PK12 | ripple at the 10 % of the published pressed state, or stronger? It is a token of the state layer |

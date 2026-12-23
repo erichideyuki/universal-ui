@@ -3,6 +3,7 @@
 //! Task pane: groups of commands beside the contents, each group with a header
 //! that shows or hides it (WAI-ARIA "Disclosure" pattern).
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -11,6 +12,7 @@ use uui_controls::{Icon, draw_icon};
 use uui_core::shape::{intersect, is_empty};
 use uui_core::*;
 
+use crate::kept::{Kept, lined, painted, place, repaint};
 
 /// A command of a group.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,15 +73,25 @@ pub struct TaskPane {
     track: Track,
     focused: bool,
     bar: ScrollBar,
+    places: Kept<Places>,
 }
 
 /// A visible line: a header, or a command of a group.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Line {
     group: usize,
     item: Option<usize>,
     /// Top and bottom, from the top of the content.
     span: (i32, i32),
+}
+
+/// The visible lines, where they are on the window and the height of the
+/// content.
+#[derive(Clone, Debug)]
+struct Places {
+    lines: Vec<Line>,
+    rects: Vec<Rect>,
+    content: i32,
 }
 
 impl TaskPane {
@@ -95,6 +107,7 @@ impl TaskPane {
 
     /// The groups, to change them.
     pub fn groups_mut(&mut self) -> &mut Vec<TaskGroup> {
+        self.places.clear();
         &mut self.groups
     }
 
@@ -105,9 +118,9 @@ impl TaskPane {
 
     /// The lines and the height of the content.
     fn lines(&self, env: &Env) -> (Vec<Line>, i32) {
-        let (pad, gap) = (env.style.size(Size::CardPad), env.style.size(Size::Gap));
-        let head = env.style.size(Size::SideItem).max(env.line(TextRole::Strong));
-        let row = env.style.size(Size::Row);
+        let (pad, gap) = (env.size(Size::CardPad), env.size(Size::Gap));
+        let head = lined(env, Size::SideItem, TextRole::Strong);
+        let row = env.row(Size::Row, TextRole::Body);
         let mut lines = Vec::new();
         let mut y = pad;
         for (group, g) in self.groups.iter().enumerate() {
@@ -126,13 +139,16 @@ impl TaskPane {
         (lines, y)
     }
 
-    fn rects(&self, env: &Env, r: Rect) -> (Vec<Line>, Vec<Rect>, i32) {
-        let (lines, content) = self.lines(env);
-        let pad = env.style.size(Size::CardPad);
-        let right = r[2] - self.bar.thickness(env, r, content) - pad;
-        let top = r[1] - self.bar.offset(r, content);
-        let rects = lines.iter().map(|l| [r[0] + pad, top + l.span.0, right, top + l.span.1]).collect();
-        (lines, rects, content)
+    /// Scrolling and folding forget what was kept.
+    fn places(&self, env: &Env, r: Rect) -> Rc<Places> {
+        self.places.get(r, || {
+            let (lines, content) = self.lines(env);
+            let pad = env.size(Size::CardPad);
+            let right = r[2] - self.bar.thickness(env, r, content) - pad;
+            let top = r[1] - self.bar.offset(r, content);
+            let rects = lines.iter().map(|l| [r[0] + pad, top + l.span.0, right, top + l.span.1]).collect();
+            Places { lines, rects, content }
+        })
     }
 
     fn run(&mut self, cx: &mut EventCx<'_>, line: Line) {
@@ -143,7 +159,6 @@ impl TaskPane {
                 self.set(cx, line.group, open);
             }
         }
-        cx.redraw();
     }
 
     fn set(&mut self, cx: &mut EventCx<'_>, group: usize, open: bool) {
@@ -151,8 +166,20 @@ impl TaskPane {
             self.groups[group].open = open;
             self.toggled = Some(group);
             cx.emit(Action::Open(open));
+            self.places.clear();
+            cx.redraw();
             cx.relayout();
         }
+    }
+
+    /// Moves the keyboard to a line.
+    fn go(&mut self, cx: &mut EventCx<'_>, rects: &[Rect], k: usize) {
+        for k in [self.active.min(rects.len().saturating_sub(1)), k] {
+            if let Some(q) = rects.get(k) {
+                repaint(cx, *q);
+            }
+        }
+        self.active = k;
     }
 
     fn name_of(&self, l: Line) -> &str {
@@ -166,11 +193,16 @@ impl Widget for TaskPane {
         (cx.size(Size::SideBar).min(max.0), self.lines(cx.env).1.min(max.1))
     }
 
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        self.places.clear();
+        self.places(cx.env, r);
+    }
+
     fn paint(&self, cx: &mut Paint<'_>) {
         let r = cx.rect;
         let still = cx.state.at_rest();
         cx.common(Common::TaskPane, r, still);
-        let (lines, rects, content) = self.rects(cx.env, r);
+        let Places { lines, rects, content } = &*self.places(cx.env, r);
         let old = cx.target.clip();
         cx.target.set_clip(intersect(old, r));
         let (gap, side) = (cx.size(Size::Gap), cx.size(Size::Icon));
@@ -181,8 +213,8 @@ impl Widget for TaskPane {
                 cx.common(Common::TaskPaneBody, [rects[k][0], rects[k][1] - gap / 2, rects[k][2], rects[last][3] + gap / 2], still);
             }
         }
-        for (k, (l, &q)) in lines.iter().zip(&rects).enumerate() {
-            if is_empty(intersect(q, r)) {
+        for (k, (l, &q)) in lines.iter().zip(rects).enumerate() {
+            if !painted(cx, q) {
                 continue;
             }
             let state = self.track.state(cx.state, still, k).when(cx.state.has(State::FOCUSED) && self.active == k, State::FOCUSED);
@@ -190,12 +222,13 @@ impl Widget for TaskPane {
                 None => {
                     let state = state.when(self.groups[l.group].open, State::OPEN);
                     cx.common(Common::TaskPaneHeader, q, state);
-                    let mark = [q[2] - 4 - side, q[1], q[2] - 4, q[3]];
+                    let edge = q[2] - cx.px(4);
+                    let mark = [edge - side, q[1], edge, q[3]];
                     cx.label_text(TextRole::Strong, Common::TaskPaneHeader, state, self.name_of(*l), [q[0] + gap, q[1], mark[0], q[3]], Align::Start);
                     // themes cannot draw icons; one that marks the header with
                     // shapes puts its mark in this same place
                     let color = cx.label(Common::TaskPaneHeader, state);
-                    draw_icon(cx.target, if self.groups[l.group].open { Icon::Up } else { Icon::Chevron }, mark, side - 4, color, false);
+                    draw_icon(cx.target, if self.groups[l.group].open { Icon::Up } else { Icon::Chevron }, mark, side * 3 / 4, color, false);
                 }
                 Some(i) => {
                     let item = &self.groups[l.group].items[i];
@@ -207,33 +240,34 @@ impl Widget for TaskPane {
                     }
                     cx.text(TextRole::Body, &item.label, [x, q[1], q[2] - gap, q[3]], Align::Start, link);
                     let width = cx.env.width(TextRole::Body, &item.label).min(q[2] - gap - x);
-                    let under = (q[1] + q[3] + cx.env.line(TextRole::Body)) / 2 - 2;
+                    let line = cx.env.stroke(1);
+                    let under = cx.env.baseline(TextRole::Body, q) + line;
                     if state.has(State::HOT) || state.has(State::FOCUSED) {
-                        cx.target.fill([x, under, x + width.max(0), under + 1], link);
+                        cx.target.fill([x, under, x + width.max(0), under + line], link);
                     }
                     if state.has(State::FOCUSED) {
-                        cx.part(Part::FocusRect, [q[0] + 2, q[1], q[2] - 2, q[3]], state);
+                        cx.part(Part::FocusRect, [q[0] + cx.px(2), q[1], q[2] - cx.px(2), q[3]], state);
                     }
                 }
             }
         }
         cx.target.set_clip(old);
-        self.bar.paint(cx, r, content);
+        self.bar.paint(cx, r, *content);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let (lines, rects, content) = self.rects(cx.env, cx.rect);
-        if let Some(used) = self.bar.event(cx.env, cx.rect, content, event)
-            && !matches!(event, Event::Key(..))
-        {
+        let Places { lines, rects, content } = &*self.places(cx.env, cx.rect);
+        self.bar.follow(cx, cx.rect, *content, event);
+        if let Some(used) = self.bar.event(cx.env, cx.rect, *content, event) {
+            self.places.clear();
             cx.redraw();
             return used;
         }
         let visible: Vec<Rect> = rects.iter().map(|q| intersect(*q, cx.rect)).collect();
-        if let Some(pointer) = self.track.pointer(cx, event, among(&visible)) {
+        if let Some(pointer) = self.track.follow(cx, event, among(&visible), |k| place(&visible, k)) {
             return match pointer {
                 Pointer::Down(k) => {
-                    self.active = k;
+                    self.go(cx, rects, k);
                     true
                 }
                 Pointer::Activate(k) => {
@@ -275,17 +309,22 @@ impl Widget for TaskPane {
                     }
                     _ => return false,
                 };
-                self.active = to.unwrap_or(at);
+                self.go(cx, rects, to.unwrap_or(at));
                 // the lines after a header only move when it opens or closes
-                let (now, _) = self.lines(cx.env);
-                if let Some(l) = now.get(self.active) {
-                    let content = self.lines(cx.env).1;
-                    self.bar.show(cx.rect, content, l.span.0, l.span.1);
+                let now = self.places(cx.env, cx.rect);
+                if let Some(l) = now.lines.get(self.active)
+                    && self.bar.show(cx.rect, now.content, l.span.0, l.span.1)
+                {
+                    self.places.clear();
+                    cx.redraw();
                 }
             }
             _ => return false,
         }
-        cx.redraw();
+        true
+    }
+
+    fn repaints_items(&self) -> bool {
         true
     }
 
@@ -298,10 +337,12 @@ impl Widget for TaskPane {
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
-        let (lines, rects, _) = self.rects(env, r);
-        lines
-            .into_iter()
-            .zip(rects)
+        let places = self.places(env, r);
+        places
+            .lines
+            .iter()
+            .copied()
+            .zip(places.rects.iter().copied())
             .enumerate()
             .filter(|(_, (_, q))| !is_empty(intersect(*q, r)))
             .map(|(index, (l, rect))| {

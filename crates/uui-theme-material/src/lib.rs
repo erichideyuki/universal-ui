@@ -1,41 +1,39 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Material 3 theme of universal-ui: reference, Lite and super-dense.
+//! Material 3 theme of universal-ui, in two flavours: Material and Material dense.
 //!
-//! [`Material::new`] takes the [`Flavour`] (which dimensions), the [`Seed`]
-//! (which of the precomputed colour schemes) and light or dark. The theme
-//! paints both the controls and, when chosen as the frame, the window frame.
+//! [`Material::new`] takes the [`Seed`] (which of the precomputed palettes) and light or dark; [`Material::dense`] is
+//! the same with less height, for a desktop. The theme paints both the controls and, when chosen as the frame, the
+//! window frame.
+//!
+//! Every measure and colour is a token with the name Material gives it (`md.sys.color.primary`,
+//! `md.comp.button.small.container.height`), to be changed with [`Style::set_token`]; [`Style::own_tokens`] lists
+//! them. A token of every theme (`uui.size.button`) changes the one of Material it stands for, and the name of
+//! Material wins when both are given.
 
 #![no_std]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+extern crate alloc;
+
 mod chrome;
 mod common;
 mod draw;
-mod measures;
+mod ripple;
 mod scheme;
+mod tokens;
 
-pub use scheme::{SCHEMES, Scheme, Seed};
+pub use scheme::Seed;
 
-use measures::Measures;
-use uui_scene::shape::{intersect, mix};
+use alloc::vec::Vec;
+
+use tokens::{COUNT, Is, Kind, T, TABLE};
+use uui_scene::shape::{inset, intersect, is_empty, mix};
 use uui_theme::{
-    ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Drawn, FieldLabel, Label, Metric, Part, Rect, Rgb, Size, State, Style, Target,
-    TextRole, TextStyle, Theme, rgb,
+    ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, FieldKind, FieldLabel, Ink, InkStep, Label, Metric, Part, Rect,
+    Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
-
-/// Which dimensions of Material are used.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Flavour {
-    /// The measures of the Material 3 tokens: full corners and shadows.
-    Reference,
-    /// Compact controls, outlines in place of shadows. Our default.
-    #[default]
-    Lite,
-    /// Lite scaled by 0.75, the size of old desktop controls.
-    Dense,
-}
 
 /// Public `COLOR_*` numbers the theme paints with.
 pub(crate) mod index {
@@ -46,7 +44,6 @@ pub(crate) mod index {
     pub const CAPTIONTEXT: usize = 9;
     pub const ACTIVEBORDER: usize = 10;
     pub const INACTIVEBORDER: usize = 11;
-    pub const HIGHLIGHT: usize = 13;
     pub const BTNFACE: usize = 15;
     pub const BTNSHADOW: usize = 16;
     pub const INACTIVECAPTIONTEXT: usize = 19;
@@ -57,148 +54,281 @@ pub(crate) mod index {
     pub const COUNT: usize = 31;
 }
 
+/// Height of our title bar and width of its buttons, in logical pixels.
+const CAPTION: (i32, i32) = (40, 40);
+/// Radius of the corners of the window.
+pub(crate) const WINDOW_RADIUS: i32 = 12;
+
 /// The Material theme.
 #[derive(Clone, Debug)]
 pub struct Material {
-    flavour: Flavour,
+    /// Only its scale is used: the changes of the app are in `named` and `general`.
+    tune: Tuning,
     seed: Seed,
     dark: bool,
-    low_res: bool,
-    pub(crate) m: &'static Measures,
-    pub(crate) c: Scheme,
+    /// The steps of density and the smooth curves the theme was built with: what those tokens are at rest.
+    steps: i32,
+    smooth: bool,
+    /// What the app changed by the name of Material, by token: a change works out the whole table again, so finding
+    /// one must not cost a search.
+    named: [Option<i32>; COUNT],
+    /// The same, by a name every theme has.
+    general: [Option<i32>; COUNT],
+    /// The value of each token, in logical pixels.
+    values: [i32; COUNT],
+    /// The same, in display pixels.
+    pixels: [i32; COUNT],
     colors: [ColorRef; index::COUNT],
+    spill: i32,
 }
+
+/// The parts that leave their rectangle by more than the focus ring.
+const OUTSIDE: [Part; 9] = [
+    Part::CheckBox, Part::RadioButton, Part::MenuPopup, Part::Common(Common::Dialog { foot: 0 }), Part::Common(Common::Snackbar), Part::Common(Common::Fab),
+    Part::Common(Common::Card(CardKind::Elevated)), Part::Common(Common::Button(ButtonKind::Elevated)), Part::Common(Common::Switch { position: 0 }),
+];
 
 /// `0x00RRGGBB` to `0x00BBGGRR` (the conversion is its own inverse).
 const fn colorref(c: Rgb) -> ColorRef {
     rgb(c)
 }
 
-/// The default `COLOR_*` table of a scheme. `menu` is the surface of popups
-/// (mockup: surface-container-low in the reference, surface in the others).
-fn table(c: &Scheme, menu: Rgb) -> [ColorRef; index::COUNT] {
-    [
-        c.surface_high,            // SCROLLBAR
-        c.surface_container,       // BACKGROUND
-        c.surface_high,            // ACTIVECAPTION
-        c.surface_low,             // INACTIVECAPTION
-        menu,                      // MENU
-        c.surface,                 // WINDOW
-        c.outline,                 // WINDOWFRAME
-        c.on_surface,              // MENUTEXT
-        c.on_surface,              // WINDOWTEXT
-        c.on_surface,              // CAPTIONTEXT
-        c.surface_high,            // ACTIVEBORDER
-        c.surface_low,             // INACTIVEBORDER
-        c.surface_container,       // APPWORKSPACE
-        c.secondary_container,     // HIGHLIGHT
-        c.on_secondary_container,  // HIGHLIGHTTEXT
-        c.surface_container,       // BTNFACE
-        c.outline_variant,         // BTNSHADOW
-        c.on_surface_variant,      // GRAYTEXT
-        c.on_surface,              // BTNTEXT
-        mix(c.on_surface_variant, c.surface_low, 60), // INACTIVECAPTIONTEXT
-        c.surface,                 // BTNHIGHLIGHT
-        c.outline,                 // 3DDKSHADOW
-        c.surface_low,             // 3DLIGHT
-        c.surface,                 // INFOTEXT (tooltips are inverted)
-        c.on_surface,              // INFOBK
-        0,
-        c.primary,                 // HOTLIGHT
-        c.surface_high,            // GRADIENTACTIVECAPTION
-        c.surface_low,             // GRADIENTINACTIVECAPTION
-        c.secondary_container,     // MENUHILIGHT
-        c.surface_low,             // MENUBAR
-    ]
-    .map(colorref)
+/// Thousandths as an opacity in 1/255.
+const fn opacity(thousandths: i32) -> u8 {
+    let v = if thousandths > 1000 { 1000 } else { thousandths };
+    ((v * 255 + 500) / 1000) as u8
 }
 
 impl Material {
-    /// A Material theme.
-    pub fn new(flavour: Flavour, seed: Seed, dark: bool) -> Material {
-        let m = match flavour {
-            Flavour::Reference => &measures::REFERENCE,
-            Flavour::Lite => &measures::LITE,
-            Flavour::Dense => &measures::DENSE,
+    /// Material, with a palette, light or dark.
+    pub fn new(seed: Seed, dark: bool) -> Material {
+        let mut m = Material {
+            tune: Tuning::NEW,
+            seed,
+            dark,
+            steps: 0,
+            smooth: true,
+            named: [None; COUNT],
+            general: [None; COUNT],
+            values: [0; COUNT],
+            pixels: [0; COUNT],
+            colors: [0; index::COUNT],
+            spill: 0,
         };
-        let c = SCHEMES[seed as usize][usize::from(dark)];
-        let menu = if flavour == Flavour::Reference { c.surface_low } else { c.surface };
-        Material { flavour, seed, dark, low_res: false, m, c, colors: table(&c, menu) }
+        m.resolve();
+        m
     }
 
-    /// Curves without intermediate colours: the cheap corners for weak
-    /// hardware.
-    pub fn low_resolution_corners(mut self, on: bool) -> Material {
-        self.low_res = on;
+    /// Material dense: two steps of density, and the published `xsmall` button (32) in place of the `small` one (40).
+    pub fn dense(seed: Seed, dark: bool) -> Material {
+        Material::new(seed, dark).density(2)
+    }
+
+    /// 0 to 3 steps of density, of 4 pixels of height each. Text, icons, corners and side paddings stay as they are.
+    /// Buttons take one of the published sizes instead: `small`, and `xsmall` from the second step on.
+    /// The token `md.density` changes it, and goes back to this.
+    pub fn density(mut self, steps: u8) -> Material {
+        self.steps = i32::from(steps.min(3));
+        self.resolve();
         self
     }
 
-    /// The flavour.
-    pub fn flavour(&self) -> Flavour {
-        self.flavour
+    /// Curves without intermediate colours: the cheap corners for weak
+    /// hardware. The token `uui.effect.smooth` changes it, and goes back to this.
+    pub fn low_resolution_corners(mut self, on: bool) -> Material {
+        self.smooth = !on;
+        self.resolve();
+        self
     }
 
-    /// The seed of the colour scheme.
+    /// The seed of the palette.
     pub fn seed(&self) -> Seed {
         self.seed
     }
 
-    /// The colour roles in use.
-    pub fn scheme(&self) -> &Scheme {
-        &self.c
+    /// Works out every token. Painting only reads the results.
+    fn resolve(&mut self) {
+        let density = self.value(T::Density, 0);
+        for (i, (_, t, _)) in TABLE.iter().enumerate() {
+            let v = self.value(*t, density as usize);
+            self.values[i] = v;
+            self.pixels[i] = match tokens::kind(*t) {
+                Kind::Px | Kind::Round => self.tune.scale.px(v),
+                Kind::Line => self.tune.scale.stroke(v),
+                Kind::Color | Kind::Num => v,
+            };
+        }
+        self.colors = self.table();
+        self.spill = OUTSIDE.iter().map(|part| self.outside(*part, true)).max().unwrap_or(0);
+    }
+
+    /// The value of a token: what the app gave it, by the name of Material before the one of every theme, or where
+    /// the table points.
+    fn value(&self, mut t: T, density: usize) -> i32 {
+        loop {
+            // the button in use has a common name only: the change of the published one it stands for goes first
+            let picked = match TABLE[t as usize].2 {
+                Is::Pick(small, xsmall) => Some(if density as i32 >= tokens::DENSE { xsmall } else { small }),
+                _ => None,
+            };
+            if let Some(v) = picked.and_then(|p| self.named[p as usize]).or(self.named[t as usize]).or(self.general[t as usize]) {
+                return v;
+            }
+            t = match TABLE[t as usize].2 {
+                Is::Built => return if t == T::Density { self.steps } else { i32::from(self.smooth) },
+                Is::As(other) => other,
+                Is::Pick(small, _) => picked.unwrap_or(small),
+                Is::Tone(light, dark) => if self.dark { dark } else { light },
+                Is::Ref => return scheme::PALETTES[self.seed as usize][t as usize] as i32,
+                Is::Over(under, over, share) => {
+                    let of = |t| self.value(t, density);
+                    return mix(of(under) as Rgb, of(over) as Rgb, opacity(of(share))) as i32;
+                }
+                Is::Px(v) | Is::Round(v) | Is::Line(v) | Is::Num(v) => return v,
+                Is::Steps(v) => return v[density],
+            };
+        }
+    }
+
+    /// The colour of a token.
+    pub(crate) fn rgb(&self, t: T) -> Rgb {
+        self.values[t as usize] as Rgb
+    }
+
+    /// The measure of a token, in display pixels.
+    pub(crate) fn px(&self, t: T) -> i32 {
+        self.pixels[t as usize]
+    }
+
+    /// The same in 1/16 of a pixel, not rounded to whole ones.
+    pub(crate) fn px16(&self, t: T) -> i32 {
+        self.tune.scale.px16(self.values[t as usize])
+    }
+
+    /// The opacity of a token.
+    pub(crate) fn alpha(&self, t: T) -> u8 {
+        opacity(self.values[t as usize])
+    }
+
+    /// The number of a token.
+    pub(crate) fn number(&self, t: T) -> i32 {
+        self.values[t as usize]
+    }
+
+    /// A constant of the drawing, in display pixels.
+    pub(crate) fn dp(&self, v: i32) -> i32 {
+        self.tune.scale.px(v)
+    }
+
+    /// The first token a common one stands for.
+    fn of(&self, token: Token) -> i32 {
+        tokens::same(token).first().map_or(0, |t| self.number(*t))
+    }
+
+    /// The default `COLOR_*` table.
+    fn table(&self) -> [ColorRef; index::COUNT] {
+        let c = |t| self.rgb(t);
+        [
+            c(T::SysSurfaceContainerHigh),  // SCROLLBAR
+            c(T::UWindow),                  // BACKGROUND
+            c(T::SysSecondaryContainer),    // ACTIVECAPTION
+            c(T::SysSurfaceContainerHigh),  // INACTIVECAPTION
+            c(T::MenuFace),                 // MENU
+            c(T::UView),                    // WINDOW
+            c(T::SysOutline),               // WINDOWFRAME
+            c(T::MenuInk),                  // MENUTEXT
+            c(T::SysOnSurface),             // WINDOWTEXT
+            c(T::SysOnSecondaryContainer),  // CAPTIONTEXT
+            c(T::SysSecondaryContainer),    // ACTIVEBORDER
+            c(T::SysSurfaceContainerHigh),  // INACTIVEBORDER
+            c(T::SysSurfaceContainer),      // APPWORKSPACE
+            c(T::RowOnFace),                // HIGHLIGHT
+            c(T::RowOnInk),                 // HIGHLIGHTTEXT
+            c(T::UWindow),                  // BTNFACE
+            c(T::DividerColor),             // BTNSHADOW
+            c(T::SysOnSurfaceVariant),      // GRAYTEXT
+            c(T::SysOnSurface),             // BTNTEXT
+            mix(c(T::SysOnSurfaceVariant), c(T::SysSurfaceContainerHigh), 60), // INACTIVECAPTIONTEXT
+            c(T::SysSurface),               // BTNHIGHLIGHT
+            c(T::SysOutline),               // 3DDKSHADOW
+            c(T::SysSurfaceContainerLow),   // 3DLIGHT
+            c(T::TooltipInk),               // INFOTEXT
+            c(T::TooltipFace),              // INFOBK
+            0,
+            c(T::TextInk),                  // HOTLIGHT
+            c(T::SysSecondaryContainer),    // GRADIENTACTIVECAPTION
+            c(T::SysSurfaceContainerHigh),  // GRADIENTINACTIVECAPTION
+            c(T::MenuOnFace),               // MENUHILIGHT
+            c(T::SysSurfaceContainerLow),   // MENUBAR
+        ]
+        .map(colorref)
     }
 
     /// Entry `i` of the consumer's table, or of ours when it is shorter.
     pub(crate) fn system(&self, colors: &[ColorRef], i: usize) -> Rgb {
         rgb(*colors.get(i).unwrap_or(&self.colors[i]))
     }
+
+    /// How far, in logical pixels, the drawing of a part leaves its rectangle: its shadow in the state where it is
+    /// highest, the circle around a mark and, with the focus, the ring.
+    fn outside(&self, part: Part, focused: bool) -> i32 {
+        let shadow = |level: T| if self.number(T::UShadow) == 0 { 0 } else { draw::reach(self.number(level)) };
+        let circle = |layer: T, mark: T| (self.number(layer) - self.number(mark) + 1) / 2;
+        let (out, ringed) = match part {
+            Part::CheckBox => (circle(T::CheckLayer, T::CheckSize), true),
+            Part::RadioButton => (circle(T::RadioLayer, T::RadioSize), true),
+            Part::PushButton => (0, true),
+            Part::MenuPopup | Part::Common(Common::PopupList) => (shadow(T::MenuLevel), false),
+            Part::Common(part) => match part {
+                Common::Dialog { .. } => (shadow(T::DialogLevel), false),
+                Common::Snackbar => (shadow(T::SnackbarLevel), false),
+                Common::Fab => (shadow(T::FabLevel).max(shadow(T::FabHotLevel)), true),
+                Common::Card(CardKind::Elevated) => (shadow(T::ElevatedCardLevel).max(shadow(T::ElevatedCardHotLevel)), true),
+                Common::Button(ButtonKind::Elevated) => (shadow(T::ElevatedLevel), true),
+                Common::Switch { .. } => (circle(T::SwitchLayer, T::SwitchHeight), true),
+                Common::Button(_) | Common::IconButton(_) | Common::SliderThumb | Common::Chip | Common::Card(_) | Common::Breadcrumb => (0, true),
+                Common::Field { kind: FieldKind::Search, .. } => (0, true),
+                _ => (0, false),
+            },
+            _ => (0, false),
+        };
+        out.max(if ringed && focused { self.number(T::FocusOuter) + self.number(T::FocusThickness) } else { 0 })
+    }
+
+    fn paint(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef], press: Option<&Ink>) {
+        if is_empty(r) {
+            return;
+        }
+        let old = t.clip();
+        // it also holds the handles and glyphs of rectangles too small for them
+        let clip = intersect(old, inset(r, -self.dp(self.outside(part, state.has(State::FOCUSED)))));
+        if !is_empty(clip) {
+            t.set_clip(clip);
+            match part {
+                Part::Common(part) => self.common(t, part, r, state, colors, press),
+                _ => self.chrome(t, part, r, state, colors, press),
+            }
+            t.set_clip(old);
+        }
+    }
 }
 
 impl Theme for Material {
     fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
-        if r[2] <= r[0] || r[3] <= r[1] {
-            return Drawn::Done;
-        }
-        // only the shadow of an elevated surface leaves the rectangle; the
-        // clip also holds the handles and glyphs of rectangles too small
-        let elevated = self.m.shadow
-            && matches!(
-                part,
-                Part::MenuPopup
-                    | Part::Common(
-                        Common::Dialog
-                            | Common::Snackbar
-                            | Common::Tooltip
-                            | Common::Fab
-                            | Common::Card(CardKind::Elevated)
-                            | Common::Button(ButtonKind::Elevated)
-                    )
-            );
-        let old = t.clip();
-        if !elevated {
-            t.set_clip(intersect(old, r));
-        }
-        let clip = t.clip();
-        if clip[2] > clip[0] && clip[3] > clip[1] {
-            match part {
-                Part::Common(part) => self.common(t, part, r, state, colors),
-                _ => self.chrome(t, part, r, state, colors),
-            }
-        }
-        t.set_clip(old);
+        self.paint(t, part, r, state, colors, None);
         Drawn::Done
     }
 
     fn content(&self, part: Part, r: Rect, _: State) -> Rect {
         // nothing moves when pushed: Material shows it with a layer
-        let inset = match part {
-            Part::FieldFrame => 2,
-            Part::MenuPopup => return [r[0], r[1] + self.m.menu_pad, r[2], r[3] - self.m.menu_pad],
-            Part::WindowBorder { width, .. } => width,
-            Part::GroupBox => self.m.pad,
-            _ => 0,
+        let (x, y) = match part {
+            Part::FieldFrame => (self.dp(2), self.dp(2)),
+            Part::MenuPopup | Part::Common(Common::PopupList) => (self.px(T::UMenuPadX), self.px(T::UMenuPad)),
+            Part::WindowBorder { width, .. } => (width, width),
+            Part::GroupBox => (self.px(T::UCardPad), self.px(T::UCardPad)),
+            _ => (0, 0),
         };
-        [r[0] + inset, r[1] + inset, r[2] - inset, r[3] - inset]
+        [r[0] + x, r[1] + y, r[2] - x, r[3] - y]
     }
 
     fn label(&self, part: Part, state: State, colors: &[ColorRef]) -> Label {
@@ -206,27 +336,31 @@ impl Theme for Material {
     }
 
     fn preferred(&self, part: Part) -> Option<(i32, i32)> {
-        let m = self.m;
+        let square = |t| {
+            let side = self.number(t);
+            (side, side)
+        };
         Some(match part {
-            Part::CheckBox | Part::RadioButton => (m.cb, m.cb),
-            Part::MenuCheck | Part::MenuArrow => (m.sicon, m.sicon),
-            Part::DropButton => (m.btn, m.btn),
-            Part::SizeGrip => (m.scroll, m.scroll),
-            Part::CaptionButton(_) | Part::Common(Common::CaptionButton(..)) => (m.caption_button, m.caption),
+            Part::CheckBox => square(T::CheckSize),
+            Part::RadioButton => square(T::RadioSize),
+            Part::MenuCheck => square(T::MenuMark),
+            Part::MenuArrow => square(T::MenuArrow),
+            Part::DropButton => square(T::IconButtonHeight),
+            Part::SizeGrip => square(T::UScrollBar),
+            Part::CaptionButton(_) | Part::Common(Common::CaptionButton(..)) => (CAPTION.1, CAPTION.0),
             // no arrows on the scroll bars
             _ => return None,
         })
     }
 
     fn metric(&self, metric: Metric) -> Option<i32> {
-        let m = self.m;
         Some(match metric {
-            Metric::CaptionHeight => m.caption,
-            Metric::CaptionButtonWidth => m.caption_button,
-            Metric::SizingBorder => 4,
+            Metric::CaptionHeight => CAPTION.0,
+            Metric::CaptionButtonWidth => CAPTION.1,
+            Metric::SizingBorder => CaptionShape::BASE.border,
             Metric::FixedBorder => 1,
-            Metric::MenuHeight => m.bar,
-            Metric::ScrollWidth | Metric::ScrollHeight => m.scroll,
+            Metric::MenuHeight => self.number(T::UMenuBar),
+            Metric::ScrollWidth | Metric::ScrollHeight => self.number(T::UScrollBar),
             Metric::FieldInset => 2,
             _ => return None,
         })
@@ -238,8 +372,110 @@ impl Theme for Material {
 }
 
 impl Style for Material {
+    fn tuning(&self) -> &Tuning {
+        &self.tune
+    }
+
+    fn tuning_mut(&mut self) -> &mut Tuning {
+        &mut self.tune
+    }
+
+    fn set_scale(&mut self, scale: Scale) {
+        self.tune.scale = scale;
+        self.resolve();
+    }
+
+    fn set_token(&mut self, name: &str, value: Option<Value>) -> bool {
+        let one;
+        let (targets, general): (&[T], bool) = match (tokens::find(name), Token::parse(name)) {
+            (Some(t), _) => {
+                one = [t];
+                (&one, false)
+            }
+            (None, Some(token)) if value.is_none_or(|v| token.accepts(v)) => (tokens::same(token), true),
+            _ => return false,
+        };
+        if targets.is_empty() || value.is_some_and(|v| targets.iter().any(|t| tokens::read(*t, v).is_none())) {
+            return false;
+        }
+        let set = if general { &mut self.general } else { &mut self.named };
+        for t in targets {
+            set[*t as usize] = value.and_then(|v| tokens::read(*t, v));
+        }
+        self.resolve();
+        true
+    }
+
+    fn token(&self, name: &str) -> Option<Value> {
+        let t = tokens::find(name).or_else(|| tokens::same(Token::parse(name)?).first().copied())?;
+        Some(tokens::show(t, self.number(t)))
+    }
+
+    fn own_tokens(&self) -> Vec<&'static str> {
+        TABLE.iter().map(|t| t.0).filter(|name| name.starts_with("md.")).collect()
+    }
+
+    fn own_corner(&self, corner: Corner) -> i32 {
+        self.of(Token::Corner(corner))
+    }
+
+    fn own_size(&self, size: Size) -> Option<i32> {
+        Some(self.of(Token::Size(size)))
+    }
+
+    fn own_color(&self, role: ColorRole) -> Rgb {
+        self.of(Token::Color(role)) as Rgb
+    }
+
+    fn own_effect(&self, effect: Effect) -> i32 {
+        self.of(Token::Effect(effect))
+    }
+
+    fn own_text(&self, role: TextRole) -> TextStyle {
+        TextStyle {
+            faces: &["Roboto", "Segoe UI"],
+            size: self.of(Token::TextSize(role)).clamp(1, 512),
+            weight: self.of(Token::TextWeight(role)).clamp(1, 1000) as u16,
+            line: self.of(Token::TextLine(role)).clamp(1, 512),
+            smooth: true,
+        }
+    }
+
+    fn takes_ink(&self, part: Part, state: State) -> bool {
+        if self.number(T::URipple) == 0 || state.has(State::DISABLED) {
+            return false;
+        }
+        match part {
+            Part::PushButton | Part::MenuItem | Part::DropButton => true,
+            Part::Common(part) => match part {
+                // most cards only hold other things
+                Common::Card(_) => state.has(State::PUSHED) || state.has(State::FOCUSED),
+                Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Segment(_) | Common::Chip | Common::Tab(_) | Common::ListRow => true,
+                Common::SideItem | Common::RailItem | Common::NavigationItem | Common::ColumnHeader(_) | Common::CalendarDay | Common::ExpanderHeader => true,
+                Common::TreeToggle | Common::TaskPaneHeader | Common::NavButton | Common::BreadcrumbSegment => true,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn draw_ink(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, ink: &Ink) -> InkStep {
+        let step = self.step(ink);
+        // the last frame is the one that stays: exactly what `draw` paints
+        self.paint(t, part, r, state, &self.colors, (step != InkStep::Done).then_some(ink));
+        step
+    }
+
     fn draws(&self, part: Common) -> bool {
-        !matches!(part, Common::MenuTitle | Common::PopupList)
+        !matches!(part, Common::MenuTitle | Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
+    }
+
+    fn spill(&self) -> i32 {
+        self.spill
+    }
+
+    fn reach(&self, part: Part) -> i32 {
+        self.outside(part, true)
     }
 
     fn focus_on_label(&self) -> bool {
@@ -247,116 +483,38 @@ impl Style for Material {
     }
 
     fn name(&self) -> &'static str {
-        match self.flavour {
-            Flavour::Reference => "Material 3",
-            Flavour::Lite => "Material Lite",
-            Flavour::Dense => "Material Dense",
-        }
+        if self.number(T::Density) == 0 { "Material" } else { "Material dense" }
     }
 
     fn dark(&self) -> bool {
         self.dark
     }
 
-    fn text(&self, role: TextRole) -> TextStyle {
-        let m = self.m;
-        let (size, weight) = match role {
-            TextRole::Body => (m.body, 400),
-            TextRole::Strong => (m.body, 600),
-            TextRole::Button => (m.ui, 600),
-            TextRole::Small => (m.small, 400),
-            TextRole::Title => (m.title, 600),
-            TextRole::Headline => (m.title + m.gap / 2, 400),
-            TextRole::Caption => (m.small, 400),
-            TextRole::Menu => (m.ui + 1, 400),
-        };
-        let faces: &'static [&'static str] = match self.flavour {
-            Flavour::Reference => &["Roboto", "Segoe UI"],
-            _ => &["Segoe UI", "Roboto"],
-        };
-        TextStyle { faces, size, weight, line: size + 6, smooth: true }
-    }
-
-    fn size(&self, size: Size) -> i32 {
-        let m = self.m;
-        match size {
-            Size::Button | Size::Segment => m.btn,
-            Size::ButtonPad => m.bpad,
-            Size::ButtonMin => m.button_min,
-            Size::IconButton | Size::CalendarDay => m.btn,
-            Size::Icon => m.icon,
-            Size::Fab => m.fab,
-            Size::Field => m.field,
-            Size::FieldPad => if m.field >= 40 { 14 } else { 10 },
-            Size::Check => m.cb,
-            Size::SwitchWidth => m.sw[0],
-            Size::SwitchHeight => m.sw[1],
-            // wider than the bar it shows, so that the focus ring fits inside
-            Size::SliderThumb => common::THUMB,
-            Size::SliderThumbHeight => m.thumb_h,
-            Size::SliderTrack => m.thumb_h,
-            Size::Progress => m.progress,
-            Size::Tab => m.tab,
-            Size::TabPad => m.bpad * 3 / 4,
-            Size::Chip => m.chip,
-            Size::Row => m.list,
-            Size::ColumnHeader => m.row,
-            Size::MenuItem => m.menu_item,
-            Size::MenuSeparator => 9,
-            Size::MenuPad => m.menu_pad,
-            Size::MenuLead => if self.flavour == Flavour::Reference { 24 + 12 } else { m.sicon + 12 },
-            Size::MenuBar => m.bar,
-            Size::ToolBar => m.btn + 16,
-            Size::StatusBar => m.status,
-            Size::SideItem => m.nav_open,
-            Size::RailItem => m.rail_cell,
-            Size::Rail => m.rail,
-            Size::SideBar => m.rail_open,
-            Size::NavigationBar => m.nav_bar,
-            Size::ScrollBar => m.scroll,
-            Size::CardPad => m.pad,
-            Size::Gap => m.lgap,
-            Size::Spacing => m.gap,
-            _ => m.btn,
-        }
-    }
-
-    fn color(&self, role: ColorRole) -> Rgb {
-        let c = &self.c;
-        match role {
-            ColorRole::Window => c.surface_container,
-            ColorRole::View => c.surface,
-            ColorRole::Text => c.on_surface,
-            ColorRole::TextDim | ColorRole::Placeholder => c.on_surface_variant,
-            ColorRole::TextDisabled => self.disabled_ink(),
-            ColorRole::Accent | ColorRole::Link => c.primary,
-            ColorRole::OnAccent => c.on_primary,
-            ColorRole::Line => c.outline_variant,
-            ColorRole::Selection => c.secondary_container,
-            ColorRole::OnSelection => c.on_secondary_container,
-            ColorRole::Error => c.error,
-            ColorRole::OnError => c.on_error,
-            ColorRole::SideBar => c.surface_low,
-            _ => c.on_surface,
-        }
+    fn pane_line(&self) -> i32 {
+        0
     }
 
     fn caption(&self) -> CaptionShape {
-        let m = self.m;
         CaptionShape {
-            height: m.caption,
+            height: CAPTION.0,
             order: &[CaptionButton::Minimize, CaptionButton::Maximize, CaptionButton::Close],
-            width: m.caption_button,
-            close_width: m.caption_button,
-            button_height: m.caption,
-            // docs/scaffold.md A9 and §6: as tall as the row, up to 48
-            align: CaptionAlign::Stretch { most: 48 },
+            width: CAPTION.1,
+            close_width: CAPTION.1,
+            button_height: CAPTION.0,
+            // round, as icon buttons: in the middle of a taller row
+            align: CaptionAlign::Centre,
+            margin: 8,
+            unified_margin: 8,
+            title_margin: 8,
+            radius: WINDOW_RADIUS,
+            bottom_radius: WINDOW_RADIUS,
+            border: 1,
             ..CaptionShape::BASE
         }
     }
 
     fn field_label(&self) -> FieldLabel {
-        // a floating label does not fit in the dense field
-        if self.flavour == Flavour::Dense { FieldLabel::Above } else { FieldLabel::Inside }
+        // from the second step on a floating label does not fit in the field
+        if self.number(T::Density) >= tokens::DENSE { FieldLabel::Above } else { FieldLabel::Inside }
     }
 }

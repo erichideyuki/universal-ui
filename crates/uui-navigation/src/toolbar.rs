@@ -4,15 +4,17 @@
 //! move inside it. It paints its own buttons from data; those that do not fit
 //! go to a "more" menu.
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use uui_controls::items::{Pointer, Track, among, key_step};
+use uui_controls::items::{Pointer, Track, key_step};
 use uui_controls::{Icon, draw_icon};
-use uui_core::shape::is_empty;
+use uui_core::shape::{contains, is_empty};
 use uui_core::*;
 use uui_overlays::{MenuEntry, MenuPopup};
 
+use crate::kept::{Kept, painted, place, repaint};
 
 /// A button of a tool bar, or a separator.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,10 +79,26 @@ pub struct ToolBar {
     track: Track,
     focused: bool,
     open: bool,
+    bare: bool,
+    places: Kept<Places>,
 }
 
-/// Index used for the "more" button.
-const MORE: usize = usize::MAX;
+/// Where the parts of a bar go.
+#[derive(Clone, Debug)]
+struct Places {
+    /// The items, empty for those in the menu, and the "more" button last,
+    /// empty when there is none.
+    rects: Vec<Rect>,
+    /// Backgrounds behind the runs between separators, in a bare bar of a
+    /// theme that has them.
+    groups: Vec<Rect>,
+}
+
+impl Places {
+    fn at(&self, x: i32, y: i32) -> Option<usize> {
+        self.rects.iter().position(|r| contains(*r, x, y))
+    }
+}
 
 impl ToolBar {
     /// A bar with these buttons.
@@ -88,8 +106,18 @@ impl ToolBar {
         ToolBar { items, name: name.into(), ..ToolBar::default() }
     }
 
+    /// Without the band, for an appbar or a card, whose background shows. The
+    /// runs between separators are groups, with a background of their own in the
+    /// themes that have one (`Size::ToolGroupGap` is not 0); in the others the
+    /// separators are lines.
+    pub fn bare(mut self) -> ToolBar {
+        self.bare = true;
+        self
+    }
+
     /// The items, to change checks and enabled states.
     pub fn items_mut(&mut self) -> &mut Vec<ToolItem> {
+        self.places.clear();
         &mut self.items
     }
 
@@ -98,76 +126,132 @@ impl ToolBar {
         &self.items
     }
 
-    fn width(env: &mut Env, t: &ToolItem) -> i32 {
-        let gap = env.style.size(Size::Gap);
-        if t.separator {
-            return gap + 1;
+    /// Space around the buttons at the ends, space inside a group and space
+    /// between two groups; this one is 0 when separators are lines.
+    fn spaces(&self, env: &Env) -> (i32, i32, i32) {
+        if !self.bare {
+            return (env.size(Size::Gap) / 2, 0, 0);
         }
-        let side = env.style.size(Size::IconButton);
+        match env.size(Size::ToolGroupGap) {
+            0 => (0, 0, 0),
+            gap => (0, env.size(Size::ToolGroupPad), gap),
+        }
+    }
+
+    /// Height of the buttons.
+    fn button(env: &Env) -> i32 {
+        env.row(Size::IconButton, TextRole::Button)
+    }
+
+    /// Height of the band: larger buttons keep the space around them.
+    pub(crate) fn height(env: &Env) -> i32 {
+        env.size(Size::ToolBar) + ToolBar::button(env) - env.size(Size::IconButton)
+    }
+
+    fn width(&self, env: &mut Env, t: &ToolItem) -> i32 {
+        let gap = env.size(Size::Gap);
+        if t.separator {
+            let (_, pad, between) = self.spaces(env);
+            return if between > 0 { between + 2 * pad } else { gap + env.stroke(1) };
+        }
+        let side = env.size(Size::IconButtonWidth);
         if !t.text {
             return side;
         }
         let text = env.width(TextRole::Button, &t.label);
-        let icon = t.icon.map_or(0, |_| env.style.size(Size::Icon) + gap / 2);
+        let icon = t.icon.map_or(0, |_| env.size(Size::IconButtonIcon) + gap / 2);
         (text + icon + 2 * gap).max(side)
     }
 
-    /// Rectangles of the items (empty for those in the menu) and of the "more"
-    /// button, when there is one.
-    fn places(&self, env: &mut Env, r: Rect) -> (Vec<Rect>, Option<Rect>) {
-        let (pad, side) = (env.style.size(Size::Gap) / 2, env.style.size(Size::IconButton));
-        let h = side.min(r[3] - r[1]);
-        let y = r[1] + (r[3] - r[1] - h) / 2;
-        let widths: Vec<i32> = self.items.iter().map(|t| ToolBar::width(env, t)).collect();
-        let all: i32 = widths.iter().sum::<i32>() + 2 * pad;
-        let end = if all > r[2] - r[0] { r[2] - pad - side } else { r[2] - pad };
-        let (mut x, mut full) = (r[0] + pad, false);
-        let rects = widths
-            .into_iter()
-            .map(|w| {
-                full |= x + w > end;
-                if full {
-                    return [0; 4];
+    fn places(&self, env: &mut Env, r: Rect) -> Rc<Places> {
+        self.places.get(r, || {
+            let (ends, pad, between) = self.spaces(env);
+            let h = ToolBar::button(env).min(r[3] - r[1] - 2 * pad).max(0);
+            let y = mid(r[1], r[3], h);
+            let widths: Vec<i32> = self.items.iter().map(|t| self.width(env, t)).collect();
+            let (mut x, last) = (r[0] + ends + pad, r[2] - ends - pad);
+            let fits = x + widths.iter().sum::<i32>() <= last;
+            // with no room even for it there is nothing
+            let start = last - env.size(Size::IconButtonWidth);
+            let more = if start < x { [0; 4] } else { [start, y, last, y + h] };
+            let end = match () {
+                () if fits => last,
+                // the "more" button is a group of its own
+                () if between > 0 => more[0] - between - 2 * pad,
+                () => more[0],
+            };
+            let mut full = false;
+            let mut rects: Vec<Rect> = widths
+                .into_iter()
+                .map(|w| {
+                    full |= x + w > end;
+                    if full {
+                        return [0; 4];
+                    }
+                    x += w;
+                    [x - w, y, x, y + h]
+                })
+                .collect();
+            if full {
+                // a separator is between two buttons
+                if let Some(i) = rects.iter().rposition(|q| !is_empty(*q)).filter(|i| self.items[*i].separator) {
+                    rects[i] = [0; 4];
                 }
-                x += w;
-                [x - w, y, x, y + h]
-            })
-            .collect();
-        (rects, full.then_some([end, y, end + side, y + h]))
+            }
+            rects.push(if full { more } else { [0; 4] });
+            let mut groups = Vec::new();
+            if between > 0 {
+                let mut run: Option<Rect> = None;
+                for (i, q) in rects.iter().enumerate() {
+                    if i == self.items.len() || self.items[i].separator {
+                        groups.extend(run.take());
+                    } else if !is_empty(*q) {
+                        let from = run.map_or(q[0] - pad, |g| g[0]);
+                        run = Some([from, y - pad, q[2] + pad, y + h + pad]);
+                    }
+                }
+                if full && !is_empty(more) {
+                    groups.push([more[0] - pad, y - pad, more[2] + pad, y + h + pad]);
+                }
+            }
+            Places { rects, groups }
+        })
     }
 
-    /// Focusable places in order: the shown buttons and "more".
-    fn stops(&self, env: &mut Env, r: Rect) -> Vec<usize> {
-        let (rects, more) = self.places(env, r);
-        let mut stops: Vec<usize> = (0..self.items.len()).filter(|i| self.items[*i].enabled && !self.items[*i].separator && !is_empty(rects[*i])).collect();
-        if more.is_some() {
-            stops.push(MORE);
-        }
-        stops
+    /// Index of the "more" button.
+    fn more(&self) -> usize {
+        self.items.len()
     }
 
-    fn current(&self, stops: &[usize]) -> Option<usize> {
-        self.active.filter(|a| stops.contains(a)).or(stops.first().copied())
+    /// Whether the keyboard and the pointer reach a place.
+    fn can(&self, places: &Places, i: usize) -> bool {
+        !is_empty(places.rects[i]) && self.items.get(i).is_none_or(|t| t.enabled && !t.separator)
+    }
+
+    fn current(&self, places: &Places) -> Option<usize> {
+        let mut all = 0..places.rects.len();
+        self.active.filter(|a| *a < places.rects.len() && self.can(places, *a)).or_else(|| all.find(|i| self.can(places, *i)))
     }
 
     fn close_menu(&mut self, cx: &mut EventCx<'_>) {
         if self.open {
             cx.close_owned();
+            self.repaint_more(cx);
             self.open = false;
         }
     }
 
     fn run(&mut self, cx: &mut EventCx<'_>, i: usize) {
-        if i == MORE && self.open {
+        let places = self.places(cx.env, cx.rect);
+        let Some(&place) = places.rects.get(i).filter(|_| self.can(&places, i)) else { return };
+        repaint(cx, place);
+        if i == self.more() && self.open {
             self.close_menu(cx);
-        } else if i == MORE {
-            let (rects, more) = self.places(cx.env, cx.rect);
-            let entries: Vec<MenuEntry> = self
-                .items
-                .iter()
-                .zip(&rects)
-                .filter(|(_, r)| is_empty(**r))
-                .map(|(t, _)| {
+        } else if i == self.more() {
+            let hidden = self.items.iter().zip(&places.rects).filter(|(_, r)| is_empty(**r)).map(|(t, _)| t);
+            let mut entries: Vec<MenuEntry> = hidden
+                .skip_while(|t| t.separator)
+                .map(|t| {
                     if t.separator {
                         return MenuEntry::separator();
                     }
@@ -177,47 +261,85 @@ impl ToolBar {
                     e
                 })
                 .collect();
-            if let Some(more) = more {
-                cx.open(MenuPopup::new(entries).named(&self.name).active_first(), MenuPopup::layer_below(more));
-                self.open = true;
+            while entries.last().is_some_and(|e| e.separator) {
+                entries.pop();
             }
-        } else if let Some(t) = self.items.get_mut(i).filter(|t| t.enabled && !t.separator) {
+            cx.open(MenuPopup::new(entries).named(&self.name).active_first(), MenuPopup::layer_below(place));
+            self.open = true;
+        } else {
+            let t = &mut self.items[i];
             if let Some(on) = &mut t.checked {
                 *on = !*on;
             }
             cx.emit(Action::Command(t.command));
             self.close_menu(cx);
         }
-        cx.redraw();
+    }
+
+    fn repaint_more(&self, cx: &mut EventCx<'_>) {
+        if let Some(q) = self.places(cx.env, cx.rect).rects.last() {
+            repaint(cx, *q);
+        }
+    }
+
+    /// Moves the keyboard to a place.
+    fn go(&mut self, cx: &mut EventCx<'_>, places: &Places, i: usize) {
+        for i in self.current(places).into_iter().chain([i]) {
+            repaint(cx, places.rects[i]);
+        }
+        self.active = Some(i);
     }
 }
 
 impl Widget for ToolBar {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let gap = cx.size(Size::Gap);
-        let w: i32 = self.items.iter().map(|t| ToolBar::width(cx.env, t)).sum::<i32>() + 2 * (gap / 2);
-        (w.min(max.0), cx.size(Size::ToolBar).min(max.1))
+        let (ends, pad, _) = self.spaces(cx.env);
+        let w: i32 = self.items.iter().map(|t| self.width(cx.env, t)).sum::<i32>() + 2 * (ends + pad);
+        let h = if self.bare { ToolBar::button(cx.env) + 2 * pad } else { ToolBar::height(cx.env) };
+        (w.min(max.0), h.min(max.1))
+    }
+
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        self.places.clear();
+        self.places(cx.env, r);
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let r = cx.rect;
         let still = cx.state.at_rest();
-        cx.common(Common::ToolBar, r, still);
-        let (rects, more) = self.places(cx.env, r);
-        let stops = self.stops(cx.env, r);
-        let focus = self.current(&stops).filter(|_| cx.state.has(State::FOCUSED));
+        if !self.bare {
+            cx.common(Common::ToolBar, r, still);
+        }
+        let places = self.places(cx.env, r);
+        for &q in &places.groups {
+            if painted(cx, q) {
+                cx.common(Common::ToolGroup, q, still);
+            }
+        }
+        let focus = if cx.state.has(State::FOCUSED) { self.current(&places) } else { None };
         let part = Common::IconButton(IconButtonKind::Standard);
-        let (icon, gap) = (cx.size(Size::Icon), cx.size(Size::Gap));
-        for (i, (t, q)) in self.items.iter().zip(rects).enumerate() {
-            if is_empty(q) {
+        let (icon, gap) = (cx.size(Size::IconButtonIcon), cx.size(Size::Gap));
+        for (i, &q) in places.rects.iter().enumerate() {
+            if !painted(cx, q) {
                 continue;
             }
+            let state = self.track.state(cx.state, still, i).when(focus == Some(i), State::FOCUSED);
+            let Some(t) = self.items.get(i) else {
+                let state = state.when(self.open, State::OPEN.with(State::PUSHED));
+                cx.common(part, q, state);
+                let color = cx.label(part, state);
+                draw_icon(cx.target, Icon::More, cx.env.content(Part::Common(part), q, state), icon, color, false);
+                continue;
+            };
             if t.separator {
-                let x = (q[0] + q[2]) / 2;
-                cx.common(Common::Divider, [x, q[1] + 2, x + 1, q[3] - 2], still);
+                if places.groups.is_empty() {
+                    let (line, short) = (cx.env.stroke(1), cx.px(2));
+                    let x = mid(q[0], q[2], line);
+                    cx.common(Common::Divider, [x, q[1] + short, x + line, q[3] - short], still);
+                }
                 continue;
             }
-            let state = self.track.state(cx.state, still, i).when(!t.enabled, State::DISABLED).when(t.checked == Some(true), State::CHECKED).when(focus == Some(i), State::FOCUSED);
+            let state = state.when(!t.enabled, State::DISABLED).when(t.checked == Some(true), State::CHECKED);
             cx.common(part, q, state);
             let inner = cx.env.content(Part::Common(part), q, state);
             let color = cx.label(part, state);
@@ -230,34 +352,21 @@ impl Widget for ToolBar {
                 cx.text(TextRole::Button, &t.label, [left, inner[1], inner[2] - gap, inner[3]], Align::Centre, color);
             }
         }
-        if let Some(q) = more {
-            let state = self.track.state(cx.state, still, self.items.len()).when(self.open, State::OPEN.with(State::PUSHED)).when(focus == Some(MORE), State::FOCUSED);
-            cx.common(part, q, state);
-            let color = cx.label(part, state);
-            draw_icon(cx.target, Icon::More, cx.env.content(Part::Common(part), q, state), icon, color, false);
-        }
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let (mut rects, more) = self.places(cx.env, cx.rect);
-        for (r, t) in rects.iter_mut().zip(&self.items) {
-            if t.separator || !t.enabled {
-                *r = [0; 4];
-            }
-        }
-        // the "more" button is the last place of the pointer
-        rects.push(more.unwrap_or([0; 4]));
-        if let Some(pointer) = self.track.pointer(cx, event, among(&rects)) {
+        let places = self.places(cx.env, cx.rect);
+        let at = |x, y| places.at(x, y).filter(|i| self.items.get(*i).is_none_or(|t| t.enabled && !t.separator));
+        if let Some(pointer) = self.track.follow(cx, event, at, |i| place(&places.rects, i)) {
             return match pointer {
                 Pointer::Down(i) => {
-                    self.active = Some(if i == self.items.len() { MORE } else { i });
-                    if i < self.items.len() {
+                    self.go(cx, &places, i);
+                    if i != self.more() {
                         self.close_menu(cx); // the tree leaves it to its opener
                     }
                     true
                 }
                 Pointer::Activate(i) => {
-                    let i = if i == self.items.len() { MORE } else { i };
                     self.run(cx, i);
                     true
                 }
@@ -267,12 +376,10 @@ impl Widget for ToolBar {
         }
         match event {
             Event::Focus(on) => self.focused = on,
-            Event::Item(i) => {
-                let i = if i == self.items.len() { MORE } else { i };
-                self.run(cx, i);
-            }
+            Event::Item(i) => self.run(cx, i),
             Event::Layer(action) => {
                 self.open = false;
+                self.repaint_more(cx);
                 if let Action::Command(c) = action {
                     if let Some(on) = self.items.iter_mut().find(|t| t.command == c && !t.separator).and_then(|t| t.checked.as_mut()) {
                         *on = !*on;
@@ -281,26 +388,24 @@ impl Widget for ToolBar {
                 }
             }
             Event::Key(key, m) if self.focused && !(m.ctrl || m.alt || m.meta) => {
-                let stops = self.stops(cx.env, cx.rect);
-                let at = self.current(&stops).and_then(|a| stops.iter().position(|s| *s == a));
-                if let Some(to) = key_step(key, Key::Left, Key::Right, stops.len(), at, |_| true) {
-                    self.active = Some(stops[to]);
-                    cx.redraw();
+                let now = self.current(&places);
+                if let Some(to) = key_step(key, Key::Left, Key::Right, places.rects.len(), now, |i| self.can(&places, i)) {
+                    self.go(cx, &places, to);
                     return true;
                 }
-                match key {
-                    Key::Enter | Key::Space => {
-                        if let Some(i) = self.current(&stops) {
-                            self.run(cx, i);
-                        }
-                    }
-                    Key::Down if self.current(&stops) == Some(MORE) => self.run(cx, MORE),
+                match (key, now) {
+                    (Key::Enter | Key::Space, Some(i)) => self.run(cx, i),
+                    (Key::Enter | Key::Space, None) => {}
+                    (Key::Down, Some(i)) if i == self.more() => self.run(cx, i),
                     _ => return false,
                 }
             }
             _ => return false,
         }
-        cx.redraw();
+        true
+    }
+
+    fn repaints_items(&self) -> bool {
         true
     }
 
@@ -309,30 +414,22 @@ impl Widget for ToolBar {
     }
 
     fn access(&self) -> Access {
-        let active = self.active.map(|a| if a == MORE { self.items.len() } else { a });
         let first = self.items.iter().position(|t| t.enabled && !t.separator);
-        Access { active_item: active.or(first), ..Access::new(Role::ToolBar, &self.name) }
+        Access { active_item: self.active.or(first), ..Access::new(Role::ToolBar, &self.name) }
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
-        let (rects, more) = self.places(env, r);
-        let mut out: Vec<AccessItem> = rects
-            .into_iter()
-            .zip(&self.items)
-            .enumerate()
-            .filter(|(_, (q, t))| !t.separator && !is_empty(*q))
-            .map(|(index, (rect, t))| {
-                let mut access = Access::new(Role::Button, &t.label);
-                access.checked = t.checked.map(Checked::from);
-                access.disabled = !t.enabled;
+        let places = self.places(env, r);
+        let shown = places.rects.iter().copied().enumerate().filter(|(i, q)| !is_empty(*q) && self.items.get(*i).is_none_or(|t| !t.separator));
+        shown
+            .map(|(index, rect)| {
+                let mut access = Access::new(Role::Button, self.items.get(index).map_or("More", |t| &t.label));
+                match self.items.get(index) {
+                    Some(t) => (access.checked, access.disabled) = (t.checked.map(Checked::from), !t.enabled),
+                    None => access.expanded = Some(self.open),
+                }
                 AccessItem { index, rect, access }
             })
-            .collect();
-        if let Some(rect) = more {
-            let mut access = Access::new(Role::Button, "More");
-            access.expanded = Some(self.open);
-            out.push(AccessItem { index: self.items.len(), rect, access });
-        }
-        out
+            .collect()
     }
 }

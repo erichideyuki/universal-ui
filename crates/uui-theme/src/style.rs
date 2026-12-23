@@ -6,7 +6,10 @@
 
 use uui_scene::shape::Corners;
 
-use crate::{CaptionButton, Part, Rgb, State, Theme};
+use alloc::vec::Vec;
+
+use crate::token::listed;
+use crate::{CaptionButton, Corner, Drawn, Effect, Part, Rect, Rgb, Scale, State, Target, Theme, Token, Tuning, Value};
 
 /// Emphasis of a button. A system theme maps it to its own buttons
 /// (`docs/temas.md` §3.2).
@@ -61,9 +64,13 @@ pub enum CardKind {
     Elevated,
     /// Surface with an outline.
     Outlined,
+    /// The card behind a pane of the screen, over [`ColorRole::Backdrop`]: each
+    /// theme sets it apart in its own way.
+    Pane,
 }
 
-/// Place of a segment among its neighbours.
+/// Place of a segment, a caption button or a column header among its
+/// neighbours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     /// Alone.
@@ -85,6 +92,11 @@ impl Place {
             (i, n) if i + 1 == n => Place::Last,
             _ => Place::Middle,
         }
+    }
+
+    /// Whether nothing comes after it in the row.
+    pub const fn is_last(self) -> bool {
+        matches!(self, Place::Only | Place::Last)
     }
 
     /// Rounds only the outer corners of a member of a joined row.
@@ -143,6 +155,13 @@ pub enum Common {
         /// Animation phase.
         phase: u8,
     },
+    /// One of the two buttons that step a number, one above the other inside a
+    /// field. A theme that draws it draws its arrow too, as in the drop button;
+    /// without a drawing of its own it is a standard icon button.
+    SpinButton {
+        /// The upper one, which adds.
+        up: bool,
+    },
     /// Container of a text field, border included.
     Field {
         /// Its look.
@@ -165,24 +184,48 @@ pub enum Common {
     CaptionButton(CaptionButton, Place),
     /// Background behind a row of tabs.
     TabStrip,
-    /// One tab; `SELECTED` marks the current one.
-    Tab,
+    /// The closed face of a drop-down list whose text cannot be edited. A theme
+    /// that draws it paints it as a button, and gets its states: `FOCUSED` only
+    /// when the focus is to be shown, `PUSHED`, and `OPEN` with the list open.
+    /// Without a drawing of its own it is the [`Common::Field`].
+    Select {
+        /// Look of the field in its place.
+        kind: FieldKind,
+        /// As in [`Common::Field`].
+        notch: Option<(i16, i16)>,
+    },
+    /// The box of a combo box or of a date, whose text can be edited. Without a drawing of
+    /// its own it is the [`Common::Field`].
+    Combo {
+        /// Look of the field in its place.
+        kind: FieldKind,
+        /// As in [`Common::Field`].
+        notch: Option<(i16, i16)>,
+    },
+    /// Background and border of a list, a tree or a table; the rows go inside
+    /// the border. Without a drawing of its own it is an outlined field.
+    ListFrame,
+    /// One tab; `SELECTED` marks the current one, and `AFTER_SELECTED` the one
+    /// that comes after it.
+    Tab(Place),
     /// The panel below the tabs.
     TabPanel,
     /// Background behind a row of segments.
     SegmentTrack,
-    /// One segment; `SELECTED` marks the chosen one.
+    /// One segment; `SELECTED` marks the chosen one, and `AFTER_SELECTED` the
+    /// one that comes after it.
     Segment(Place),
     /// Chip; `CHECKED` marks a chosen filter.
     Chip,
     /// Badge; without text it is a dot.
     Badge,
-    /// Card.
+    /// Card; `NESTED` when it stands on another.
     Card(CardKind),
     /// List row; `SELECTED` marks the chosen one.
     ListRow,
-    /// Column header cell.
-    ColumnHeader,
+    /// Column header cell. One with nothing after it ([`Place::is_last`]) has
+    /// no divider at its end; a raised one keeps its bevel.
+    ColumnHeader(Place),
     /// Separator line between contents.
     Divider,
     /// Tool-bar or app-bar band.
@@ -202,7 +245,12 @@ pub enum Common {
     /// Tooltip box.
     Tooltip,
     /// Dialog surface, without a window frame.
-    Dialog,
+    Dialog {
+        /// Height of the strip of the buttons, from the bottom and in display
+        /// pixels: one row of them, or as many as there are below each other. 0
+        /// when there is none.
+        foot: i32,
+    },
     /// Snackbar surface.
     Snackbar,
     /// Dims what is behind a modal layer.
@@ -235,39 +283,44 @@ pub enum Common {
     PopupList,
 }
 
-/// Role of a text, from which the theme picks the font.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TextRole {
-    /// Text of controls and rows.
-    Body,
-    /// Body with emphasis.
-    Strong,
-    /// Label of buttons.
-    Button,
-    /// Secondary text.
-    Small,
-    /// Title of a pane, a dialog or a card.
-    Title,
-    /// Large heading.
-    Headline,
-    /// Title of a window.
-    Caption,
-    /// Menu items.
-    Menu,
+listed! {
+    /// Role of a text, from which the theme picks the font.
+    TextRole {
+        /// Text of controls and rows.
+        Body = "body",
+        /// Body with emphasis.
+        Strong = "strong",
+        /// Label of buttons.
+        Button = "button",
+        /// Secondary text.
+        Small = "small",
+        /// Title of a pane, a dialog or a card.
+        Title = "title",
+        /// Large heading.
+        Headline = "headline",
+        /// Title of a window.
+        Caption = "caption",
+        /// Menu items.
+        Menu = "menu",
+        /// Label of a tab.
+        Tab = "tab",
+        /// Label of a segment.
+        Segment = "segment",
+        /// Label below the icon in a rail or in a navigation bar.
+        Navigation = "navigation",
+    }
 }
 
 impl TextRole {
-    /// Every role, in the order of its number.
-    pub const ALL: [TextRole; 8] = [
-        TextRole::Body,
-        TextRole::Strong,
-        TextRole::Button,
-        TextRole::Small,
-        TextRole::Title,
-        TextRole::Headline,
-        TextRole::Caption,
-        TextRole::Menu,
-    ];
+    /// The role this one takes its font from, with what the app changed in it,
+    /// while the theme gives both the same.
+    pub const fn parent(self) -> Option<TextRole> {
+        match self {
+            TextRole::Tab | TextRole::Segment => Some(TextRole::Button),
+            TextRole::Navigation => Some(TextRole::Small),
+            _ => None,
+        }
+    }
 }
 
 /// A font as the theme asks for it.
@@ -275,132 +328,217 @@ impl TextRole {
 pub struct TextStyle {
     /// Face names in order of preference; the host's sans serif comes after.
     pub faces: &'static [&'static str],
-    /// Character height in pixels.
+    /// Character height in logical pixels.
     pub size: i32,
     /// Weight, 1 to 1000.
     pub weight: u16,
-    /// Distance between lines in pixels.
+    /// Distance between lines in logical pixels.
     pub line: i32,
     /// Glyphs with grey levels; false for the era look.
     pub smooth: bool,
 }
 
-/// Measures of the common components, in pixels.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Size {
-    /// Height of a button.
-    Button,
-    /// Space on each side of a button's label.
-    ButtonPad,
-    /// Smallest width of a button.
-    ButtonMin,
-    /// Side of an icon button.
-    IconButton,
-    /// Side of an icon.
-    Icon,
-    /// Side of a floating action button.
-    Fab,
-    /// Height of a field, without a label above it.
-    Field,
-    /// Space on each side of a field's text.
-    FieldPad,
-    /// Side of the box of a check box and of a radio button.
-    Check,
-    /// Width of a switch.
-    SwitchWidth,
-    /// Height of a switch.
-    SwitchHeight,
-    /// Diameter or width of a slider thumb.
-    SliderThumb,
-    /// Height of a slider thumb.
-    SliderThumbHeight,
-    /// Height of the area of a slider track.
-    SliderTrack,
-    /// Height of a progress bar.
-    Progress,
-    /// Height of a tab.
-    Tab,
-    /// Space on each side of a tab's label.
-    TabPad,
-    /// Height of a segment.
-    Segment,
-    /// Height of a chip.
-    Chip,
-    /// Height of a list row with one line.
-    Row,
-    /// Height of a column header.
-    ColumnHeader,
-    /// Height of a menu item.
-    MenuItem,
-    /// Height of a menu separator.
-    MenuSeparator,
-    /// Space between the border of a menu and its items.
-    MenuPad,
-    /// Column before the label of a menu item (check mark, icon).
-    MenuLead,
-    /// Height of a menu bar.
-    MenuBar,
-    /// Height of a tool bar or app bar.
-    ToolBar,
-    /// Height of a status bar.
-    StatusBar,
-    /// Height of a side-bar item.
-    SideItem,
-    /// Height of a rail item.
-    RailItem,
-    /// Width of a rail.
-    Rail,
-    /// Width of an open side bar.
-    SideBar,
-    /// Height of a navigation bar.
-    NavigationBar,
-    /// Thickness of a scroll bar.
-    ScrollBar,
-    /// Space inside a card or a panel.
-    CardPad,
-    /// Space between related controls.
-    Gap,
-    /// `scaffold-spacing` (`docs/scaffold.md` P2).
-    Spacing,
-    /// Side of a calendar day.
-    CalendarDay,
+listed! {
+    #[non_exhaustive]
+    /// Measures of the common components, in logical pixels.
+    Size {
+        /// Height of a button.
+        Button = "button",
+        /// Space on each side of a button's label.
+        ButtonPad = "button-pad",
+        /// Side of the icon in a button.
+        ButtonIcon = "button-icon",
+        /// Space between the icon of a button and its label.
+        ButtonGap = "button-gap",
+        /// Smallest width of a button.
+        ButtonMin = "button-min",
+        /// Side of an icon button.
+        IconButton = "icon-button",
+        /// Width of an icon button, when it is not square.
+        IconButtonWidth = "icon-button-width",
+        /// Side of the icon in an icon button.
+        IconButtonIcon = "icon-button-icon",
+        /// Side of the icon of an item of a navigation bar.
+        NavigationIcon = "navigation-icon",
+        /// Side of an icon.
+        Icon = "icon",
+        /// Side of a floating action button.
+        Fab = "fab",
+        /// Space on each side of the contents of a floating action button with a label.
+        FabPad = "fab-pad",
+        /// Space between the icon and the label of a floating action button.
+        FabGap = "fab-gap",
+        /// Height of a field, without a label above it.
+        Field = "field",
+        /// Height of a drop-down list.
+        Select = "select",
+        /// Space on each side of a field's text.
+        FieldPad = "field-pad",
+        /// Side of the box of a check box.
+        Check = "check",
+        /// Side of the circle of a radio button.
+        Radio = "radio",
+        /// Smallest height of the row of a check box, a radio button or a switch.
+        CheckRow = "check-row",
+        /// Space between the box of a check box or a radio button and its label.
+        LabelGap = "label-gap",
+        /// Width of a switch.
+        SwitchWidth = "switch-width",
+        /// Height of a switch.
+        SwitchHeight = "switch-height",
+        /// Diameter or width of a slider thumb.
+        SliderThumb = "slider-thumb",
+        /// Height of a slider thumb.
+        SliderThumbHeight = "slider-thumb-height",
+        /// Height of the area of a slider track.
+        SliderTrack = "slider-track",
+        /// Height of a progress bar.
+        Progress = "progress",
+        /// Height of a tab.
+        Tab = "tab",
+        /// Space on each side of a tab's label.
+        TabPad = "tab-pad",
+        /// Height of a segment.
+        Segment = "segment",
+        /// Height of a chip.
+        Chip = "chip",
+        /// Height of a list row with one line.
+        Row = "row",
+        /// Height of a list row with two lines.
+        Row2 = "row-2",
+        /// Height of a list row with three lines.
+        Row3 = "row-3",
+        /// Height of a tree row.
+        TreeRow = "tree-row",
+        /// Height of a table row.
+        TableRow = "table-row",
+        /// Space between the highlight of a row and the sides of its list.
+        ListInset = "list-inset",
+        /// Space on each side of what is in a row of a list, a tree or a table,
+        /// inside its highlight.
+        RowPad = "row-pad",
+        /// Height of a column header.
+        ColumnHeader = "column-header",
+        /// Height of a menu item.
+        MenuItem = "menu-item",
+        /// Height of a menu separator.
+        MenuSeparator = "menu-separator",
+        /// Space between the border of a menu and its items, above and below.
+        MenuPad = "menu-pad",
+        /// Space between the border of a menu and its items, at the sides; 0 when
+        /// the highlight goes from edge to edge.
+        MenuPadX = "menu-pad-x",
+        /// Column before the label of a menu item (check mark, icon).
+        MenuLead = "menu-lead",
+        /// Height of a menu bar.
+        MenuBar = "menu-bar",
+        /// Height of a tool bar or app bar.
+        ToolBar = "tool-bar",
+        /// Space inside a group of tool-bar buttons.
+        ToolGroupPad = "tool-group-pad",
+        /// Space between two groups of tool-bar buttons; 0 when a line separates them.
+        ToolGroupGap = "tool-group-gap",
+        /// Height of a status bar.
+        StatusBar = "status-bar",
+        /// Height of a side-bar item.
+        SideItem = "side-item",
+        /// Height of the title of a section of a side bar.
+        SideSection = "side-section",
+        /// Space between the highlight of a side-bar item and the sides of the bar.
+        SideInset = "side-inset",
+        /// Indent of each level of a side bar or a tree.
+        SideIndent = "side-indent",
+        /// Height of a rail item.
+        RailItem = "rail-item",
+        /// Width of a rail.
+        Rail = "rail",
+        /// Width of an open side bar.
+        SideBar = "side-bar",
+        /// Height of a navigation bar.
+        NavigationBar = "navigation-bar",
+        /// Thickness of a scroll bar.
+        ScrollBar = "scroll-bar",
+        /// Height of the header of an expansion panel.
+        ExpanderHeader = "expander-header",
+        /// Space inside a card or a panel.
+        CardPad = "card-pad",
+        /// Space inside a dialog.
+        DialogPad = "dialog-pad",
+        /// Space between related controls.
+        Gap = "gap",
+        /// Space around the panes of a window and between its cards: the
+        /// `scaffold-spacing` of `docs/scaffold.md` (P2).
+        Spacing = "spacing",
+        /// Height of a calendar day.
+        CalendarDay = "calendar-day",
+        /// Width of a calendar day, when it is not square.
+        CalendarDayWidth = "calendar-day-width",
+    }
 }
 
-/// Semantic colours.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ColorRole {
-    /// Background of a window.
-    Window,
-    /// Background of contents (lists, documents).
-    View,
-    /// Text.
-    Text,
-    /// Secondary text.
-    TextDim,
-    /// Hint in an empty field.
-    Placeholder,
-    /// Disabled text.
-    TextDisabled,
-    /// Accent.
-    Accent,
-    /// Text and icons on the accent.
-    OnAccent,
-    /// Links and text buttons.
-    Link,
-    /// Separators and quiet borders.
-    Line,
-    /// Selection background.
-    Selection,
-    /// Text on the selection.
-    OnSelection,
-    /// Errors and destructive actions.
-    Error,
-    /// Text on the error colour.
-    OnError,
-    /// Side bar background.
-    SideBar,
+impl Size {
+    /// The measure to use when a theme has none of its own for this one;
+    /// `None` when it is then 0.
+    pub const fn parent(self) -> Option<Size> {
+        Some(match self {
+            Size::ButtonIcon | Size::IconButtonIcon | Size::NavigationIcon => Size::Icon,
+            Size::IconButtonWidth => Size::IconButton,
+            Size::FabPad => Size::ButtonPad,
+            Size::FabGap => Size::ButtonGap,
+            Size::Select => Size::Field,
+            Size::Radio => Size::Check,
+            Size::ButtonGap | Size::LabelGap | Size::RowPad => Size::Gap,
+            Size::TreeRow | Size::TableRow => Size::Row,
+            Size::MenuPadX => Size::MenuPad,
+            Size::SideSection | Size::ExpanderHeader => Size::SideItem,
+            Size::SideIndent => Size::Icon,
+            Size::DialogPad => Size::CardPad,
+            Size::CalendarDayWidth => Size::CalendarDay,
+            _ => return None,
+        })
+    }
+}
+
+listed! {
+    #[non_exhaustive]
+    /// Semantic colours.
+    ColorRole {
+        /// Background of a window.
+        Window = "window",
+        /// Background of a window whose panes are cards.
+        Backdrop = "backdrop",
+        /// Background of contents (lists, documents).
+        View = "view",
+        /// Text of controls and contents.
+        Text = "text",
+        /// Secondary text.
+        TextDim = "text-dim",
+        /// Hint in an empty field.
+        Placeholder = "placeholder",
+        /// Disabled text.
+        TextDisabled = "text-disabled",
+        /// Accent: main buttons, marks that are on, progress.
+        Accent = "accent",
+        /// Text and icons on the accent.
+        OnAccent = "on-accent",
+        /// Links and text buttons.
+        Link = "link",
+        /// Separators and quiet borders.
+        Line = "line",
+        /// Selection background.
+        Selection = "selection",
+        /// Text on the selection.
+        OnSelection = "on-selection",
+        /// Errors and destructive actions.
+        Error = "error",
+        /// Text on the error colour.
+        OnError = "on-error",
+        /// Side bar background.
+        SideBar = "side-bar",
+        /// The action of a snackbar: a link on a surface that may be the
+        /// reverse of the window.
+        InverseLink = "inverse-link",
+    }
 }
 
 /// Where the label of a field goes.
@@ -423,6 +561,20 @@ pub enum TabLayout {
     Segmented,
 }
 
+/// Where the title of a group box goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupTitle {
+    /// On the line of the frame, which opens for it.
+    OnLine,
+    /// Above the frame.
+    Above {
+        /// Its text.
+        text: TextRole,
+        /// Space before it, in logical pixels.
+        indent: i32,
+    },
+}
+
 /// Side of the window where the caption buttons go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -441,8 +593,8 @@ pub enum CaptionAlign {
     /// With their own height, at the place they have in the separate title bar:
     /// centred in its height.
     Top,
-    /// At the top; in a unified bar as tall as the row up to a limit, and the
-    /// width scales.
+    /// At the top; in a unified bar as tall as the row up to a limit. Only the
+    /// height stretches: the width stays.
     Stretch {
         /// The limit.
         most: i32,
@@ -450,7 +602,8 @@ pub enum CaptionAlign {
 }
 
 /// Shape of a window caption. The buttons belong to the frame, not to the
-/// host or to the controls (`docs/temas.md` §2.1).
+/// host or to the controls (`docs/temas.md` §2.1). The measures are in logical
+/// pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaptionShape {
     /// Height of the separate title bar.
@@ -479,8 +632,11 @@ pub struct CaptionShape {
     pub centre_title: bool,
     /// Icon of the app before the title.
     pub icon: bool,
-    /// The unified bar is the default (macOS).
-    pub unified: bool,
+    /// Space at the start of the title bar, besides the one between its parts.
+    pub title_margin: i32,
+    /// The contents may go up behind the buttons (a unified title bar). False in
+    /// a frame whose title bar is always its own: the older Windows.
+    pub joins: bool,
     /// Radius of the top corners of the window.
     pub radius: i32,
     /// Radius of its bottom corners.
@@ -507,7 +663,8 @@ impl CaptionShape {
         align: CaptionAlign::Top,
         centre_title: false,
         icon: true,
-        unified: false,
+        title_margin: 0,
+        joins: true,
         radius: 0,
         bottom_radius: 0,
         border: 4,
@@ -515,7 +672,61 @@ impl CaptionShape {
     };
 }
 
+impl CaptionShape {
+    /// The same shape with its measures in display pixels.
+    pub const fn scaled(self, s: Scale) -> CaptionShape {
+        CaptionShape {
+            height: s.px(self.height),
+            width: s.px(self.width),
+            close_width: s.px(self.close_width),
+            button_height: s.px(self.button_height),
+            gap: s.px(self.gap),
+            margin: s.px(self.margin),
+            unified_margin: s.px(self.unified_margin),
+            title_margin: s.px(self.title_margin),
+            align: match self.align {
+                CaptionAlign::Stretch { most } => CaptionAlign::Stretch { most: s.px(most) },
+                other => other,
+            },
+            radius: s.px(self.radius),
+            bottom_radius: s.px(self.bottom_radius),
+            border: s.px(self.border),
+            ..self
+        }
+    }
+}
+
+/// A press being shown, for the themes that draw it moving (the ripple of
+/// Material).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ink {
+    /// Where it started, in display pixels; `None` from the keyboard: the
+    /// middle.
+    pub at: Option<(i32, i32)>,
+    /// Milliseconds since the press.
+    pub age: u32,
+    /// Milliseconds since the release; `None` while held.
+    pub left: Option<u32>,
+}
+
+/// What an [`Ink`] still has to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InkStep {
+    /// The next frame is different.
+    Moving,
+    /// Nothing changes until the release.
+    Held,
+    /// It is over.
+    Done,
+}
+
 /// A theme for the common components.
+///
+/// **Units.** What a theme answers as a number ([`Style::size`],
+/// [`Style::text`], [`Style::caption`], [`Theme::preferred`]...) is in logical
+/// pixels, and the engine converts it. The rectangles a theme receives are in
+/// display pixels: when it paints, it converts its own constants with the
+/// [`Scale`] of its [`Tuning`].
 ///
 /// A theme says in [`Style::draws`] which [`Common`] parts it paints; for the
 /// others the [`nearest`] part is used.
@@ -530,22 +741,171 @@ pub trait Style: Theme {
     /// Name shown to the user.
     fn name(&self) -> &'static str;
 
+    /// The scale and the tokens the app changed.
+    fn tuning(&self) -> &Tuning;
+
+    /// The same, to be changed: use [`Style::set_scale`] and
+    /// [`Style::set_token`].
+    fn tuning_mut(&mut self) -> &mut Tuning;
+
+    /// Changes the scale the theme paints at.
+    fn set_scale(&mut self, scale: Scale) {
+        self.tuning_mut().scale = scale;
+    }
+
+    /// Changes a token by its name, or gives the theme's value back with
+    /// `None`. False when the theme does not have it or the value is of another
+    /// kind.
+    fn set_token(&mut self, name: &str, value: Option<Value>) -> bool {
+        Token::parse(name).is_some_and(|t| self.tuning_mut().set(t, value))
+    }
+
+    /// The value of a token now.
+    fn token(&self, name: &str) -> Option<Value> {
+        Some(match Token::parse(name)? {
+            Token::Size(s) => Value::Px(self.size(s)),
+            Token::Corner(c) => Value::Px(self.corner(c)),
+            Token::Color(c) => Value::Color(self.color(c)),
+            Token::TextSize(r) => Value::Px(self.text(r).size),
+            Token::TextLine(r) => Value::Px(self.text(r).line),
+            Token::TextWeight(r) => Value::Number(i32::from(self.text(r).weight)),
+            Token::Effect(e) => Value::Number(self.effect(e)),
+        })
+    }
+
+    /// Names of the tokens this theme has beyond those of [`Token::all`].
+    fn own_tokens(&self) -> Vec<&'static str> {
+        Vec::new()
+    }
+
     /// Dark scheme.
     fn dark(&self) -> bool {
         false
     }
 
-    /// Font of a role.
-    fn text(&self, role: TextRole) -> TextStyle;
+    /// Font the theme gives to a role; ask with [`Style::text`]. A role with a
+    /// [`TextRole::parent`] gets that of its parent when the theme has nothing
+    /// else for it.
+    fn own_text(&self, role: TextRole) -> TextStyle;
 
-    /// A measure.
-    fn size(&self, size: Size) -> i32;
+    /// Font of a role, with what the app changed.
+    fn text(&self, role: TextRole) -> TextStyle {
+        let own = self.own_text(role);
+        let own = match role.parent() {
+            Some(parent) if self.own_text(parent) == own => self.text(parent),
+            _ => own,
+        };
+        self.tuning().text_or(role, own)
+    }
 
-    /// A semantic colour.
-    fn color(&self, role: ColorRole) -> Rgb;
+    /// The theme's own value of a measure, if it has one; ask with
+    /// [`Style::size`].
+    fn own_size(&self, size: Size) -> Option<i32>;
+
+    /// A measure, with what the app changed. One the theme does not have is
+    /// that of [`Size::parent`], or 0.
+    fn size(&self, size: Size) -> i32 {
+        match self.tuning().get(Token::Size(size)) {
+            Some(Value::Px(v)) => v,
+            _ => self.own_size(size).unwrap_or_else(|| size.parent().map_or(0, |p| self.size(p))),
+        }
+    }
+
+    /// The theme's own colour for a role; ask with [`Style::color`].
+    fn own_color(&self, role: ColorRole) -> Rgb;
+
+    /// A semantic colour, with what the app changed.
+    fn color(&self, role: ColorRole) -> Rgb {
+        self.tuning().color_or(role, self.own_color(role))
+    }
+
+    /// The theme's own radius of a corner; ask with [`Style::corner`].
+    fn own_corner(&self, corner: Corner) -> i32;
+
+    /// A corner radius, with what the app changed; `i32::MAX` is "as round as
+    /// possible".
+    fn corner(&self, corner: Corner) -> i32 {
+        self.tuning().or(Token::Corner(corner), self.own_corner(corner))
+    }
+
+    /// How much of an effect the theme has on its own; ask with
+    /// [`Style::effect`].
+    fn own_effect(&self, effect: Effect) -> i32 {
+        let _ = effect;
+        1
+    }
+
+    /// How much of an effect; 0 is off.
+    fn effect(&self, effect: Effect) -> i32 {
+        self.tuning().or(Token::Effect(effect), self.own_effect(effect))
+    }
+
+    /// Whether a press on this part is drawn moving, by [`Style::draw_ink`].
+    fn takes_ink(&self, part: Part, state: State) -> bool {
+        let _ = (part, state);
+        false
+    }
+
+    /// Paints a part with a press moving over it, in place of
+    /// [`Theme::draw`]: the container, the ink clipped to its shape, and not the
+    /// label. It never paints outside of what the part itself does.
+    fn draw_ink(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, ink: &Ink) -> InkStep {
+        let drawn = self.draw(t, part, r, state, self.default_colors());
+        debug_assert!(drawn == Drawn::Done);
+        let _ = ink;
+        InkStep::Done
+    }
+
+    /// Thickness, in logical pixels, of the line around the card of a pane: what
+    /// goes up to the edges of the card stays inside it.
+    fn pane_line(&self) -> i32 {
+        1
+    }
+
+    /// The corner of the frame of a list, a tree or a table.
+    fn list_corner(&self) -> Corner {
+        Corner::Field
+    }
+
+    /// Thickness, in logical pixels, of the line of that frame, which its rows
+    /// stay inside; `None` is that of a field.
+    fn list_line(&self) -> Option<i32> {
+        None
+    }
+
+    /// Secondary text over a selected row whose label keeps its colour; `None`
+    /// is [`ColorRole::TextDim`] there too.
+    fn selected_dim(&self) -> Option<Rgb> {
+        None
+    }
+
+    /// A dialog of the Windows shape has a line over its buttons, inside the
+    /// padding. False in a theme that paints the strip of the buttons itself.
+    fn dialog_line(&self) -> bool {
+        true
+    }
+
+    /// Where the title of a group box goes.
+    fn group_title(&self) -> GroupTitle {
+        GroupTitle::OnLine
+    }
 
     /// Shape of the caption when this theme is the frame.
     fn caption(&self) -> CaptionShape;
+
+    /// How far, in logical pixels, a part may be painted outside its rectangle:
+    /// shadows and focus rings.
+    fn spill(&self) -> i32 {
+        4
+    }
+
+    /// The same for one part, in any state. A theme where only a few parts have
+    /// a shadow or a ring outside answers less for the others, and a hover
+    /// paints less again.
+    fn reach(&self, part: Part) -> i32 {
+        let _ = part;
+        self.spill()
+    }
 
     /// Where the label of a field goes.
     fn field_label(&self) -> FieldLabel {
@@ -569,6 +929,31 @@ pub trait Style: Theme {
         true
     }
 
+    /// Colour of the icon of a side-bar item in this state; `None` is the colour
+    /// of the label.
+    fn side_icon(&self, state: State) -> Option<Rgb> {
+        let _ = state;
+        None
+    }
+
+    /// Text of the label of a side-bar item in this state.
+    fn side_text(&self, state: State) -> TextRole {
+        let _ = state;
+        TextRole::Body
+    }
+
+    /// Colour of the mark that folds an expansion panel, in the state of its
+    /// header; `None` is the colour of the title.
+    fn expander_icon(&self, state: State) -> Option<Rgb> {
+        let _ = state;
+        None
+    }
+
+    /// Text of the title of a column header.
+    fn header_text(&self) -> TextRole {
+        TextRole::Strong
+    }
+
     /// The rail is drawn inside a side bar of its own (`docs/scaffold.md` R2).
     fn own_side_bar(&self) -> bool {
         false
@@ -587,9 +972,12 @@ pub fn nearest(part: Part, state: State) -> Option<(Part, State)> {
         | Common::Chip
         | Common::NavButton
         | Common::SliderThumb
-        | Common::ColumnHeader => (Part::PushButton, state.when(state.has(State::SELECTED) || state.has(State::CHECKED), State::PUSHED)),
+        | Common::ColumnHeader(_) => (Part::PushButton, state.when(state.has(State::SELECTED) || state.has(State::CHECKED), State::PUSHED)),
+        Common::SpinButton { .. } => (Part::Common(Common::IconButton(IconButtonKind::Standard)), state),
         Common::CaptionButton(button, _) => (Part::CaptionButton(button), state),
         Common::Switch { position } => (Part::CheckBox, state.when(position >= 500, State::CHECKED)),
+        Common::Select { kind, notch } | Common::Combo { kind, notch } => (Part::Common(Common::Field { kind, notch }), state),
+        Common::ListFrame => (Part::Common(Common::Field { kind: FieldKind::Outlined, notch: None }), state),
         Common::Field { .. } | Common::Breadcrumb => (Part::FieldFrame, state),
         Common::ListRow | Common::SideItem | Common::RailItem | Common::NavigationItem | Common::BreadcrumbSegment | Common::CalendarDay => {
             (Part::MenuItem, state)
@@ -597,7 +985,7 @@ pub fn nearest(part: Part, state: State) -> Option<(Part, State)> {
         // an open title keeps the look of a pointed one
         Common::MenuTitle => (Part::MenuItem, state.when(state.has(State::OPEN), State::SELECTED.with(State::HOT))),
         Common::PopupList => (Part::Common(Common::Card(CardKind::Elevated)), state),
-        Common::TabPanel | Common::Card(_) | Common::Tooltip | Common::Dialog | Common::Snackbar | Common::ExpanderBody => (Part::MenuPopup, state),
+        Common::TabPanel | Common::Card(_) | Common::Tooltip | Common::Dialog { .. } | Common::Snackbar | Common::ExpanderBody => (Part::MenuPopup, state),
         Common::ToolBar | Common::StatusBar | Common::SideBar | Common::NavigationBar | Common::CommandBar | Common::TaskPane => (Part::DialogFace, state),
         _ => return None,
     })

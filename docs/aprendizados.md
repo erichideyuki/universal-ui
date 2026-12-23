@@ -171,6 +171,9 @@ box era LGPL-3.0-or-later e a licença daqui estava em aberto).
 
 ## 5. Material para desktop ("Material lite")
 
+> **2026-12-22 [D]:** o lite e o superdenso saíram; ficaram Material e Material denso, pelos tokens publicados
+> (`AGENTS.md`, `docs/tokens.md`). O texto abaixo é o registro do que foi medido e decidido antes.
+
 Mockup em `poc\material-desktop\index.html` (canvas 2D) e o mesmo compilado em `poc\janela` (`material.exe`).
 
 **Direção do Eric [D]:**

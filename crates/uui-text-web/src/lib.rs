@@ -4,11 +4,13 @@
 //!
 //! The page rasterizes one character at a time on a 2D canvas, the first time
 //! it is used, and this engine keeps the coverage mask. There is no shaping
-//! and no kerning: one glyph per character, with whole-pixel advances.
+//! and no kerning: one glyph per character. Sizes and advances are in 1/64 of
+//! a pixel, so a line has its real width at any scale; each glyph is drawn at
+//! the nearest whole pixel.
 //!
-//! [`FontSpec::smoothing`] is ignored: the canvas only gives smoothed glyphs,
-//! and cutting them at a threshold loses stems at one level and joins letters
-//! at the next.
+//! Of [`FontSpec::smoothing`] only the advances of [`Smoothing::Mono`], whole
+//! pixels, are followed: the canvas only gives smoothed glyphs, and cutting them
+//! at a threshold loses stems at one level and joins letters at the next.
 
 #![no_std]
 #![warn(missing_docs)]
@@ -19,41 +21,40 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use uui_scene::{Mask, MaskDepth};
-use uui_text::{FontId, FontMetrics, FontSpec, Rgb, Target, Text, TextEngine};
-
-/// Side of the square buffer the page writes a glyph in.
-const CELL: usize = 128;
+use uui_text::{FontId, FontMetrics, FontSpec, Rgb, Smoothing, Target, Text, TextEngine};
 
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "text")]
 unsafe extern "C" {
-    /// Opens a font from a list of faces separated by commas; answers its id.
-    fn font_open(faces: *const u8, len: usize, size: i32, weight: i32) -> u32;
-    /// Writes ascent and descent.
+    /// Opens a font from a list of faces separated by commas, with its size in
+    /// 1/64 of a pixel; answers its id.
+    fn font_open(faces: *const u8, len: usize, size64: i32, weight: i32) -> u32;
+    /// Writes ascent and descent, in pixels, the height of a capital, in 1/64,
+    /// and the side of the square buffer a glyph needs.
     fn font_metrics(font: u32, out: *mut i32);
-    /// Writes left, top (from the baseline), width, height and advance to
-    /// `out`, and the coverage, one byte per pixel, to `bits`.
+    /// Writes left, top (from the baseline), width and height, in pixels, and
+    /// the advance, in 1/64, to `out`, and the coverage, one byte per pixel, to `bits`.
     fn glyph(font: u32, character: u32, bits: *mut u8, capacity: usize, out: *mut i32);
 }
 
 /// Outside the web every glyph is a block, so that the crate can be tested.
 #[cfg(not(target_arch = "wasm32"))]
 mod host {
-    pub unsafe fn font_open(_: *const u8, _: usize, size: i32, _: i32) -> u32 {
-        size as u32
+    pub unsafe fn font_open(_: *const u8, _: usize, size64: i32, _: i32) -> u32 {
+        size64 as u32 / 64
     }
     pub unsafe fn font_metrics(font: u32, out: *mut i32) {
-        // SAFETY: the caller passes room for two numbers.
-        unsafe {
-            *out = font as i32;
-            *out.add(1) = font as i32 / 4;
+        let size = font as i32;
+        for (i, v) in [size, size / 4, size * 7 / 10 * 64, size].into_iter().enumerate() {
+            // SAFETY: the caller passes room for four numbers.
+            unsafe { *out.add(i) = v };
         }
     }
     pub unsafe fn glyph(font: u32, _: u32, bits: *mut u8, _: usize, out: *mut i32) {
         let w = font as i32 / 2;
-        // SAFETY: the caller passes a cell of CELL * CELL and room for five numbers.
+        // SAFETY: the caller passes a cell of the side asked for and room for five numbers.
         unsafe {
-            for (i, v) in [0, -w, w, w, w + 1].into_iter().enumerate() {
+            for (i, v) in [0, -w, w, w, w * 64 + 40].into_iter().enumerate() {
                 *out.add(i) = v;
             }
             core::ptr::write_bytes(bits, 255, (w * w) as usize);
@@ -68,14 +69,17 @@ struct Glyph {
     top: i32,
     width: i32,
     height: i32,
+    /// In 1/64 of a pixel.
     advance: i32,
     bits: Vec<u8>,
 }
 
 struct Font {
     host: u32,
-    ascent: i32,
-    descent: i32,
+    metrics: FontMetrics,
+    /// Side of the buffer for one glyph.
+    cell: usize,
+    whole: bool,
     glyphs: BTreeMap<char, Glyph>,
 }
 
@@ -83,19 +87,21 @@ struct Font {
 #[derive(Default)]
 pub struct WebText {
     fonts: Vec<Font>,
+    closed: Vec<u32>,
 }
 
 impl Font {
     fn glyph(&mut self, c: char) -> &Glyph {
-        let host = self.host;
+        let (host, cell, whole) = (self.host, self.cell, self.whole);
         self.glyphs.entry(c).or_insert_with(|| {
-            let mut bits = alloc::vec![0u8; CELL * CELL];
+            let mut bits = alloc::vec![0u8; cell * cell];
             let mut out = [0i32; 5];
             // SAFETY: both buffers are ours and as long as the host is told.
             unsafe { glyph(host, c as u32, bits.as_mut_ptr(), bits.len(), out.as_mut_ptr()) };
             let [left, top, width, height, advance] = out;
-            bits.truncate((width * height).clamp(0, (CELL * CELL) as i32) as usize);
+            bits.truncate((width * height).clamp(0, (cell * cell) as i32) as usize);
             bits.shrink_to_fit();
+            let advance = if whole { (advance + 32) & !63 } else { advance };
             Glyph { left, top, width, height, advance, bits }
         })
     }
@@ -122,24 +128,38 @@ impl TextEngine for WebText {
             Text::Utf8(s) => s,
             Text::Utf16(_) => "",
         };
-        let mut out = [0i32; 2];
+        let mut out = [0i32; 4];
         // SAFETY: the pointers are valid for the lengths given.
         let host = unsafe {
-            let host = font_open(faces.as_ptr(), faces.len(), spec.height.abs(), i32::from(spec.weight));
+            let host = font_open(faces.as_ptr(), faces.len(), spec.height64.abs(), i32::from(spec.weight));
             font_metrics(host, out.as_mut_ptr());
             host
         };
-        self.fonts.push(Font { host, ascent: out[0], descent: out[1], glyphs: BTreeMap::new() });
+        let [ascent, descent, cap64, cell] = out;
+        let font = Font {
+            host,
+            metrics: FontMetrics { height: ascent + descent, ascent, descent, cap64, ..FontMetrics::default() },
+            cell: cell.max(1) as usize,
+            whole: spec.smoothing == Smoothing::Mono,
+            glyphs: BTreeMap::new(),
+        };
+        // a closed font leaves its place to the next: a page that changes its
+        // scale opens them all again
+        if let Some(i) = self.closed.pop() {
+            self.fonts[i as usize] = font;
+            return FontId(i);
+        }
+        self.fonts.push(font);
         FontId(self.fonts.len() as u32 - 1)
     }
 
     fn close(&mut self, font: FontId) {
         self.fonts[font.0 as usize].glyphs.clear();
+        self.closed.push(font.0);
     }
 
     fn metrics(&self, font: FontId) -> FontMetrics {
-        let f = &self.fonts[font.0 as usize];
-        FontMetrics { height: f.ascent + f.descent, ascent: f.ascent, descent: f.descent, ..FontMetrics::default() }
+        self.fonts[font.0 as usize].metrics
     }
 
     fn advances(&mut self, font: FontId, text: Text<'_>, out: &mut [i32]) {
@@ -150,14 +170,14 @@ impl TextEngine for WebText {
 
     fn draw(&mut self, t: &mut dyn Target, font: FontId, x: i32, baseline: i32, text: Text<'_>, dx: Option<&[i32]>, color: Rgb) {
         let f = &mut self.fonts[font.0 as usize];
-        let mut x = x;
+        let mut at = 0;
         each(text, |i, c| {
             let g = f.glyph(c);
             if !g.bits.is_empty() {
                 let mask = Mask { width: g.width, height: g.height, stride: g.width as usize, depth: MaskDepth::A8, bits: &g.bits };
-                t.mask(x + g.left, baseline + g.top, &mask, color);
+                t.mask(x + ((at + 32) >> 6) + g.left, baseline + g.top, &mask, color);
             }
-            x += dx.map_or(g.advance, |d| d[i]);
+            at += dx.map_or(g.advance, |d| d[i] * 64);
         });
     }
 }
@@ -165,16 +185,20 @@ impl TextEngine for WebText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use uui_text::Smoothing;
-
     #[test]
     fn advances_follow_the_code_units() {
         let mut e = WebText::default();
-        let spec = FontSpec { face: Text::Utf8("x"), height: -12, weight: 400, italic: false, underline: false, strike: false, fixed_pitch: false, smoothing: Smoothing::Gray };
+        let mut spec = FontSpec { face: Text::Utf8("x"), height64: -12 * 64, weight: 400, italic: false, underline: false, strike: false, fixed_pitch: false, smoothing: Smoothing::Gray };
         let font = e.open(&spec);
         let mut out = [9; 4];
         e.advances(font, Text::Utf8("açb"), &mut out);
-        assert_eq!(out, [7, 7, 0, 7]);
-        assert_eq!(e.metrics(font).height, 15);
+        assert_eq!(out, [424, 424, 0, 424]);
+        assert_eq!((e.metrics(font).height, e.metrics(font).cap64), (15, 8 * 64));
+        e.close(font);
+        spec.smoothing = Smoothing::Mono;
+        let whole = e.open(&spec);
+        assert_eq!(whole, font);
+        e.advances(whole, Text::Utf8("açb"), &mut out);
+        assert_eq!(out, [448, 448, 0, 448]);
     }
 }

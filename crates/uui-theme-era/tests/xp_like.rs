@@ -11,7 +11,7 @@ use uui_testkit::{Shot, check, shot};
 use uui_theme::*;
 use uui_theme_era::{XP_COLORS, XP_MEASURES, XP_PALETTE, XpLike};
 
-use uui_testkit::every::{assert_tiles_equal, every_part};
+use uui_testkit::every::{assert_last_header, assert_tiles_equal, every_part};
 
 const DOC: &str = include_str!("../../../docs/tema-xp-like.md");
 
@@ -57,39 +57,137 @@ fn palette_is_the_one_of_the_document() {
     }
 }
 
+/// Every measure with where it comes from (`ORIGEM-xp-like.md`): the bridge
+/// (B-*), the 1999 book of the vendor (L-99), the version 5 controls of the
+/// host, whose layout agrees with the one measured on XP (H5), or us.
+const SIZES: &[(Size, i32, &str)] = &[
+    (Size::Button, 23, "B-ps, L-99"),
+    (Size::ButtonMin, 75, "B-ps, L-99"),
+    (Size::ButtonPad, 10, "ours"),
+    (Size::ButtonGap, 4, "ours"),
+    (Size::ButtonIcon, 16, "Icon"),
+    (Size::IconButton, 22, "B-tool"),
+    (Size::IconButtonWidth, 23, "B-tool"),
+    (Size::IconButtonIcon, 16, "Icon"),
+    (Size::Icon, 16, "B-tool"),
+    (Size::NavigationIcon, 16, "Icon"),
+    (Size::Fab, 40, "ours"),
+    (Size::FabPad, 10, "ButtonPad"),
+    (Size::FabGap, 4, "ButtonGap"),
+    (Size::Field, 23, "L-w32"),
+    (Size::Select, 21, "B-combo, B-wp"),
+    (Size::FieldPad, 3, "B-edit"),
+    (Size::Check, 13, "H5"),
+    (Size::Radio, 13, "Check: the 12 of H5 is not in the middle of its cell"),
+    (Size::CheckRow, 16, "L-99"),
+    (Size::LabelGap, 5, "L-99"),
+    (Size::SwitchWidth, 13, "Check"),
+    (Size::SwitchHeight, 13, "Check"),
+    (Size::SliderThumb, 11, "B-tb"),
+    (Size::SliderThumbHeight, 22, "B-tb"),
+    (Size::SliderTrack, 24, "B-tb"),
+    (Size::Progress, 16, "ours: the program chooses"),
+    (Size::Tab, 20, "B-tab"),
+    (Size::TabPad, 6, "B-tab"),
+    (Size::Segment, 23, "Button"),
+    (Size::Chip, 21, "Select"),
+    (Size::Row, 17, "H5"),
+    (Size::Row2, 0, "the component"),
+    (Size::Row3, 0, "the component"),
+    (Size::TreeRow, 16, "B-tv"),
+    (Size::TableRow, 17, "H5"),
+    (Size::ListInset, 0, "ours"),
+    (Size::RowPad, 6, "Gap"),
+    (Size::ColumnHeader, 17, "H5"),
+    (Size::MenuItem, 22, "ours"),
+    (Size::MenuSeparator, 7, "ours"),
+    (Size::MenuPad, 3, "ours"),
+    (Size::MenuPadX, 3, "ours"),
+    (Size::MenuLead, 24, "ours"),
+    (Size::MenuBar, 20, "B-xp50, B-xp47"),
+    (Size::ToolBar, 23, "L-99"),
+    (Size::ToolGroupPad, 0, "ours"),
+    (Size::ToolGroupGap, 0, "ours"),
+    (Size::StatusBar, 23, "B-sb"),
+    (Size::SideItem, 23, "Button"),
+    (Size::SideSection, 23, "SideItem"),
+    (Size::ExpanderHeader, 23, "SideItem"),
+    (Size::SideInset, 0, "ours"),
+    (Size::SideIndent, 19, "B-tv"),
+    (Size::RailItem, 48, "ours"),
+    (Size::Rail, 68, "ours"),
+    (Size::SideBar, 210, "ours"),
+    (Size::NavigationBar, 48, "ours"),
+    (Size::ScrollBar, 17, "B-xp50"),
+    (Size::CardPad, 14, "L-99"),
+    (Size::DialogPad, 11, "L-99"),
+    (Size::Gap, 6, "L-99"),
+    (Size::Spacing, 11, "L-99"),
+    (Size::CalendarDay, 15, "B-date"),
+    (Size::CalendarDayWidth, 23, "B-date"),
+];
+
 #[test]
-fn measures_are_the_ones_of_the_document() {
+fn sizes_and_their_sources() {
+    let x = XpLike::modern();
+    let origin = include_str!("../ORIGEM-xp-like.md");
+    assert_eq!(SIZES.iter().map(|s| s.0).collect::<Vec<_>>(), sorted(), "every size, once");
+    for (size, value, source) in SIZES {
+        assert_eq!(x.size(*size), *value, "{size:?}, {source}");
+        for tag in source.split(", ").filter(|t| t.starts_with("B-") || t.starts_with("L-") || t.starts_with('H')) {
+            assert!(origin.contains(&format!("| {tag} |")), "{tag} is not in the ORIGEM");
+        }
+    }
+}
+
+/// The sizes in the order of the table above.
+fn sorted() -> Vec<Size> {
+    let mut all = Size::ALL.to_vec();
+    all.sort_by_key(|s| SIZES.iter().position(|t| t.0 == *s));
+    all
+}
+
+#[test]
+fn measures_of_the_frame_and_of_the_drawing() {
     let m = XP_MEASURES;
-    // §4
-    assert_eq!((m.caption_height, m.caption_button_width, m.caption_button_height, m.caption_button_gap), (28, 22, 20, 2));
-    assert_eq!((m.sizing_border, m.fixed_border, m.window_radius, m.menu_bar, m.scroll_bar), (5, 3, 6, 22, 16));
-    assert_eq!((m.button_height, m.button_radius, m.check_box, m.check_radius, m.radio), (24, 3, 14, 2, 14));
-    assert_eq!((m.field_radius, m.field_inset, m.progress_radius, m.progress_fill_radius), (2, 2, 3, 2));
-    assert_eq!((m.task_header_radius, m.focus_width), (5, 2));
-    // §5
-    assert_eq!((m.mixed_square, m.radio_dot, m.task_toggle, m.group_radius), (6, 6, 16, 4));
-    assert_eq!((m.caption_button_radius, m.menu_item_radius, m.menu_item_margin, m.separator_margin), (4, 3, 2, 4));
+    // B-xp47: a top of 30 is a border of 4 and a title of 26; B-combo: the fixed border
+    assert_eq!((m.caption_height, m.sizing_border, m.fixed_border), (26, 4, 3));
+    // B-tb; B-tab
+    assert_eq!((m.slider_groove, m.tab_rise), (4, 2));
+    // ours
+    assert_eq!((m.caption_button_width, m.caption_button_height, m.caption_button_gap, m.caption_button_radius), (22, 20, 2, 4));
+    assert_eq!((m.window_radius, m.button_radius, m.group_radius, m.task_header_radius), (6, 3, 4, 5));
+    assert_eq!((m.progress_radius, m.progress_fill_radius, m.focus_width, m.separator_margin, m.field_inset), (3, 2, 2, 4, 2));
+    assert_eq!((m.mixed_square, m.radio_dot, m.tick, m.arrow), (6, 5, 7, 4));
 }
 
 #[test]
 fn the_theme_answers_with_those_measures() {
     let x = XpLike::modern();
-    assert_eq!(x.metric(Metric::CaptionHeight), Some(28));
-    assert_eq!(x.metric(Metric::SizingBorder), Some(5));
-    assert_eq!(x.metric(Metric::FixedBorder), Some(3));
-    assert_eq!(x.metric(Metric::MenuHeight), Some(22));
-    assert_eq!(x.metric(Metric::ScrollWidth), Some(16));
-    assert_eq!(x.metric(Metric::FieldInset), Some(2));
-    assert_eq!(x.size(Size::Button), 24);
-    assert_eq!(x.size(Size::ScrollBar), 16);
-    assert_eq!(x.preferred(Part::CheckBox), Some((14, 14)));
-    assert_eq!(x.preferred(Part::Scroll { part: ScrollPart::ArrowStart, vertical: true }), Some((16, 16)));
+    let metrics = [
+        (Metric::CaptionHeight, 26),
+        (Metric::SizingBorder, 4),
+        (Metric::FixedBorder, 3),
+        (Metric::MenuHeight, 20),
+        (Metric::ScrollWidth, 17),
+        (Metric::FieldInset, 2),
+    ];
+    for (m, v) in metrics {
+        assert_eq!(x.metric(m), Some(v), "{m:?}");
+    }
+    assert_eq!(x.preferred(Part::CheckBox), Some((13, 13)));
+    assert_eq!(x.preferred(Part::RadioButton), Some((13, 13)));
+    assert_eq!(x.preferred(Part::DropButton), Some((17, 19)));
+    assert_eq!(x.preferred(Part::Scroll { part: ScrollPart::ArrowStart, vertical: true }), Some((17, 17)));
     let c = x.caption();
-    assert_eq!((c.height, c.width, c.close_width, c.button_height, c.gap, c.border, c.radius, c.margin), (28, 22, 22, 20, 2, 5, 6, 0));
+    assert_eq!((c.height, c.width, c.close_width, c.button_height, c.gap, c.border, c.radius, c.margin), (26, 22, 22, 20, 2, 4, 6, 0));
     assert_eq!(c.order, [CaptionButton::Minimize, CaptionButton::Maximize, CaptionButton::Close]);
     assert_eq!(c.align, CaptionAlign::Top);
-    assert_eq!(x.text(TextRole::Body).faces, ["Segoe UI", "Tahoma"]);
-    assert!(x.text(TextRole::Body).smooth && !XpLike::era().text(TextRole::Body).smooth);
+    // B-xp50
+    let (body, title) = (x.text(TextRole::Body), x.text(TextRole::Caption));
+    assert_eq!((body.faces[0], body.size, body.weight, body.line), ("Tahoma", 11, 400, 13));
+    assert_eq!((title.faces[0], title.size, title.weight, title.line), ("Trebuchet MS", 13, 700, 18));
+    assert!(body.smooth && !XpLike::era().text(TextRole::Body).smooth);
 }
 
 #[test]
@@ -158,7 +256,7 @@ fn controls(x: &XpLike, t: &mut dyn Target) {
     // push buttons: normal, default, text, tonal selected (toggle)
     for (part, extra) in [(Part::PushButton, State::NONE), (Part::PushButton, State::DEFAULT), (c(Common::Button(ButtonKind::Text)), State::NONE), (c(Common::Button(ButtonKind::Tonal)), State::SELECTED)] {
         for (i, s) in STATES.iter().enumerate() {
-            labelled(x, t, part, [col(i), y, col(i) + 84, y + 24], s.with(extra), "Button");
+            labelled(x, t, part, [col(i), y, col(i) + 75, y + 23], s.with(extra), "Button");
         }
         y += 28;
     }
@@ -166,10 +264,10 @@ fn controls(x: &XpLike, t: &mut dyn Target) {
     for (part, extra) in [(Part::CheckBox, State::NONE), (Part::CheckBox, State::CHECKED), (Part::CheckBox, State::MIXED), (Part::RadioButton, State::NONE), (Part::RadioButton, State::CHECKED), (c(Common::Switch { position: 1000 }), State::NONE)] {
         for (i, s) in STATES.iter().enumerate() {
             let s = s.with(extra);
-            paint(x, t, part, [col(i), y, col(i) + 14, y + 14], s);
-            label(x, t, part, [col(i) + 20, y, col(i) + 84, y + 14], s, "Option", false);
+            paint(x, t, part, [col(i), y, col(i) + 13, y + 13], s);
+            label(x, t, part, [col(i) + 18, y, col(i) + 84, y + 13], s, "Option", false);
             if s.has(State::FOCUSED) {
-                paint(x, t, Part::FocusRect, [col(i) + 17, y - 2, col(i) + 60, y + 16], State::NONE);
+                paint(x, t, Part::FocusRect, [col(i) + 15, y - 2, col(i) + 58, y + 15], State::NONE);
             }
         }
         y += 19;
@@ -177,16 +275,16 @@ fn controls(x: &XpLike, t: &mut dyn Target) {
     y += 4;
     // fields, combo and error
     for (i, s) in STATES.iter().enumerate() {
-        let r = [col(i), y, col(i) + 84, y + 22];
+        let r = [col(i), y, col(i) + 84, y + 23];
         let field = c(Common::Field { kind: FieldKind::Outlined, notch: None });
         paint(x, t, field, r, *s);
         label(x, t, field, inset(r, 4), *s, "Text", false);
-        let r = [col(i), y + 26, col(i) + 84, y + 48];
+        let r = [col(i), y + 26, col(i) + 84, y + 47];
         paint(x, t, field, r, *s);
         label(x, t, field, inset(r, 4), *s, "Combo", false);
-        paint(x, t, Part::DropButton, [r[2] - 17, r[1] + 1, r[2] - 1, r[3] - 1], *s);
+        paint(x, t, Part::DropButton, [r[2] - 18, r[1] + 1, r[2] - 1, r[3] - 1], *s);
     }
-    let r = [col(6), y, col(6) + 84, y + 22];
+    let r = [col(6), y, col(6) + 84, y + 23];
     paint(x, t, c(Common::Field { kind: FieldKind::Outlined, notch: None }), r, State::ERROR);
     paint(x, t, Part::FieldFrame, [col(6), y + 26, col(6) + 84, y + 48], State::NONE);
     y += 54;
@@ -194,21 +292,21 @@ fn controls(x: &XpLike, t: &mut dyn Target) {
     for (i, s) in STATES.iter().enumerate() {
         let (x0, x1) = (col(i), col(i) + 90);
         let part = |part| Part::Scroll { part, vertical: false };
-        paint(x, t, part(ScrollPart::ArrowStart), [x0, y, x0 + 16, y + 16], *s);
-        paint(x, t, part(ScrollPart::Track), [x0 + 16, y, x1 - 16, y + 16], *s);
-        paint(x, t, part(ScrollPart::Thumb), [x0 + 24, y, x0 + 56, y + 16], *s);
-        paint(x, t, part(ScrollPart::ArrowEnd), [x1 - 16, y, x1, y + 16], *s);
+        paint(x, t, part(ScrollPart::ArrowStart), [x0, y, x0 + 17, y + 17], *s);
+        paint(x, t, part(ScrollPart::Track), [x0 + 17, y, x1 - 17, y + 17], *s);
+        paint(x, t, part(ScrollPart::Thumb), [x0 + 24, y, x0 + 56, y + 17], *s);
+        paint(x, t, part(ScrollPart::ArrowEnd), [x1 - 17, y, x1, y + 17], *s);
         // slider under it
-        let slider = [x0, y + 20, x1, y + 42];
+        let slider = [x0, y + 20, x1, y + 44];
         paint(x, t, c(Common::SliderTrack { value: 400 }), slider, *s);
-        paint(x, t, c(Common::SliderThumb), [x0 + 30, y + 21, x0 + 41, y + 41], *s);
+        paint(x, t, c(Common::SliderThumb), [x0 + 30, y + 21, x0 + 41, y + 43], *s);
     }
     let v = |part| Part::Scroll { part, vertical: true };
     let vx = col(6) + 4;
-    paint(x, t, v(ScrollPart::ArrowStart), [vx, y - 4, vx + 16, y + 12], State::NONE);
-    paint(x, t, v(ScrollPart::Track), [vx, y + 12, vx + 16, y + 50], State::NONE);
-    paint(x, t, v(ScrollPart::Thumb), [vx, y + 16, vx + 16, y + 42], State::NONE);
-    paint(x, t, v(ScrollPart::ArrowEnd), [vx, y + 50, vx + 16, y + 66], State::NONE);
+    paint(x, t, v(ScrollPart::ArrowStart), [vx, y - 5, vx + 17, y + 12], State::NONE);
+    paint(x, t, v(ScrollPart::Track), [vx, y + 12, vx + 17, y + 50], State::NONE);
+    paint(x, t, v(ScrollPart::Thumb), [vx, y + 16, vx + 17, y + 42], State::NONE);
+    paint(x, t, v(ScrollPart::ArrowEnd), [vx, y + 50, vx + 17, y + 67], State::NONE);
     paint(x, t, Part::SizeGrip, [vx + 30, y + 46, vx + 46, y + 62], State::NONE);
     y += 50;
     // progress
@@ -225,20 +323,20 @@ fn controls(x: &XpLike, t: &mut dyn Target) {
     y += 30;
     // tabs over their panel, segments, chips, column headers
     for (i, s) in [State::SELECTED, State::NONE, State::HOT, State::PUSHED, State::DISABLED, State(State::SELECTED.0 | State::FOCUSED.0)].into_iter().enumerate() {
-        labelled(x, t, c(Common::Tab), [8 + i as i32 * 62, y, 8 + i as i32 * 62 + 62, y + 24], s, "Tab");
+        labelled(x, t, c(Common::Tab(Place::Only)), [8 + i as i32 * 62, y + 4, 8 + i as i32 * 62 + 62, y + 24], s, "Tab");
     }
     paint(x, t, c(Common::TabPanel), [8, y + 24, 392, y + 44], State::NONE);
     for (i, (s, place)) in [(State::NONE, Place::First), (State::SELECTED, Place::Middle), (State::HOT, Place::Middle), (State::DISABLED, Place::Last)].into_iter().enumerate() {
-        labelled(x, t, c(Common::Segment(place)), [404 + i as i32 * 46, y, 450 + i as i32 * 46, y + 24], s, "Seg");
+        labelled(x, t, c(Common::Segment(place)), [404 + i as i32 * 46, y, 450 + i as i32 * 46, y + 23], s, "Seg");
     }
     for (i, s) in [State::NONE, State::CHECKED, State(State::HOT.0), State::DISABLED].into_iter().enumerate() {
-        labelled(x, t, c(Common::Chip), [596 + i as i32 * 40, y + 2, 632 + i as i32 * 40, y + 24], s, "Chip");
+        labelled(x, t, c(Common::Chip), [596 + i as i32 * 40, y + 2, 632 + i as i32 * 40, y + 23], s, "Chip");
     }
     y += 52;
     // menus
-    paint(x, t, Part::MenuBar, [8, y, 190, y + 22], State::NONE);
+    paint(x, t, Part::MenuBar, [8, y, 190, y + 20], State::NONE);
     for (i, s) in [State::NONE, State::SELECTED, State::HOT].into_iter().enumerate() {
-        labelled(x, t, Part::MenuItem, [10 + i as i32 * 50, y + 1, 56 + i as i32 * 50, y + 21], s, "Menu");
+        labelled(x, t, Part::MenuItem, [10 + i as i32 * 50, y, 56 + i as i32 * 50, y + 20], s, "Menu");
     }
     let popup = [8, y + 24, 190, y + 24 + 116];
     paint(x, t, Part::MenuPopup, popup, State::NONE);
@@ -259,7 +357,7 @@ fn controls(x: &XpLike, t: &mut dyn Target) {
     // list rows and tree
     paint(x, t, c(Common::Card(CardKind::Filled)), [198, y, 334, y + 140], State::NONE);
     for (i, s) in [State::NONE, State::HOT, State::SELECTED, State::FOCUSED, State(State::SELECTED.0 | State::FOCUSED.0), State::DISABLED, State(State::SELECTED.0 | State::DISABLED.0)].into_iter().enumerate() {
-        let r = [200, y + 2 + i as i32 * 19, 332, y + 20 + i as i32 * 19];
+        let r = [200, y + 2 + i as i32 * 19, 332, y + 19 + i as i32 * 19];
         paint(x, t, c(Common::ListRow), r, s);
         paint(x, t, c(Common::TreeToggle), [r[0] + 2, r[1], r[0] + 14, r[3]], if i % 2 == 0 { s.with(State::OPEN) } else { s });
         label(x, t, c(Common::ListRow), [r[0] + 18, r[1], r[2], r[3]], s, "List row", false);
@@ -275,13 +373,13 @@ fn controls(x: &XpLike, t: &mut dyn Target) {
     // side bar
     paint(x, t, c(Common::SideBar), [508, y, 620, y + 140], State::NONE);
     for (i, s) in [State::NONE, State::HOT, State::SELECTED, State::PUSHED, State::DISABLED].into_iter().enumerate() {
-        let r = [514, y + 6 + i as i32 * 26, 614, y + 30 + i as i32 * 26];
+        let r = [514, y + 6 + i as i32 * 26, 614, y + 29 + i as i32 * 26];
         labelled(x, t, c(Common::SideItem), r, s, "Side item");
     }
     // calendar days
     for (i, s) in [State::NONE, State::HOT, State::SELECTED, State::DEFAULT, State(State::DEFAULT.0 | State::SELECTED.0), State::FOCUSED, State::DISABLED].into_iter().enumerate() {
         let (cx, cy) = (628 + (i as i32 % 4) * 28, y + (i as i32 / 4) * 28);
-        labelled(x, t, c(Common::CalendarDay), [cx, cy, cx + 24, cy + 24], s, "8");
+        labelled(x, t, c(Common::CalendarDay), [cx, cy, cx + 23, cy + 15], s, "8");
     }
     paint(x, t, c(Common::Tooltip), [628, y + 60, 748, y + 82], State::NONE);
     label(x, t, c(Common::Tooltip), [628, y + 60, 748, y + 82], State::NONE, "Tooltip text", true);
@@ -292,7 +390,7 @@ fn controls(x: &XpLike, t: &mut dyn Target) {
     y += 148;
     // headers, group box, cards
     for (i, s) in [State::NONE, State::HOT, State::PUSHED, State::FOCUSED, State::DISABLED].into_iter().enumerate() {
-        labelled(x, t, c(Common::ColumnHeader), [8 + i as i32 * 70, y, 78 + i as i32 * 70, y + 20], s, "Name");
+        labelled(x, t, c(Common::ColumnHeader(Place::Middle)), [8 + i as i32 * 70, y, 78 + i as i32 * 70, y + 17], s, "Name");
     }
     for (i, s) in [State::OPEN, State::NONE, State::HOT, State::DISABLED].into_iter().enumerate() {
         let x0 = 368 + i as i32 * 97;
@@ -313,19 +411,19 @@ fn controls(x: &XpLike, t: &mut dyn Target) {
         let x0 = 214 + i as i32 * 62;
         labelled(x, t, c(Common::Card(kind)), [x0, y + 4, x0 + 54, y + 50], s, "Card");
     }
-    paint(x, t, c(Common::Dialog), [596, y, 752, y + 52], State::NONE);
+    paint(x, t, c(Common::Dialog { foot: 0 }), [596, y, 752, y + 52], State::NONE);
     labelled(x, t, c(Common::Fab), [604, y + 8, 644, y + 44], State::NONE, "+");
-    labelled(x, t, c(Common::IconButton(IconButtonKind::Standard)), [652, y + 14, 676, y + 38], State::HOT, "i");
-    labelled(x, t, c(Common::IconButton(IconButtonKind::Standard)), [680, y + 14, 704, y + 38], State::CHECKED, "i");
+    labelled(x, t, c(Common::IconButton(IconButtonKind::Standard)), [652, y + 14, 675, y + 36], State::HOT, "i");
+    labelled(x, t, c(Common::IconButton(IconButtonKind::Standard)), [680, y + 14, 703, y + 36], State::CHECKED, "i");
     paint(x, t, c(Common::NavButton), [710, y + 12, 738, y + 40], State::NONE);
     y += 60;
     // bands
-    paint(x, t, c(Common::ToolBar), [8, y, 250, y + 32], State::NONE);
+    paint(x, t, c(Common::ToolBar), [8, y, 250, y + 23], State::NONE);
     for (i, s) in [State::NONE, State::HOT, State::PUSHED, State::CHECKED, State::FOCUSED].into_iter().enumerate() {
-        labelled(x, t, c(Common::IconButton(IconButtonKind::Standard)), [12 + i as i32 * 28, y + 4, 36 + i as i32 * 28, y + 28], s, "a");
+        labelled(x, t, c(Common::IconButton(IconButtonKind::Standard)), [12 + i as i32 * 28, y, 35 + i as i32 * 28, y + 22], s, "a");
     }
-    paint(x, t, c(Common::StatusBar), [258, y + 6, 500, y + 28], State::NONE);
-    label(x, t, c(Common::StatusBar), [264, y + 6, 500, y + 28], State::NONE, "7 objects", false);
+    paint(x, t, c(Common::StatusBar), [258, y + 6, 500, y + 29], State::NONE);
+    label(x, t, c(Common::StatusBar), [264, y + 6, 500, y + 29], State::NONE, "7 objects", false);
     paint(x, t, c(Common::Breadcrumb), [508, y + 4, 752, y + 28], State::NONE);
     for (i, s) in [State::NONE, State::HOT, State::PUSHED].into_iter().enumerate() {
         labelled(x, t, c(Common::BreadcrumbSegment), [511 + i as i32 * 60, y + 6, 567 + i as i32 * 60, y + 26], s, "Folder");
@@ -354,7 +452,7 @@ fn window(x: &XpLike, t: &mut dyn Target, r: Rect, border: i32, active: bool, ti
     paint(x, t, Part::Caption, band, a);
     label(x, t, Part::Caption, [band[0] + 22, band[1], band[2], band[3]], a, title, false);
     // the window icon is the consumer's
-    t.fill([band[0] + 2, band[1] + 6, band[0] + 18, band[1] + 22], x.color(ColorRole::View));
+    t.fill([band[0] + 2, band[1] + 5, band[0] + 18, band[1] + 21], x.color(ColorRole::View));
     let mut right = band[2];
     for (b, s) in buttons.iter().rev() {
         let top = band[1] + (caption.height - caption.button_height) / 2;
@@ -370,12 +468,12 @@ fn windows(x: &XpLike, t: &mut dyn Target) {
     // what is behind the windows shows through the rounded corners
     t.fill([0, 0, W, 420], 0x506070);
     let normal = [(B::Minimize, n), (B::Maximize, n), (B::Close, n)];
-    window(x, t, [8, 8, 372, 150], 5, true, "Active window - Documents", &normal);
-    window(x, t, [388, 8, 752, 150], 5, false, "Inactive window - notes.txt", &normal);
-    let menu_y = 8 + 5 + 28;
-    paint(x, t, Part::MenuBar, [13, menu_y, 367, menu_y + 22], n);
+    window(x, t, [8, 8, 372, 150], 4, true, "Active window - Documents", &normal);
+    window(x, t, [388, 8, 752, 150], 4, false, "Inactive window - notes.txt", &normal);
+    let menu_y = 8 + 4 + 26;
+    paint(x, t, Part::MenuBar, [12, menu_y, 368, menu_y + 20], n);
     for (i, (word, s)) in [("File", State::SELECTED), ("Edit", n), ("View", State::HOT), ("Help", State::DISABLED)].into_iter().enumerate() {
-        labelled(x, t, Part::MenuItem, [15 + i as i32 * 44, menu_y + 1, 57 + i as i32 * 44, menu_y + 21], s, word);
+        labelled(x, t, Part::MenuItem, [15 + i as i32 * 44, menu_y, 57 + i as i32 * 44, menu_y + 20], s, word);
     }
     // fixed dialog frame with help, maximized with restore
     window(x, t, [8, 160, 372, 250], 3, true, "Dialog, fixed border", &[(B::Help, n), (B::Close, n)]);
@@ -384,30 +482,30 @@ fn windows(x: &XpLike, t: &mut dyn Target) {
     for (i, active) in [true, false].into_iter().enumerate() {
         let a = n.when(active, State::ACTIVE);
         let r = [8 + i as i32 * 380, 262, 372 + i as i32 * 380, 330];
-        t.fill(inset(r, 5), x.color(ColorRole::View));
-        paint(x, t, Part::WindowBorder { kind: BorderKind::Sizing, width: 5 }, r, a);
-        let band = [r[0] + 5, r[1] + 5, r[2] - 5, r[1] + 33];
+        t.fill(inset(r, 4), x.color(ColorRole::View));
+        paint(x, t, Part::WindowBorder { kind: BorderKind::Sizing, width: 4 }, r, a);
+        let band = [r[0] + 4, r[1] + 4, r[2] - 4, r[1] + 30];
         paint(x, t, Part::Caption, band, a);
         label(x, t, Part::Caption, [band[0] + 6, band[1], band[2], band[3]], a, "Border and caption parts", false);
-        paint(x, t, Part::CaptionButton(B::Close), [band[2] - 22, band[1] + 4, band[2], band[1] + 24], a);
+        paint(x, t, Part::CaptionButton(B::Close), [band[2] - 22, band[1] + 3, band[2], band[1] + 23], a);
     }
     // every button in every state: normal, hot, pushed, disabled, focused
     for (row, active) in [true, false].into_iter().enumerate() {
         let a = n.when(active, State::ACTIVE);
         let y = 340 + row as i32 * 40;
-        paint(x, t, Part::Caption, [8, y, 752, y + 28], a);
+        paint(x, t, Part::Caption, [8, y, 752, y + 26], a);
         let mut left = 16;
         for button in [B::Minimize, B::Maximize, B::Restore, B::Help, B::Close] {
             for s in [n, State::HOT, State::PUSHED, State::DISABLED] {
-                paint(x, t, Part::CaptionButton(button), [left, y + 4, left + 22, y + 24], s.with(a));
+                paint(x, t, Part::CaptionButton(button), [left, y + 3, left + 22, y + 23], s.with(a));
                 left += 24;
             }
             left += 40;
         }
     }
     // the same frame enlarged four times, to look at the corner and glyphs
-    let small = shot(96, 40, 0x506070, |t| window(x, t, [2, 2, 140, 90], 5, true, "", &normal));
-    let corner = shot(96, 40, 0x506070, |t| window(x, t, [-44, 2, 94, 90], 5, true, "", &normal));
+    let small = shot(96, 40, 0x506070, |t| window(x, t, [2, 2, 140, 90], 4, true, "", &normal));
+    let corner = shot(96, 40, 0x506070, |t| window(x, t, [-44, 2, 94, 90], 4, true, "", &normal));
     t.fill([0, 420, W, 600], 0x506070);
     for (i, s) in [small, corner].into_iter().enumerate() {
         for y in 0..40 {
@@ -468,6 +566,58 @@ fn every_part_paints_inside_its_rectangle_in_every_state() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// The option a drop-down list is on looks as the selected row of a list, and
+/// not as the item of a menu.
+#[test]
+fn an_option_is_selected_as_a_row() {
+    let theme = XpLike::modern();
+    let look = |part, s| {
+        let image = shot(60, 20, 0xFF00FF, |t| paint(&theme, t, part, [0, 0, 60, 20], s));
+        (image, theme.label(part, s, theme.default_colors()).color)
+    };
+    let row = Part::Common(Common::ListRow);
+    let option = look(Part::MenuItem, State::HOT.with(State::EMPHASIZED));
+    assert!(option == look(row, State::SELECTED));
+    assert!(option != look(Part::MenuItem, State::HOT.with(State::SELECTED)));
+}
+
+/// The buttons of a number field have the face and the line of the drop
+/// button, one more line between them, and arrows of its colour.
+#[test]
+fn spin_buttons_look_as_the_drop_button() {
+    let theme = XpLike::modern();
+    let r = [0, 0, 17, 10];
+    let ink = |part| theme.label(part, State::NONE, theme.default_colors()).color;
+    for s in [State::NONE, State::HOT, State::PUSHED, State::DISABLED] {
+        let drop = shot(17, 10, 0xFF00FF, |t| paint(&theme, t, Part::DropButton, r, s));
+        for up in [true, false] {
+            let part = Part::Common(Common::SpinButton { up });
+            let spin = shot(17, 10, 0xFF00FF, |t| paint(&theme, t, part, r, s));
+            for y in 0..9 {
+                assert_eq!([0, 1, 16].map(|x| spin.at(x, y)), [0, 1, 16].map(|x| drop.at(x, y)), "{s:?} {up} row {y}");
+            }
+            assert_eq!(spin.at(8, 9), if up { drop.at(0, 5) } else { drop.at(8, 9) }, "{s:?} {up}");
+            assert_eq!(ink(part), ink(Part::DropButton));
+        }
+    }
+}
+
+/// The last column header has nothing to be divided from, its title has the
+/// weight of the theme, and without a surface of the reverse colour the action
+/// of a snackbar has the colour of its message.
+#[test]
+fn headers_and_the_action_of_a_snackbar() {
+    for mut theme in [XpLike::modern(), XpLike::era()] {
+        assert_last_header(&theme, true);
+        assert_eq!(theme.header_text(), TextRole::Body);
+        for text in [None, Some(Value::Color(0x0012_3456))] {
+            assert!(theme.set_token("uui.color.text", text));
+            let message = theme.label(Part::Common(Common::Snackbar), State::ACTIVE, theme.default_colors()).color;
+            assert_eq!(theme.color(ColorRole::InverseLink), rgb(message), "{} {text:?}", theme.name());
         }
     }
 }

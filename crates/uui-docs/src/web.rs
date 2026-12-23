@@ -7,9 +7,9 @@
 use std::cell::RefCell;
 use std::fmt::Write;
 
-use uui_core::{Button, Checked, Cursor, Key, Mods, Role};
+use uui_core::{Button, Checked, Cursor, Key, Mods, Role, Scale, Value};
 
-use crate::{Choice, EXAMPLES, Stage, THEMES, make};
+use crate::{Choice, EXAMPLES, Stage, THEMES, meanings};
 
 #[derive(Default)]
 struct Page {
@@ -17,6 +17,7 @@ struct Page {
     choice: Choice,
     input: Vec<u8>,
     out: String,
+    changed: Vec<[i32; 4]>,
 }
 
 thread_local! {
@@ -107,21 +108,63 @@ pub extern "C" fn uui_catalogue() -> usize {
     })
 }
 
-/// Chooses the theme for [`uui_open`] and [`uui_restyle`].
+/// Chooses the theme for [`uui_open`] and [`uui_restyle`], and how many pixels
+/// of the canvas make a logical one, in 1/65536.
 #[unsafe(no_mangle)]
-pub extern "C" fn uui_choose(style: usize, frame: usize, dark: bool, scheme: usize, low: bool) {
-    page(|p| p.choice = Choice { style, frame, dark, scheme, low });
+pub extern "C" fn uui_choose(style: usize, frame: usize, dark: bool, scheme: usize, low: bool, scale: u32) {
+    page(|p| p.choice = Choice { style, frame, dark, scheme, low, scale: Scale::ratio(scale, 1 << 16) });
 }
 
-/// Gives the chosen theme to a stage.
+/// Gives the chosen theme to a stage, which keeps the tokens changed.
 #[unsafe(no_mangle)]
 pub extern "C" fn uui_restyle(id: usize) {
     page(|p| {
         if let Some(Some(s)) = p.stages.get_mut(id) {
-            let (style, frame) = make(&p.choice);
-            s.ui.set_styles(style, frame);
+            s.restyle(&p.choice);
         }
     });
+}
+
+/// Changes a token of a stage. The input is `name: value`; an empty value gives
+/// the theme's back. False when the theme does not have it or the value is not
+/// one of its kind.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_token(id: usize) -> bool {
+    page(|p| {
+        let text = String::from_utf8_lossy(&p.input);
+        let (Some((name, value)), Some(Some(s))) = (text.split_once(':'), p.stages.get_mut(id)) else { return false };
+        let parsed = Value::parse(value);
+        (parsed.is_some() || value.trim().is_empty()) && s.set_token(name.trim(), parsed)
+    })
+}
+
+/// Gives back every token changed in a stage.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_tokens_reset(id: usize) {
+    stage(id, Stage::reset_tokens);
+}
+
+/// The tokens of the theme of a stage, a line `name: value` for each; the
+/// length.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_tokens(id: usize) -> usize {
+    page(|p| {
+        p.out.clear();
+        if let Some(Some(s)) = p.stages.get(id) {
+            s.tokens().iter().for_each(|(name, value)| _ = writeln!(p.out, "{name}: {value}"));
+        }
+        p.out.len()
+    })
+}
+
+/// What the tokens are for, a line `name<tab>meaning` for each; the length.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_meanings() -> usize {
+    page(|p| {
+        p.out.clear();
+        meanings().iter().for_each(|(name, meaning)| _ = writeln!(p.out, "{name}\t{meaning}"));
+        p.out.len()
+    })
 }
 
 /// Starts an example; answers the number of its stage.
@@ -172,16 +215,37 @@ pub extern "C" fn uui_wake(id: usize) -> i32 {
     stage(id, |s| Some(s.ui.next_wake().map_or(-1, |t| t.wrapping_sub(s.ui.env.clock).cast_signed().max(0)))).unwrap_or(-1)
 }
 
-/// Paints a stage; answers its pixels, `width * height * 4` bytes in RGBA.
+/// Paints what changed in a stage; answers how many rectangles, which
+/// [`uui_changed`] gives as four numbers each.
 #[unsafe(no_mangle)]
-pub extern "C" fn uui_paint(id: usize) -> *const u32 {
+pub extern "C" fn uui_paint(id: usize) -> usize {
     page(|p| match p.stages.get_mut(id) {
-        Some(Some(s)) => s.paint().as_ptr(),
+        Some(Some(s)) => {
+            p.changed.clear();
+            p.changed.extend_from_slice(s.paint());
+            p.changed.len()
+        }
+        _ => 0,
+    })
+}
+
+/// The rectangles of the last [`uui_paint`].
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_changed() -> *const [i32; 4] {
+    page(|p| p.changed.as_ptr())
+}
+
+/// The image of a stage, `width * height * 4` bytes in RGBA.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_image(id: usize) -> *const u32 {
+    page(|p| match p.stages.get(id) {
+        Some(Some(s)) => s.image().as_ptr(),
         _ => core::ptr::null(),
     })
 }
 
-/// Pointer input: 0 move, 1 main button down, 2 up, 3 leave, 4 secondary down.
+/// Pointer input, after a [`uui_tick`] as every input: an animation it starts
+/// begins at the clock. 0 move, 1 main button down, 2 up, 3 leave, 4 secondary down.
 #[unsafe(no_mangle)]
 pub extern "C" fn uui_pointer(id: usize, kind: u32, x: i32, y: i32, count: u8, modifiers: u32) {
     stage(id, |s| match kind {

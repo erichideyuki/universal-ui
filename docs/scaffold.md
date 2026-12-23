@@ -34,6 +34,35 @@ embaixo, e cada pane é uma coluna.
   `margin-inline-start` de −1× S: o corpo dele avança por baixo do rail, e o conteúdo começa onde o rail termina. É o
   caso padrão no Windows, com o pane 1 transparente.
 
+- **P7 e a barra lateral do tema [P].** O recuo vale quando o rail e o pane são uma superfície só: os dois na cor da
+  janela, ou os dois na cor que o dev deu ao rail. A barra lateral que o tema desenha com cor própria é outra superfície, e
+  pode ter uma linha na borda (o 7-like): o pane ao lado não entra por baixo dela, mesmo que tenha a mesma cor, e o conteúdo
+  fica a S.
+
+As regras P8 a P11 são proposta [P], à espera do Eric; vieram do arranjo do Notas, do Mail e do Finder,
+visto em capturas que o Eric enviou. Todas são
+opção do dev: sem elas, valem P1 a P7. Já estão em `uui-navigation`; as POCs não as têm.
+
+- **P8 [P], `flush`.** O corpo do pane não tem padding nenhum, nem em cima: o conteúdo vai de borda a borda e começa na
+  linha das appbars. Dentro do card, ele encosta nas appbars e nos lados do card, e embaixo fica o S. As appbars mantêm o
+  padding de S (A11). O recuo de −1× S (P6 e P7) só vale entre corpos com padding: quem encosta num `flush` não recua.
+- **P9 [P], `divider`.** Uma linha na borda inicial do pane, com a espessura de uma linha do tema, do topo da área dos
+  panes até embaixo, passando pela linha das appbars. Entre os dois panes fica só a espessura dela, e a P6 não vale: a linha
+  separa os conteúdos, e os dois mantêm o padding. Ao lado de um card, é ignorada (C2). No primeiro pane, fica na borda
+  do rail, e a P7 não vale. Desligada por padrão.
+- **P10 [P], larguras.** Um pane tem largura em `fr` ou em px, com mínimo e máximo:
+  1. os panes em px ficam com a largura deles, dentro dos limites;
+  2. os em `fr` dividem o resto; quem sai do limite para nele, e o resto é dividido de novo;
+  3. se não couber, os em px encolhem até o mínimo, do último para o primeiro;
+  4. se ainda não couber, todos encolhem na mesma proporção.
+
+  O último pane fica com o que sobrar, mesmo acima do máximo dele, para não haver vão na janela.
+- **P11 [P], pane escondido.** O dev esconde e mostra um pane, e as appbars dele vão junto; uma com `colspan` perde essa
+  coluna. A posição das appbars continua a das colunas declaradas: nenhuma muda de pane. A linha que fica sem appbar some.
+  Com todos escondidos, o primeiro aparece (P4).
+- O `background` aceita também uma cor do tema pelo papel dela (`view`, o branco do conteúdo no macOS), como a P1 já dizia
+  com `surface`. P6 e P7 comparam a cor que resulta.
+
 ### 1.1 `background: card` [D] (2026-12-04)
 
 - **C1.** O card envolve o pane e as appbars dele: elas ficam dentro do card, no topo.
@@ -48,12 +77,36 @@ embaixo, e cada pane é uma coluna.
   linha de appbar fica desalinhada entre as colunas. O scaffold não corrige isso: se achar necessário, o dev alinha ou
   muda o arranjo.
 - **C7.** O corpo do card tem padding de 1× S em todos os lados, também em cima, abaixo das appbars do card.
-- **C8.** Na barra unificada, o card pode ficar atrás dos botões da janela; a appbar dentro dele recua para não ficar
-  embaixo deles (A4). Se o dev não quiser isso, ele põe a barra de título no modo **reservado**: uma faixa só com os
-  botões da janela, e o card começa abaixo dela.
+- **C8 [D] (2026-12-22, troca a anterior).** Os botões da janela nunca ficam meio por cima de um card, em nenhum tema. É isso
+  que decide se a barra de título mescla (T3).
+- **C9 [D] (2026-12-22).** Fechar a barra lateral no macOS não tira a mescla nem desce os cards: o semáforo passa para dentro
+  da appbar do primeiro card, inteiro, e o conteúdo dela recua. Para ele caber, um card com S maior que a margem do semáforo
+  fica mais perto da borda da janela [P]. Os cards só descem (½ S abaixo dos botões) quando o dev pede a barra unificada numa
+  moldura de botões à direita, ou quando a appbar do primeiro card não existe ou é baixa demais para o semáforo [P].
+- **C11 [D] (2026-12-22), appbar acima do card.** A appbar declarada com `above` fica fora do card do pane dela, sobre o fundo
+  da janela, e os cards começam abaixo dela. Ela pode atravessar vários cards com `colspan`. Com ela na linha dos botões da
+  janela, a barra mescla em qualquer moldura que mescle. O espaço entre ela e os cards é ½ S [P].
+- **C12 [D] (2026-12-22), a cara do card.** O tema escolhe como o card de um pane se destaca, e o dev pode trocar com
+  `card_kind`. No Material, ele não tem contorno: é uma superfície clara sobre um fundo mais escuro. Uma janela com cards usa a
+  cor `backdrop` no fundo, que nos outros temas é a mesma da janela.
+
+A C10 é proposta [P], à espera do Eric.
+
+- **C10 [P], voltar.** Na tela pequena, o dev troca o pane ativo e pode pôr um botão de voltar: quando o pane na tela não é o
+  primeiro, ele aparece no lugar do toggle do rail. Os itens da appbar são sempre os do pane que está na tela: a grade
+  (A1 a A3, C4) é a mesma em qualquer largura.
+- **Corpo `flush` no card [P].** O corpo encosta na borda do card sem cobri-la, e segue os cantos dele: uma linha selecionada,
+  um foco ou uma barra de rolagem não passam da curva.
 
 ## 2. Barra de título [D]
 
+- **T3 (2026-12-22).** A barra de título mescla com o app sempre que nenhum card fica embaixo dos botões da janela; senão, a
+  moldura põe uma barra própria. Vale para qualquer sistema: o macOS mescla mais só porque os botões dele ficam do outro
+  lado. Quem decide é o que foi declarado, e não a largura nem o que está escondido, para a janela não trocar de barra
+  enquanto é usada. Um conteúdo que não seja um scaffold também ganha a barra própria.
+- **T4 (2026-12-22).** As molduras do Windows 7 para baixo (7, XP, 9x e 3.11) nunca mesclam, nem quando o dev pede.
+- Numa barra que mescla, a linha dos botões da janela existe mesmo sem appbar na tela (T2): o corpo dos panes começa abaixo
+  dela. Um scaffold dentro da moldura segue o que a moldura fez, mesmo que peça outra barra.
 - **T1.** Os controles da barra de título (os botões da janela) se alinham na vertical sozinhos, pela altura da
   linha em que estão. Quando a linha é mais alta que eles, o alinhamento é o da moldura (2026-12-04): no Windows
   10/11, encostam no topo; no macOS, o semáforo se centra na linha; no Linux, ficam no topo, com a margem que a
@@ -91,15 +144,25 @@ embaixo, e cada pane é uma coluna.
 - **A9.** A appbar mais alta de uma linha dá a altura de todas as appbars dessa linha, como faria um
   `display: flex` ou `grid`.
   - Na primeira linha, isso vale também para os botões da janela, que se alinham pela altura dela (T1).
-  - No tema do Windows 10/11, os botões da janela ocupam a altura inteira da linha, e a largura deles e os ícones
-    escalam na mesma proporção, até 48 de altura (69 de largura) (2026-12-04; antes não havia teto). Numa linha
-    mais alta, como a de 56 da barra unificada (T2), eles ficam com 48 e encostam no topo (T1).
+  - No tema do Windows 10/11, os botões da janela ocupam a altura inteira da linha, até 48 (2026-12-04; antes não
+    havia teto). A largura segue só a escala da tela, nunca a altura da linha (2026-12-22; antes ela escalava junto, até
+    69). Numa linha mais alta, como a de 56 da barra unificada (T2), eles ficam com 48 e encostam no topo (T1).
 - **A10.** A appbar é transparente por padrão. A appbar fora de card pode ter cor de fundo, mas a cor vale para a
   linha inteira, até as bordas da janela, e passa por baixo dos botões da janela no desktop (2026-12-04). Se passa
   também por cima do rail é Q25. Dentro do card, a cor ocupa a largura do card inteira, também atrás dos botões da
   janela e do semáforo; só o conteúdo da appbar recua (A4).
 - **A11.** Toda appbar do scaffold tem padding de 1× S nos lados, igual ao do corpo dos panes, e por isso o conteúdo
   dela alinha com o do pane. Quando ela não começa no pane (porque o semáforo a empurra), usa o padding próprio.
+- **A12 [P].** Dentro do card, a appbar com altura própria fica com ela, também na primeira linha: os 56 da T2 e a altura
+  comum da A9 são da linha dos botões da janela, e o card já está fora dela (C6). Na barra unificada, a primeira linha tem
+  no mínimo essa altura mais 2× S, e assim a appbar, os botões da janela e o toggle têm o mesmo centro: com S = 8, uma
+  appbar de 40 dá a linha de 56, e uma de 48 dá uma de 64 (a moldura precisa saber dela: `WindowFrame::row`). Cada card tem
+  as próprias alturas de linha; sem altura própria, nada muda.
+- **A13 [P].** O conteúdo de uma appbar dentro de card fica a ½ S, em cima e embaixo, da altura dela: nada encosta na borda
+  do card nem na primeira linha do corpo, em nenhum tema. Um item mais alto que isso encolhe.
+- **Linha embaixo da appbar [P].** A appbar pode ter uma linha embaixo, da largura das colunas dela. Desligada por padrão.
+- **Grupos na appbar [P].** Uma barra de ferramentas pode vir sem faixa: cada trecho entre separadores vira um grupo do
+  tema (a cápsula do macOS). No tema que não tem grupos, ficam os separadores.
 
 ## 4. Rail [D]
 
@@ -113,6 +176,20 @@ embaixo, e cada pane é uma coluna.
   de appbar, e o semáforo fica no começo dessa faixa. É onde o macOS 27 põe o toggle.
 - **R3.** O rail e a barra lateral começam na primeira linha de appbar, como a cor dos panes: abaixo da barra de
   menus e da barra de título separada. Na barra unificada sem menus, essa linha é o topo da janela.
+
+As regras R4 a R6 são proposta [P], à espera do Eric.
+
+- **R4 [P], faixa do rail.** Com o rail expandido, o dev pode pôr itens na faixa dele, na primeira linha de appbar: ela
+  vai dos botões da janela (ou de S) até o toggle, e os itens se alinham ao fim. Vale em qualquer tema. No rail normal,
+  estreito, não há espaço, e a faixa não aparece.
+- **R5 [P].** Com o rail fechado, a faixa e o rodapé somem com ele; só o toggle muda de lugar (R1). O que estiver neles
+  precisa estar também num menu; isso é do dev.
+- **R6 [P], rodapé do rail.** Um conteúdo preso embaixo do rail expandido, com a altura que ele pedir, S nos lados e o
+  espaço entre controles do tema em cima e embaixo. A lista acima dele rola. Uma linha entre os dois é do dev.
+- **Opções do rail [P].** O dev pode dar a largura do rail aberto, o fundo dele (transparente: a cor da janela, e a P7 vale)
+  e o S deste scaffold. Na barra lateral própria do tema (R2), pode pôr o toggle no começo da faixa, depois dos botões
+  da janela, em vez do fim. O ícone do toggle é o de barra lateral nos temas que têm barra lateral própria, e o de menu
+  nos outros.
 
 ## 5. Situações
 
@@ -162,7 +239,7 @@ A página tem 30 situações. As que mais mostram as regras:
     depois do semáforo.
   - Na tela pequena aparece um pane por vez. O rail vira a gaveta, e o detalhe ganha o voltar.
   - A barra de título ganhou o modo reservado.
-  - Os botões da janela do Windows 10/11 e do Material escalam a largura com a altura (A9). Os outros ficam no topo,
+  - Os botões da janela do Windows 10/11 e do Material escalavam a largura com a altura (a A9 de então). Os outros ficam no topo,
     na altura da barra de título da moldura (T1).
   - O servidor `temas-desktop` passou a servir a pasta `poc`; a página fica em `/temas-desktop/`.
 - **O `material.exe`** (`poc\janela`, 2026-12-04) monta a tela com o motor portado para Rust (`src/layout.rs`), as
@@ -186,8 +263,8 @@ A página tem 30 situações. As que mais mostram as regras:
 - **Q20.** O que separa "tela pequena" de "média": só se ver um pane (o critério de C5) ou a classe de largura do M3
   (compacta abaixo de 600)? E o `scaffold-spacing` muda por classe, como no M3 (16 na compacta, 24 nas outras)? As
   páginas usam 16.
-- **Q21.** Como o card fica em cada tema: canto arredondado, borda, relevo ou sombra? No 9x, por exemplo, ele pode
-  ser a face com relevo para dentro; no macOS, o fundo de conteúdo branco.
+- **Q21.** Respondida em 2026-12-22 para o Material (C12): sem contorno, destacado pela cor. Nos outros temas, o desenho atual
+  segue [P].
 - **Q23.** A barra de título reservada tem a altura da barra de título da moldura e não mostra o título (situação
   24)? E a barra de menus na janela, quando existe, já faz esse papel?
 - **Q24.** Em cima, o card fica a 1× S do topo da área dos panes? Na barra unificada, essa área começa na borda da
@@ -195,3 +272,5 @@ A página tem 30 situações. As que mais mostram as regras:
   motor põe 1× S nos dois casos.
 - **Q25.** A faixa da appbar com cor passa também por cima do rail, até a borda esquerda da janela, ou começa no fim
   dele? O motor a passa por cima, e o toggle fica sobre ela.
+- **Q27.** P8 a P11, C10, A12, A13, R4 a R6 e o recuo da P7 só na mesma superfície ficam? Elas abrem exceções a P3 (o padding em todo pane), a P6 e "não há gap entre
+  panes" (a linha) e a T2/A9 (a altura comum da linha), sempre por opção do dev.

@@ -9,8 +9,8 @@
 //! the same trait (`docs/tecnica-de-desenho.md` §5).
 //!
 //! Line breaking, prefixes, ellipses and tabs are the caller's rules, not the
-//! engine's. All measures are integer pixels; fractions stay inside the
-//! engine. This crate is a skeleton: types and the trait only.
+//! engine's. Sizes and advances are in 1/64 of a display pixel, added without
+//! rounding; the other measures are whole pixels. This crate is a skeleton: types and the trait only.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -54,9 +54,10 @@ pub enum Smoothing {
 pub struct FontSpec<'a> {
     /// Face name; the engine substitutes a host face when it is missing.
     pub face: Text<'a>,
-    /// Height in pixels; positive is the cell height, negative the character
-    /// height without internal leading (the public `LOGFONT` convention).
-    pub height: i32,
+    /// Height in 1/64 of a display pixel; positive is the cell height, negative
+    /// the character height without internal leading (the sign convention of the
+    /// public `LOGFONT`). A fraction matters at 125 %, where 14 becomes 17.5.
+    pub height64: i32,
     /// Weight, 1 to 1000; 400 normal, 700 bold.
     pub weight: u16,
     /// Italic.
@@ -88,6 +89,9 @@ pub struct FontMetrics {
     pub internal_leading: i32,
     /// Leading the font suggests between lines.
     pub external_leading: i32,
+    /// Height of a capital letter, in 1/64 of a pixel: what a label is centred by.
+    /// Unlike ascent and descent, it is the same in every build of a font.
+    pub cap64: i32,
     /// Average character width.
     pub average_width: i32,
     /// Widest character.
@@ -106,13 +110,15 @@ pub trait TextEngine {
     fn metrics(&self, font: FontId) -> FontMetrics;
 
     /// Writes the advance of each code unit of `text` to `out` (length
-    /// [`Text::units`]); units inside one glyph or cluster get 0 after the
-    /// first.
+    /// [`Text::units`]), in 1/64 of a pixel; units inside one glyph or cluster
+    /// get 0 after the first. A font opened with [`Smoothing::Mono`] answers
+    /// whole pixels, multiples of 64.
     fn advances(&mut self, font: FontId, text: Text<'_>, out: &mut [i32]);
 
     /// Draws `text` with its baseline at `baseline` and its origin at `x`.
-    /// `dx`, when given, fixes the advance of each code unit instead of the
-    /// font's own.
+    /// Each glyph goes to the pixel nearest to the sum of the advances before it.
+    /// `dx`, when given, fixes the advance of each code unit, in whole pixels,
+    /// instead of the font's own.
     #[allow(clippy::too_many_arguments)]
     fn draw(
         &mut self,

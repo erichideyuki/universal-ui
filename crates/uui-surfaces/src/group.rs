@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! A group box: a frame with its title on the top line.
+//! A group box: a frame with its title on the top line, or above it.
 
 use alloc::string::String;
 
 use uui_core::shape::{intersect, is_empty};
-use uui_core::{Access, Align, Arrange, Extent, Flex, Measure, Paint, Part, Rect, Role, Size, State, TextRole, Widget};
+use uui_core::{Access, Align, Arrange, Env, Extent, Flex, GroupTitle, Measure, NodeId, Paint, Part, Rect, Role, Size, State, TextRole, Widget, mid};
 
 /// A titled frame with its children in a column.
 #[derive(Clone, Debug, Default)]
@@ -20,7 +20,7 @@ impl GroupBox {
         GroupBox { title: title.into(), gap: None }
     }
 
-    /// Space between children; `Size::Gap` by default.
+    /// Space between children, in logical pixels; `Size::Gap` by default.
     pub fn gap(mut self, gap: i32) -> GroupBox {
         self.gap = Some(gap);
         self
@@ -36,23 +36,40 @@ impl GroupBox {
         self.title = title.into();
     }
 
-    fn column(&self, pad: i32, gap: i32, line: i32) -> Flex {
-        let top = if self.title.is_empty() { pad } else { line + gap / 2 };
+    /// The column of children, below [`GroupBox::head`].
+    fn column(&self, env: &Env) -> Flex {
+        // a `Flex` takes logical pixels, and converts them
+        let (pad, gap) = (env.style.size(Size::CardPad), env.style.size(Size::Gap));
+        let top = if self.title.is_empty() || GroupBox::above(env).is_some() { pad } else { 0 };
         Flex::column().pad_sides([pad, top, pad, pad]).gap(self.gap.unwrap_or(gap))
+    }
+
+    /// Text and indent, in display pixels, of a title above the frame.
+    fn above(env: &Env) -> Option<(TextRole, i32)> {
+        match env.style.group_title() {
+            GroupTitle::OnLine => None,
+            GroupTitle::Above { text, indent } => Some((text, env.px(indent))),
+        }
+    }
+
+    /// Height of the title and of the space under it.
+    fn head(&self, env: &Env) -> i32 {
+        let text = GroupBox::above(env).map_or(TextRole::Body, |a| a.0);
+        if self.title.is_empty() { 0 } else { env.line(text) + env.size(Size::Gap) / 2 }
     }
 }
 
 impl Widget for GroupBox {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let (pad, gap, line) = (cx.size(Size::CardPad), cx.size(Size::Gap), cx.env.line(TextRole::Body));
-        let title = cx.env.width(TextRole::Body, &self.title) + 2 * pad;
-        let (w, h) = self.column(pad, gap, line).measure(cx, max);
-        (w.max(title).min(max.0), h)
+        let (text, indent) = GroupBox::above(cx.env).unwrap_or((TextRole::Body, cx.size(Size::CardPad)));
+        let title = cx.env.width(text, &self.title) + 2 * indent;
+        let head = self.head(cx.env);
+        let (w, h) = self.column(cx.env).measure(cx, (max.0, crate::left(max.1, head)));
+        (w.max(title).min(max.0), head + h)
     }
 
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
-        let (pad, gap, line) = (cx.size(Size::CardPad), cx.size(Size::Gap), cx.env.line(TextRole::Body));
-        self.column(pad, gap, line).arrange(cx, r);
+        self.column(cx.env).arrange(cx, [r[0], r[1] + self.head(cx.env), r[2], r[3]]);
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
@@ -62,13 +79,20 @@ impl Widget for GroupBox {
             cx.part(Part::GroupBox, r, state);
             return;
         }
+        if let Some((text, indent)) = GroupBox::above(cx.env) {
+            cx.part(Part::GroupBox, [r[0], (r[1] + self.head(cx.env)).min(r[3]), r[2], r[3]], state);
+            let title = [r[0] + indent, r[1], r[2] - indent, r[1] + cx.env.line(text)];
+            cx.env.label_text(cx.target, text, Part::GroupBox, state, &self.title, title, Align::Start);
+            return;
+        }
         let line = cx.env.line(TextRole::Body);
         let pad = cx.size(Size::CardPad);
         let width = cx.env.width(TextRole::Body, &self.title);
-        let frame = [r[0], r[1] + line / 2, r[2], r[3]];
+        // the line of the frame goes through the middle of the title
+        let frame = [r[0], mid(r[1], r[1] + line, cx.env.stroke(1)), r[2], r[3]];
         let title = [r[0] + pad, r[1], (r[0] + pad + width).min(r[2] - pad), r[1] + line];
         // the frame is painted around the title, so the title needs no background of its own
-        let (from, to) = (title[0] - 2, title[2] + 2);
+        let (from, to) = (title[0] - cx.px(2), title[2] + cx.px(2));
         let old = cx.target.clip();
         for clip in [[r[0], r[1], from, r[3]], [to, r[1], r[2], r[3]], [from, title[3], to, r[3]]] {
             let clip = intersect(old, clip);
@@ -79,6 +103,11 @@ impl Widget for GroupBox {
         }
         cx.target.set_clip(old);
         cx.env.label_text(cx.target, TextRole::Body, Part::GroupBox, state, &self.title, title, Align::Start);
+    }
+
+    /// Some themes draw the group as a card.
+    fn card_under(&self, _: &Env, _: Rect, _: NodeId) -> bool {
+        true
     }
 
     fn access(&self) -> Access {

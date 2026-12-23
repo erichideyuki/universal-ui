@@ -9,6 +9,8 @@ memory, to be checked", the value is tagged so in `measures.rs`.
 | what | source |
 |---|---|
 | look of the parts (flat grey buttons, capsules, pop-up button with double chevrons, glass tool buttons, side bar to the edge without divider, grey side selection) | `docs/temas.md` §3.2 |
+| text styles: sizes, line heights and weights of `measures::font` | Apple, Human Interface Guidelines, Typography, table "macOS built-in text styles" (<https://developer.apple.com/design/human-interface-guidelines/typography>), read 2026-12-22: Body 13/16 and its emphasized semibold, Subheadline 11/14, Title 1 22/26 and Title 2 17/22 emphasized (bold) |
+| semibold label of the current side-bar item, side-bar icons in the accent, two selection colours (with and without the focus) | Apple: WWDC26 session 289; Human Interface Guidelines, Sidebars; AppKit, `NSColor.unemphasizedSelectedContentBackgroundColor`; read 2026-12-22. Only the behaviour: the colours are ours |
 | traffic lights: size 14, step 23, face colours, place in the unified bar; separate bar 32, margin 9; window corner 16; contour | `docs/temas.md` §3.2 table (captures and published measurements) |
 | frame: lights on the left, no icon, centred title, no line under the bar, unified by default | `docs/temas.md` §2.1 |
 | lights centred in the unified row of at least 56 | `docs/scaffold.md` T1, T2 |
@@ -20,9 +22,11 @@ memory, to be checked", the value is tagged so in `measures.rs`.
 | numbering of the colour table | the public `COLOR_*` constants |
 | shapes | `uui-scene::shape` |
 
-Every value is in `src/measures.rs` with its tag.
+Every value is in `src/measures.rs` with its tag. Apple publishes no height of a control, a row or a tool bar, no radius and
+no inset; the bridge has none either. Those numbers are captures (P13) or our choice, as tagged, and never Apple's word.
 
-**Open item P13** (`docs/workflows.md`): the values tagged `capture (P13)` were measured on captures of the original.
+**Open item P13** (`docs/workflows.md`): the values tagged `capture (P13)` were measured on captures of the original, or
+derived from one (the 4 around a group of tool buttons: its capsule of 36 less the button of 28, by 2).
 Whether they may stay is Eric's decision.
 
 ## Our choices, to be reviewed
@@ -31,10 +35,13 @@ Whether they may stay is Eric's decision.
   or a disabled button, the colours returning under the pointer, and the glyphs (cross, bar, plus, two corners for
   restore, question mark for help).
 - Horizontal margin 19 in the unified bar kept from the 52-point band, while the vertical centring follows the row.
-- Window: the theme paints only the two top corners, because the client area is never painted; `bottom_radius` 16 tells
-  the host to cut the bottom ones (the "canto da janela" row of `docs/temas.md` §3.2). A one-pixel contour as the whole border; the
+- Window: the contour goes round the four corners, and nothing else of the client area is painted; `bottom_radius` 16 tells
+  the host to cut the contents at the bottom ones (the "canto da janela" row of `docs/temas.md` §3.2). A one-pixel contour as the whole border; the
   inner hairline of the dark scheme only along the top.
-- Focus ring inside the rectangle (a light ring inside accented faces).
+- Focus ring outside the controls, so that it covers nothing of them, and inside what fills a list, a bar or a group from
+  side to side: rows, items, tabs, segments, menu items, headers, days (a light ring inside accented faces).
+- The accent as text (`uui.color.link`, the current day): moved towards the text colour until it has 4.5 to 1 on the
+  window; the accents alone have about 3.7 (light) and 3.9 (dark).
 - Menu item: accent for hot and selected; a grey layer for an item that is only open (menu-bar title).
 - Tabs: a pill for the selected one and no track (`TabStrip` paints nothing).
 - Segmented control separators, chip fill at rest, expander, task pane, breadcrumb, calendar day, tree toggle,
@@ -43,12 +50,22 @@ Whether they may stay is Eric's decision.
 - Shadows of menus, dialogs, tooltips and cards, softer than the mockup's numbers.
 - Darker slider and progress track (`TRACK_SHADE`).
 - Error colour: the red light reused, its rim in the light scheme (prior knowledge, below) and its face in the dark one.
-- Every entry of `measures::size` marked `[our choice]`.
+- Every entry of `measures::size` and `measures::corner` marked `[our choice]`. Among them the side bar and list measures:
+  rows of 28 (the 32 of `docs/temas.md` came from a capture), 26, 48 and 62; insets of 8, so that with a gap of 8 the text
+  starts at 16, where the contents of the bars start; indent 16; radius 8 for both selections; 8 between
+  groups of tool buttons.
+- Light window grey `#F5F5F5` and card `#FAFAFB`: apart enough from the side bar and from the view to read as surfaces.
+- A selected row without the focus, and one that is disabled, has the grey of the side bar selection.
+- The bottom line of the glass, darker, in place of a shadow outside it.
+- A tool bar paints nothing: what is behind shows.
 
 ## Prior knowledge, to be replaced
 
 - The accents `#007AFF` (light) and `#0A84FF` (dark).
 - The neutral colours of both palettes, among them `#3A3A3C` and `#636366` of the dark one.
+- The cubic that stands for the sRGB curve in `luminance` (0.013, 0.682, 0.305): a known approximation. The rest is the
+  published contrast ratio of WCAG 2.1; `the_accent_reads_as_text` checks the result against the exact curve.
+- That the three window buttons light up together under the pointer (`CaptionShape::group_hover`).
 - The rims of the traffic lights: `#E0444E`, `#DFB320`, `#24AD4C`.
 
 These are values of `THEMES.mac`, written without a source; the two accents and the two dark greys are recognisable as

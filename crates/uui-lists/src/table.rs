@@ -10,17 +10,17 @@ use core::cmp::Ordering;
 
 use uui_controls::items::{Rows, Typed};
 use uui_controls::{Icon, draw_icon};
-use uui_core::shape::{contains, inset, intersect};
+use uui_core::shape::{contains, inset, intersect, is_empty};
 use uui_core::*;
 
-use crate::rows::{Selection, SelectionMode, border, paint_frame, row_state, target};
+use crate::rows::{frame_clips, Mark, Selection, SelectionMode, border, highlight, hover, marks, paint_frame, repaint, row_pad, row_state, target};
 
 /// A column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Column {
     /// Header text.
     pub title: String,
-    /// Width in pixels; the last column also takes what is left.
+    /// Width in logical pixels; the last column also takes what is left.
     pub width: i32,
     /// Alignment of the cells.
     pub align: Align,
@@ -79,14 +79,14 @@ pub struct Table {
     name: String,
 }
 
-/// Narrowest column (our choice).
+/// Narrowest column, in logical pixels as the others here (our choice).
 const MIN_COLUMN: i32 = 24;
 /// Reach of the resize handle on each side of a column edge (our choice).
 const HANDLE: i32 = 4;
-/// Pixels per arrow key, for resizing and sideways scrolling (our choice).
+/// What an arrow key moves by, for resizing and sideways scrolling (our choice).
 const STEP: i32 = 8;
 
-/// Where the parts of a table are.
+/// Where the parts of a table are, in display pixels.
 struct Places {
     /// Header row, without the vertical bar.
     head: Rect,
@@ -94,17 +94,25 @@ struct Places {
     body: Rect,
     /// Area of the horizontal bar.
     across: Rect,
-    widths: Vec<i32>,
+    /// Width of all the columns.
     total: i32,
+    /// What the last column takes beyond its own width.
+    extra: i32,
     /// Horizontal offset.
     x: i32,
 }
 
-/// Numbers compare as numbers, the rest ignoring case (our choice).
-fn compare(a: &str, b: &str) -> Ordering {
-    match (a.trim().parse::<i64>(), b.trim().parse::<i64>()) {
-        (Ok(a), Ok(b)) => a.cmp(&b),
-        _ => a.chars().flat_map(char::to_lowercase).cmp(b.chars().flat_map(char::to_lowercase)),
+/// What a cell is compared by: the numbers in their order, and after them the
+/// rest, ignoring case (our choice).
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum SortKey {
+    Number(i64),
+    Text(String),
+}
+
+impl SortKey {
+    fn new(cell: &str) -> SortKey {
+        cell.trim().parse().map_or_else(|_| SortKey::Text(cell.chars().flat_map(char::to_lowercase).collect()), SortKey::Number)
     }
 }
 
@@ -137,9 +145,18 @@ impl Table {
 
     /// Adds a row of cells.
     pub fn row<S: Into<String>>(mut self, cells: impl IntoIterator<Item = S>) -> Table {
-        self.order.push(self.rows.len());
+        let new = self.rows.len();
         self.rows.push(cells.into_iter().map(Into::into).collect());
-        self.apply_sort();
+        // the others are in order: it goes after those that are not behind it
+        let at = self.sort.map_or(new, |(column, ascending)| {
+            let key = self.sort_key(new, column);
+            let behind = if ascending { Ordering::Greater } else { Ordering::Less };
+            self.order.partition_point(|i| self.sort_key(*i, column).cmp(&key) != behind)
+        });
+        self.order.insert(at, new);
+        for position in self.active.iter_mut().chain([&mut self.selection.anchor]) {
+            *position += usize::from(*position >= at && new > 0);
+        }
         self
     }
 
@@ -174,7 +191,7 @@ impl Table {
         self
     }
 
-    /// Without the border.
+    /// Without the border and without a background: what is behind shows.
     pub fn frameless(mut self) -> Table {
         self.framed = false;
         self
@@ -184,7 +201,7 @@ impl Table {
     pub fn set_rows(&mut self, rows: Vec<Vec<String>>) {
         self.order = (0..rows.len()).collect();
         self.rows = rows;
-        self.selection.set.clear();
+        self.selection.clear();
         (self.active, self.hot) = (None, None);
         self.apply_sort();
     }
@@ -224,13 +241,16 @@ impl Table {
         self.selection.anchor = self.active.unwrap_or(0);
     }
 
+    fn sort_key(&self, row: usize, column: usize) -> SortKey {
+        SortKey::new(self.rows[row].get(column).map_or("", |s| s))
+    }
+
     fn apply_sort(&mut self) {
-        let active = self.active.map(|p| self.order[p.min(self.order.len().saturating_sub(1))]);
         let Some((column, ascending)) = self.sort else { return };
-        let rows = &self.rows;
-        let cell = |i: usize| rows[i].get(column).map_or("", |s| s);
+        let active = self.active.map(|p| self.order[p]);
+        let keys: Vec<SortKey> = (0..self.rows.len()).map(|i| self.sort_key(i, column)).collect();
         self.order.sort_by(|a, b| {
-            let o = compare(cell(*a), cell(*b));
+            let o = keys[*a].cmp(&keys[*b]);
             (if ascending { o } else { o.reverse() }).then(a.cmp(b))
         });
         self.active = active.and_then(|d| self.order.iter().position(|o| *o == d));
@@ -249,59 +269,71 @@ impl Table {
     }
 
     fn rows_in(&self, env: &Env, body: Rect) -> Rows {
-        Rows::new(env, &self.down, body, env.style.size(Size::Row), self.rows.len(), 0)
+        Rows::new(env, &self.down, body, env.row(Size::TableRow, TextRole::Body), self.rows.len(), row_pad(env, self.framed))
     }
 
     fn places(&self, env: &Env, r: Rect) -> Places {
         let inner = inset(r, border(env, self.framed));
-        let header = env.style.size(Size::ColumnHeader);
-        let thick = env.style.size(Size::ScrollBar);
-        let mut widths: Vec<i32> = self.columns.iter().map(|c| c.width.max(MIN_COLUMN)).collect();
-        let total: i32 = widths.iter().sum();
-        let mut body = [inner[0], inner[1] + header, inner[2], inner[3]];
+        // squeezed, the rows go first and then the header
+        let inner = [inner[0], inner[1], inner[2].max(inner[0]), inner[3].max(inner[1])];
+        let thick = env.size(Size::ScrollBar);
+        let total = self.width(env);
+        let mut body = [inner[0], (inner[1] + Table::header_height(env)).min(inner[3]), inner[2], inner[3]];
         let content = self.rows_in(env, body).content();
         let mut vertical = self.down.thickness(env, body, content);
         let sideways = total > inner[2] - inner[0] - vertical;
         if sideways {
-            body[3] -= thick;
+            body[3] = (body[3] - thick).max(body[1]);
             vertical = self.down.thickness(env, body, content);
         }
-        let room = inner[2] - inner[0] - vertical;
-        if !sideways && let Some(last) = widths.last_mut() {
-            *last += room - total;
-        }
+        let room = (inner[2] - inner[0] - vertical).max(0);
+        let extra = if sideways { 0 } else { room - total };
         let across = [inner[0], body[1], inner[0] + room, inner[3]];
         let x = if sideways { self.across.offset(across, total) } else { 0 };
-        Places { head: [inner[0], inner[1], inner[0] + room, body[1]], body, across, widths, total: total.max(room), x }
+        Places { head: [inner[0], inner[1], inner[0] + room, body[1]], body, across, total: total + extra, extra, x }
+    }
+
+    fn header_height(env: &Env) -> i32 {
+        env.row(Size::ColumnHeader, env.style.header_text())
+    }
+
+    /// Width of all the columns.
+    fn width(&self, env: &Env) -> i32 {
+        self.columns.iter().map(|c| env.px(c.width.max(MIN_COLUMN))).sum()
     }
 
     /// Start and end of each column on screen.
-    fn spans(p: &Places) -> Vec<(i32, i32)> {
-        let mut at = p.head[0] - p.x;
-        p.widths
-            .iter()
-            .map(|w| {
-                at += w;
-                (at - w, at)
-            })
-            .collect()
+    fn spans<'a>(&'a self, env: &Env, p: &Places) -> impl Iterator<Item = (i32, i32)> + use<'a> {
+        let (scale, extra, last) = (env.scale(), p.extra, self.columns.len().wrapping_sub(1));
+        self.columns.iter().enumerate().scan(p.head[0] - p.x, move |at, (c, column)| {
+            let start = *at;
+            *at += scale.px(column.width.max(MIN_COLUMN)) + if c == last { extra } else { 0 };
+            Some((start, *at))
+        })
+    }
+
+    /// Where the header of a column is.
+    fn header(&self, env: &Env, p: &Places, column: usize) -> Rect {
+        let (a, b) = self.spans(env, p).nth(column).unwrap_or_default();
+        intersect([a, p.head[1], b, p.head[3]], p.head)
     }
 
     /// The column whose right edge can be dragged here.
-    fn edge_at(&self, p: &Places, x: i32, y: i32) -> Option<usize> {
+    fn edge_at(&self, env: &Env, p: &Places, x: i32, y: i32) -> Option<usize> {
         if !self.resizable || !contains(p.head, x, y) {
             return None;
         }
-        Self::spans(p).iter().position(|(_, end)| (x - end).abs() <= HANDLE)
+        self.spans(env, p).position(|(_, end)| (x - end).abs() <= env.px(HANDLE))
     }
 
-    fn column_at(p: &Places, x: i32, y: i32) -> Option<usize> {
+    fn column_at(&self, env: &Env, p: &Places, x: i32, y: i32) -> Option<usize> {
         if !contains(p.head, x, y) {
             return None;
         }
-        Self::spans(p).iter().position(|(a, b)| x >= *a && x < *b)
+        self.spans(env, p).position(|(a, b)| x >= a && x < b)
     }
 
+    /// Sets the width of a column, in logical pixels; true when it changed.
     fn resize(&mut self, column: usize, width: i32) -> bool {
         let width = width.max(MIN_COLUMN);
         let changed = self.columns[column].width != width;
@@ -317,18 +349,43 @@ impl Table {
 
     fn reveal_column(&mut self, cx: &mut EventCx<'_>, column: usize) {
         let p = self.places(cx.env, cx.rect);
-        let from: i32 = p.widths[..column].iter().sum();
-        self.across.show(p.across, p.total, from, from + p.widths[column]);
+        let Some((from, to)) = self.spans(cx.env, &p).nth(column) else { return };
+        let start = p.head[0] - p.x;
+        self.across.show(p.across, p.total, from - start, to - start);
+    }
+
+    fn mark(&self, at: usize) -> Mark {
+        (self.selection.set.contains(&self.order[at]), self.head.is_none() && self.active == Some(at))
+    }
+
+    /// Makes a change of the selection or of the current row, and asks for the
+    /// paint of the rows that look different after it.
+    fn change(&mut self, cx: &mut EventCx<'_>, f: impl FnOnce(&mut Table, &mut EventCx<'_>)) {
+        let body = self.places(cx.env, cx.rect).body;
+        let before = self.rows_in(cx.env, body);
+        let old = marks(&before, |i| self.mark(i));
+        f(self, cx);
+        if repaint(cx, &before, &old, &self.rows_in(cx.env, body), |i| self.mark(i)) {
+            self.hot = None;
+        }
+    }
+
+    /// The row to be shown pressed or activated is painted again even when
+    /// nothing changes in it: the theme may draw the press moving.
+    fn touch(&self, cx: &mut EventCx<'_>, at: usize) {
+        let body = self.places(cx.env, cx.rect).body;
+        cx.redraw_in(self.rows_in(cx.env, body).rect(at));
     }
 
     fn go(&mut self, cx: &mut EventCx<'_>, position: usize, mods: Mods) {
-        self.active = Some(position);
-        let order = &self.order;
-        if self.selection.moved(position, mods, |p| order[p]) {
-            cx.emit(Action::Select(order[position]));
-        }
-        self.reveal_row(cx, position);
-        cx.redraw();
+        self.change(cx, |table, cx| {
+            table.active = Some(position);
+            let order = &table.order;
+            if table.selection.moved(position, mods, |p| order[p]) {
+                cx.emit(Action::Select(order[position]));
+            }
+            table.reveal_row(cx, position);
+        });
     }
 
     fn key_in_header(&mut self, cx: &mut EventCx<'_>, column: usize, key: Key, mods: Mods) -> bool {
@@ -374,22 +431,26 @@ impl Table {
                 true
             }
             Key::Left | Key::Right => {
-                let step = if key == Key::Right { 5 * STEP } else { -5 * STEP };
-                self.across.scroll_to((p.x + step).min(p.total - (p.head[2] - p.head[0])));
+                let step = cx.px(5 * STEP);
+                self.across.scroll_to((if key == Key::Right { p.x + step } else { p.x - step }).min(p.total - (p.head[2] - p.head[0])));
+                cx.no_ink();
                 cx.redraw();
                 true
             }
             Key::Space => {
-                if let Some(a) = self.active
-                    && self.selection.toggle(self.order[a], a)
-                {
-                    cx.emit(Action::Select(self.order[a]));
-                    cx.redraw();
+                if let Some(a) = self.active {
+                    self.change(cx, |table, cx| {
+                        if table.selection.toggle(table.order[a], a) {
+                            cx.emit(Action::Select(table.order[a]));
+                        }
+                    });
+                    self.touch(cx, a);
                 }
                 true
             }
             Key::Enter if self.active.is_some() => {
                 cx.emit(Action::Click);
+                self.active.into_iter().for_each(|a| self.touch(cx, a));
                 true
             }
             Key::Letter('a') if (mods.ctrl || mods.meta) && self.selection.mode == SelectionMode::Multiple => {
@@ -412,31 +473,112 @@ impl Table {
 
     fn down(&mut self, cx: &mut EventCx<'_>, x: i32, y: i32, count: u8, mods: Mods) {
         let p = self.places(cx.env, cx.rect);
-        if let Some(column) = self.edge_at(&p, x, y) {
+        if let Some(column) = self.edge_at(cx.env, &p, x, y) {
             // the drag starts from the width on screen
-            self.drag = Some((column, x, p.widths[column]));
-        } else if let Some(column) = Self::column_at(&p, x, y) {
+            let (a, b) = self.spans(cx.env, &p).nth(column).unwrap_or_default();
+            self.drag = Some((column, x, b - a));
+            cx.no_ink();
+        } else if let Some(column) = self.column_at(cx.env, &p, x, y) {
             self.pressed = Some(column);
+            cx.redraw_in(self.header(cx.env, &p, column));
+            if !self.columns[column].sortable {
+                cx.no_ink();
+            }
         } else if let Some(at) = self.rows_in(cx.env, p.body).at(x, y) {
-            (self.active, self.head) = (Some(at), None);
-            let order = &self.order;
-            if self.selection.press(at, mods, |p| order[p]) {
-                cx.emit(Action::Select(order[at]));
+            if let Some(column) = self.head.take() {
+                cx.redraw_in(self.header(cx.env, &p, column));
             }
-            if count == 2 {
-                cx.emit(Action::Click);
-            }
-            self.reveal_row(cx, at);
+            self.change(cx, |table, cx| {
+                table.active = Some(at);
+                let order = &table.order;
+                if table.selection.press(at, mods, |p| order[p]) {
+                    cx.emit(Action::Select(order[at]));
+                }
+                if count == 2 {
+                    cx.emit(Action::Click);
+                }
+                table.reveal_row(cx, at);
+            });
+            self.touch(cx, at);
+        } else {
+            // the header above the scroll bar, or below the last row
+            cx.no_ink();
         }
-        cx.redraw();
+    }
+
+    /// Paints what the frame holds, inside `inner`.
+    fn paint_inside(&self, cx: &mut Paint<'_>, inner: Rect) {
+        let p = self.places(cx.env, cx.rect);
+        // the first and the last cell keep the distance of a row to the ends of the fill
+        let (gap, end, count) = (cx.size(Size::Gap), cx.size(Size::ListInset) + cx.size(Size::RowPad), self.columns.len());
+        let inside = |c: usize, a: i32, b: i32| (a + if c == 0 { end } else { gap }, b - if c + 1 == count { end } else { gap });
+        let whole = cx.target.clip();
+        let old = intersect(whole, inner);
+
+        let clip = intersect(old, [p.head[0], p.body[1], p.head[2], p.body[3]]);
+        cx.target.set_clip(clip);
+        let rows = self.rows_in(cx.env, p.body);
+        for at in rows.painted(clip) {
+            let data = self.order[at];
+            let q = rows.rect(at);
+            let focus = self.head.is_none() && self.active == Some(at);
+            let st = row_state(cx, self.selection.set.contains(&data), self.hot == Some(at), focus, true);
+            // the row part spans every column, so that it looks like one row
+            let start = p.head[0] - p.x;
+            let fill = highlight(cx.env, [start, q[1], start + p.total, q[3]]);
+            cx.common(Common::ListRow, fill, st);
+            for (c, (a, b)) in self.spans(cx.env, &p).enumerate().filter(|(_, (a, b))| *a < clip[2] && *b > clip[0]) {
+                let text = self.rows[data].get(c).map_or("", |s| s);
+                let (from, to) = inside(c, a, b);
+                cx.label_text(TextRole::Body, Common::ListRow, st, text, [from, q[1], to, q[3]], self.columns[c].align);
+            }
+        }
+
+        let clip = intersect(old, p.head);
+        cx.target.set_clip(clip);
+        let base = cx.state.only(State::ACTIVE.with(State::DISABLED).with(State::NESTED));
+        // one that has the focus may paint a little over its neighbours
+        let reach = cx.px(2);
+        // the header goes on above the vertical bar
+        let (above_bar, role) = (p.head[2] < p.body[2], cx.env.style.header_text());
+        for (c, (a, b)) in self.spans(cx.env, &p).enumerate().filter(|(_, (a, b))| !is_empty(clip) && *a < clip[2] + reach && *b > clip[0] - reach) {
+            let column = &self.columns[c];
+            let st = base
+                .when(self.pressed == Some(c) && column.sortable, State::PUSHED)
+                .when(self.head == Some(c) && cx.state.has(State::FOCUSED), State::FOCUSED);
+            let q = [a, p.head[1], b, p.head[3]];
+            let part = Common::ColumnHeader(Place::of(c, count + usize::from(above_bar)));
+            cx.common(part, q, st);
+            let (from, mut to) = inside(c, a, b);
+            if let Some((sorted, ascending)) = self.sort
+                && sorted == c
+            {
+                let side = cx.size(Size::Icon).min(q[3] - q[1] - cx.px(2));
+                let color = cx.label(part, st);
+                let mark = if ascending { Icon::Up } else { Icon::Chevron };
+                let (dx, dy) = cx.env.label_shift(Part::Common(part), q, st);
+                draw_icon(cx.target, mark, [to - side + dx, q[1] + dy, to + dx, q[3] + dy], side, color, false);
+                to -= side + cx.px(2);
+            }
+            cx.label_text(role, part, st, &column.title, [from, q[1], to, q[3]], column.align);
+        }
+        cx.target.set_clip(old);
+        if above_bar {
+            cx.common(Common::ColumnHeader(Place::Last), [p.head[2], p.head[1], p.body[2], p.head[3]], base);
+        }
+        self.down.paint(cx, p.body, rows.content());
+        if p.across[3] > p.body[3] {
+            self.across.paint(cx, p.across, p.total);
+        }
+        cx.target.set_clip(whole);
     }
 }
 
 impl Widget for Table {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let edge = 2 * border(cx.env, self.framed);
-        let total: i32 = self.columns.iter().map(|c| c.width.max(MIN_COLUMN)).sum::<i32>() + edge;
-        let h = cx.size(Size::ColumnHeader) + cx.size(Size::Row) * self.rows.len().min(self.visible).max(1) as i32 + edge;
+        let total = self.width(cx.env) + edge;
+        let h = Table::header_height(cx.env) + cx.env.row(Size::TableRow, TextRole::Body) * self.rows.len().min(self.visible).max(1) as i32 + edge + 2 * row_pad(cx.env, self.framed);
         let bar = if self.rows.len() > self.visible { cx.size(Size::ScrollBar) } else { 0 };
         ((total + bar).min(max.0), h.min(max.1))
     }
@@ -445,76 +587,41 @@ impl Widget for Table {
         true
     }
 
+    fn repaints_items(&self) -> bool {
+        true
+    }
+
     fn cursor(&self, _: Rect, _: i32, _: i32) -> Cursor {
         if self.over_edge || self.drag.is_some() { Cursor::SizeHorizontal } else { Cursor::Arrow }
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        paint_frame(cx, self.framed);
-        let p = self.places(cx.env, cx.rect);
-        let spans = Self::spans(&p);
-        let gap = cx.size(Size::Gap);
-        let old = cx.target.clip();
-
-        cx.target.set_clip(intersect(old, [p.head[0], p.body[1], p.head[2], p.body[3]]));
-        let rows = self.rows_in(cx.env, p.body);
-        for at in rows.shown() {
-            let data = self.order[at];
-            let q = rows.rect(at);
-            let focus = self.head.is_none() && self.active == Some(at);
-            let st = row_state(cx.state, self.selection.set.contains(&data), self.hot == Some(at), focus, true);
-            // the row part spans every column, so that it looks like one row
-            cx.common(Common::ListRow, [p.head[0] - p.x, q[1], p.head[0] - p.x + p.total, q[3]], st);
-            for (c, (a, b)) in spans.iter().enumerate() {
-                let text = self.rows[data].get(c).map_or("", |s| s);
-                cx.label_text(TextRole::Body, Common::ListRow, st, text, [a + gap, q[1], b - gap, q[3]], self.columns[c].align);
-            }
-        }
-
-        cx.target.set_clip(intersect(old, p.head));
-        let base = cx.state.only(State::ACTIVE.with(State::DISABLED));
-        for (c, (a, b)) in spans.iter().enumerate() {
-            let column = &self.columns[c];
-            let st = base
-                .when(self.pressed == Some(c) && column.sortable, State::PUSHED)
-                .when(self.head == Some(c) && cx.state.has(State::FOCUSED), State::FOCUSED);
-            let q = [*a, p.head[1], *b, p.head[3]];
-            cx.common(Common::ColumnHeader, q, st);
-            let mut end = b - gap;
-            if let Some((sorted, ascending)) = self.sort
-                && sorted == c
-            {
-                let side = cx.size(Size::Icon).min(q[3] - q[1] - 2);
-                let color = cx.label(Common::ColumnHeader, st);
-                let mark = if ascending { Icon::Up } else { Icon::Chevron };
-                draw_icon(cx.target, mark, [end - side, q[1], end, q[3]], side, color, false);
-                end -= side + 2;
-            }
-            cx.label_text(TextRole::Strong, Common::ColumnHeader, st, &column.title, [a + gap, q[1], end, q[3]], column.align);
-        }
-        cx.target.set_clip(old);
-        // the header goes on above the vertical bar
-        if p.head[2] < p.body[2] {
-            cx.common(Common::ColumnHeader, [p.head[2], p.head[1], p.body[2], p.head[3]], base);
-        }
-        self.down.paint(cx, p.body, rows.content());
-        if p.across[3] > p.body[3] {
-            self.across.paint(cx, p.across, p.total);
-        }
+        let inner = paint_frame(cx, self.framed);
+        let clips = frame_clips(cx.env, self.framed, inner);
+        cx.in_clips(&clips, |cx| self.paint_inside(cx, inner));
     }
-
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let p = self.places(cx.env, cx.rect);
         let rows = self.rows_in(cx.env, p.body);
+        self.down.follow(cx, p.body, rows.content(), event);
+        if p.across[3] > p.body[3] {
+            self.across.follow(cx, p.across, p.total, event);
+        }
         if !matches!(event, Event::Key(..)) {
             if let Some(used) = self.down.event(cx.env, p.body, rows.content(), event) {
-                cx.redraw();
+                // a wheel at the limit moves nothing
+                if used {
+                    self.hot = None;
+                    cx.no_ink();
+                    cx.redraw();
+                }
                 return used;
             }
             if p.across[3] > p.body[3]
                 && !matches!(event, Event::Wheel(_))
                 && let Some(used) = self.across.event(cx.env, p.across, p.total, event)
             {
+                cx.no_ink();
                 cx.redraw();
                 return used;
             }
@@ -526,32 +633,29 @@ impl Widget for Table {
             }
             Event::Move { x, y } => {
                 if let Some((column, from, width)) = self.drag {
-                    if self.resize(column, width + x - from) {
+                    if self.resize(column, cx.env.scale().logical(width + x - from)) {
                         cx.emit(Action::Edit);
                         cx.redraw();
                     }
                     return true;
                 }
-                self.over_edge = self.edge_at(&p, x, y).is_some();
-                let hot = rows.at(x, y);
-                if hot != self.hot {
-                    self.hot = hot;
-                    cx.redraw();
-                }
+                self.over_edge = self.edge_at(cx.env, &p, x, y).is_some();
+                hover(cx, &rows, &mut self.hot, rows.at(x, y));
                 true
             }
             Event::Up { x, y, .. } => {
                 self.drag = None;
-                let at = Self::column_at(&p, x, y);
-                if let Some(c) = self.pressed.take().filter(|c| at == Some(*c)) {
-                    self.sort_by(cx, c);
+                if let Some(c) = self.pressed.take() {
+                    cx.redraw_in(self.header(cx.env, &p, c));
+                    if self.column_at(cx.env, &p, x, y) == Some(c) {
+                        self.sort_by(cx, c);
+                    }
                 }
-                cx.redraw();
                 true
             }
             Event::Leave => {
-                (self.hot, self.over_edge) = (None, false);
-                cx.redraw();
+                self.over_edge = false;
+                hover(cx, &rows, &mut self.hot, None);
                 true
             }
             Event::Focus(true) => {
@@ -567,19 +671,25 @@ impl Widget for Table {
                 let (rows, order) = (&self.rows, &self.order);
                 let found = self.typed.find(cx.env.clock, c, self.active, order.len(), |i| rows[order[i]].first().map(String::as_str));
                 if let Some(i) = found {
-                    self.head = None;
+                    if let Some(column) = self.head.take() {
+                        cx.redraw_in(self.header(cx.env, &p, column));
+                    }
                     self.go(cx, i, Mods::default());
                 }
                 true
             }
             Event::Item(i) if i < self.rows.len() => {
                 if let Some(at) = self.order.iter().position(|d| *d == i) {
-                    (self.active, self.head) = (Some(at), None);
-                    if self.selection.only(i, at) {
-                        cx.emit(Action::Select(i));
+                    if let Some(column) = self.head.take() {
+                        cx.redraw_in(self.header(cx.env, &p, column));
                     }
-                    self.reveal_row(cx, at);
-                    cx.redraw();
+                    self.change(cx, |table, cx| {
+                        table.active = Some(at);
+                        if table.selection.only(i, at) {
+                            cx.emit(Action::Select(i));
+                        }
+                        table.reveal_row(cx, at);
+                    });
                 }
                 true
             }
@@ -602,13 +712,13 @@ impl Widget for Table {
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
         let p = self.places(env, r);
-        let mut out: Vec<AccessItem> = Self::spans(&p)
-            .iter()
+        let mut out: Vec<AccessItem> = self
+            .spans(env, &p)
             .enumerate()
             .map(|(c, (a, b))| {
                 let mut access = Access::new(Role::Button, &self.columns[c].title);
                 access.value = self.sort.filter(|s| s.0 == c).map(|s| String::from(if s.1 { "ascending" } else { "descending" }));
-                AccessItem { index: self.rows.len() + c, rect: [*a, p.head[1], *b, p.head[3]], access }
+                AccessItem { index: self.rows.len() + c, rect: [a, p.head[1], b, p.head[3]], access }
             })
             .collect();
         let total = self.rows.len() as u32;

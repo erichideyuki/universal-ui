@@ -11,7 +11,8 @@ reasons: [`../../docs/estrutura-e-fronteira.md`](../../docs/estrutura-e-fronteir
 - The design is ours, from `docs/temas.md` §3 and from the drawing needs of our clean `ubox-ui-era` (`Canvas`
   operations, the six control families, the 3.11 frame).
 - `Rect` keeps the `[left, top, right, bottom]` layout of our `ubox-win-draw` and `ubox-ui-era`.
-- No code, table or comment from another project was consulted or copied. No dependency.
+- No code, table or comment from another project was copied. For `scale` the behaviour of other libraries was compared
+  (below). No dependency.
 
 ## Prior knowledge declared
 
@@ -22,3 +23,14 @@ reasons: [`../../docs/estrutura-e-fronteira.md`](../../docs/estrutura-e-fronteir
 ## 2026-12-21: `shape`
 
 Rounded rectangles, rings, lines, polygons, translucent fills and shadows composed from the tier-0 operations. Derived from our `poc/janela/src/vector.rs` (16 samples per border pixel, quick test by the pixel centre). Ours: the quadratic fall-off of the shadow, the brushes. Compiled and tested (`uui-core/tests/tree.rs`).
+
+A veil of one colour over a rounded rectangle goes in rows of constant coverage, and only the pixels of the border are sampled.
+
+## 2026-12-22: `scale`
+
+`Scale`, `px`, `stroke`, `mid` and `fit`: ours. How Flutter 3.50.4, Compose (AndroidX `c6ccc207`), egui 0.38.1 and Avalonia 12.2.2 place controls at fractional scales was compared first; nothing was copied. Our choices: 16.16 fixed point, a measure converted once and before any sum, what is not zero never becomes zero, a larger measure never comes out smaller.
+
+## 2026-12-22: `Target::scale` and `Scaled`
+
+Ours: a drawing whose detail depends on the scale (the strokes of an icon) asks the target; the tree wraps the target of the
+host once, so renderers do not need to know it.

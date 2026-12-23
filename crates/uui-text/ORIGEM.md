@@ -10,8 +10,11 @@ reasons: [`../../docs/estrutura-e-fronteira.md`](../../docs/estrutura-e-fronteir
 
 - The design is ours: one engine both measures and draws, so extents match drawing; the caller keeps the layout
   rules (line breaks, prefixes, ellipses, tabs).
-- The meaning of a negative `FontSpec::height` follows the documented public `LOGFONT.lfHeight` convention, so a
-  personality passes the guest's value unchanged.
+- The sign of `FontSpec::height64` follows the documented public `LOGFONT.lfHeight` convention: negative is the height
+  of the characters, positive the height of the cell. The unit is ours, 1/64 of a display pixel, so a personality
+  passes the guest's value times 64.
+- Advances and the height of a capital (`FontMetrics::cap64`) are also in 1/64 of a pixel: our choice, so that a line
+  has its real width and a label its real middle at any scale.
 - No code, table or comment from another project was consulted or copied. No dependency besides `uui-scene`.
 
 ## Prior knowledge declared

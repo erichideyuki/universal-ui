@@ -61,13 +61,13 @@ impl Snackbar {
     }
 
     fn action_width(&self, env: &mut Env) -> i32 {
-        self.action.as_ref().map_or(0, |(_, l)| env.width(TextRole::Button, l) + 2 * env.style.size(Size::ButtonPad))
+        self.action.as_ref().map_or(0, |(_, l)| env.width(TextRole::Button, l) + 2 * env.size(Size::ButtonPad))
     }
 
     /// Rectangles of the action and of the close mark.
     fn parts(&self, env: &mut Env, r: Rect) -> (Option<Rect>, Rect) {
-        let (gap, h) = (env.style.size(Size::Gap), env.style.size(Size::Button));
-        let y = (r[1] + r[3] - h) / 2;
+        let (gap, h) = (env.size(Size::Gap), env.row(Size::Button, TextRole::Button));
+        let y = mid(r[1], r[3], h);
         let close = [r[2] - gap - h, y, r[2] - gap, y + h];
         let action = self.action.is_some().then(|| {
             let w = self.action_width(env);
@@ -95,10 +95,10 @@ impl Snackbar {
 
 impl Widget for Snackbar {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let (gap, pad, h) = (cx.size(Size::Gap), cx.size(Size::CardPad), cx.size(Size::Button));
+        let (gap, pad, h) = (cx.size(Size::Gap), cx.size(Size::CardPad), cx.env.row(Size::Button, TextRole::Button));
         let action = self.action_width(cx.env);
         let w = pad + cx.env.width(TextRole::Body, &self.text) + gap * 3 + action + h;
-        (w.min(max.0 - 16), h + 2 * gap)
+        (w.min(max.0 - 2 * cx.px(8)), h.max(cx.env.line(TextRole::Body)) + 2 * gap)
     }
 
     fn hoverable(&self) -> bool {
@@ -115,16 +115,18 @@ impl Widget for Snackbar {
         let pad = cx.size(Size::CardPad);
         cx.text(TextRole::Body, &self.text, [r[0] + pad, r[1], end - cx.size(Size::Gap), r[3]], Align::Start, color);
         if let (Some(q), Some((_, label))) = (action, &self.action) {
-            let part = Common::Button(ButtonKind::Tonal);
-            let st = base.when(self.track.pressed == Some(ACTION), State::PUSHED);
+            // the button is on a surface that may be the reverse of the window
+            let part = Common::Button(ButtonKind::Text);
+            let st = self.track.state(cx.state, base, ACTION);
             cx.common(part, q, st);
-            cx.label_text(TextRole::Button, part, st, label, q, Align::Centre);
+            let link = cx.color(ColorRole::InverseLink);
+            cx.text(TextRole::Button, label, q, Align::Centre, link);
         }
         if self.track.pressed == Some(CLOSE) {
             let line = cx.color(ColorRole::Line);
             cx.target.fill(close, line);
         }
-        let size = cx.size(Size::Icon) - 4;
+        let size = cx.size(Size::Icon) - cx.px(4);
         draw_icon(cx.target, Icon::Close, close, size, color, false);
     }
 
@@ -134,7 +136,7 @@ impl Widget for Snackbar {
             let inside = |q| shape::contains(q, x, y);
             if action.is_some_and(inside) { Some(ACTION) } else { inside(close).then_some(CLOSE) }
         };
-        let pointer = self.track.pointer(cx, event, at);
+        let pointer = self.track.follow(cx, event, at, |i| if i == ACTION { action.unwrap_or(close) } else { close });
         if let Some(Pointer::Activate(i)) = pointer {
             self.activate(cx, i);
         }

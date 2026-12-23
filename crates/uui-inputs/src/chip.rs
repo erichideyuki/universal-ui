@@ -11,7 +11,7 @@ use uui_core::shape::{contains, intersect};
 use uui_core::{Button as Pointer, *};
 
 use crate::edit::Editor;
-use crate::field::{Blink, Frame, Line, byte_at, scroll_for, x_of};
+use crate::field::{Blink, Frame, Line, byte_at, caret_rect, scroll_for, x_of};
 
 /// Places of the pieces of a chip.
 struct Pieces {
@@ -22,18 +22,23 @@ struct Pieces {
 
 /// Width of a chip.
 fn chip_width(env: &mut Env, text: &str, icon: bool, removable: bool) -> i32 {
-    let side = env.style.size(Size::Icon);
-    let gap = env.style.size(Size::Gap) / 2;
-    let pad = env.style.size(Size::Gap);
+    let side = env.size(Size::ButtonIcon);
+    let gap = env.size(Size::Gap) / 2;
+    let pad = env.size(Size::Gap);
     let lead = if icon { side + gap } else { 0 };
     let tail = if removable { side + gap } else { 0 };
     pad + lead + env.width(TextRole::Body, text) + tail + pad
 }
 
+/// Height of a chip.
+fn chip_height(env: &Env) -> i32 {
+    env.row(Size::Chip, TextRole::Body)
+}
+
 fn pieces(env: &Env, r: Rect, icon: bool, removable: bool) -> Pieces {
-    let side = env.style.size(Size::Icon).min(r[3] - r[1]);
-    let gap = env.style.size(Size::Gap) / 2;
-    let pad = env.style.size(Size::Gap);
+    let side = env.size(Size::ButtonIcon).min(r[3] - r[1]);
+    let gap = env.size(Size::Gap) / 2;
+    let pad = env.size(Size::Gap);
     let square = |x: i32| [x, r[1], x + side, r[3]];
     let mut left = r[0] + pad;
     let icon = icon.then(|| {
@@ -58,7 +63,8 @@ fn paint_chip(cx: &mut Paint<'_>, r: Rect, state: State, text: &str, icon: Optio
     }
     cx.label_text(TextRole::Body, Common::Chip, state, text, p.text, Align::Start);
     if let Some(q) = p.remove {
-        draw_icon(cx.target, Icon::Close, q, q[2] - q[0] - 2, color, false);
+        let size = q[2] - q[0] - cx.px(2);
+        draw_icon(cx.target, Icon::Close, q, size, color, false);
     }
 }
 
@@ -142,7 +148,7 @@ impl Chip {
 impl Widget for Chip {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let w = chip_width(cx.env, &self.text, self.lead().is_some(), self.removable);
-        (w.min(max.0), cx.size(Size::Chip))
+        (w.min(max.0), chip_height(cx.env))
     }
 
     fn focusable(&self) -> bool {
@@ -188,7 +194,7 @@ impl Widget for Chip {
     }
 }
 
-/// Smallest width left for typing beside the chips.
+/// Smallest width left for typing beside the chips, in logical pixels.
 const INPUT_MIN: i32 = 60;
 
 /// A field whose value is a list of chips, typed one at a time.
@@ -251,7 +257,7 @@ impl ChipField {
     /// Chip rectangles, the input rectangle and the height of the content, for
     /// a box of this width with its value starting at `(x, y)`.
     fn flow(&self, env: &mut Env, x: i32, y: i32, width: i32) -> (Vec<Rect>, Rect, i32) {
-        let (h, gap) = (env.style.size(Size::Chip), env.style.size(Size::Gap) / 2);
+        let (h, gap) = (chip_height(env), env.size(Size::Gap) / 2);
         let (mut cx, mut cy) = (0, 0);
         let mut rects = Vec::new();
         for chip in &self.chips {
@@ -262,7 +268,7 @@ impl ChipField {
             rects.push([x + cx, y + cy, x + cx + w, y + cy + h]);
             cx += w + gap;
         }
-        if cx > 0 && width - cx < INPUT_MIN {
+        if cx > 0 && width - cx < env.px(INPUT_MIN) {
             (cx, cy) = (0, cy + h + gap);
         }
         (rects, [x + cx, y + cy, x + width, y + cy + h], cy + h)
@@ -271,7 +277,7 @@ impl ChipField {
     /// Height of the box in a field `width` wide, and the space above the first
     /// line.
     fn box_height(&self, env: &mut Env, width: i32) -> (i32, i32) {
-        let pad = env.style.size(Size::FieldPad);
+        let pad = env.size(Size::FieldPad);
         let content = self.flow(env, 0, 0, width - 2 * pad).2;
         let floating = match self.frame.kind {
             _ if !self.frame.inside(env) => 0,
@@ -279,15 +285,15 @@ impl ChipField {
             // half of the label is inside the box, over the first line
             _ => env.line(TextRole::Small) / 2,
         };
-        let one = env.style.size(Size::Chip);
-        let margin = ((self.frame.line_box(env) - floating - one) / 2).max(4);
+        let one = chip_height(env);
+        let margin = (mid(floating, self.frame.line_box(env), one) - floating).max(env.px(4));
         (content + floating + 2 * margin, floating + margin)
     }
 
     fn places(&self, env: &mut Env, r: Rect) -> (Vec<Rect>, Rect) {
         let (height, top) = self.box_height(env, r[2] - r[0]);
         let b = self.frame.boxes(env, r, height).boxed;
-        let pad = env.style.size(Size::FieldPad);
+        let pad = env.size(Size::FieldPad);
         let (chips, input, _) = self.flow(env, b[0] + pad, b[1] + top, b[2] - b[0] - 2 * pad);
         (chips, input)
     }
@@ -296,7 +302,7 @@ impl ChipField {
         let input = self.places(env, r).1;
         let caret = x_of(env, self.editor.text(), self.editor.caret());
         let width = env.width(TextRole::Body, self.editor.text());
-        self.scroll = scroll_for(self.scroll, caret, width, input[2] - input[0]);
+        self.scroll = scroll_for(env, self.scroll, caret, width, input[2] - input[0]);
     }
 
     fn add(&mut self, cx: &mut EventCx<'_>) -> bool {
@@ -353,7 +359,7 @@ impl ChipField {
 
 impl Widget for ChipField {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let width = self.frame.width.min(max.0);
+        let width = cx.px(self.frame.width).min(max.0);
         let height = self.box_height(cx.env, width).0;
         self.frame.measure(cx.env, max, height)
     }
@@ -390,7 +396,7 @@ impl Widget for ChipField {
         let writing = cx.focused && self.at.is_none();
         let caret = (writing && self.blink.shown()).then(|| self.editor.caret());
         let selection = if writing { self.editor.selection() } else { (0, 0) };
-        Line { text: self.editor.text(), area: input, scroll: if writing { self.scroll } else { 0 }, selection, caret, color }.paint(cx);
+        Line { text: self.editor.text(), area: input, scroll: if writing { self.scroll } else { 0 }, selection, caret, color, joined: false }.paint(cx);
         cx.target.set_clip(old);
     }
 
@@ -451,7 +457,9 @@ impl Widget for ChipField {
                 true
             }
             Event::Tick => {
-                self.blink.tick(cx);
+                let input = self.places(cx.env, cx.rect).1;
+                let caret = caret_rect(cx.env, input, self.scroll, self.editor.text(), self.editor.caret());
+                self.blink.tick(cx, caret);
                 true
             }
             _ => false,

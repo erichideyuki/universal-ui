@@ -4,11 +4,13 @@
 //! the mockup), and the reference sheets.
 
 use ubox_ui_era as era;
+use uui_scene::mid;
 use uui_testkit::{Shot, check, shot};
 use uui_theme::*;
 use uui_theme_era::Classic;
 
-use uui_testkit::every::{assert_tiles_equal, every_part};
+use uui_testkit::every::{assert_last_header, assert_reach, assert_tiles_equal, every_part};
+use uui_testkit::marks::{MARGIN, SCALES, extent, part_shot};
 
 const BACK: Rgb = 0x00FF_C080;
 
@@ -18,6 +20,20 @@ fn looks() -> [(Classic, era::EraVisual, &'static str); 3] {
         (Classic::w9x(), era::EraVisual::W9x, "w9x"),
         (Classic::w10(), era::EraVisual::W10, "w10"),
     ]
+}
+
+/// The flat look with square corners and whole pixels, as `ubox-ui-era` has it.
+fn plain(mut theme: Classic) -> Classic {
+    for c in Corner::ALL {
+        assert!(theme.set_token(&Token::Corner(*c).name(), Some(Value::Px(0))));
+    }
+    assert!(theme.set_token("uui.effect.smooth", Some(Value::Number(0))));
+    theme
+}
+
+fn scaled(mut theme: Classic, scale: Scale) -> Classic {
+    theme.set_scale(scale);
+    theme
 }
 
 fn draw(theme: &Classic, t: &mut dyn Target, part: Part, r: Rect, s: State) -> Drawn {
@@ -36,6 +52,16 @@ fn reference(w: i32, h: i32, f: impl FnOnce(&mut era::Canvas<'_>)) -> Shot {
     Shot { width: w, height: h, pixels }
 }
 
+/// The image with a rectangle blanked.
+fn without(mut s: Shot, r: Rect) -> Shot {
+    for y in r[1]..r[3] {
+        for x in r[0]..r[2] {
+            s.pixels[(y * s.width + x) as usize] = 0;
+        }
+    }
+    s
+}
+
 fn same(a: &Shot, b: &Shot, what: &str) {
     let differing: Vec<(i32, i32)> = (0..a.pixels.len())
         .filter(|i| a.pixels[*i] != b.pixels[*i])
@@ -52,11 +78,14 @@ fn default_tables_are_the_era_palettes() {
         let table = theme.default_colors();
         assert_eq!(table.len(), 25, "{name}");
         assert_eq!(&table[..21], palette.colors(), "{name}");
-        // 3DDKSHADOW, INFOTEXT, INFOBK: black, window text, window
-        assert_eq!((table[21], table[23], table[24]), (0, table[8], table[5]), "{name}");
+        // 3DDKSHADOW, INFOTEXT, INFOBK: black (in 10/11, what the host has), window text, window
+        let dark = if *name == "w10" { 0x0069_6969 } else { 0 };
+        assert_eq!((table[21], table[23], table[24]), (dark, table[8], table[5]), "{name}");
     }
     // the mockup's 9x "lt" for 3DLIGHT
     assert_eq!(Classic::w9x().default_colors()[22], 0x00DF_DFDF);
+    // GetSysColor on the host
+    assert_eq!(Classic::w10().default_colors()[22], 0x00E3_E3E3);
 }
 
 #[test]
@@ -64,7 +93,11 @@ fn control_families_match_ubox_ui_era() {
     let (w, h) = (48, 30);
     let r = [3, 4, 45, 27];
     let boxed = [5, 5, 18, 18];
-    for (theme, visual, name) in looks() {
+    // 10/11 is not here: `ubox-ui-era` has a first draft of it, in colours of the
+    // system table, and this theme follows the version 6 controls measured on a
+    // host (`w10_controls_have_the_colours_read_on_the_host`)
+    for (theme, visual, name) in looks().into_iter().take(2) {
+        let theme = plain(theme);
         let other = era::Theme::new(visual, era::Palette::W311);
         for bits in 0..8 {
             let (pushed, is_default, focused) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
@@ -89,16 +122,21 @@ fn control_families_match_ubox_ui_era() {
         }
         for bits in 0..4 {
             let (checked, pushed) = (bits & 1 != 0, bits & 2 != 0);
-            let expected = reference(w, h, |c| other.radio(c, boxed, checked, pushed));
-            let got = mine(&theme, w, h, Part::RadioButton, boxed, State::NONE.when(checked, State::CHECKED).when(pushed, State::PUSHED));
+            // the reference has only a circle of 12
+            let round = [5, 5, 17, 17];
+            let expected = reference(w, h, |c| other.radio(c, round, checked, pushed));
+            let got = mine(&theme, w, h, Part::RadioButton, round, State::NONE.when(checked, State::CHECKED).when(pushed, State::PUSHED));
             same(&got, &expected, &format!("{name} radio {bits}"));
         }
         same(&mine(&theme, w, h, Part::GroupBox, r, State::NONE), &reference(w, h, |c| other.group(c, r)), &format!("{name} group"));
         for focused in [false, true] {
             let got = mine(&theme, w, h, Part::FieldFrame, r, State::NONE.when(focused, State::FOCUSED));
             same(&got, &reference(w, h, |c| other.field_frame(c, r, focused)), &format!("{name} field {focused}"));
+            // the arrow of the reference is half a pixel off its button; ours is
+            // not, so the place of both is left out
             let got = mine(&theme, w, h, Part::DropButton, r, State::NONE.when(focused, State::PUSHED));
-            same(&got, &reference(w, h, |c| other.drop_button(c, r, focused)), &format!("{name} drop {focused}"));
+            let arrow = [18, 12, 30, 19];
+            same(&without(got, arrow), &without(reference(w, h, |c| other.drop_button(c, r, focused)), arrow), &format!("{name} drop {focused}"));
         }
     }
 }
@@ -129,7 +167,10 @@ fn w311_frame_matches_ubox_ui_era() {
                         draw(&theme, t, Part::Common(Common::CaptionButton(b, place)), r, window.when(pushed, State::PUSHED));
                     }
                 });
-                same(&got, &expected, &format!("frame 3.11 {active} {pressed:?} {menu}"));
+                // the arrows of the reference are half a pixel off; ours are not
+                let arrow = |r: Rect| [r[0] + 4, r[1] + 6, r[0] + 15, r[1] + 14];
+                let bare = |s| without(without(s, arrow(min)), arrow(max));
+                same(&bare(got), &bare(expected), &format!("frame 3.11 {active} {pressed:?} {menu}"));
             }
         }
     }
@@ -171,18 +212,67 @@ fn w10_frame_matches_bridge_w11_01() {
     assert_eq!((shot.at(0, 0), shot.at(59, 22), shot.at(0, 23)), (0xF3F3F3, 0xF3F3F3, BACK));
 }
 
+/// w11/01 §1.3 and §2: the glyph and its line follow the scale, and not the
+/// height of the button, which is as tall as the row in a unified bar.
 #[test]
-fn w10_caption_glyph_scales_with_the_button() {
-    let theme = Classic::w10();
-    // the box of the glyph and the thickness of its left side
-    let glyph = |w: i32, h: i32| {
-        let part = Part::Common(Common::CaptionButton(CaptionButton::Maximize, Place::Middle));
-        let s = mine(&theme, w, h, part, [0, 0, w, h], State::ACTIVE);
-        let inked: Vec<i32> = (0..w).filter(|x| s.at(*x, h / 2) != BACK).collect();
-        (inked[0], inked[inked.len() - 1] + 1 - inked[0], inked.len() as i32 / 2)
-    };
-    assert_eq!(glyph(45, 29), (17, 10, 1));
-    assert_eq!(glyph(74, 48), (28, 17, 2));
+fn w10_caption_glyph_follows_the_scale_and_not_the_button() {
+    for (percent, side, line) in [(100, 10, 1), (125, 12, 1), (150, 15, 1), (175, 15, 1), (200, 20, 2), (300, 30, 3)] {
+        let scale = Scale::ratio(percent, 100);
+        let theme = scaled(Classic::w10(), scale);
+        let shape = theme.caption().scaled(scale);
+        let CaptionAlign::Stretch { most } = shape.align else { panic!("the buttons fill the row") };
+        for h in [shape.button_height, most] {
+            let size = |button| {
+                let part = Part::Common(Common::CaptionButton(button, Place::Middle));
+                let s = mine(&theme, shape.width, h, part, [0, 0, shape.width, h], State::ACTIVE);
+                let e = extent(&s, |c| c != BACK).unwrap();
+                let (x, y) = (mid(0, shape.width, side), mid(0, h, e[3] - e[1]));
+                assert_eq!((e[0], e[1]), (x, y), "{button:?} in the middle at {percent} %, {h} high");
+                (e[2] - e[0], e[3] - e[1])
+            };
+            assert_eq!(size(CaptionButton::Minimize), (side, line), "{percent} %, {h} high");
+            for button in [CaptionButton::Maximize, CaptionButton::Restore, CaptionButton::Close] {
+                assert_eq!(size(button), (side, side), "{button:?} at {percent} %, {h} high");
+            }
+        }
+    }
+}
+
+/// The buttons of a number field have the face of the drop button in 3.11 and
+/// 9x; those of 10/11 have a face of their own.
+#[test]
+fn spin_buttons_are_drawn_as_the_drop_button() {
+    for (theme, lines) in [(Classic::w311(), 1), (Classic::w9x(), 0)] {
+        for state in [State::NONE, State::PUSHED] {
+            for up in [true, false] {
+                // the black line on the left, and the one between the two; the
+                // border of the field is the rest of the outline of 3.11
+                let below = if up { lines } else { 0 };
+                let grown = [2, 2 - lines, 19 + lines, 15 + lines - below];
+                let paint = |part, r| mine(&theme, 21, 17, part, r, state);
+                let spin = paint(Part::Common(Common::SpinButton { up }), [2, 2, 19, 15]);
+                let drop = paint(Part::DropButton, grown);
+                // the bevel, clear of the arrow
+                for y in 2..15 {
+                    for x in 2..19 {
+                        if !(5..16).contains(&x) || !(5..12).contains(&y) {
+                            assert_eq!(spin.at(x, y), drop.at(x, y), "{} {state:?} {up} {x},{y}", theme.name());
+                        }
+                    }
+                }
+            }
+        }
+        let spin = Part::Common(Common::SpinButton { up: true });
+        assert_ne!(theme.content(spin, [0, 0, 9, 9], State::PUSHED), [0, 0, 9, 9]);
+    }
+}
+
+#[test]
+fn parts_stay_within_what_they_say() {
+    for mut theme in [Classic::w311(), Classic::w9x(), Classic::w10()] {
+        assert_reach(&mut theme);
+        assert_eq!(theme.reach(Part::PushButton), 0);
+    }
 }
 
 #[test]
@@ -209,7 +299,7 @@ fn focus_shows_on_the_default_button() {
 
 #[test]
 fn the_tab_strip_closes_the_top_of_the_panel() {
-    for (theme, line) in [(Classic::w311(), 0x000000), (Classic::w9x(), 0xFFFFFF), (Classic::w10(), rgb(Classic::w10().default_colors()[16]))] {
+    for (theme, line) in [(Classic::w311(), 0x000000), (Classic::w9x(), 0xFFFFFF), (Classic::w10(), 0xE5E5E5)] {
         let s = shot(40, 40, BACK, |t| {
             draw(&theme, t, Part::Common(Common::TabPanel), [0, 19, 40, 40], State::NONE);
             draw(&theme, t, Part::Common(Common::TabStrip), [0, 0, 40, 20], State::NONE);
@@ -266,6 +356,9 @@ fn caller_colours_are_honoured() {
             if part == Part::DialogFace && theme == Classic::w311() {
                 continue; // 3.11 dialogs take the window colour
             }
+            if part == Part::DropButton && theme == Classic::w10() {
+                continue; // no face at rest
+            }
             let s = shot(30, 30, BACK, |t| {
                 theme.draw(t, part, [0, 0, 30, 30], State::NONE, &colors);
             });
@@ -277,25 +370,114 @@ fn caller_colours_are_honoured() {
     }
 }
 
+/// Every measure in 3.11, 9x and 10/11 with the tag of its source, as in
+/// `ORIGEM-classic.md`; empty where the look has no value of its own.
+#[rustfmt::skip]
+const MEASURES: &[(Size, [&str; 3])] = &[
+    (Size::Button, ["24 ours", "23 L-99", "23 L-7"]),
+    (Size::ButtonGap, ["4 ours", "4 ours", "5 ours"]),
+    (Size::ButtonPad, ["12 ours", "12 ours", "10 ours"]),
+    (Size::ButtonMin, ["75 ours", "75 L-99", "75 L-7"]),
+    (Size::IconButton, ["24 ours", "22 H5", "22 H6"]),
+    (Size::IconButtonWidth, ["", "23 H5", "23 H6"]),
+    (Size::Icon, ["16 ours", "16 L-99", "16 H6"]),
+    (Size::Fab, ["40 ours", "40 ours", "32 ours"]),
+    (Size::Field, ["22 ours", "23 L-99", "23 L-7"]),
+    (Size::Select, ["", "21 H5", "23 L-7"]),
+    (Size::FieldPad, ["4 ours", "3 H5", "6 H6"]),
+    (Size::Check, ["13 ours", "13 H5", "13 H6"]),
+    (Size::Radio, ["", "13 WPF", "13 H6"]),
+    (Size::CheckRow, ["16 ours", "16 L-99", "17 L-7"]),
+    (Size::LabelGap, ["5 ours", "5 L-99", "5 H6"]),
+    (Size::SwitchWidth, ["13 ours", "13 ours", "26 ours"]),
+    (Size::SwitchHeight, ["13 ours", "13 ours", "13 ours"]),
+    (Size::SliderThumb, ["11 ours", "11 H5", "11 H6"]),
+    (Size::SliderThumbHeight, ["21 ours", "21 WPF", "22 H6"]),
+    (Size::SliderTrack, ["23 ours", "23 H5", "24 L-7"]),
+    (Size::Progress, ["16 ours", "16 ours", "15 L-7"]),
+    (Size::Tab, ["21 ours", "20 H5", "22 H6"]),
+    (Size::TabPad, ["8 ours", "6 H5", "6 H6"]),
+    (Size::Segment, ["24 ours", "23 ours", "23 ours"]),
+    (Size::Chip, ["22 ours", "21 ours", "23 ours"]),
+    (Size::Row, ["18 ours", "17 H5", "19 H6"]),
+    (Size::TreeRow, ["", "16 H5", "18 H6"]),
+    (Size::ListInset, ["", "", ""]),
+    (Size::RowPad, ["", "", ""]),
+    (Size::ColumnHeader, ["18 ours", "17 H5", "24 H6"]),
+    (Size::MenuItem, ["18 ours", "17 WPF", "22 H6"]),
+    (Size::MenuSeparator, ["9 ours", "9 WPF", "9 H6"]),
+    (Size::MenuPad, ["3 ours", "4 WPF", "2 H6"]),
+    (Size::MenuPadX, ["", "", ""]),
+    (Size::MenuLead, ["20 ours", "20 ours", "28 H6"]),
+    (Size::MenuBar, ["19 B-w311", "19 ours", "20 H6"]),
+    (Size::ToolBar, ["30 ours", "23 L-99", "28 H6"]),
+    (Size::StatusBar, ["20 ours", "20 H5", "23 H6"]),
+    (Size::SideItem, ["20 ours", "20 ours", "22 ours"]),
+    (Size::SideInset, ["", "", ""]),
+    (Size::SideIndent, ["", "19 H5", "19 H6"]),
+    (Size::RailItem, ["54 ours", "54 ours", "48 ours"]),
+    (Size::Rail, ["72 ours", "72 ours", "64 ours"]),
+    (Size::SideBar, ["180 ours", "180 ours", "200 ours"]),
+    (Size::NavigationBar, ["44 ours", "44 ours", "48 ours"]),
+    (Size::ScrollBar, ["17 B-w311", "16 ours", "17 H6"]),
+    (Size::CardPad, ["8 ours", "14 L-99", "9 L-7"]),
+    (Size::DialogPad, ["11 ours", "11 L-99", "11 L-7"]),
+    (Size::Gap, ["6 ours", "6 L-99", "7 L-7"]),
+    (Size::Spacing, ["8 ours", "11 L-99", "11 L-7"]),
+    (Size::CalendarDay, ["22 ours", "15 H5", "15 H6"]),
+    (Size::CalendarDayWidth, ["", "23 H5", "31 H6"]),
+];
+
 #[test]
-fn measures_and_caption_shapes() {
-    // docs: the mockup temas.js CLASSIC, w311 and w11; 17 px bars from w311/29;
-    // the 10/11 caption from w11/01
-    let table = [
-        (Size::Button, [24, 23, 32]),
-        (Size::ButtonMin, [75, 75, 75]),
-        (Size::Field, [22, 21, 32]),
-        (Size::Check, [13, 13, 13]),
-        (Size::Row, [18, 18, 32]),
-        (Size::ToolBar, [30, 44, 44]),
-        (Size::MenuBar, [20, 19, 30]),
-        (Size::ScrollBar, [17, 16, 17]),
-    ];
-    for (size, values) in table {
-        for ((theme, _, name), value) in looks().iter().zip(values) {
-            assert_eq!(theme.size(size), value, "{name} {size:?}");
+fn measures_have_a_source() {
+    for size in Size::ALL {
+        let row = MEASURES.iter().find(|m| m.0 == *size).map_or([""; 3], |m| m.1);
+        for ((theme, _, name), want) in looks().iter().zip(row) {
+            let got = theme.source(*size).map_or(String::new(), |tag| format!("{} {tag}", theme.size(*size)));
+            assert_eq!(got, want, "{name} {size:?}");
         }
     }
+}
+
+#[test]
+fn our_own_measures_are_listed() {
+    let text = include_str!("../ORIGEM-classic.md");
+    let section = text.split("## Measures without a source").nth(1).unwrap().split("\n## ").next().unwrap();
+    for ((theme, _, _), look) in looks().iter().zip(["- 3.11: ", "- 9x: ", "- 10/11: "]) {
+        let item = section.split(look).nth(1).unwrap().split("\n- ").next().unwrap();
+        let mut listed: Vec<String> = item.split('`').skip(1).step_by(2).map(String::from).collect();
+        let mut ours: Vec<String> = Size::ALL.iter().filter(|s| theme.source(**s) == Some("ours")).map(|s| s.name().into()).collect();
+        listed.sort();
+        ours.sort();
+        assert_eq!(listed, ours, "{look}");
+    }
+}
+
+#[test]
+fn fonts_and_corners() {
+    let text = |theme: Classic, role| {
+        let t = theme.text(role);
+        (t.faces[0], t.size, t.line, t.weight)
+    };
+    // L-7f and B-w95d: MS Sans Serif, 11 px, 13 high
+    assert_eq!(text(Classic::w9x(), TextRole::Body), ("MS Sans Serif", 11, 13, 400));
+    assert_eq!(text(Classic::w9x(), TextRole::Caption), ("MS Sans Serif", 11, 13, 700));
+    // H6: 9 pt, in the status bar and the menus too; w11/01 for the caption
+    for role in [TextRole::Body, TextRole::Small, TextRole::Menu, TextRole::Button] {
+        assert_eq!(text(Classic::w10(), role), ("Segoe UI", 12, 15, 400));
+    }
+    assert_eq!(text(Classic::w10(), TextRole::Title), ("Segoe UI", 16, 21, 400));
+    assert_eq!(text(Classic::w10(), TextRole::Caption), ("Segoe UI", 12, 16, 400));
+    for corner in Corner::ALL {
+        assert_eq!((Classic::w311().corner(*corner), Classic::w9x().corner(*corner)), (0, 0));
+    }
+    // no surface has the 8 of WinUI
+    assert!(Corner::ALL.iter().all(|c| Classic::w10().corner(*c) <= 4));
+    assert_eq!([Corner::Button, Corner::Check, Corner::Field, Corner::MenuItem].map(|c| Classic::w10().corner(c)), [4, 3, 2, 0]);
+}
+
+#[test]
+fn caption_shapes() {
     let w311 = Classic::w311().caption();
     assert!(w311.system_box && w311.centre_title && !w311.order.contains(&CaptionButton::Close));
     assert_eq!((w311.height, w311.width, w311.button_height, w311.border), (19, 19, 18, 4));
@@ -306,6 +488,8 @@ fn measures_and_caption_shapes() {
     assert_eq!(w10.align, CaptionAlign::Stretch { most: 48 });
     assert_eq!((w10.height, w10.width, w10.button_height, w10.gap, w10.border, w10.radius), (30, 45, 29, 1, 1, 8));
     assert_eq!(Classic::w10().metric(Metric::CaptionHeight), Some(31));
+    // the title bar of the older ones is never merged with the app
+    assert_eq!((w311.joins, w9x.joins, w10.joins), (false, false, true));
 }
 
 const STATES: [State; 9] = [
@@ -331,7 +515,433 @@ fn every_part_is_drawn_or_has_a_nearest() {
                 assert!(nearest(part, State::NONE).is_some(), "{name} {part:?}");
             }
         }
-        assert_eq!(theme.draws(Common::Switch { position: 0 }), theme == Classic::w10(), "{name}");
+        for own in [Common::Switch { position: 0 }, Common::MenuTitle] {
+            assert_eq!(theme.draws(own), theme == Classic::w10(), "{name} {own:?}");
+        }
+    }
+}
+
+/// Free pixels of `room` on each side of what is painted in `ink` inside it.
+fn margins(s: &Shot, room: Rect, ink: Rgb) -> [i32; 4] {
+    let pixels = (room[1]..room[3]).flat_map(|y| (room[0]..room[2]).map(move |x| s.at(x, y))).collect();
+    let inside = Shot { width: room[2] - room[0], height: room[3] - room[1], pixels };
+    let r = extent(&inside, |c| c == ink).expect("a mark");
+    [r[0], r[1], inside.width - r[2], inside.height - r[3]]
+}
+
+#[test]
+fn marks_are_in_the_exact_middle() {
+    const INK: Rgb = 0x0012_3456;
+    for scale in SCALES {
+        for (theme, _, name) in looks() {
+            // whole pixels, so that an edge is an edge
+            let theme = scaled(plain(theme), scale);
+            let mut colors = theme.default_colors().to_vec();
+            // window frame, window text, menu text, button text and highlight
+            for i in [6, 7, 8, 13, 18] {
+                colors[i] = rgb(INK);
+            }
+            let s = scale.stroke(1);
+            let mut filled = colors.clone();
+            filled.swap(13, 14);
+            let check = |part: Part, (w, h): (i32, i32), state: State, border: i32| {
+                // the marks of 10/11 are in the colour on the accent
+                let colors = if matches!(part, Part::CheckBox | Part::RadioButton) && theme.era() == uui_theme_era::ClassicEra::W10 { &filled } else { &colors };
+                let image = shot(w, h, BACK, |t| {
+                    theme.draw(t, part, [0, 0, w, h], state, colors);
+                });
+                let d = border * s;
+                let m = margins(&image, [d, d, w - d, h - d], INK);
+                assert_eq!((m[0], m[1]), (m[2], m[3]), "{name} {part:?} {state:?} {w}x{h} at {scale:?}");
+            };
+            let mark = scale.px(theme.size(Size::Check));
+            for side in [mark, mark + 1, scale.px(12), scale.px(16)] {
+                check(Part::CheckBox, (side, side), State::CHECKED, 2);
+                check(Part::RadioButton, (side, side), State::CHECKED, (side / 5 + s - 1) / s);
+            }
+            for (w, h) in [(17, 17), (16, 18), (15, 20), (18, 23)] {
+                let r = (scale.px(w), scale.px(h));
+                check(Part::DropButton, r, State::NONE, 3);
+                check(Part::MenuArrow, r, State::NONE, 0);
+                check(Part::MenuCheck, r, State::NONE, 0);
+                if theme.era() == uui_theme_era::ClassicEra::W10 {
+                    check(Part::Common(Common::TreeToggle), r, State::OPEN, 0);
+                    continue;
+                }
+                // the sign is in the exact middle of its box, and the box within
+                // half a pixel of that of its row
+                let image = shot(r.0, r.1, BACK, |t| {
+                    theme.draw(t, Part::Common(Common::TreeToggle), [0, 0, r.0, r.1], State::NONE, &colors);
+                });
+                let b = extent(&image, |c| c != BACK).unwrap();
+                let m = margins(&image, [b[0] + s, b[1] + s, b[2] - s, b[3] - s], INK);
+                assert_eq!((m[0], m[1]), (m[2], m[3]), "{name} tree sign at {scale:?}");
+                assert!((b[0] + b[2] - r.0).abs() <= 1 && (b[1] + b[3] - r.1).abs() <= 1, "{name} tree box at {scale:?}");
+            }
+            // the arrows of the scroll bars, between their own lines
+            for vertical in [false, true] {
+                for part in [ScrollPart::ArrowStart, ScrollPart::ArrowEnd] {
+                    let part = Part::Scroll { part, vertical };
+                    let (w, h) = theme.preferred(part).unwrap();
+                    let (w, h) = (scale.px(w), scale.px(h));
+                    if theme.era() == uui_theme_era::ClassicEra::W10 {
+                        // beside the line that keeps the bar off its content
+                        let image = mine(&theme, w, h, part, [0, 0, w, h], State::NEAR);
+                        let (x, y) = if vertical { (s, 0) } else { (0, s) };
+                        let r = extent(&image, |c| c == 0x858585).unwrap();
+                        assert_eq!((r[0] - x, r[1] - y), (w - r[2], h - r[3]), "{part:?} at {scale:?}");
+                        let thumb = Part::Scroll { part: ScrollPart::Thumb, vertical };
+                        for state in [State::NONE, State::NEAR] {
+                            let bar = extent(&mine(&theme, w, h, thumb, [0, 0, w, h], state), |c| c == 0x858585).unwrap();
+                            assert_eq!((bar[0] - x, bar[1] - y), (w - bar[2], h - bar[3]), "{thumb:?} {state:?} at {scale:?}");
+                        }
+                        continue;
+                    }
+                    if theme.era() != uui_theme_era::ClassicEra::W311 {
+                        check(part, (w, h), State::NONE, 2);
+                        continue;
+                    }
+                    // one side has no line: the track draws it
+                    let image = shot(w, h, BACK, |t| {
+                        theme.draw(t, part, [0, 0, w, h], State::NONE, &colors);
+                    });
+                    let room = match part {
+                        Part::Scroll { part: ScrollPart::ArrowStart, vertical: true } => [s, s, w - s, h],
+                        Part::Scroll { part: ScrollPart::ArrowStart, .. } => [s, s, w, h - s],
+                        Part::Scroll { vertical: true, .. } => [s, 0, w - s, h - s],
+                        _ => [0, s, w - s, h - s],
+                    };
+                    let m = margins(&image, room, INK);
+                    assert_eq!((m[0], m[1]), (m[2], m[3]), "{name} {part:?} at {scale:?}");
+                }
+            }
+            // the frame of 10/11 is measured, with its glyph half a pixel off
+            if theme != scaled(plain(Classic::w10()), scale) {
+                let shape = theme.caption().scaled(scale);
+                for button in [CaptionButton::Maximize, CaptionButton::Restore, CaptionButton::Close, CaptionButton::Help] {
+                    check(Part::CaptionButton(button), (shape.button_height + scale.px(2), shape.button_height), State::NONE, 0);
+                    check(Part::CaptionButton(button), (shape.button_height + 1, shape.button_height), State::NONE, 0);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn round_marks_share_one_centre() {
+    use uui_testkit::marks::weight_centre;
+    for scale in SCALES {
+        let theme = scaled(Classic::w10(), scale);
+        let side = scale.px(20);
+        let paint = |part, size, s| part_shot(&theme, part, size, s, BACK);
+        let middle = |w: i32, h: i32| ((2 * MARGIN + w) * 32, (2 * MARGIN + h) * 32);
+        let near = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs() <= 1 && (a.1 - b.1).abs() <= 1;
+        let blank = shot(side + 2 * MARGIN, side + 2 * MARGIN, BACK, |_| {});
+        for s in [State::NONE, State::CHECKED, State::CHECKED.with(State::HOT)] {
+            let ring = weight_centre(&blank, &paint(Part::RadioButton, (side, side), s)).unwrap();
+            assert!(near(ring, middle(side, side)), "{s:?} {ring:?} at {scale:?}");
+        }
+        let thumb = weight_centre(&blank, &paint(Part::Common(Common::SliderThumb), (side, side), State::NONE)).unwrap();
+        assert!(near(thumb, middle(side, side)), "{thumb:?} at {scale:?}");
+        // a state does not change the mark of a check box; with the mark in the
+        // colour of the box only the box is left
+        let mut bare = theme.clone();
+        let accent = theme.color(ColorRole::Accent);
+        assert!(bare.set_token("uui.color.on-accent", Some(Value::Color(accent))));
+        let without = |s: State| part_shot(&bare, Part::CheckBox, (side, side), s.with(State::CHECKED), BACK);
+        let tick = |s: State| weight_centre(&without(s), &paint(Part::CheckBox, (side, side), s.with(State::CHECKED)));
+        assert!(near(tick(State::NONE).unwrap(), tick(State::HOT).unwrap()), "{scale:?}");
+        // the tick between its own ends
+        let on = paint(Part::CheckBox, (side, side), State::CHECKED);
+        let off = without(State::NONE);
+        let mut only = on.clone();
+        only.pixels.iter_mut().zip(&off.pixels).for_each(|(a, b)| *a = u32::from(a != b));
+        let r = extent(&only, |c| c == 1).unwrap();
+        let all = 2 * MARGIN + side;
+        assert!((r[0] + r[2] - all).abs() <= 1 && (r[1] + r[3] - all).abs() <= 1, "{r:?} in {all} at {scale:?}");
+    }
+}
+
+#[test]
+fn the_groove_of_a_slider_shares_the_middle_of_its_thumb() {
+    for scale in SCALES {
+        for (theme, _, name) in looks() {
+            let theme = scaled(plain(theme), scale);
+            let (w, h) = (scale.px(60), scale.px(theme.size(Size::SliderTrack)));
+            let ends = |part: Part, w: i32, h: i32| {
+                let r = extent(&part_shot(&theme, part, (w, h), State::NONE, BACK), |c| c != BACK).unwrap();
+                (r[1] - MARGIN, r[3] - MARGIN)
+            };
+            let groove = ends(Part::Common(Common::SliderTrack { value: 0 }), w, h);
+            assert_eq!(groove.0 + groove.1, h, "{name} at {scale:?}");
+        }
+    }
+}
+
+#[test]
+fn w10_marks_what_is_chosen_with_a_fill_and_a_line() {
+    let theme = Classic::w10();
+    let look = |part, s| {
+        let image = part_shot(&theme, Part::Common(part), (81, 40), s, BACK);
+        // the two sides are equal: there is no bar at the start
+        let at = |x| image.at(MARGIN + x, MARGIN + 20);
+        assert!((0..40).all(|x| at(x) == at(80 - x)), "{part:?}");
+        (at(40), at(0))
+    };
+    let (on, idle) = ((0xCCE8FF, 0x0078D4), (0xD9D9D9, 0x949494));
+    for part in [Common::SideItem, Common::RailItem, Common::NavigationItem] {
+        assert_eq!(look(part, State::SELECTED), on, "{part:?}");
+    }
+    // a list that does not have the focus turns grey
+    for part in [Common::ListRow, Common::CalendarDay] {
+        assert_eq!(look(part, State::SELECTED), idle, "{part:?}");
+        assert_eq!(look(part, State::SELECTED.with(State::EMPHASIZED)), on, "{part:?}");
+    }
+}
+
+/// The table "Colours read on the host" of `ORIGEM-classic.md`: the middle of
+/// the part and the middle of its top line.
+#[test]
+fn w10_controls_have_the_colours_read_on_the_host() {
+    let c = Part::Common;
+    let bar = |part| Part::Scroll { part, vertical: true };
+    let button = [(State::NONE, 0xFDFDFD, 0xD0D0D0), (State::HOT, 0xE0EEF9, 0x0078D4), (State::PUSHED, 0xCCE4F7, 0x005499), (State::DEFAULT, 0xFDFDFD, 0x0078D4), (State::DISABLED, 0xF9F9F9, 0xE9E9E9)];
+    let mark = [(State::NONE, 0xF3F3F3, 0x626262), (State::HOT, 0xEAEAEA, 0x626262), (State::PUSHED, 0xE2E2E2, 0xC3C3C3), (State::DISABLED, 0xF9F9F9, 0xC3C3C3)];
+    let tool = [(State::HOT, 0xE5F3FF, 0xCCE8FF), (State::PUSHED, 0xCCE8FF, 0x99D1FF), (State::CHECKED, 0xCCE8FF, 0x99D1FF)];
+    let head = [(State::NONE, 0xFFFFFF, 0xFFFFFF), (State::HOT, 0xD9EBF9, 0xD9EBF9), (State::PUSHED, 0xBCDCF4, 0xBCDCF4)];
+    let tab = [(State::SELECTED, 0xF9F9F9, 0xE5E5E5)];
+    let thumb = [(State::NONE, 0x007AD9, 0x007AD9), (State::HOT, 0x171717, 0x171717), (State::PUSHED, 0xCCCCCC, 0xCCCCCC)];
+    // the corner of the frame that `check` reads is one of the quiet sides
+    let text = [(State::NONE, 0xFFFFFF, 0xECECEC), (State::FOCUSED, 0xFFFFFF, 0xECECEC), (State::DISABLED, 0xF0F0F0, 0xECECEC)];
+    let field = [(State::NONE, 0xFFFFFF, 0x8D8D8D), (State::FOCUSED, 0xFFFFFF, 0x0078D4), (State::DISABLED, 0xF0F0F0, 0xC8C8C8)];
+    let one = |face, line| [(State::NONE, face, line)];
+    let mut listed = Vec::new();
+    let mut check = |part: Part, inset: i32, cases: &[(State, Rgb, Rgb)]| {
+        for (s, face, line) in cases {
+            let image = mine(&Classic::w10(), 60, 30, part, [0, 0, 60, 30], *s);
+            assert_eq!((image.at(30, 14), image.at(30, inset)), (*face, *line), "{part:?} {s:?}");
+            listed.extend([*face, *line]);
+        }
+    };
+    check(Part::PushButton, 1, &button);
+    check(Part::CheckBox, 0, &mark);
+    check(c(Common::IconButton(IconButtonKind::Standard)), 0, &tool);
+    check(c(Common::ColumnHeader(Place::Last)), 0, &head);
+    check(c(Common::Tab(Place::Only)), 0, &tab);
+    check(c(Common::SliderThumb), 0, &thumb);
+    check(c(Common::Field { kind: FieldKind::Outlined, notch: None }), 0, &text);
+    check(c(Common::Combo { kind: FieldKind::Outlined, notch: None }), 0, &field);
+    check(c(Common::ListFrame), 0, &field);
+    let list = [(State::NONE, 0xFDFDFD, 0xD2D2D2), (State::HOT, 0xE5F1FB, 0x0078D4), (State::OPEN, 0xCCE4F7, 0x005FB7), (State::DISABLED, 0xFAFAFA, 0xEAEAEA)];
+    check(c(Common::Select { kind: FieldKind::Outlined, notch: None }), 0, &list);
+    check(c(Common::TabPanel), 0, &one(0xF9F9F9, 0xE5E5E5));
+    check(c(Common::Tooltip), 0, &one(0xF9F9F9, 0xE5E5E5));
+    check(c(Common::StatusBar), 0, &one(0xF0F0F0, 0xD7D7D7));
+    check(c(Common::Progress { value: 0 }), 0, &one(0xE6E6E6, 0xBCBCBC));
+    check(c(Common::Progress { value: 1000 }), 1, &one(0x0F7B0F, 0x0F7B0F));
+    check(Part::MenuItem, 0, &[(State::HOT, 0x95CDFB, 0x95CDFB)]);
+    check(bar(ScrollPart::Track), 0, &one(0xF0F0F0, 0xF0F0F0));
+    let text = include_str!("../ORIGEM-classic.md");
+    for color in listed {
+        assert!(text.contains(&format!("{color:06x}")), "{color:06x} is not in ORIGEM");
+    }
+}
+
+/// At rest a thumb 2 wide and no arrows; with the pointer over any part of the
+/// bar, 6 wide and arrows. Measured on the host (`ORIGEM-classic.md`).
+#[test]
+fn w10_scroll_bar_opens_with_the_pointer_over_it() {
+    let theme = Classic::w10();
+    let part = |part, state| mine(&theme, 17, 17, Part::Scroll { part, vertical: true }, [0, 0, 17, 17], state);
+    let wide = |state| (0..17).filter(|x| part(ScrollPart::Thumb, state).at(*x, 8) == 0x858585).count();
+    assert_eq!((wide(State::NONE), wide(State::NEAR)), (2, 6));
+    for arrow in [ScrollPart::ArrowStart, ScrollPart::ArrowEnd] {
+        assert_eq!(part(arrow, State::NONE).pixels, part(ScrollPart::Track, State::NONE).pixels);
+        assert_ne!(part(arrow, State::NEAR).pixels, part(ScrollPart::Track, State::NEAR).pixels);
+    }
+    // the older bars do not change with the pointer
+    for theme in [Classic::w9x(), Classic::w311()] {
+        let part = |state| mine(&theme, 17, 17, Part::Scroll { part: ScrollPart::Thumb, vertical: true }, [0, 0, 17, 17], state);
+        assert_eq!(part(State::NONE).pixels, part(State::NEAR).pixels);
+    }
+}
+
+/// One line between two tabs, and one at each end of the row.
+#[test]
+fn w10_tabs_share_the_line_between_them() {
+    let theme = Classic::w10();
+    for chosen in 0..3 {
+        let image = shot(90, 21, BACK, |t| {
+            for i in 0..3 {
+                let state = State::NONE.when(i == chosen, State::SELECTED).when(i == chosen + 1, State::AFTER_SELECTED);
+                let x = i as i32 * 30;
+                draw(&theme, t, Part::Common(Common::Tab(Place::of(i, 3))), [x, 0, x + 30, 21], state);
+            }
+        });
+        let lines: Vec<i32> = (0..90).filter(|x| image.at(*x, 12) == 0xE5E5E5).collect();
+        let after = |i: i32| if i as usize == chosen + 1 { 30 * i - 1 } else { 30 * i };
+        assert_eq!(lines, [0, after(1), after(2), 89], "{chosen}");
+    }
+}
+
+/// On a white pane and on the window, the four edges are seen.
+#[test]
+fn a_filled_card_is_a_whole_box() {
+    for theme in [Classic::w9x(), Classic::w10()] {
+        for back in [ColorRole::View, ColorRole::Window] {
+            let back = theme.color(back);
+            let s = part_shot(&theme, Part::Common(Common::Card(CardKind::Filled)), (40, 30), State::NONE, back);
+            let (w, h) = (2 * MARGIN + 40, 2 * MARGIN + 30);
+            let inside = s.at(w / 2, h / 2);
+            for (x, y) in [(MARGIN, h / 2), (w / 2, MARGIN), (MARGIN + 38, h / 2), (w / 2, MARGIN + 28)] {
+                let line = (0..2).map(|d| s.at(if x > w / 2 { x + d } else { x }, if y > h / 2 { y + d } else { y }));
+                assert!(line.clone().any(|c| luma(back) - luma(c) >= 18 || luma(inside) - luma(c) >= 30), "{} {x},{y}", theme.name());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_badge_shows_on_a_chosen_item() {
+    for (theme, _, name) in looks() {
+        let image = shot(60, 30, BACK, |t| {
+            draw(&theme, t, Part::Common(Common::SideItem), [0, 0, 60, 30], State::SELECTED);
+            draw(&theme, t, Part::Common(Common::Badge), [20, 8, 40, 22], State::NONE);
+        });
+        let beside = image.at(17, 15);
+        assert!((20..40).any(|x| image.at(x, 15) != beside), "{name}");
+    }
+}
+
+#[test]
+fn an_error_can_be_read_on_a_window() {
+    for (theme, _, name) in looks() {
+        let (error, window) = (theme.color(ColorRole::Error), theme.color(ColorRole::Window));
+        assert!((luma(error) - luma(window)).abs() > 110, "{name}");
+    }
+}
+
+#[test]
+fn bevels_grow_by_whole_pixels() {
+    let parts = [
+        Part::PushButton,
+        Part::GroupBox,
+        Part::FieldFrame,
+        Part::Edge(Edge { outer: Bevel::Raised, inner: Bevel::Sunken, sides: Sides::ALL, fill: true }),
+        Part::MenuPopup,
+        Part::WindowBorder { kind: BorderKind::Fixed, width: 4 },
+        Part::Common(Common::ColumnHeader(Place::Middle)),
+        Part::Common(Common::TabPanel),
+        Part::Common(Common::Tab(Place::Only)),
+        Part::Common(Common::StatusBar),
+        Part::Common(Common::IconButton(IconButtonKind::Standard)),
+        Part::Common(Common::Dialog { foot: 0 }),
+    ];
+    let grow = |part: Part, n: i32| match part {
+        Part::WindowBorder { kind, width } => Part::WindowBorder { kind, width: width * n },
+        other => other,
+    };
+    for (theme, _, name) in &looks()[..2] {
+        for n in [2, 3] {
+            let big = scaled(theme.clone(), Scale::ratio(n as u32, 1));
+            for part in parts {
+                for s in [State::NONE, State::PUSHED, State::DEFAULT, State::SELECTED] {
+                    let one = mine(theme, 40, 30, part, [4, 4, 34, 24], s);
+                    let want = shot(40 * n, 30 * n, BACK, |t| {
+                        for (i, p) in one.pixels.iter().enumerate() {
+                            let (x, y) = (i as i32 % 40 * n, i as i32 / 40 * n);
+                            t.fill([x, y, x + n, y + n], *p);
+                        }
+                    });
+                    same(&mine(&big, 40 * n, 30 * n, grow(part, n), [4 * n, 4 * n, 34 * n, 24 * n], s), &want, &format!("{name} {part:?} {s:?} x{n}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tokens_change_the_drawing() {
+    let has = |theme: &Classic, part: Part, s: State, color: Rgb| mine(theme, 60, 30, part, [2, 2, 58, 28], s).pixels.contains(&color);
+    const NEW: Rgb = 0x0021_4365;
+    let with = |theme: &Classic, name: &str| {
+        let mut theme = theme.clone();
+        assert!(theme.set_token(name, Some(Value::Color(NEW))));
+        theme
+    };
+    for (theme, _, name) in looks() {
+        let accent = with(&theme, "uui.color.accent");
+        for (part, s) in [
+            (Common::Progress { value: 500 }, State::NONE),
+            (Common::Badge, State::NONE),
+            (Common::ProgressRing { value: 500 }, State::NONE),
+            (Common::CalendarDay, State::DEFAULT),
+        ] {
+            assert!(has(&accent, Part::Common(part), s, NEW), "{name} {part:?}");
+        }
+        assert!(!has(&accent, Part::Common(Common::ListRow), State::SELECTED, NEW) || theme == Classic::w10(), "{name}: the accent is not the selection");
+        let selection = with(&theme, "uui.color.selection");
+        for part in [Part::Common(Common::ListRow), Part::Common(Common::SideItem), Part::MenuItem] {
+            assert!(has(&selection, part, State::SELECTED, NEW), "{name} {part:?}");
+            let on = with(&selection, "uui.color.on-selection");
+            assert_eq!(rgb(on.label(part, State::SELECTED, on.default_colors()).color), NEW, "{name} {part:?}");
+        }
+        for (token, part) in [
+            ("uui.color.line", Part::Common(Common::Divider)),
+            ("uui.color.window", Part::DialogFace),
+            ("uui.color.side-bar", Part::Common(Common::SideBar)),
+            ("uui.color.view", Part::Common(Common::Tooltip)),
+        ] {
+            assert!(has(&with(&theme, token), part, State::NONE, NEW), "{name} {token}");
+        }
+        assert!(has(&with(&theme, "uui.color.error"), Part::Common(Common::Field { kind: FieldKind::Outlined, notch: None }), State::ERROR, NEW));
+        let text = with(&theme, "uui.color.text");
+        assert_eq!(rgb(text.label(Part::PushButton, State::NONE, text.default_colors()).color), NEW, "{name}");
+        // and back
+        let mut undone = accent.clone();
+        assert!(undone.set_token("uui.color.accent", None));
+        assert_eq!(undone, theme, "{name}");
+        let mut wide = theme.clone();
+        assert!(wide.set_token("uui.size.check", Some(Value::Px(30))));
+        assert_eq!(wide.preferred(Part::CheckBox), Some((30, 30)), "{name}");
+    }
+    let mut round = Classic::w10();
+    assert!(round.set_token("uui.corner.button", Some(Value::Px(12))));
+    let r = [0, 0, 40, 32];
+    assert_ne!(mine(&round, 40, 32, Part::PushButton, r, State::NONE), mine(&Classic::w10(), 40, 32, Part::PushButton, r, State::NONE));
+    for theme in [Classic::w311(), Classic::w10()] {
+        let mut flat = theme.clone();
+        assert!(flat.set_token("uui.effect.shadow", Some(Value::Number(0))));
+        let below = |t: &Classic| mine(t, 40, 40, Part::MenuPopup, [4, 4, 30, 30], State::NONE).at(17, 30);
+        assert_eq!(below(&flat), BACK);
+        assert_ne!(below(&theme), BACK);
+    }
+}
+
+#[test]
+fn every_scale_paints_in_tiles_and_within_the_spill() {
+    for scale in SCALES {
+        for (theme, _, name) in looks() {
+            let theme = scaled(theme, scale);
+            let spill = scale.px(theme.spill());
+            let (w, h) = (scale.px(60), scale.px(36));
+            let r = [spill + 1, spill + 1, spill + 1 + w, spill + 1 + h];
+            let size = (w + 2 * spill + 2, h + 2 * spill + 2);
+            for part in every_part() {
+                if matches!(part, Part::Common(c) if !theme.draws(c)) {
+                    continue;
+                }
+                for s in [State::ACTIVE, State::ACTIVE.with(State::SELECTED).with(State::CHECKED).with(State::FOCUSED), State::ACTIVE.with(State::HOT)] {
+                    let whole = assert_tiles_equal(size, (37, 29), &format!("{name} {part:?} {s:?} at {scale:?}"), |t| {
+                        draw(&theme, t, part, r, s);
+                    });
+                    let edge = (0..size.0).flat_map(|x| [(x, 0), (x, size.1 - 1)]).chain((0..size.1).flat_map(|y| [(0, y), (size.0 - 1, y)]));
+                    for (x, y) in edge {
+                        assert_eq!(whole.at(x, y), uui_testkit::every::BACK, "{name} {part:?} at {scale:?} leaves its spill");
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -351,7 +961,7 @@ fn clipped_tiles_equal_the_whole() {
                 // only floating surfaces paint outside their rectangle
                 let floating = matches!(
                     part,
-                    Part::MenuPopup | Part::Common(Common::Dialog | Common::Tooltip | Common::Snackbar | Common::Card(_))
+                    Part::MenuPopup | Part::Common(Common::Dialog { .. } | Common::Tooltip | Common::Snackbar | Common::Card(_))
                 );
                 if !floating {
                     let outside = (0..w * h).any(|i| {
@@ -377,7 +987,7 @@ fn labels_are_readable_on_their_parts() {
         Common::Button(ButtonKind::Text),
         Common::Fab,
         Common::IconButton(IconButtonKind::Standard),
-        Common::Tab,
+        Common::Tab(Place::Only),
         Common::Segment(Place::Middle),
         Common::Chip,
         Common::Badge,
@@ -385,10 +995,10 @@ fn labels_are_readable_on_their_parts() {
         Common::SideItem,
         Common::RailItem,
         Common::NavigationItem,
-        Common::ColumnHeader,
+        Common::ColumnHeader(Place::Middle),
         Common::Card(CardKind::Filled),
         Common::Tooltip,
-        Common::Dialog,
+        Common::Dialog { foot: 0 },
         Common::Snackbar,
         Common::ExpanderHeader,
         Common::Field { kind: FieldKind::Outlined, notch: None },
@@ -417,6 +1027,91 @@ fn labels_are_readable_on_their_parts() {
     }
 }
 
+/// The colours an app gives for a dark window.
+fn dark() -> Classic {
+    let mut theme = Classic::w10();
+    for (name, color) in [("window", 0x20_2020), ("side-bar", 0x20_2020), ("view", 0x2B_2B2B), ("text", 0xFF_FFFF), ("text-disabled", 0x80_8080), ("line", 0x50_5050)] {
+        assert!(theme.set_token(&format!("uui.color.{name}"), Some(Value::Color(color))));
+    }
+    theme
+}
+
+/// With dark colours, from tokens or from the table of the caller, every
+/// control still stands out from the window and its text can be read.
+#[test]
+fn w10_follows_dark_colours() {
+    let c = Part::Common;
+    let mut table = Classic::w10().default_colors().to_vec();
+    for (i, color) in [(4, 0x20_2020), (5, 0x2B_2B2B), (7, 0xFF_FFFF), (8, 0xFF_FFFF), (15, 0x20_2020), (18, 0xFF_FFFF)] {
+        table[i] = color;
+    }
+    let (tuned, plain) = (dark(), Classic::w10());
+    let states = [State::NONE, State::HOT, State::PUSHED, State::SELECTED, State::SELECTED.with(State::EMPHASIZED), State::CHECKED, State::OPEN];
+    for (theme, colors) in [(&tuned, tuned.default_colors()), (&plain, table.as_slice())] {
+        let back = 0x20_2020;
+        let paint = |part, s| {
+            shot(60, 30, back, |t| {
+                theme.draw(t, part, [4, 2, 56, 28], s, colors);
+            })
+        };
+        // what has a line or a face at rest
+        for part in [
+            Part::PushButton,
+            Part::CheckBox,
+            Part::RadioButton,
+            Part::GroupBox,
+            c(Common::Chip),
+            c(Common::Segment(Place::Only)),
+            c(Common::Switch { position: 0 }),
+            c(Common::Field { kind: FieldKind::Outlined, notch: None }),
+            c(Common::Select { kind: FieldKind::Outlined, notch: None }),
+            c(Common::Card(CardKind::Filled)),
+            c(Common::Progress { value: 0 }),
+            c(Common::SliderTrack { value: 500 }),
+        ] {
+            let image = paint(part, State::NONE);
+            let most = image.pixels.iter().map(|p| (luma(*p) - luma(back)).abs()).max().unwrap();
+            assert!(most >= 20, "{part:?} is lost on a dark window: {most}");
+        }
+        for part in [
+            Part::PushButton,
+            Part::MenuItem,
+            c(Common::Button(ButtonKind::Text)),
+            c(Common::IconButton(IconButtonKind::Standard)),
+            c(Common::Chip),
+            c(Common::Tab(Place::Only)),
+            c(Common::ListRow),
+            c(Common::SideItem),
+            c(Common::CalendarDay),
+            c(Common::ColumnHeader(Place::Only)),
+            c(Common::Card(CardKind::Filled)),
+            c(Common::Select { kind: FieldKind::Outlined, notch: None }),
+        ] {
+            for s in states {
+                let (face, ink) = (paint(part, s).at(30, 8), rgb(theme.label(part, s, colors).color));
+                assert!((luma(ink) - luma(face)).abs() > 100, "{part:?} {s:?}: {ink:06X} on {face:06X}");
+            }
+        }
+        // the frame has its own dark colours, w11/01 §4.0
+        let title = c(Common::WindowBack { caption: 20, border: 1 });
+        assert_eq!((paint(title, State::ACTIVE).at(30, 12), rgb(theme.label(title, State::ACTIVE, colors).color)), (0x20_2020, 0xFF_FFFF));
+        assert!(paint(Part::CaptionButton(CaptionButton::Close), State::ACTIVE).pixels.contains(&0xFF_FFFF));
+    }
+    assert!(luma(tuned.color(ColorRole::Link)) > 140 && luma(tuned.color(ColorRole::Error)) > 90);
+}
+
+/// A light colour of the app for the contents washes the accent, and the
+/// default colours give what was read on the host.
+#[test]
+fn w10_washes_go_towards_the_contents() {
+    let row = |theme: &Classic| mine(theme, 40, 20, Part::Common(Common::ListRow), [0, 0, 40, 20], State::HOT).at(20, 10);
+    let mut cream = Classic::w10();
+    assert!(cream.set_token("uui.color.view", Some(Value::Color(0xFF_F4D8))));
+    assert_eq!(row(&Classic::w10()), 0xE5F3FF);
+    let got = row(&cream);
+    assert!(got >> 16 > (got & 0xFF), "{got:06X} is not a shade of the cream");
+}
+
 // ----- sheets -----
 
 /// Blocks for letters: the sheets have no font.
@@ -430,6 +1125,7 @@ fn words(t: &mut dyn Target, x: i32, y: i32, text: &str, color: Rgb) {
 }
 
 struct Sheet<'a> {
+    /// At its scale; the places on the sheet are in logical pixels.
     theme: Classic,
     t: &'a mut dyn Target,
 }
@@ -440,13 +1136,18 @@ impl Sheet<'_> {
             Part::Common(c) if !self.theme.draws(c) => nearest(part, s).unwrap(),
             _ => (part, s),
         };
+        let r = self.at(r);
         draw(&self.theme, self.t, part, r, s);
+    }
+
+    fn at(&self, r: Rect) -> Rect {
+        r.map(|v| self.theme.tuning().scale.px(v))
     }
 
     fn labelled(&mut self, part: Part, r: Rect, s: State, text: &str) {
         self.part(part, r, s);
         let look = self.theme.label(part, s, self.theme.default_colors());
-        let c = self.theme.content(part, r, s);
+        let c = self.theme.content(part, self.at(r), s);
         let x = (c[0] + c[2] - text.len() as i32 * 5) / 2;
         let y = (c[1] + c[3]) / 2;
         if let Some(light) = look.emboss {
@@ -466,7 +1167,7 @@ const COLUMNS: [State; 6] = [
 ];
 
 fn controls(sheet: &mut Sheet<'_>) {
-    let theme = sheet.theme;
+    let theme = sheet.theme.clone();
     let height = theme.size(Size::Button);
     let mut y = 8;
     let at = |col: usize, y: i32, w: i32, h: i32| {
@@ -486,13 +1187,14 @@ fn controls(sheet: &mut Sheet<'_>) {
         let b = theme.size(Size::IconButton);
         let r = at(i, y, b, b);
         sheet.labelled(Part::Common(Common::IconButton(IconButtonKind::Standard)), r, s, "I");
-        let r = [r[0] + 30, y + 2, r[0] + 70, y + 2 + theme.size(Size::Chip)];
+        let r = [r[0] + b + 4, y + 2, r[0] + b + 40, y + 2 + theme.size(Size::Chip)];
         sheet.labelled(Part::Common(Common::Chip), r, if s == State::SELECTED { State::CHECKED } else { s }, "Chip");
-        let r = [r[2] + 4, r[1], r[2] + 44, r[3]];
+        let r = [r[2] + 3, r[1], r[2] + 37, r[3]];
         sheet.labelled(Part::Common(Common::Segment(Place::Only)), r, s, "Seg");
     }
     y += theme.size(Size::IconButton) + 8;
     // check, radio, switch, unchecked and checked
+    let side = theme.size(Size::Check);
     for (i, s) in COLUMNS.into_iter().enumerate() {
         let s = if s == State::SELECTED { State::CHECKED } else { s };
         let mut x = at(i, y, 0, 0)[0];
@@ -503,29 +1205,44 @@ fn controls(sheet: &mut Sheet<'_>) {
             (Part::RadioButton, s),
             (Part::RadioButton, s.with(State::CHECKED)),
         ] {
-            sheet.part(part, [x, y, x + 13, y + 13], s);
+            sheet.part(part, [x, y, x + side, y + side], s);
             if s.has(State::FOCUSED) {
                 // the component puts the dots around the label
-                sheet.part(Part::FocusRect, [x - 2, y - 2, x + 15, y + 15], State::NONE);
+                sheet.part(Part::FocusRect, [x - 2, y - 2, x + side + 2, y + side + 2], State::NONE);
             }
-            x += 19;
+            x += side + 4;
         }
         let (w, h) = (theme.size(Size::SwitchWidth), theme.size(Size::SwitchHeight));
         for (k, position) in [0, 1000].into_iter().enumerate() {
             let x = at(i, y, 0, 0)[0] + k as i32 * (w + 8);
-            sheet.part(Part::Common(Common::Switch { position }), [x, y + 20, x + w, y + 20 + h], s.without(State::CHECKED));
+            sheet.part(Part::Common(Common::Switch { position }), [x, y + side + 7, x + w, y + side + 7 + h], s.without(State::CHECKED));
         }
     }
-    y += 26 + theme.size(Size::SwitchHeight);
+    y += side + 13 + theme.size(Size::SwitchHeight);
     // fields and drop button
     for (i, s) in [State::NONE, State::HOT, State::PUSHED, State::FOCUSED, State::ERROR, State::DISABLED].into_iter().enumerate() {
-        let r = at(i, y, 112, theme.size(Size::Field));
-        let part = Part::Common(Common::Field { kind: FieldKind::Outlined, notch: None });
+        let mut r = at(i, y, 112, theme.size(Size::Field));
+        let flat = theme.era() == uui_theme_era::ClassicEra::W10;
+        let mut part = Part::Common(Common::Field { kind: FieldKind::Outlined, notch: None });
+        if flat {
+            // a number, and then a combo box in what is left
+            let number = [r[0], r[1], r[0] + 54, r[3]];
+            sheet.part(part, number, s);
+            let half = (r[3] - r[1] - 2) / 2;
+            for up in [true, false] {
+                let y = if up { r[1] + 1 } else { r[3] - 1 - half };
+                sheet.part(Part::Common(Common::SpinButton { up }), [number[2] - 18, y, number[2] - 1, y + half], s);
+            }
+            part = Part::Common(Common::Combo { kind: FieldKind::Outlined, notch: None });
+            r[0] += 58;
+        }
         sheet.part(part, r, s);
         let ink = rgb(theme.label(part, s, theme.default_colors()).color);
-        words(sheet.t, r[0] + 5, (r[1] + r[3]) / 2, "Text", ink);
-        let inset = theme.content(part, r, s)[0] - r[0];
-        sheet.part(Part::DropButton, [r[2] - 18 - inset, r[1] + inset, r[2] - inset, r[3] - inset], s);
+        let b = sheet.at(r);
+        words(sheet.t, b[0] + 5, (b[1] + b[3]) / 2, "Text", ink);
+        let inset = if flat { 1 } else { theme.content(part, r, s)[0] - r[0] };
+        let width = if flat { 16 } else { 18 };
+        sheet.part(Part::DropButton, [r[2] - width - inset, r[1] + inset, r[2] - inset, r[3] - inset], s);
     }
     y += theme.size(Size::Field) + 10;
     // slider, progress, rings
@@ -533,25 +1250,25 @@ fn controls(sheet: &mut Sheet<'_>) {
         let track = at(i, y, 112, theme.size(Size::SliderTrack));
         sheet.part(Part::Common(Common::SliderTrack { value: 400 }), track, s);
         let (w, h) = (theme.size(Size::SliderThumb), theme.size(Size::SliderThumbHeight));
-        let (x, cy) = (track[0] + 40, (track[1] + track[3]) / 2);
-        sheet.part(Part::Common(Common::SliderThumb), [x, cy - h / 2, x + w, cy - h / 2 + h], s);
-        let bar = at(i, y + 28, 112, theme.size(Size::Progress));
+        let (x, top) = (track[0] + 40, (track[1] + track[3] - h).div_euclid(2));
+        sheet.part(Part::Common(Common::SliderThumb), [x, top, x + w, top + h], s);
+        let bar = at(i, y + 34, 112, theme.size(Size::Progress));
         let part = if i == 4 { Common::ProgressBusy { phase: 128 } } else { Common::Progress { value: 650 } };
         sheet.part(Part::Common(part), bar, s);
         let x = at(i, y + 48, 0, 0)[0];
-        sheet.part(Part::Common(Common::ProgressRing { value: 700 }), [x, y + 48, x + 28, y + 76], s);
-        sheet.part(Part::Common(Common::ProgressRingBusy { phase: 40 }), [x + 34, y + 48, x + 62, y + 76], s);
-        sheet.part(Part::Common(Common::Badge), [x + 68, y + 52, x + 86, y + 68], s);
-        sheet.part(Part::Common(Common::TreeToggle), [x + 90, y + 50, x + 100, y + 70], s);
-        sheet.part(Part::Common(Common::TreeToggle), [x + 102, y + 50, x + 112, y + 70], s.with(State::OPEN));
+        sheet.part(Part::Common(Common::ProgressRing { value: 700 }), [x, y + 54, x + 28, y + 82], s);
+        sheet.part(Part::Common(Common::ProgressRingBusy { phase: 40 }), [x + 34, y + 54, x + 62, y + 82], s);
+        sheet.part(Part::Common(Common::Badge), [x + 68, y + 58, x + 86, y + 74], s);
+        sheet.part(Part::Common(Common::TreeToggle), [x + 88, y + 56, x + 99, y + 76], s);
+        sheet.part(Part::Common(Common::TreeToggle), [x + 101, y + 56, x + 112, y + 76], s.with(State::OPEN));
     }
-    y += 84;
+    y += 90;
     // tabs over their panel
     sheet.part(Part::Common(Common::TabStrip), [10, y, 750, y + theme.size(Size::Tab)], State::NONE);
     sheet.part(Part::Common(Common::TabPanel), [10, y + theme.size(Size::Tab), 750, y + theme.size(Size::Tab) + 22], State::NONE);
     for (i, s) in COLUMNS.into_iter().enumerate() {
         let x = 12 + i as i32 * 70;
-        sheet.labelled(Part::Common(Common::Tab), [x, y, x + 66, y + theme.size(Size::Tab)], s, "Tab");
+        sheet.labelled(Part::Common(Common::Tab(Place::Only)), [x, y, x + 66, y + theme.size(Size::Tab)], s, "Tab");
     }
     y += theme.size(Size::Tab) + 30;
     // rows: list, side, rail, header, calendar
@@ -559,8 +1276,8 @@ fn controls(sheet: &mut Sheet<'_>) {
         (Common::ListRow, theme.size(Size::Row)),
         (Common::SideItem, theme.size(Size::SideItem)),
         (Common::RailItem, 34),
-        (Common::ColumnHeader, theme.size(Size::ColumnHeader)),
-        (Common::CalendarDay, 24),
+        (Common::ColumnHeader(Place::Middle), theme.size(Size::ColumnHeader)),
+        (Common::CalendarDay, theme.size(Size::CalendarDay)),
         (Common::ExpanderHeader, theme.size(Size::ColumnHeader) + 4),
         (Common::TaskPaneHeader, theme.size(Size::ColumnHeader) + 4),
     ] {
@@ -574,7 +1291,12 @@ fn controls(sheet: &mut Sheet<'_>) {
     sheet.part(Part::MenuBar, [10, y, 374, y + bar], State::NONE);
     for (i, s) in [State::NONE, State::HOT, State::SELECTED, State::DISABLED].into_iter().enumerate() {
         let x = 14 + i as i32 * 52;
-        sheet.labelled(Part::MenuItem, [x, y + 1, x + 48, y + bar - 1], s, "Menu");
+        let (part, s) = if theme.draws(Common::MenuTitle) {
+            (Part::Common(Common::MenuTitle), if s == State::SELECTED { State::OPEN } else { s })
+        } else {
+            (Part::MenuItem, s)
+        };
+        sheet.labelled(part, [x, y + 1, x + 48, y + bar - 1], s, "Menu");
     }
     let item = theme.size(Size::MenuItem);
     let top = y + bar + 4;
@@ -593,7 +1315,7 @@ fn controls(sheet: &mut Sheet<'_>) {
     }
     sheet.labelled(Part::Common(Common::Tooltip), [180, top, 270, top + 24], State::NONE, "Tooltip");
     sheet.labelled(Part::Common(Common::Snackbar), [180, top + 34, 370, top + 68], State::NONE, "Snackbar");
-    sheet.labelled(Part::Common(Common::Dialog), [390, y, 500, y + 70], State::NONE, "Dialog");
+    sheet.labelled(Part::Common(Common::Dialog { foot: 0 }), [390, y, 500, y + 70], State::NONE, "Dialog");
     for (i, (kind, s)) in [(CardKind::Filled, State::NONE), (CardKind::Elevated, State::NONE), (CardKind::Outlined, State::SELECTED)].into_iter().enumerate() {
         let x = 510 + i as i32 * 80;
         sheet.labelled(Part::Common(Common::Card(kind)), [x, y, x + 72, y + 70], s, "Card");
@@ -611,7 +1333,7 @@ fn controls(sheet: &mut Sheet<'_>) {
         let b = theme.size(Size::IconButton).min(theme.size(Size::ToolBar) - 4);
         sheet.labelled(Part::Common(Common::IconButton(IconButtonKind::Standard)), [x, y + 2, x + b, y + 2 + b], s, "I");
     }
-    sheet.part(Part::Common(Common::Divider), [170, y + 4, 178, y + 26], State::NONE);
+    sheet.part(Part::Common(Common::Divider), [170, y + 2, 178, y + 20], State::NONE);
     sheet.labelled(Part::Common(Common::StatusBar), [260, y, 500, y + theme.size(Size::StatusBar)], State::NONE, "Status");
     sheet.labelled(Part::Common(Common::NavigationBar), [510, y, 750, y + 34], State::NONE, "Navigation");
     sheet.part(Part::Common(Common::Divider), [260, y + 34, 500, y + 40], State::NONE);
@@ -624,7 +1346,7 @@ fn controls(sheet: &mut Sheet<'_>) {
         let part = |part| Part::Scroll { part, vertical: false };
         sheet.part(part(ScrollPart::Track), [x + arrow, y, x + 220 - arrow, y + thick], track_state);
         if track_state != State::DISABLED {
-            sheet.part(part(ScrollPart::Thumb), [x + 60, y, x + 100, y + thick], State::NONE);
+            sheet.part(part(ScrollPart::Thumb), [x + 60, y, x + 100, y + thick], State::NONE.when(i == 1, State::NEAR));
         }
         sheet.part(part(ScrollPart::ArrowStart), [x, y, x + arrow, y + thick], arrow_state);
         sheet.part(part(ScrollPart::ArrowEnd), [x + 220 - arrow, y, x + 220, y + thick], arrow_state);
@@ -636,14 +1358,22 @@ fn controls(sheet: &mut Sheet<'_>) {
 fn control_sheets() {
     for (theme, _, name) in looks() {
         let back = theme.color(ColorRole::Window);
-        let image = shot(760, 900, back, |t| controls(&mut Sheet { theme, t }));
+        let image = shot(760, 735, back, |t| controls(&mut Sheet { theme: theme.clone(), t }));
         check(env!("CARGO_MANIFEST_DIR"), &format!("classic-{name}-controls"), &image);
+        if theme == Classic::w10() {
+            for percent in [150, 200] {
+                let theme = scaled(theme.clone(), Scale::ratio(percent, 100));
+                let k = theme.tuning().scale;
+                let image = shot(k.px(760), k.px(735), back, |t| controls(&mut Sheet { theme: theme.clone(), t }));
+                check(env!("CARGO_MANIFEST_DIR"), &format!("classic-{name}-controls-{percent}"), &image);
+            }
+        }
     }
 }
 
 /// One window with its title and caption buttons.
 fn window(sheet: &mut Sheet<'_>, r: Rect, active: State, states: [State; 3], restore: bool) {
-    let theme = sheet.theme;
+    let theme = sheet.theme.clone();
     let shape = theme.caption();
     let back = Common::WindowBack { caption: shape.height, border: shape.border };
     sheet.part(Part::Common(back), r, active);
@@ -685,7 +1415,7 @@ fn window(sheet: &mut Sheet<'_>, r: Rect, active: State, states: [State; 3], res
 fn window_sheets() {
     for (theme, _, name) in looks() {
         let image = shot(760, 440, 0x005A7A9A, |t| {
-            let mut sheet = Sheet { theme, t };
+            let mut sheet = Sheet { theme: theme.clone(), t };
             let cases = [
                 [State::NONE; 3],
                 [State::HOT, State::NONE, State::NONE],
@@ -713,5 +1443,46 @@ fn window_sheets() {
             }
         });
         check(env!("CARGO_MANIFEST_DIR"), &format!("classic-{name}-windows"), &image);
+    }
+}
+
+/// The last column header has nothing to be divided from, its title has the
+/// weight of the theme, and without a surface of the reverse colour the action
+/// of a snackbar has the colour of its message.
+#[test]
+fn headers_and_the_action_of_a_snackbar() {
+    for mut theme in [Classic::w311(), Classic::w9x(), Classic::w10()] {
+        // the bevel of 3.11 and 9x is whole in every one
+        assert_last_header(&theme, theme == Classic::w10());
+        assert_eq!(theme.header_text(), TextRole::Body);
+        for text in [None, Some(Value::Color(0x0012_3456))] {
+            assert!(theme.set_token("uui.color.text", text));
+            let message = theme.label(Part::Common(Common::Snackbar), State::ACTIVE, theme.default_colors()).color;
+            assert_eq!(theme.color(ColorRole::InverseLink), rgb(message), "{} {text:?}", theme.name());
+        }
+    }
+}
+
+/// The text box of version 6: light sides, and a line at the foot that is twice
+/// as thick with the focus. The line keeps out of the way of a combo box.
+#[test]
+fn w10_text_box_has_its_line_at_the_foot() {
+    for (num, den) in [(1, 1), (3, 2), (2, 1)] {
+        let mut theme = Classic::w10();
+        theme.set_scale(Scale::ratio(num, den));
+        let (one, w, h) = (Scale::ratio(num, den).stroke(1), 60 * num as i32 / den as i32, 23 * num as i32 / den as i32);
+        for (state, foot, lines) in [(State::NONE, 0x838383, 1), (State::HOT, 0x838383, 1), (State::FOCUSED, 0x0067C0, 2), (State::DISABLED, 0xEDEDED, 1)] {
+            let thick = one * lines;
+            let out = mine(&theme, w, h, Part::Common(Common::Field { kind: FieldKind::Outlined, notch: None }), [0, 0, w, h], state);
+            let column: Vec<Rgb> = (0..h).map(|y| out.at(w / 2, y)).collect();
+            assert!(column[..one as usize].iter().all(|p| *p == 0xECECEC), "{state:?}");
+            assert!(column[(h - thick) as usize..].iter().all(|p| *p == foot), "{state:?} {column:06X?}");
+            assert_ne!(column[(h - thick - 1) as usize], foot);
+            // nothing inside goes over the line
+            let part = Part::Common(Common::Field { kind: FieldKind::Outlined, notch: None });
+            assert_eq!(theme.content(part, [0, 0, w, h], state), [one, one, w - one, h - thick]);
+            assert_eq!(out.at(0, h / 2), 0xECECEC);
+            assert_eq!(out.at(w - 1, h / 2), 0xECECEC);
+        }
     }
 }

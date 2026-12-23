@@ -7,6 +7,9 @@ resolver = "3"
 members = ["crates/uui-*"]
 exclude = ["crates/ubox-ui-era", "poc"]
 
+[profile.test]
+opt-level = 1
+
 [profile.release]
 opt-level = "s"
 lto = true

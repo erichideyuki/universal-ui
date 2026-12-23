@@ -8,6 +8,12 @@
 //! it holds behaviour and state, and asks the theme for every pixel, so the
 //! same component works in every theme (`docs/temas.md` §3).
 //!
+//! **Units.** Apps and themes speak in logical pixels; layout, painting and
+//! input run in the pixels of the display. [`Ui::set_scale`] says how many of
+//! these make one of those, and each measure is converted once, by the
+//! component it was given to ([`Env::px`], [`Env::size`]). So equal controls
+//! have equal sizes anywhere, at any scale.
+//!
 //! What a component does comes out as [`UiEvent`]s, read with [`Ui::poll`]:
 //! plain data, with no callbacks, so other languages can wrap it.
 //! The API is a first version, open to review.
@@ -18,19 +24,21 @@
 
 extern crate alloc;
 
+mod corners;
 mod env;
 mod event;
 mod layout;
 mod ui;
 
-pub use env::{Align, Env};
+pub use corners::{corner_clips, corner_cut};
+pub use env::{Align, Env, JoinedCaption};
 pub use event::{Access, AccessItem, AccessNode, Action, Button, Checked, Cursor, Event, Key, Mods, Role, UiEvent};
 pub use layout::{Flex, Flow, Justify, Scroll, ScrollBar, Spacer, Stack};
 pub use ui::{Anchor, Arrange, EventCx, Layer, Measure, NodeId, Paint, Ui, Widget};
-pub use uui_scene::{Rect, Rgb, Target, shape};
+pub use uui_scene::{Rect, Rgb, Scale, Scaled, Target, fit, mid, shape};
 pub use uui_theme::*;
 
-/// A size in pixels, width and height.
+/// A size in display pixels, width and height.
 pub type Extent = (i32, i32);
 
 /// "No limit" in a measure.

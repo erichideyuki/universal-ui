@@ -9,6 +9,7 @@ use uui_core::*;
 
 /// The children of a surface.
 fn column(env: &Env, pad: Size) -> Flex {
+    // a container takes logical pixels
     Flex::column().pad(env.style.size(pad)).gap(env.style.size(Size::Gap))
 }
 

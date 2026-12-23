@@ -4,7 +4,8 @@
 
 use alloc::vec::Vec;
 
-use crate::{Align, Arrange, Button, Env, Event, EventCx, Extent, Key, Measure, Paint, Part, Rect, ScrollPart, Size, State, UNBOUNDED, Widget};
+use crate::shape::{contains, is_empty};
+use crate::{Align, Arrange, Button, Env, Event, EventCx, Extent, Key, Measure, Paint, Part, Rect, ScrollPart, Size, State, UNBOUNDED, Widget, mid};
 
 /// Where the children go along the main axis when nothing grows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,7 +18,7 @@ pub enum Justify {
     SpaceBetween,
 }
 
-/// A row or a column.
+/// A row or a column. Its measures are in logical pixels.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Flex {
     vertical: bool,
@@ -75,6 +76,17 @@ impl Flex {
         Flex { height: Some(height), ..self }
     }
 
+    /// The same, with its measures in display pixels.
+    fn scaled(self, env: &Env) -> Flex {
+        Flex {
+            gap: env.px(self.gap),
+            pad: self.pad.map(|p| env.px(p)),
+            width: self.width.map(|w| env.px(w)),
+            height: self.height.map(|h| env.px(h)),
+            ..self
+        }
+    }
+
     /// (main, cross) of a size, and back.
     fn turn(self, (a, b): Extent) -> Extent {
         if self.vertical { (b, a) } else { (a, b) }
@@ -118,25 +130,27 @@ impl Flex {
 
 impl Widget for Flex {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let max = (self.width.unwrap_or(max.0), self.height.unwrap_or(max.1));
-        let sizes = self.sizes(cx, self.inner(max));
-        let main = sizes.iter().map(|s| s.0).sum::<i32>() + self.gap * (sizes.len() as i32 - 1).max(0);
+        let this = self.scaled(cx.env);
+        let max = (this.width.unwrap_or(max.0), this.height.unwrap_or(max.1));
+        let sizes = this.sizes(cx, this.inner(max));
+        let main = sizes.iter().map(|s| s.0).sum::<i32>() + this.gap * (sizes.len() as i32 - 1).max(0);
         let cross = sizes.iter().map(|s| s.1).max().unwrap_or(0);
-        let (w, h) = self.turn((main, cross));
-        (self.width.unwrap_or(w + self.pad[0] + self.pad[2]), self.height.unwrap_or(h + self.pad[1] + self.pad[3]))
+        let (w, h) = this.turn((main, cross));
+        (this.width.unwrap_or(w + this.pad[0] + this.pad[2]), this.height.unwrap_or(h + this.pad[1] + this.pad[3]))
     }
 
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
-        let r = [r[0] + self.pad[0], r[1] + self.pad[1], r[2] - self.pad[2], r[3] - self.pad[3]];
+        let this = self.scaled(cx.env);
+        let r = [r[0] + this.pad[0], r[1] + this.pad[1], r[2] - this.pad[2], r[3] - this.pad[3]];
         let room = (r[2] - r[0], r[3] - r[1]);
         let kids = cx.children();
-        let sizes = self.sizes(cx, room);
-        let (main, cross) = self.turn(room);
-        let used = sizes.iter().map(|s| s.0).sum::<i32>() + self.gap * (sizes.len() as i32 - 1).max(0);
+        let sizes = this.sizes(cx, room);
+        let (main, cross) = this.turn(room);
+        let used = sizes.iter().map(|s| s.0).sum::<i32>() + this.gap * (sizes.len() as i32 - 1).max(0);
         let free = (main - used).max(0);
         let (mut at, extra) = match self.justify {
             Justify::Start => (0, 0),
-            Justify::Centre => (free / 2, 0),
+            Justify::Centre => (mid(0, free, 0), 0),
             Justify::End => (free, 0),
             Justify::SpaceBetween => (0, free / (sizes.len() as i32 - 1).max(1)),
         };
@@ -144,13 +158,13 @@ impl Widget for Flex {
             let c = if self.align == Align::Stretch { cross } else { c.min(cross) };
             let off = match self.align {
                 Align::Start | Align::Stretch => 0,
-                Align::Centre => (cross - c) / 2,
+                Align::Centre => mid(0, cross, c),
                 Align::End => cross - c,
             };
             let (x, y) = self.turn((at, off));
             let (w, h) = self.turn((m, c));
             cx.place(k, [r[0] + x, r[1] + y, r[0] + x + w, r[1] + y + h]);
-            at += m + self.gap + extra;
+            at += m + this.gap + extra;
         }
     }
 }
@@ -158,22 +172,23 @@ impl Widget for Flex {
 /// Children side by side, going to a new line when the width ends.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Flow {
-    /// Space between children, on both axes.
+    /// Space between children, on both axes, in logical pixels.
     pub gap: i32,
 }
 
 impl Flow {
     fn lines(self, cx: &mut Measure<'_>, width: i32) -> (Vec<Rect>, Extent) {
+        let gap = cx.px(self.gap);
         let (mut x, mut y, mut line, mut widest) = (0, 0, 0, 0);
         let mut rects = Vec::new();
         for k in cx.children() {
             let (w, h) = cx.child(k, (width, UNBOUNDED));
             if x > 0 && x + w > width {
-                (x, y, line) = (0, y + line + self.gap, 0);
+                (x, y, line) = (0, y + line + gap, 0);
             }
             rects.push([x, y, x + w, y + h]);
             widest = widest.max(x + w);
-            x += w + self.gap;
+            x += w + gap;
             line = line.max(h);
         }
         (rects, (widest, y + line))
@@ -209,13 +224,13 @@ impl Widget for Stack {
 /// Empty space; give it a grow share to push its neighbours apart.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Spacer(
-    /// Smallest size, on both axes.
+    /// Smallest size, on both axes, in logical pixels.
     pub i32,
 );
 
 impl Widget for Spacer {
-    fn measure(&self, _: &mut Measure<'_>, _: Extent) -> Extent {
-        (self.0, self.0)
+    fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
+        (cx.px(self.0), cx.px(self.0))
     }
 }
 
@@ -231,6 +246,8 @@ pub struct ScrollBar {
     offset: i32,
     /// Distance from the start of the thumb to the pointer while it is dragged.
     grab: Option<i32>,
+    /// The pointer is over the bar.
+    near: bool,
 }
 
 /// Geometry along the axis.
@@ -245,11 +262,12 @@ struct Bar {
 impl ScrollBar {
     /// Thickness of the bar, or 0 when the content fits.
     pub fn thickness(&self, env: &Env, view: Rect, content: i32) -> i32 {
-        if content > self.length(view) { env.style.size(Size::ScrollBar) } else { 0 }
+        if content > self.length(view) { env.size(Size::ScrollBar) } else { 0 }
     }
 
     fn length(&self, view: Rect) -> i32 {
-        if self.horizontal { view[2] - view[0] } else { view[3] - view[1] }
+        // a squeezed component may give a view with less than nothing
+        (if self.horizontal { view[2] - view[0] } else { view[3] - view[1] }).max(0)
     }
 
     fn most(&self, view: Rect, content: i32) -> i32 {
@@ -280,11 +298,11 @@ impl ScrollBar {
         if most == 0 {
             return None;
         }
-        let arrows = self.arrow(env);
+        let arrows = self.arrow(env).min(self.length(view) / 2);
         let (start, end) = if self.horizontal { (view[0], view[2]) } else { (view[1], view[3]) };
         let track = (start + arrows, (end - arrows).max(start + arrows));
         let room = i64::from(track.1 - track.0);
-        let len = (room * i64::from(end - start) / i64::from(content)).max(24).min(room);
+        let len = (room * i64::from(end - start) / i64::from(content)).max(i64::from(env.px(24))).min(room);
         let at = (room - len) * i64::from(self.offset(view, content)) / i64::from(most);
         Some(Bar { track, thumb: (track.0 + at as i32, len as i32), most })
     }
@@ -293,7 +311,36 @@ impl ScrollBar {
     /// for them.
     fn arrow(&self, env: &Env) -> i32 {
         let part = Part::Scroll { part: ScrollPart::ArrowStart, vertical: !self.horizontal };
-        env.style.preferred(part).map_or(0, |s| if self.horizontal { s.0 } else { s.1 })
+        env.preferred(part).map_or(0, |s| if self.horizontal { s.0 } else { s.1 })
+    }
+
+    /// Where the bar is; empty when the content fits.
+    fn strip(&self, env: &Env, view: Rect, content: i32) -> Rect {
+        let thick = self.thickness(env, view, content);
+        if thick == 0 {
+            [0; 4]
+        } else if self.horizontal {
+            [view[0], view[3] - thick, view[2], view[3]]
+        } else {
+            [view[2] - thick, view[1], view[2], view[3]]
+        }
+    }
+
+    /// Notes whether the pointer is over the bar, and asks for the paint of the
+    /// bar when that changes. Give it every event, before
+    /// [`ScrollBar::event`]; it uses none.
+    pub fn follow(&mut self, cx: &mut EventCx<'_>, view: Rect, content: i32, event: Event) {
+        let before = self.near || self.grab.is_some();
+        let strip = self.strip(cx.env, view, content);
+        self.near = match event {
+            Event::Move { x, y } | Event::Down { x, y, .. } | Event::Up { x, y, .. } => contains(strip, x, y),
+            Event::Leave => false,
+            _ => return,
+        };
+        let held = self.grab.is_some() && !matches!(event, Event::Up { .. });
+        if (self.near || held) != before && !is_empty(strip) {
+            cx.redraw_in(strip);
+        }
     }
 
     /// Handles the wheel, the page keys and the pointer on the bar; `None`
@@ -302,7 +349,7 @@ impl ScrollBar {
     pub fn event(&mut self, env: &Env, view: Rect, content: i32, event: Event) -> Option<bool> {
         let bar = self.bar(env, view, content)?;
         let (now, page) = (self.offset(view, content), self.length(view));
-        let thick = env.style.size(Size::ScrollBar);
+        let thick = env.size(Size::ScrollBar);
         let to = match event {
             Event::Wheel(dy) => now + dy,
             Event::Key(Key::PageDown, _) if !self.horizontal => now + page,
@@ -314,8 +361,8 @@ impl ScrollBar {
                 }
                 let thumb_end = bar.thumb.0 + bar.thumb.1;
                 match along {
-                    p if p < bar.track.0 => now - 40,
-                    p if p >= bar.track.1 => now + 40,
+                    p if p < bar.track.0 => now - env.px(40),
+                    p if p >= bar.track.1 => now + env.px(40),
                     p if p < bar.thumb.0 => now - page,
                     p if p >= thumb_end => now + page,
                     p => {
@@ -348,7 +395,7 @@ impl ScrollBar {
         let horizontal = self.horizontal;
         let mut part = |part, from, to| {
             let r = if horizontal { [from, view[3] - thick, to, view[3]] } else { [view[2] - thick, from, view[2], to] };
-            let state = cx.state.at_rest().when(self.grab.is_some() && part == ScrollPart::Thumb, State::PUSHED);
+            let state = cx.state.at_rest().when(self.near || self.grab.is_some(), State::NEAR).when(self.grab.is_some() && part == ScrollPart::Thumb, State::PUSHED);
             cx.part(Part::Scroll { part, vertical: !horizontal }, r, state);
         };
         let (start, end) = if horizontal { (view[0], view[2]) } else { (view[1], view[3]) };
@@ -415,11 +462,22 @@ impl Widget for Scroll {
             }
             return true;
         }
+        self.bar.follow(cx, cx.rect, content, event);
         let used = self.bar.event(cx.env, cx.rect, content, event);
         if used.is_some() {
             cx.relayout();
         }
         used.unwrap_or(false)
+    }
+
+    // to know when the pointer leaves the bar
+    fn hoverable(&self) -> bool {
+        true
+    }
+
+    // of its own it has only the bar
+    fn repaints_items(&self) -> bool {
+        true
     }
 
     fn clips(&self) -> bool {

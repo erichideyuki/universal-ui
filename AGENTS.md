@@ -54,8 +54,10 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 - **XP theme [D] (2026-12-08):**
   - Luna is out, because no Microsoft visual resource may be used;
   - the default is a "modern XP-like", our own design, that fits an i586 with 16 MB. It covers everything, from the
-    frame to the controls, menus, taskbar and Start, because the controls are protected too. No bitmap, measurement
-    or exact colour from Luna; our own icons and wallpaper. Specification: `docs\tema-xp-like.md`;
+    frame to the controls, menus, taskbar and Start, because the controls are protected too. No bitmap, shape
+    or exact colour from Luna; our own icons and wallpaper. The dimensions are those of the original controls
+    (2026-12-22, same for the 7-like), each with an allowed source or marked as ours. Specification:
+    `docs\tema-xp-like.md`;
   - a user-supplied `.msstyles` is supported as a theme source, read at run time and never versioned, not even as a
     test. The format comes only through the bridge (`..\universal-box\docs\plataformas\xp\`).
 
@@ -82,6 +84,7 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 | `docs\workflows.md` (this repository) | workflow F, this library's own flow: roles and models, sceptics, per-artefact testing, host matrix, performance track and commit gate |
 | `docs\aprendizados.md` (this repository) | what the POCs measured and what remained open; starting point of the spec |
 | `docs\temas.md` (this repository) | host, control theme and frame as separate choices; the common components; each platform's conventions and host mode |
+| `docs\tokens.md` (this repository) | the tokens an app can change: names, values, priority, CSS variables, density and ripple |
 | `docs\scaffold.md` (this repository) | the scaffold model: panes, `scaffold-spacing`, appbars in rows and columns, title bar and rail toggle; examples and open questions |
 | `docs\site\` (this repository) | documentation page with live examples of every component in every theme; how to build, serve and test it: `docs\packages.md` §6 |
 | `docs\wrappers.md` (this repository) | entry into existing ecosystems: thin wrappers, the embedding API, per-host fitting and host content inside our components |
@@ -141,13 +144,27 @@ documentation and code.
   testing keyboard navigation on every platform. On Windows 11, the painter is WinUI 3 when a runtime is installed;
   otherwise, the Win32 `uxtheme` primitives. Details and per-host coverage in `docs\temas.md` §6.1.
 
-## Material for desktop [D] (2026-12-03)
+## Dimensions, scale and tokens [D] (2026-12-22)
 
-- The Material components have a lite version for weak hardware: compact controls with a desktop look.
-- In the Material theme, buttons have the M3 variants (filled, tonal, outlined, text) and a radius smaller than the
-  full corner.
+- **Dimensions:** the controls of a system theme have the original dimensions of their system. The XP-like and the
+  7-like take the dimensions and keep our own drawing. What has no allowed source is marked as ours and asked of the
+  dirty side (request 023).
+- **Centring:** text, the dot of a radio button, ticks and arrows are never off centre, at any scale of the system or
+  the browser.
+- **Tokens:** the layout is customised by tokens, as in Material 3. The Material theme follows the updated tokens of
+  Material's documentation, under their published names. Guide: `docs\tokens.md`.
+- **Speed:** hover and clicks stay fast on a loaded machine, because the goal is weak hardware.
+
+## Material for desktop [D] (2026-12-03, changed on 2026-12-22)
+
+- There are only two levels: **Material** and **Material dense**. The lite version is gone.
+- For buttons, density only picks which published size is the default: `small` (40), or `xsmall` (32) in dense. No size
+  that Material does not publish, such as 28.
+- Buttons have the M3 variants (filled, tonal, outlined, text). [P] They have the published full corner, replacing the
+  earlier "radius smaller than the full corner", because the theme now follows the tokens.
+- Material has the ripple.
+- In menus, the hover touches the edges of the container, in dense too.
 - Expensive effects (rounded corners, for example) have a low-resolution parameter.
-- Radii, measurements and the rest of the design are in `docs\aprendizados.md` §5 and in the mockup.
 
 ## Platform themes [D] (2026-12-03)
 
@@ -163,6 +180,9 @@ documentation and code.
   where the menus go (global bar on macOS, main menu on GNOME, a bar in the window elsewhere), the dialog shape and
   the button order, ⌘ or Ctrl in shortcut text, where the preferences go. If the developer puts the menus in the
   window on macOS, the global bar holds only the app menu, somewhat useless, as happens in Wine.
+- **Windows 10/11 is Win32 (2026-12-22):** one theme for both, with the look of the common controls; text
+  boxes are those of Windows 11 (light sides, a line at the foot). WinUI 3 is a theme of its own, ported from the vendor's
+  MIT repository. The iOS theme is ported from Flutter's Cupertino (BSD-3).
 - Content (list, detail) always stands out from the window background, with a card or not; the rail takes the
   background colour, not the "view" colour. Exception: a theme with its own sidebar, such as macOS, draws the rail
   inside it (`docs\temas.md` §3.3).
@@ -172,9 +192,11 @@ documentation and code.
   belong to the frame: the macOS frame keeps the traffic lights on the left on a Windows host too
   (`docs\temas.md` §2.1). Having the background colour come from the control theme, including on the thick border of
   the 9x frame, is a proposal [P], with Eric leaning towards it.
-- **Unified title bar (2026-12-03):** the panes reach the top of the window and the window title disappears; the
-  sidebar button follows the scaffold (`docs\scaffold.md` R1 and R2). It can apply to any frame; by default, only to
-  the macOS one (as in 27). With the menus in the window, the frame does not change at all (strip, background, window
+- **Unified title bar (2026-12-03, rule of 2026-12-22):** the panes reach the top of the window and the window title disappears; the
+  sidebar button follows the scaffold (`docs\scaffold.md` R1 and R2). It applies to
+  every frame from Windows 10/11 on, except when a window button would be over a card: that never happens, and the frame then
+  has a title bar of its own. macOS merges more often only because its buttons are on the other side. From Windows 7 down
+  the title bar is never merged (`docs\scaffold.md` T3 and T4). With the menus in the window, the frame does not change at all (strip, background, window
   buttons, no divider): the strip carries the menu bar, the appbars move down to the next row, and the rail and the
   sidebar start below the menu bar. The separate macOS bar has the title centred, without an icon and without a line
   below (`docs\temas.md` §2.1).
@@ -193,8 +215,10 @@ documentation and code.
   - The card body has S padding on all sides.
   - On medium screens and up, the card sits S from the bottom and from the window edge beside it; on the rail side,
     it touches the rail.
-- The card wraps the pane and its appbars (`colspan` does not cross it) and disappears on small screens. So that the
-  card does not sit behind the window buttons, the title bar has the reserved mode.
+- The card wraps the pane and its appbars (`colspan` does not cross it) and disappears on small screens. A window
+  button is never half over a card (2026-12-22); on macOS, closing the side bar moves no card, and the buttons go whole into
+  the bar of the first one. An appbar declared `above` stays out of the card, in the row of the window
+  buttons, and the cards start below it. Each theme says how the card stands out: in Material, by colour and without outline.
 - Appbars outside a card live in the pane area, a grid: rows on top, columns aligned with the panes (`colspan`,
   `colskip`, `rowskip`); by default, each takes only its own column. Every appbar has S padding on the sides. They
   are transparent and have `start`, `center` (flex) and `end`. An appbar outside a card with a colour paints the

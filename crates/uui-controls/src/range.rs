@@ -5,11 +5,11 @@
 use alloc::format;
 use alloc::string::String;
 
-use uui_core::{Access, Action, Button as Pointer, Common, Event, EventCx, Extent, Key, Measure, Paint, Role, Size, State, Widget};
+use uui_core::{Access, Action, Button as Pointer, Common, Event, EventCx, Extent, Key, Measure, Paint, Rect, Role, Size, State, Widget, fit, mid, shape};
 
 use crate::common::middle;
 
-/// Width of a slider or a progress bar that was not given one.
+/// Width of a slider or a progress bar that was not given one, in logical pixels.
 const LENGTH: i32 = 160;
 
 /// A horizontal slider over whole numbers.
@@ -51,7 +51,7 @@ impl Slider {
         self
     }
 
-    /// Natural width.
+    /// Natural width, in logical pixels.
     pub fn width(mut self, width: i32) -> Slider {
         self.width = width;
         self
@@ -90,29 +90,36 @@ impl Slider {
         if range == 0 { 0 } else { (i64::from(self.value) - i64::from(self.min)) * 1000 / range }
     }
 
-    fn change(&mut self, cx: &mut EventCx<'_>, value: i32) {
-        if value != self.value {
-            self.value = value;
-            cx.emit(Action::Value(value));
-        }
-        cx.redraw();
+    /// Left side of the thumb, `thumb` wide.
+    fn thumb_at(&self, r: Rect, thumb: i32) -> i32 {
+        r[0] + ((i64::from(r[2] - r[0] - thumb) * self.part_of_range() + 500) / 1000) as i32
+    }
+
+    /// Top and height of the track and of the thumb in `from..to`. Both have
+    /// the same middle: it is the track that takes the parity of the thumb.
+    fn bands(track: i32, thumb: i32, from: i32, to: i32) -> [(i32, i32); 2] {
+        let track = if track > thumb { track + ((track - thumb) & 1) } else { fit(thumb, track * 16) };
+        let top = mid(from, to, track.max(thumb));
+        let inner = |h| mid(top, top + track.max(thumb), h);
+        [(inner(track), track), (inner(thumb), thumb)]
     }
 }
 
 impl Widget for Slider {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        (self.width.min(max.0), cx.size(Size::SliderThumbHeight).max(cx.size(Size::SliderTrack)))
+        let [track, thumb] = Slider::bands(cx.size(Size::SliderTrack), cx.size(Size::SliderThumbHeight), 0, 0);
+        (cx.px(self.width).min(max.0), track.1.max(thumb.1))
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let r = cx.rect;
-        let (tw, th) = (cx.size(Size::SliderThumb), cx.size(Size::SliderThumbHeight));
+        let tw = cx.size(Size::SliderThumb);
+        let [track, thumb] = Slider::bands(cx.size(Size::SliderTrack), cx.size(Size::SliderThumbHeight), r[1], r[3]);
         let value = self.part_of_range() as u16;
-        let track = middle(r, r[0], r[2] - r[0], cx.size(Size::SliderTrack));
         let state = cx.state.when(self.dragging, State::PUSHED);
-        cx.common(Common::SliderTrack { value }, track, state.without(State::FOCUSED));
-        let x = r[0] + ((i64::from(r[2] - r[0] - tw) * i64::from(value) + 500) / 1000) as i32;
-        cx.common(Common::SliderThumb, middle(r, x, tw, th), state);
+        cx.common(Common::SliderTrack { value }, [r[0], track.0, r[2], track.0 + track.1], state.without(State::FOCUSED));
+        let x = self.thumb_at(r, tw);
+        cx.common(Common::SliderThumb, [x, thumb.0, x + tw, thumb.0 + thumb.1], state);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
@@ -121,6 +128,8 @@ impl Widget for Slider {
         let value = i64::from(self.value);
         let page = i64::from(self.page.unwrap_or(((i64::from(self.max) - i64::from(self.min)) / 10).clamp(1, i64::from(i32::MAX)) as i32));
         let step = i64::from(self.step);
+        let before = (self.value, self.dragging);
+        let from = self.thumb_at(r, thumb);
         let to = match event {
             Event::Down { x, button: Pointer::Main, .. } => {
                 self.dragging = true;
@@ -142,7 +151,19 @@ impl Widget for Slider {
             },
             _ => return false,
         };
-        self.change(cx, to);
+        self.value = to;
+        if self.value != before.0 {
+            cx.emit(Action::Value(to));
+        }
+        if self.dragging != before.1 {
+            cx.redraw();
+        } else if self.value != before.0 {
+            // the thumb, where it was and where it is, and the track between
+            // them; the theme may leave a gap beside the thumb
+            let (now, y) = (self.thumb_at(r, thumb), cx.spill());
+            let x = y.max(cx.px(8));
+            cx.redraw_only([from.min(now) - x, r[1] - y, from.max(now) + thumb + x, r[3] + y]);
+        }
         true
     }
 
@@ -190,7 +211,7 @@ impl Progress {
         self
     }
 
-    /// Width of a bar, side of a ring.
+    /// Width of a bar, side of a ring, in logical pixels.
     pub fn length(mut self, length: i32) -> Progress {
         self.length = Some(length);
         self
@@ -210,10 +231,10 @@ impl Progress {
 impl Widget for Progress {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         if self.ring && cx.env.style.draws(Common::ProgressRing { value: 0 }) {
-            let side = self.length.unwrap_or_else(|| cx.size(Size::IconButton));
+            let side = self.length.map_or_else(|| cx.size(Size::IconButton), |l| cx.px(l));
             (side, side)
         } else {
-            (self.length.unwrap_or(LENGTH).min(max.0), cx.size(Size::Progress))
+            (cx.px(self.length.unwrap_or(LENGTH)).min(max.0), cx.size(Size::Progress))
         }
     }
 
@@ -228,8 +249,7 @@ impl Widget for Progress {
         };
         let r = cx.rect;
         let r = if ring {
-            let side = (r[2] - r[0]).min(r[3] - r[1]);
-            middle(r, r[0] + (r[2] - r[0] - side) / 2, side, side)
+            shape::square(r, i32::MAX)
         } else {
             middle(r, r[0], r[2] - r[0], cx.size(Size::Progress).min(r[3] - r[1]))
         };

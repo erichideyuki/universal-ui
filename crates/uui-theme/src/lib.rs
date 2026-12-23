@@ -17,12 +17,16 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-pub use uui_scene::{Rect, Rgb, Target};
+extern crate alloc;
+
+pub use uui_scene::{Rect, Rgb, Scale, Target};
 
 mod edge;
 mod style;
+mod token;
 pub use edge::*;
 pub use style::*;
+pub use token::{Corner, Effect, Token, Tuning, Value};
 
 /// A colour as `0x00BBGGRR`, the public Windows `COLORREF` layout; the colour
 /// tables a consumer passes use it.
@@ -63,6 +67,16 @@ impl State {
     pub const OPEN: State = State(1 << 9);
     /// Its value is invalid (fields).
     pub const ERROR: State = State(1 << 10);
+    /// Selected in the list the user is working in: it has the focus and its
+    /// window is active. A theme with a single selection colour ignores it.
+    pub const EMPHASIZED: State = State(1 << 11);
+    /// The pointer is over the scroll bar this part belongs to, or drags its
+    /// thumb. `HOT` is of the part itself.
+    pub const NEAR: State = State(1 << 12);
+    /// The neighbour before it in the row is the selected one (tab, segment).
+    pub const AFTER_SELECTED: State = State(1 << 13);
+    /// It stands on a card (another card).
+    pub const NESTED: State = State(1 << 14);
 
     /// True when every bit of `other` is set.
     pub const fn has(self, other: State) -> bool {
@@ -218,7 +232,7 @@ pub enum Part {
     WindowBorder {
         /// Kind of border.
         kind: BorderKind,
-        /// Thickness in pixels.
+        /// Thickness in display pixels.
         width: i32,
     },
     /// Caption band, without the title text and the buttons.
@@ -301,7 +315,8 @@ pub trait Theme {
     /// Colour and look of the label of `part` in this state.
     fn label(&self, part: Part, state: State, colors: &[ColorRef]) -> Label;
 
-    /// Natural size of `part`, when it has one (the box of a check box).
+    /// Natural size of `part`, when it has one (the box of a check box), in the
+    /// theme's logical pixels.
     fn preferred(&self, part: Part) -> Option<(i32, i32)>;
 
     /// A measure of this theme, for consumers without their own value.

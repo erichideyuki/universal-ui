@@ -6,22 +6,26 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use uui_controls::items::{Typed, starts_with, step};
+use uui_controls::items::{Typed, starts_with};
 use uui_controls::{Icon, ListItem, draw_icon};
-use uui_core::{Button as Pointer, shape::contains, *};
+use uui_core::{Button as Pointer, shape::{contains, inset}, *};
 use uui_overlays::PopupList;
 
 use crate::field::Frame;
 use crate::text::{Reserve, TextField};
 
-/// Width of the drop button.
-pub(crate) fn drop_width(env: &Env) -> i32 {
-    env.style.preferred(Part::DropButton).map_or_else(|| env.style.size(Size::IconButton), |s| s.0)
+/// How far from the border of a field box its buttons are: the height the theme gives the drop button, in a list of the
+/// theme's height, tells it.
+pub(crate) fn button_inset(env: &Env) -> i32 {
+    let line = env.stroke(1);
+    env.preferred(Part::DropButton).map_or(line, |(_, h)| mid(0, env.size(Size::Select), h).clamp(line, env.px(4)))
 }
 
 /// The drop button at the end of a field box.
-fn drop_rect(env: &Env, boxed: Rect) -> Rect {
-    [boxed[2] - 1 - drop_width(env), boxed[1] + 1, boxed[2] - 1, boxed[3] - 1]
+pub(crate) fn drop_rect(env: &Env, boxed: Rect) -> Rect {
+    let width = env.preferred(Part::DropButton).map_or_else(|| env.size(Size::IconButtonWidth), |(w, _)| w);
+    let r = inset(boxed, button_inset(env));
+    [r[2] - width, r[1], r[2], r[3]]
 }
 
 fn paint_drop(cx: &mut Paint<'_>, boxed: Rect, state: State) {
@@ -50,7 +54,7 @@ impl Select {
     /// With nothing chosen.
     pub fn new<T: Into<ListItem>>(label: &str, items: impl IntoIterator<Item = T>) -> Select {
         Select {
-            frame: Frame::new(label),
+            frame: Frame { height: Size::Select, list: true, ..Frame::new(label) },
             items: items.into_iter().map(Into::into).collect(),
             selected: None,
             placeholder: String::new(),
@@ -137,7 +141,6 @@ impl Select {
         }
         cx.redraw();
     }
-
 }
 
 impl Widget for Select {
@@ -151,16 +154,23 @@ impl Widget for Select {
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let b = self.frame.boxes(cx.env, cx.rect, self.frame.line_box(cx.env));
-        let state = self.frame.state(cx.state, cx.focused).when(self.open, State::OPEN.with(State::FOCUSED));
+        let part = self.frame.part(None);
+        // a theme that paints it as a button gives it the states of one
+        let button = cx.env.style.draws(part);
+        let state = if button {
+            cx.state.when(self.frame.error.is_some(), State::ERROR).when(self.open, State::OPEN)
+        } else {
+            self.frame.state(cx.state, cx.focused).when(self.open, State::OPEN.with(State::FOCUSED))
+        };
         let pad = cx.size(Size::FieldPad);
         let chosen = self.selected.map(|i| &self.items[i]);
         let raised = chosen.is_some() || cx.focused || self.open;
         self.frame.paint(cx, &b, state, raised, b.boxed[0] + pad);
         let mut area = self.frame.value_area(cx.env, &b);
-        area[2] = drop_rect(cx.env, b.boxed)[0] - 2;
+        area[2] = drop_rect(cx.env, b.boxed)[0] - cx.px(2);
         match chosen {
             Some(item) => {
-                let color = cx.label(Common::Field { kind: self.frame.kind, notch: None }, state);
+                let color = cx.label(part, state);
                 if let Some(icon) = item.icon {
                     let side = cx.size(Size::Icon);
                     draw_icon(cx.target, icon, [area[0], area[1], area[0] + side, area[3]], side, color, false);
@@ -174,7 +184,8 @@ impl Widget for Select {
             }
             None => {}
         }
-        paint_drop(cx, b.boxed, state);
+        // the whole button answers to the pointer, not its arrow
+        paint_drop(cx, b.boxed, if button { state.at_rest().without(State::OPEN) } else { state });
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
@@ -239,7 +250,7 @@ pub struct ComboBox {
 impl ComboBox {
     /// An empty field.
     pub fn new<T: Into<ListItem>>(label: &str, items: impl IntoIterator<Item = T>) -> ComboBox {
-        let mut field = TextField::new(label);
+        let mut field = TextField::new(label).drop_down();
         field.reserve = Reserve::Drop;
         ComboBox { field, items: items.into_iter().map(Into::into).collect(), selected: None, restricted: false, open: false, shown: Vec::new(), active: None }
     }
@@ -316,7 +327,7 @@ impl ComboBox {
         }
     }
 
-    /// Opens or reopens the list: the tree gives no way to reach an open one.
+    /// Opens the list, in place of the one that was open: other options.
     fn show(&mut self, cx: &mut EventCx<'_>) {
         cx.close_owned();
         self.open = !self.shown.is_empty();
@@ -342,15 +353,6 @@ impl ComboBox {
             self.active = current.or_else(|| self.shown.iter().position(|i| self.items[*i].enabled));
         }
         self.show(cx);
-    }
-
-    fn step(&mut self, cx: &mut EventCx<'_>, down: bool) {
-        // the ends wrap, as in the pattern
-        let next = step(self.shown.len(), self.active, down, |i| self.items[self.shown[i]].enabled);
-        if next.is_some() {
-            self.active = next;
-            self.show(cx);
-        }
     }
 
     fn choose(&mut self, cx: &mut EventCx<'_>, position: usize) {
@@ -416,7 +418,8 @@ impl Widget for ComboBox {
                 if !self.open {
                     self.open_all(cx, !mods.alt);
                 } else {
-                    self.step(cx, key == Key::Down);
+                    // the list tells which one it marked
+                    cx.tell_owned(Event::Key(key, mods));
                 }
                 true
             }
@@ -440,6 +443,10 @@ impl Widget for ComboBox {
             Event::Key(Key::Tab, _) => {
                 self.close(cx);
                 false
+            }
+            Event::Layer(Action::Value(position)) => {
+                self.active = Some(position as usize);
+                true
             }
             Event::Layer(action) => {
                 self.open = false;

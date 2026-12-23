@@ -20,17 +20,27 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | choice | value |
 |---|---|
 | natural width of a field | 200 |
-| caret blink half period; steady without motion; caret width | 500 ms; 1 |
+| caret blink half period; steady without motion; caret width | 500 ms; 1 (a line) |
 | label above: gap to the box | 2 |
-| inside label: floated in the top line (filled) or on the border with a notch 4 before and 4 after (outlined) | |
+| all the measures here | logical pixels, converted once with the scale |
+| caret and selection are as high as the ascent and descent of the font; in a text area the selection reaches the next line | |
+| `Select` is a `Common::Select`, with the states of a button where the theme draws one, and a field elsewhere; what can be typed in stays a field | |
+| `Select`, `ComboBox` and `DateField` are as high as `Size::Select` | |
+| drop button: as far from the border as the height the theme gives it leaves in `Size::Select`, from one line to 4 | |
+| inside label: above the value, the two in the middle of the box (filled), or on the border with a notch 4 before and 4 after (outlined) | |
 | password character; a password is never copied or cut | U+2022 |
 | Meta with arrows goes to the ends; the caret moves by `char` | |
 | SearchField: Enter emits `Click`; clear button only with text | |
 | NumberField: hold repeat delay and interval; page | 400 ms, 60 ms; 10 |
-| NumberField: spin buttons 3/4 of `Size::IconButton` wide, glyph 3/4 of `Size::Icon`; no wheel, so that a page scroll is not caught | |
+| NumberField: spin buttons 3/4 of `Size::IconButtonWidth` wide, glyph 3/4 of `Size::Icon`; no wheel, so that a page scroll is not caught | |
 | TextArea: the caret sent to the end of a wrapped line stays one character before it, because that position is also the start of the next line | |
 | TextArea: 3 rows; wrap at spaces; the scroll bar's room is always kept | |
 | Select: typing while closed chooses directly (the pattern opens the list) | |
+| ComboBox: Up and Down go through the open list, which stays open, and come round at its ends | |
+| NumberField: the buttons are `Common::SpinButton`, which the theme draws with its arrow, as it does the drop button; without a drawing of its own, an icon button and our arrow, which moves as the theme moves its content | |
+| NumberField: the spin buttons are as far from the border as the drop button of a list | |
+| NumberField: the two spin buttons are equal halves, and the middle of the box parts them for the pointer | |
+| TextArea: a change paints only the lines that look different | |
 | ComboBox: prefix match ignoring case, no inline completion; `restricted` puts the last exact match back or clears | |
 | Chip: a chosen filter shows a check mark in the place of its icon; padding `Size::Gap`, inner gap half of it | |
 | ChipField: Left at the start walks into the chips; smallest typing room | 60 |

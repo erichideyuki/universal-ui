@@ -4,10 +4,11 @@ use uui_controls::{Button, Label};
 use uui_core::{Action, Flow, NodeId, Ui, UiEvent};
 use uui_overlays::{ButtonRole, Dialog, DialogShape};
 
-const SHAPES: [(&str, DialogShape); 5] = [
+const SHAPES: [(&str, DialogShape); 6] = [
     ("Windows, classic", DialogShape::WindowsClassic),
     ("Windows", DialogShape::Windows),
     ("macOS", DialogShape::Macos),
+    ("iOS", DialogShape::Ios),
     ("GNOME", DialogShape::Gnome),
     ("KDE", DialogShape::Kde),
 ];

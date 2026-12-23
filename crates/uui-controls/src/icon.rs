@@ -6,8 +6,8 @@
 //!
 //! Coordinates are in half units of the box, from -18 to 18.
 
-use uui_core::shape::{Smoothing, disc16, line16, polygon16, ring16};
-use uui_core::{Rect, Rgb, Target};
+use uui_core::shape::{Smoothing, disc16, intersect, is_empty, line16, polygon16, ring16};
+use uui_core::{Rect, Rgb, Scale, Target};
 
 /// An icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +150,8 @@ type Line = &'static [[i8; 2]];
 struct Shape {
     /// Broken lines; when filled, the first is also a polygon.
     lines: &'static [Line],
+    /// The first line is always filled.
+    solid: bool,
     /// Centre and radius.
     rings: &'static [[i8; 3]],
     /// Centre and radius.
@@ -157,7 +159,7 @@ struct Shape {
 }
 
 const fn s(lines: &'static [Line], rings: &'static [[i8; 3]], dots: &'static [[i8; 3]]) -> Shape {
-    Shape { lines, rings, dots }
+    Shape { lines, solid: false, rings, dots }
 }
 
 /// In the order of [`Icon`].
@@ -172,10 +174,10 @@ static SHAPES: [Shape; 62] = [
     s(&[&[[0, -14], [0, -10]], &[[0, 10], [0, 14]], &[[-14, 0], [-10, 0]], &[[10, 0], [14, 0]], &[[-10, -10], [-7, -7]], &[[7, 7], [10, 10]], &[[-10, 10], [-7, 7]], &[[7, -7], [10, -10]]], &[[0, 0, 5]], &[]),
     s(&[&[[4, 4], [13, 13]]], &[[-3, -3, 9]], &[]),
     s(&[&[[0, -14], [4, -4], [14, -4], [6, 3], [9, 13], [0, 8], [-9, 13], [-6, 3], [-14, -4], [-4, -4], [0, -14]]], &[], &[]),
-    s(&[&[[-12, -8], [12, -8]], &[[-4, -8], [-4, -12], [4, -12], [4, -8]], &[[-9, -8], [-7, 13], [7, 13], [9, -8]], &[[-3, -2], [-3, 8]], &[[3, -2], [3, 8]]], &[], &[]),
+    s(&[&[[-12, -8], [12, -8]], &[[-4, -8], [-4, -12], [4, -12], [4, -8]], &[[-10, -8], [-8, 14], [8, 14], [10, -8]], &[[0, -3], [0, 9]]], &[], &[]),
     s(&[&[[-8, -4], [0, 4], [8, -4]]], &[], &[]),
     s(&[&[[-10, 0], [-3, 7], [10, -7]]], &[], &[]),
-    s(&[&[[-14, -14], [-2, -14], [-2, -2], [-14, -2], [-14, -14]], &[[2, -14], [14, -14], [14, -2], [2, -2], [2, -14]], &[[-14, 2], [-2, 2], [-2, 14], [-14, 14], [-14, 2]], &[[2, 2], [14, 2], [14, 14], [2, 14], [2, 2]]], &[], &[]),
+    s(&[&[[-14, -14], [-3, -14], [-3, -3], [-14, -3], [-14, -14]], &[[3, -14], [14, -14], [14, -3], [3, -3], [3, -14]], &[[-14, 3], [-3, 3], [-3, 14], [-14, 14], [-14, 3]], &[[3, 3], [14, 3], [14, 14], [3, 14], [3, 3]]], &[], &[]),
     s(&[], &[], &[[0, -11, 3], [0, 0, 3], [0, 11, 3]]),
     s(&[&[[-10, -10], [10, 10]], &[[10, -10], [-10, 10]]], &[], &[]),
     s(&[&[[-10, 0], [10, 0]]], &[], &[]),
@@ -195,7 +197,7 @@ static SHAPES: [Shape; 62] = [
     s(&[&[[-6, -6], [12, -6], [12, 14], [-6, 14], [-6, -6]], &[[-12, 6], [-12, -14], [6, -14]]], &[], &[]),
     s(&[&[[-10, -10], [10, -10], [10, 14], [-10, 14], [-10, -10]], &[[-4, -14], [4, -14], [4, -8], [-4, -8], [-4, -14]]], &[], &[]),
     s(&[&[[0, -2], [0, 8]]], &[[0, 0, 14]], &[[0, -7, 2]]),
-    s(&[&[[-14, -8], [14, -8], [14, 8], [-14, 8], [-14, -8]], &[[-6, 4], [6, 4]]], &[], &[[-7, -2, 2], [0, -2, 2], [7, -2, 2]]),
+    s(&[&[[-14, -10], [14, -10], [14, 10], [-14, 10], [-14, -10]], &[[-6, 3], [6, 3]]], &[], &[[-7, -4, 2], [0, -4, 2], [7, -4, 2]]),
     s(&[&[[13, 0], [-12, 0]], &[[-2, -10], [-12, 0], [-2, 10]]], &[], &[]),
     s(&[&[[0, -12], [0, 0], [12, 0]]], &[[0, 0, 12]], &[]),
     s(&[&[[0, -13], [13, -6], [0, 1], [-13, -6], [0, -13]], &[[-13, 0], [0, 7], [13, 0]], &[[-13, 6], [0, 13], [13, 6]]], &[], &[]),
@@ -208,16 +210,16 @@ static SHAPES: [Shape; 62] = [
     s(&[&[[0, -14], [11, -9], [11, -1], [10, 4], [8, 8], [4, 11], [0, 14], [-4, 11], [-8, 8], [-10, 4], [-11, -1], [-11, -9], [0, -14]]], &[], &[]),
     s(&[&[[12, -12], [-1, 1]], &[[-1, 1], [-4, 0], [-6, 1], [-7, 3], [-8, 5], [-8, 7], [-9, 9], [-11, 10], [-13, 11], [-8, 11], [-5, 11], [-2, 8], [-1, 4]]], &[], &[]),
     s(&[&[[-5, -7], [-13, 0], [-5, 7]], &[[5, -7], [13, 0], [5, 7]]], &[], &[]),
-    s(&[&[[0, -13], [5, -12], [9, -9], [12, -5], [13, 0], [12, 5], [9, 9], [5, 12], [0, 13], [0, -13]], &[[0, -11], [6, -11]], &[[0, -8], [9, -8]], &[[0, -6], [11, -6]], &[[0, -3], [12, -3]], &[[0, 0], [13, 0]], &[[0, 2], [12, 2]], &[[0, 5], [12, 5]], &[[0, 8], [10, 8]], &[[0, 10], [7, 10]]], &[[0, 0, 13]], &[]),
+    Shape { solid: true, ..s(&[&[[0, -13], [5, -12], [9, -9], [12, -5], [13, 0], [12, 5], [9, 9], [5, 12], [0, 13], [0, -13]]], &[[0, 0, 13]], &[]) },
     s(&[&[[-13, -4], [-13, -13], [-4, -13]], &[[13, 4], [13, 13], [4, 13]], &[[-13, -13], [-2, -2]], &[[13, 13], [2, 2]]], &[], &[]),
     s(&[&[[-11, -12], [11, -12], [14, -9], [14, 9], [11, 12], [-11, 12], [-14, 9], [-14, -9], [-11, -12]], &[[-14, -5], [14, -5]], &[[4, -9], [5, -9]], &[[8, -9], [10, -9]]], &[], &[]),
     s(&[&[[-10, -7], [10, -7], [14, -4], [14, 4], [10, 7], [-10, 7], [-14, 4], [-14, -4], [-10, -7]], &[[-5, 0], [5, 0]]], &[], &[]),
     s(&[&[[-13, 11], [-4, -11], [-3, -11], [5, 11]], &[[-9, 4], [2, 4]], &[[7, 11], [7, 1]], &[[7, 4], [8, 3], [10, 2], [12, 3], [13, 4]]], &[], &[]),
     s(&[&[[0, -13], [-4, -12], [-7, -10], [-10, -7], [-12, -4], [-13, 0], [-12, 4], [-10, 7], [-7, 10], [-4, 12], [0, 13], [1, 12], [2, 12], [2, 11], [2, 10], [1, 8], [2, 7], [3, 6], [4, 5], [9, 5], [11, 5], [12, 4], [13, 3], [14, 1], [13, -3], [12, -6], [10, -9], [7, -11], [4, -12], [0, -13]]], &[], &[[-6, -2, 2], [-2, -7, 2], [5, -6, 2]]),
     s(&[&[[-9, -14], [3, -14], [9, -7], [9, 14], [-9, 14], [-9, -14]], &[[2, -14], [2, -6], [9, -6]]], &[], &[]),
-    s(&[&[[-12, -13], [12, -13], [14, -11], [14, -7], [12, -5], [-12, -5], [-14, -7], [-14, -11], [-12, -13]], &[[-12, -2], [12, -2], [14, 0], [14, 4], [12, 5], [-12, 5], [-14, 4], [-14, 0], [-12, -2]], &[[-14, 11], [14, 11]]], &[], &[]),
+    s(&[&[[-12, -14], [12, -14], [14, -12], [14, -9], [12, -7], [-12, -7], [-14, -9], [-14, -12], [-12, -14]], &[[-12, -1], [12, -1], [14, 1], [14, 4], [12, 6], [-12, 6], [-14, 4], [-14, 1], [-12, -1]], &[[-14, 12], [14, 12]]], &[], &[]),
     s(&[&[[-4, -10], [5, 0], [-4, 10]]], &[], &[]),
-    s(&[&[[-9, 4], [0, -4], [9, 4]]], &[], &[]),
+    s(&[&[[-8, 4], [0, -4], [8, 4]]], &[], &[]),
     s(&[&[[-11, 11], [0, 0]], &[[4, -11], [0, -10], [-3, -7], [-4, -4], [-3, 0], [0, 3], [4, 4], [7, 3], [10, 0], [11, -4], [7, -4], [4, -7], [4, -11]]], &[], &[]),
     s(&[&[[-11, 0], [11, 0]], &[[0, -11], [0, 11]]], &[], &[]),
     s(&[&[[4, -10], [-5, 0], [4, 10]]], &[], &[]),
@@ -229,30 +231,106 @@ static SHAPES: [Shape; 62] = [
 
 /// Draws an icon in a square of `size` pixels in the middle of `r`. `filled`
 /// also fills its outline (a marked star).
+///
+/// The thickness of the strokes comes from the scale and from the step `size`
+/// belongs to, never from the place: the icons of a side bar, of the rows beside
+/// it and of a tool bar have one weight. The horizontal and vertical
+/// strokes start and end between two pixels, so they are never grey, and both
+/// halves of the drawing are equal. An icon with such a stroke through its
+/// middle (a plus sign) goes half a pixel to the start when it cannot be both
+/// sharp and in the exact middle.
 pub fn draw_icon(t: &mut dyn Target, icon: Icon, r: Rect, size: i32, color: Rgb, filled: bool) {
+    let half = (size + 1) / 2 + 1;
+    // in sixteenths of a pixel
+    let middle = ((r[0] + r[2]) * 8, (r[1] + r[3]) * 8);
+    // half a pixel of a curve may leave the box
+    let around = [(middle.0 >> 4) - half, (middle.1 >> 4) - half, (middle.0 >> 4) + half + 1, (middle.1 >> 4) + half + 1];
+    if size <= 0 || is_empty(intersect(around, t.clip())) {
+        return;
+    }
     let shape = &SHAPES[icon as usize];
-    let (cx, cy) = ((r[0] + r[2]) * 8, (r[1] + r[3]) * 8);
+    let width = stroke(t.scale(), size);
+    let across = Axis::new(middle.0, width, crosses(shape, 0));
+    let down = Axis::new(middle.1, width, crosses(shape, 1));
+    let centre = (across.centre, down.centre);
     // half a unit of the box of 18, in sixteenths of a pixel
-    let f = |v: i8| i32::from(v) * size * 4 / 9;
-    let at = |p: &[i8; 2]| (cx + f(p[0]), cy + f(p[1]));
-    let width = (size * 4 / 3).max(16);
-    if filled && let Some(line) = shape.lines.first() {
-        let mut points = [(0, 0); 16];
+    let exact = |v: i8| i32::from(v) * size * 4 / 9;
+    let at = |line: Line, i: usize| {
+        let (x, y) = if touches_straight(line, i) { (across.edge(line[i][0], size), down.edge(line[i][1], size)) } else { (exact(line[i][0]), exact(line[i][1])) };
+        (centre.0 + x, centre.1 + y)
+    };
+    if (filled || shape.solid) && let Some(line) = shape.lines.first() {
+        let mut points = [(0, 0); 32];
         let n = line.len().min(points.len());
-        for (o, p) in points.iter_mut().zip(line.iter()) {
-            *o = at(p);
+        for (i, o) in points[..n].iter_mut().enumerate() {
+            *o = at(line, i);
         }
         polygon16(t, &points[..n], color, Smoothing::Smooth);
     }
     for line in shape.lines {
-        for pair in line.windows(2) {
-            line16(t, at(&pair[0]), at(&pair[1]), width, color, Smoothing::Smooth);
+        for i in 1..line.len() {
+            line16(t, at(line, i - 1), at(line, i), width * 16, color, Smoothing::Smooth);
         }
     }
-    for r in shape.rings {
-        ring16(t, cx + f(r[0]), cy + f(r[1]), f(r[2]), width, color, Smoothing::Smooth);
+    for &[x, y, radius] in shape.rings {
+        // the sides of the ring are between two pixels too
+        let (x0, x1) = (across.edge(x - radius, size), across.edge(x + radius, size));
+        let (y0, y1) = (down.edge(y - radius, size), down.edge(y + radius, size));
+        ring16(t, centre.0 + (x0 + x1) / 2, centre.1 + (y0 + y1) / 2, (x1 - x0) / 2, width * 16, color, Smoothing::Smooth);
     }
-    for d in shape.dots {
-        disc16(t, cx + f(d[0]), cy + f(d[1]), f(d[2]).max(8), color, Smoothing::Smooth);
+    for &[x, y, radius] in shape.dots {
+        // whole pixels apart, to be all alike
+        disc16(t, centre.0 + nearest(x, size), centre.1 + nearest(y, size), exact(radius).max(width * 8), color, Smoothing::Smooth);
     }
+}
+
+/// Thickness of every stroke of an icon of `size`, in pixels. In logical pixels
+/// there is one weight for the small icons (up to 17) and one for those of 18 to
+/// 24, then a tenth of the side. The weight is scaled and not the side, so two
+/// sizes of a step never come apart. The thin one goes to the nearest pixel, and
+/// the others down, to leave room inside the drawing.
+const fn stroke(scale: Scale, size: i32) -> i32 {
+    let side = scale.logical(size);
+    if side < 18 { scale.px(1) } else { scale.stroke((side + 5) / 10) }
+}
+
+/// Half a unit of the box of 18 to the nearest pixel, in sixteenths.
+fn nearest(v: i8, size: i32) -> i32 {
+    (i32::from(v).abs() * size + 18) / 36 * 16 * i32::from(v.signum())
+}
+
+/// Where the sharp strokes may be along one axis, in sixteenths of a pixel.
+struct Axis {
+    centre: i32,
+    /// They are half a pixel off the whole pixels counted from the centre.
+    half: bool,
+}
+
+impl Axis {
+    /// `through` when a stroke goes through the middle.
+    fn new(centre: i32, width: i32, through: bool) -> Axis {
+        // a stroke is sharp when its edge is between two pixels
+        let half = (centre + width * 8) & 15 != 0;
+        if half && through { Axis { centre: centre - 8, half: false } } else { Axis { centre, half } }
+    }
+
+    /// The nearest place for the middle of a stroke, the same on both sides of
+    /// the centre.
+    fn edge(&self, v: i8, size: i32) -> i32 {
+        if self.half { (i32::from(v).abs() * size / 36 * 16 + 8) * i32::from(v.signum()) } else { nearest(v, size) }
+    }
+}
+
+/// Whether a straight stroke goes through the middle, across an axis.
+fn crosses(shape: &Shape, axis: usize) -> bool {
+    shape.lines.iter().flat_map(|l| l.windows(2)).any(|p| p[0][axis] == 0 && p[1][axis] == 0)
+}
+
+/// Whether point `i` of a line is an end of a horizontal or vertical stroke.
+fn touches_straight(line: Line, i: usize) -> bool {
+    let (p, last) = (line[i], line.len() - 1);
+    let closed = line[0] == line[last];
+    let before = if i > 0 { Some(i - 1) } else { closed.then(|| last - 1) };
+    let after = if i < last { Some(i + 1) } else { closed.then_some(1) };
+    [before, after].into_iter().flatten().any(|k| line[k][0] == p[0] || line[k][1] == p[1])
 }

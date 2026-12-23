@@ -5,57 +5,67 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use uui_core::{
-    Access, AccessItem, Action, Align, Checked, ColorRole, Common, Env, Event, EventCx, Extent, Key, Measure, Paint,
-    Part, Rect, Role, Size, State, TextRole, Widget, shape,
+    Access, AccessItem, Action, Align, Arrange, Checked, ColorRole, Common, Env, Event, EventCx, Extent, Key, Measure, Paint,
+    Part, Rect, Role, Size, State, TextRole, Widget, mid, shape,
 };
 
 use crate::common::middle;
 use crate::items::{Pointer, Track, among, press};
 
-/// Side of the box of a check box or radio button.
-fn box_side(env: &Env, part: Part) -> (i32, i32) {
-    let side = env.style.size(Size::Check);
-    env.style.preferred(part).unwrap_or((side, side))
+/// The mark of a row, and the column it is in the middle of: check boxes and
+/// radio buttons of different sizes, one below the other, share their middle
+/// and the start of their labels.
+#[derive(Clone, Copy)]
+struct Mark {
+    column: i32,
+    size: Extent,
 }
 
-/// Size of an indicator of `mark` pixels followed by a label.
-fn labelled(env: &mut Env, mark: (i32, i32), text: &str) -> Extent {
-    if text.is_empty() {
-        return mark;
+impl Mark {
+    /// A box or a circle of this side.
+    fn of(env: &Env, side: Size) -> Mark {
+        let own = env.size(side);
+        Mark { column: env.size(Size::Check).max(env.size(Size::Radio)), size: (own, own) }
     }
-    let width = mark.0 + env.style.size(Size::Gap) + env.width(TextRole::Body, text);
-    (width, mark.1.max(env.line(TextRole::Body)))
-}
 
-/// Where an indicator of `w` by `h` goes in `r`: centred on the capitals of the
-/// label, which sit below the middle of the line.
-fn mark_place(env: &mut Env, r: Rect, w: i32, h: i32, text: &str) -> Rect {
-    if text.is_empty() {
-        return middle(r, r[0], w, h);
+    /// Size of a row with this mark followed by a label.
+    fn row(self, env: &mut Env, text: &str) -> Extent {
+        let height = self.size.1.max(env.size(Size::CheckRow));
+        if text.is_empty() {
+            return (self.column, height);
+        }
+        let width = self.column + env.size(Size::LabelGap) + env.width(TextRole::Body, text);
+        (width, height.max(env.line(TextRole::Body)))
     }
-    let m = env.metrics(TextRole::Body);
-    // `Env::draw_text` puts the baseline here
-    let baseline = r[1] + (r[3] - r[1] - m.height + 1).div_euclid(2) + m.ascent;
-    // the engine does not tell the height of a capital: 7/10 of the font size
-    let capital = env.style.text(TextRole::Body).size * 7 / 10;
-    let y = ((2 * baseline - capital - h + 1).div_euclid(2)).min(r[3] - h).max(r[1]);
-    [r[0], y, r[0] + w, y + h]
+
+    /// Where it goes in the row `r`.
+    fn place(self, r: Rect) -> Rect {
+        middle(r, mid(r[0], r[0] + self.column, self.size.0), self.size.0, self.size.1)
+    }
+
+    /// Where the label goes: its capitals have the same middle as the mark, and
+    /// not as the row, so that nothing is rounded twice.
+    fn label(self, env: &Env, r: Rect) -> Rect {
+        let mark = self.place(r);
+        [r[0] + self.column + env.size(Size::LabelGap), mark[1], r[2], mark[3]]
+    }
 }
 
-/// The label after an indicator at `mark`, with the focus rectangle around it
-/// (around the indicator when there is no label). A disabled one takes the look
-/// of the part, so that a theme can emboss it.
-fn paint_label(cx: &mut Paint<'_>, part: Part, r: Rect, mark: Rect, text: &str, focused: bool) {
-    let at = [mark[2] + cx.size(Size::Gap), r[1], r[2], r[3]];
+/// The label of the row `r`, with the focus rectangle around it (around the
+/// mark when there is no label). A disabled one takes the look of the part, so
+/// that a theme can emboss it.
+fn paint_label(cx: &mut Paint<'_>, part: Part, r: Rect, mark: Mark, text: &str, focused: bool) {
+    let at = mark.label(cx.env, r);
     if focused && cx.env.style.focus_on_label() {
         let around = if text.is_empty() {
-            shape::inset(mark, -2)
+            shape::inset(mark.place(r), -cx.px(2))
         } else {
-            let (width, line) = (cx.env.width(TextRole::Body, text), cx.env.line(TextRole::Body));
-            let top = r[1] + (r[3] - r[1] - line) / 2;
-            [at[0] - 3, top - 1, (at[0] + width).min(at[2]) + 3, top + line + 1]
+            let (top, bottom) = cx.env.letters(TextRole::Body, at);
+            let right = (at[0] + cx.env.width(TextRole::Body, text)).min(at[2]);
+            [at[0] - cx.px(3), top - cx.px(1), right + cx.px(3), bottom + cx.px(1)]
         };
         cx.part(Part::FocusRect, around, State::NONE);
     }
@@ -108,16 +118,14 @@ impl CheckBox {
 
 impl Widget for CheckBox {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let mark = box_side(cx.env, Part::CheckBox);
-        let (w, h) = labelled(cx.env, mark, &self.text);
+        let (w, h) = Mark::of(cx.env, Size::Check).row(cx.env, &self.text);
         (w.min(max.0), h)
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        let (w, h) = box_side(cx.env, Part::CheckBox);
+        let mark = Mark::of(cx.env, Size::Check);
         let state = cx.state.when(self.state == Checked::On, State::CHECKED).when(self.state == Checked::Mixed, State::MIXED);
-        let mark = mark_place(cx.env, cx.rect, w, h, &self.text);
-        cx.part(Part::CheckBox, mark, state);
+        cx.part(Part::CheckBox, mark.place(cx.rect), state);
         paint_label(cx, Part::CheckBox, cx.rect, mark, &self.text, state.has(State::FOCUSED));
     }
 
@@ -151,12 +159,14 @@ pub struct RadioGroup {
     selected: Option<usize>,
     horizontal: bool,
     track: Track,
+    /// Where each item was placed.
+    places: RefCell<Vec<Rect>>,
 }
 
 impl RadioGroup {
     /// A column of choices, none chosen.
     pub fn new(name: &str, items: &[&str]) -> RadioGroup {
-        RadioGroup { name: name.into(), items: items.iter().map(|s| String::from(*s)).collect(), selected: None, horizontal: false, track: Track::default() }
+        RadioGroup { name: name.into(), items: items.iter().map(|s| String::from(*s)).collect(), selected: None, horizontal: false, track: Track::default(), places: RefCell::default() }
     }
 
     /// Starts with an item chosen.
@@ -187,14 +197,14 @@ impl RadioGroup {
     }
 
     /// Rectangle of each item inside `r`.
-    fn places(&self, env: &mut Env, r: Rect) -> Vec<Rect> {
-        let mark = box_side(env, Part::RadioButton);
-        let gap = env.style.size(Size::Gap);
+    fn layout(&self, env: &mut Env, r: Rect) -> Vec<Rect> {
+        let mark = Mark::of(env, Size::Radio);
+        let gap = env.size(Size::Gap);
         let (mut x, mut y) = (r[0], r[1]);
         self.items
             .iter()
             .map(|text| {
-                let (w, h) = labelled(env, mark, text);
+                let (w, h) = mark.row(env, text);
                 let at = [x, y, x + w, y + h];
                 if self.horizontal {
                     x += w + 2 * gap;
@@ -207,35 +217,49 @@ impl RadioGroup {
     }
 
     fn choose(&mut self, cx: &mut EventCx<'_>, index: usize) {
-        if index < self.items.len() && self.selected != Some(index) {
+        let Some(&r) = self.places.borrow().get(index) else { return };
+        // the mark and the focus leave one item for the other
+        self.redraw(cx, self.current());
+        if self.selected != Some(index) {
             self.selected = Some(index);
             cx.emit(Action::Select(index));
-            let r = self.places(cx.env, cx.rect)[index];
             cx.reveal(r);
+            self.redraw(cx, index);
         }
-        cx.redraw();
+    }
+
+    fn redraw(&self, cx: &mut EventCx<'_>, index: usize) {
+        if let Some(&r) = self.places.borrow().get(index) {
+            cx.redraw_in(shape::inset(r, -cx.spill()));
+        }
     }
 }
 
 impl Widget for RadioGroup {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let places = self.places(cx.env, [0; 4]);
+        let places = self.layout(cx.env, [0; 4]);
         let width = places.iter().map(|p| p[2]).max().unwrap_or(0);
         let height = places.iter().map(|p| p[3]).max().unwrap_or(0);
         (width.min(max.0), height)
     }
 
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        *self.places.borrow_mut() = self.layout(cx.env, r);
+    }
+
     fn paint(&self, cx: &mut Paint<'_>) {
-        let (w, h) = box_side(cx.env, Part::RadioButton);
-        let whole = cx.state;
-        for (i, at) in self.places(cx.env, cx.rect).into_iter().enumerate() {
+        let mark = Mark::of(cx.env, Size::Radio);
+        let (whole, spill) = (cx.state, cx.env.spill());
+        for (i, &at) in self.places.borrow().iter().enumerate() {
+            if shape::is_empty(shape::intersect(shape::inset(at, -spill), cx.target.clip())) {
+                continue;
+            }
             let base = whole
                 .at_rest()
                 .when(self.selected == Some(i), State::CHECKED)
                 .when(whole.has(State::FOCUSED) && self.current() == i, State::FOCUSED);
             let state = self.track.state(whole, base, i);
-            let mark = mark_place(cx.env, at, w, h, &self.items[i]);
-            cx.part(Part::RadioButton, mark, state);
+            cx.part(Part::RadioButton, mark.place(at), state);
             paint_label(cx, Part::RadioButton, at, mark, &self.items[i], state.has(State::FOCUSED));
         }
     }
@@ -245,8 +269,11 @@ impl Widget for RadioGroup {
         if n == 0 {
             return false;
         }
-        let places = self.places(cx.env, cx.rect);
-        if let Some(pointer) = self.track.pointer(cx, event, among(&places)) {
+        let spill = cx.spill();
+        let places = self.places.borrow();
+        let pointer = self.track.follow(cx, event, among(&places), |i| shape::inset(places[i], -spill));
+        drop(places);
+        if let Some(pointer) = pointer {
             if let Pointer::Activate(i) = pointer {
                 self.choose(cx, i);
             }
@@ -280,11 +307,16 @@ impl Widget for RadioGroup {
         Access { active_item: (!self.items.is_empty()).then(|| self.current()), ..Access::new(Role::Group, &self.name) }
     }
 
-    fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
-        self.places(env, r)
-            .into_iter()
+    fn repaints_items(&self) -> bool {
+        true
+    }
+
+    fn access_items(&self, _: &mut Env, _: Rect) -> Vec<AccessItem> {
+        self.places
+            .borrow()
+            .iter()
             .enumerate()
-            .map(|(index, rect)| AccessItem {
+            .map(|(index, &rect)| AccessItem {
                 index,
                 rect,
                 access: Access { checked: Some((self.selected == Some(index)).into()), ..Access::new(Role::Radio, &self.items[index]) },
@@ -338,28 +370,27 @@ impl Switch {
         (i32::from(from) + (i32::from(to) - i32::from(from)) * t / SLIDE as i32) as u16
     }
 
-    fn mark(env: &Env) -> (i32, i32) {
+    fn mark(env: &Env) -> Mark {
         if env.style.draws(Common::Switch { position: 0 }) {
-            (env.style.size(Size::SwitchWidth), env.style.size(Size::SwitchHeight))
+            let size = (env.size(Size::SwitchWidth), env.size(Size::SwitchHeight));
+            Mark { column: size.0, size }
         } else {
-            box_side(env, Part::CheckBox)
+            Mark::of(env, Size::Check)
         }
     }
 }
 
 impl Widget for Switch {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let mark = Switch::mark(cx.env);
-        let (w, h) = labelled(cx.env, mark, &self.text);
+        let (w, h) = Switch::mark(cx.env).row(cx.env, &self.text);
         (w.min(max.0), h)
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        let (w, h) = Switch::mark(cx.env);
+        let mark = Switch::mark(cx.env);
         let position = self.position(cx.env.clock);
         let state = cx.state.when(self.on, State::CHECKED);
-        let mark = mark_place(cx.env, cx.rect, w, h, &self.text);
-        cx.common(Common::Switch { position }, mark, state);
+        cx.common(Common::Switch { position }, mark.place(cx.rect), state);
         paint_label(cx, Part::CheckBox, cx.rect, mark, &self.text, state.has(State::FOCUSED));
     }
 
@@ -370,7 +401,8 @@ impl Widget for Switch {
             } else {
                 self.slide = None;
             }
-            cx.redraw();
+            let mark = Switch::mark(cx.env).place(cx.rect);
+            cx.redraw_in(shape::inset(mark, -cx.spill()));
             return true;
         }
         let Some(activate) = press(cx, event) else { return false };

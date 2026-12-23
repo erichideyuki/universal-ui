@@ -15,7 +15,9 @@ use uui_controls::{Icon, draw_icon};
 use uui_core::shape::{Corners, contains, intersect, is_empty};
 use uui_core::*;
 
-use crate::{CaptionButtons, TitleBar, caption_buttons, caption_room};
+use crate::kept::place;
+use crate::scaffold::corner_strips;
+use crate::{CaptionButtons, TitleBar, ToolBar, caption_buttons, caption_room};
 
 /// What is under a point of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,11 +49,13 @@ pub struct WindowFrame {
     bar: TitleBar,
     offer: CaptionButtons,
     resizable: bool,
-    /// Height of the first row of a unified bar.
+    /// Height of the first row of a unified bar, in logical pixels.
     row: Option<i32>,
     track: Track,
     /// Resize grip of the last layout, for the cursor, which gets no theme.
     grip: Cell<i32>,
+    /// The content takes the window buttons over it, as of the last layout.
+    joins: Cell<bool>,
 }
 
 /// The border under a point, -1, 0 or 1 on each axis. A corner reaches further
@@ -92,12 +96,14 @@ impl WindowFrame {
     /// Command of the help button.
     pub const HELP: u32 = 0xFFFF_F006;
 
-    /// A resizable window with a separate title bar.
+    /// A resizable window. Its title bar is unified when the content is a
+    /// scaffold that has no card under the window buttons, and separate
+    /// otherwise ([`TitleBar::Auto`]).
     pub fn new(title: &str) -> WindowFrame {
-        WindowFrame { title: title.into(), bar: TitleBar::Separate, offer: CaptionButtons::default(), resizable: true, row: None, track: Track::default(), grip: Cell::new(0) }
+        WindowFrame { title: title.into(), bar: TitleBar::Auto, offer: CaptionButtons::default(), resizable: true, row: None, track: Track::default(), grip: Cell::new(0), joins: Cell::new(false) }
     }
 
-    /// The title bar: separate, unified or reserved. `Outside` means no title
+    /// The title bar, which a scaffold inside follows. `Outside` means no title
     /// bar at all.
     pub fn title_bar(mut self, bar: TitleBar) -> WindowFrame {
         self.bar = bar;
@@ -105,7 +111,7 @@ impl WindowFrame {
     }
 
     /// Height of the first row of a unified bar (the appbar row under the
-    /// buttons). By default the tool-bar height, at least 56.
+    /// buttons), in logical pixels. By default the tool-bar height, at least 56.
     pub fn row(mut self, height: i32) -> WindowFrame {
         self.row = Some(height);
         self
@@ -149,25 +155,37 @@ impl WindowFrame {
         self.offer.maximized = on;
     }
 
+    /// The title bar with this content.
+    fn bar(&self, env: &Env) -> TitleBar {
+        match self.bar {
+            // T4: some frames never have the contents behind their buttons
+            TitleBar::Auto | TitleBar::Unified if !env.frame.caption().joins => TitleBar::Separate,
+            TitleBar::Auto if self.joins.get() => TitleBar::Unified,
+            TitleBar::Auto => TitleBar::Separate,
+            bar => bar,
+        }
+    }
+
     fn frame(&self, env: &Env, r: Rect) -> Frame {
-        let shape = env.frame.caption();
+        let shape = env.caption();
         let border = if self.offer.maximized { 0 } else { shape.border };
         let inner = [r[0] + border, r[1] + border, r[2] - border, r[3] - border];
-        let unified = self.bar == TitleBar::Unified;
-        let row = match self.bar {
-            TitleBar::Unified => self.row.unwrap_or_else(|| env.style.size(Size::ToolBar).max(crate::scaffold_layout::UNIFIED_MIN)),
+        let bar = self.bar(env);
+        let unified = bar == TitleBar::Unified;
+        let row = match bar {
+            TitleBar::Unified => self.row.map_or_else(|| ToolBar::height(env).max(env.px(crate::scaffold_layout::UNIFIED_MIN)), |row| env.px(row)),
             TitleBar::Outside => 0,
             _ => shape.height,
         };
         let band = if unified { 0 } else { row };
-        let buttons = if self.bar == TitleBar::Outside { Vec::new() } else { caption_buttons(&shape, inner, row, unified, self.offer) };
+        let buttons = if bar == TitleBar::Outside { Vec::new() } else { caption_buttons(&shape, inner, row, unified, self.offer) };
         Frame { border, band, client: [inner[0], (inner[1] + band).min(inner[3]), inner[2], inner[3]], buttons, row }
     }
 
     /// Shape of the window. The content is not cut at these corners: the host
     /// gives the shape to the real window, or masks what was painted.
     pub fn corners(&self, env: &Env) -> Corners {
-        let shape = env.frame.caption();
+        let shape = env.caption();
         let (top, bottom) = if self.offer.maximized { (0, 0) } else { (shape.radius, shape.bottom_radius) };
         Corners { tl: top, tr: top, bl: bottom, br: bottom }
     }
@@ -182,14 +200,14 @@ impl WindowFrame {
         if let Some((b, _, _)) = f.buttons.iter().find(|(_, _, q)| contains(*q, x, y)) {
             return Hit::Button(*b);
         }
-        let (h, v) = resize_edge(r, self.grip(&f), x, y);
+        let (h, v) = resize_edge(r, self.grip(env, &f), x, y);
         if (h, v) != (0, 0) {
             return Hit::Resize(h, v);
         }
         let top = r[1] + f.border;
         if y < top + f.band {
             Hit::Caption
-        } else if self.bar == TitleBar::Unified && y < top + f.row {
+        } else if self.bar(env) == TitleBar::Unified && y < top + f.row {
             Hit::Unified
         } else {
             Hit::Client
@@ -197,9 +215,9 @@ impl WindowFrame {
     }
 
     /// How far from the edge the window is resized; 0 when it is not.
-    fn grip(&self, f: &Frame) -> i32 {
+    fn grip(&self, env: &Env, f: &Frame) -> i32 {
         // a thin border still needs a place to take hold of
-        if self.resizable && f.border > 0 { f.border.max(4) } else { 0 }
+        if self.resizable && f.border > 0 { f.border.max(env.px(4)) } else { 0 }
     }
 
     fn command(b: CaptionButton) -> u32 {
@@ -226,16 +244,37 @@ impl WindowFrame {
         }
     }
 
+    /// The contents are a rectangle, and go over the contour in the round
+    /// corners of the window: it is painted again there.
+    fn paint_corners(cx: &mut Paint<'_>, f: &Frame) {
+        let (r, shape, old) = (cx.rect, cx.env.caption(), cx.target.clip());
+        let state = cx.state.only(State::ACTIVE);
+        if f.border <= 0 {
+            return;
+        }
+        let half = mid(r[1], r[3], 0);
+        for (radius, part) in [(shape.radius, [r[0], r[1], r[2], half]), (shape.bottom_radius, [r[0], half, r[2], r[3]])] {
+            for strip in corner_strips(r, radius, f.border) {
+                let clip = intersect(intersect(strip, part), intersect(f.client, old));
+                if !is_empty(clip) {
+                    cx.target.set_clip(clip);
+                    cx.env.frame_part(cx.target, Part::Common(WindowFrame::back(f)), r, state);
+                }
+            }
+        }
+        cx.target.set_clip(old);
+    }
+
     /// In a unified bar the buttons stand on the content, of the control theme.
     /// When only one of the themes is dark, their glyphs would not show on it:
     /// the frame puts its own title band behind them.
     fn paint_plate(&self, cx: &mut Paint<'_>, f: &Frame) {
-        if self.bar != TitleBar::Unified || cx.env.frame.dark() == cx.env.style.dark() {
+        if self.bar(cx.env) != TitleBar::Unified || cx.env.frame.dark() == cx.env.style.dark() {
             return;
         }
         let state = cx.state.only(State::ACTIVE);
         let inner = [f.client[0], f.client[1], f.client[2], (f.client[1] + f.row).min(f.client[3])];
-        let (left, right) = caption_room(&cx.env.frame.caption(), inner[2] - inner[0], f.row, self.offer);
+        let (left, right) = caption_room(&cx.env.caption(), inner[2] - inner[0], f.row, self.offer);
         let band = Frame { band: f.row, buttons: Vec::new(), ..*f };
         let old = cx.target.clip();
         for plate in [[inner[0], inner[1], inner[0] + left, inner[3]], [inner[2] - right, inner[1], inner[2], inner[3]]] {
@@ -254,7 +293,7 @@ impl WindowFrame {
         if let (Some(a), Some(b)) = (grouped.first(), grouped.last()) {
             cx.env.frame_part(cx.target, Part::Common(Common::CaptionGroup), [a[0], a[1], b[2], b[3]], state);
         }
-        let group = cx.env.frame.caption().group_hover && self.track.hot.is_some();
+        let group = cx.env.caption().group_hover && self.track.hot.is_some();
         for (i, (button, place, q)) in f.buttons.iter().enumerate() {
             let state = self.track.state(cx.state, state, i).when(group, State::HOT);
             cx.env.frame_part(cx.target, Part::Common(Common::CaptionButton(*button, *place)), *q, state);
@@ -265,13 +304,13 @@ impl WindowFrame {
         if f.band <= 0 || self.bar == TitleBar::Reserved {
             return;
         }
-        let shape = cx.env.frame.caption();
+        let shape = cx.env.caption();
         let r = cx.rect;
         let y = r[1] + f.border;
         let band = [r[0] + f.border, y, r[2] - f.border, y + f.band];
         let gap = cx.size(Size::Gap);
-        let middle = (band[0] + band[2]) / 2;
-        let (mut from, mut to) = (band[0] + gap, band[2] - gap);
+        let middle = mid(band[0], band[2], 0);
+        let (mut from, mut to) = (band[0] + gap + shape.title_margin, band[2] - gap);
         for (b, _, q) in &f.buttons {
             if *b == CaptionButton::SystemMenu || (q[0] + q[2]) / 2 < middle {
                 from = from.max(q[2] + gap);
@@ -283,7 +322,7 @@ impl WindowFrame {
         let colors = cx.env.frame.default_colors();
         let look = cx.env.frame.label(Part::Common(WindowFrame::back(f)), state, colors);
         let color = rgb(look.color);
-        let side = 16.min(f.band);
+        let side = cx.px(16).min(f.band);
         if shape.icon && from + side <= to {
             draw_icon(cx.target, Icon::App, [from, y, from + side, y + f.band], side, color, false);
             from += side + gap / 2;
@@ -292,7 +331,7 @@ impl WindowFrame {
         if shape.centre_title {
             // centred in the window while it fits between the buttons
             let w = cx.env.frame_width(TextRole::Caption, &self.title);
-            let x = (middle - w / 2).min(to - w).max(from);
+            let x = mid(band[0], band[2], w).min(to - w).max(from);
             at = [x, y, (x + w).min(to), y + f.band];
         }
         cx.env.draw_frame_text(cx.target, TextRole::Caption, &self.title, at, Align::Start, color);
@@ -301,6 +340,7 @@ impl WindowFrame {
 
 impl Widget for WindowFrame {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        self.joins.set(cx.children().iter().any(|c| cx.joins_caption(*c)));
         let f = self.frame(cx.env, [0, 0, 1000, 1000]);
         let (dx, dy) = (2 * f.border, 2 * f.border + f.band);
         let (mut w, mut h) = (0, 0);
@@ -312,11 +352,15 @@ impl Widget for WindowFrame {
     }
 
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        self.joins.set(cx.children().iter().any(|c| cx.joins_caption(*c)));
         let f = self.frame(cx.env, r);
-        self.grip.set(self.grip(&f));
+        self.grip.set(self.grip(cx.env, &f));
+        let CaptionButtons { minimize, maximize, maximized } = self.offer;
+        cx.env.joined_caption = Some(JoinedCaption { joined: self.bar(cx.env) == TitleBar::Unified, minimize, maximize, maximized });
         for child in cx.children() {
             cx.place(child, f.client);
         }
+        cx.env.joined_caption = None;
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
@@ -335,6 +379,7 @@ impl Widget for WindowFrame {
         // above the content: in a unified bar they sit on top of it
         let f = self.frame(cx.env, cx.rect);
         self.paint_plate(cx, &f);
+        WindowFrame::paint_corners(cx, &f);
         self.paint_buttons(cx, &f);
     }
 
@@ -343,12 +388,15 @@ impl Widget for WindowFrame {
         let rects: Vec<Rect> = f.buttons.iter().map(|b| b.2).collect();
         if let Event::Down { x, y, count: 2, button: uui_core::Button::Main, .. } = event
             && self.offer.maximize
-            && self.hit_test(cx.env, cx.rect, x, y) == Hit::Caption
+            // in a unified bar it comes here when no control took the press
+            && matches!(self.hit_test(cx.env, cx.rect, x, y), Hit::Caption | Hit::Unified)
         {
             cx.emit(Action::Command(if self.offer.maximized { WindowFrame::RESTORE } else { WindowFrame::MAXIMIZE }));
             return true;
         }
-        if let Some(pointer) = self.track.pointer(cx, event, among(&rects)) {
+        // macOS lights the whole group: its buttons change together
+        let group = rects.iter().copied().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).filter(|_| cx.env.caption().group_hover);
+        if let Some(pointer) = self.track.follow(cx, event, among(&rects), |i| group.unwrap_or_else(|| place(&rects, i))) {
             return match pointer {
                 Pointer::Activate(i) => {
                     cx.emit(Action::Command(WindowFrame::command(f.buttons[i].0)));
@@ -370,6 +418,10 @@ impl Widget for WindowFrame {
     // hot while the pointer is over content that does not light up, so that
     // leaving a caption button is always told
     fn hoverable(&self) -> bool {
+        true
+    }
+
+    fn repaints_items(&self) -> bool {
         true
     }
 

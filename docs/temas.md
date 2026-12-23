@@ -13,7 +13,7 @@ mockup; **[de memória]** convenção de plataforma lembrada, não conferida em 
   tema da plataforma: num tema de sistema, o botão "filled" é desenhado como o botão padrão daquele sistema, o
   chip como o botão de alternar, e assim por diante. Isso substitui o item "os botões Material são componentes à
   parte, iguais em todos os temas de sistema" e o "nas cores do Material, não na cor de janela do sistema".
-- O Material 3 continua existindo como **um dos temas** (com o Lite e o superdenso); nele, os componentes saem
+- O Material 3 continua existindo como **um dos temas** (em dois níveis, Material e Material denso; o Lite saiu em 2026-12-22); nele, os componentes saem
   como Material.
 - Os componentes do Material são escritos **sobre componentes comuns de desktop** (§3). É a camada comum que
   cada tema pinta.
@@ -36,7 +36,7 @@ mockup; **[de memória]** convenção de plataforma lembrada, não conferida em 
 | escolha | o que decide | valores |
 |---|---|---|
 | **host** | onde o app roda: o ambiente (claro ou escuro, destaque, contraste, movimento, escala, fonte) e as convenções que são do sistema (§4) | o sistema real; no mockup, simulado |
-| **tema** (dos controles) | **como** os componentes comuns são desenhados: cores, formas, medidas, fontes, e a cor de fundo da janela | Material 3 (Lite, superdenso), Windows 3.11, 9x, XP, 7, 10/11, macOS, GNOME (Adwaita), KDE (Breeze); ou "o do host" |
+| **tema** (dos controles) | **como** os componentes comuns são desenhados: cores, formas, medidas, fontes, e a cor de fundo da janela | Material 3 (e denso), Windows 3.11, 9x, XP, 7, 10/11, macOS, GNOME (Adwaita), KDE (Breeze); ou "o do host" |
 | **moldura** [D] | borda, barra de título e botões da janela (desenho **e** lado) | os mesmos temas; ou "a dos controles" (padrão), ou "a do host" |
 
 - "Modo host" é o tema dos controles e a moldura vindos do host.
@@ -50,8 +50,9 @@ mockup; **[de memória]** convenção de plataforma lembrada, não conferida em 
   controles.
 - **Os botões da janela são da moldura, não da tela do app nem do host** [D]: a moldura macOS põe o semáforo à
   esquerda também num host Windows. A moldura GNOME tem só o fechar; a do 3.11, o menu de controle à esquerda e
-  minimizar e maximizar à direita; as outras, minimizar, maximizar e fechar à direita. A moldura Material não tem
-  convenção própria e segue a do host [P].
+  minimizar e maximizar à direita; as outras, minimizar, maximizar e fechar à direita. A moldura Material tem a barra
+  na cor do tema (`secondary-container`), cantos de 12 e três botões redondos à direita (2026-12-22, a partir de um print
+  do Eric; as medidas são nossas).
 - **A cor de fundo vem do tema dos controles** [P; é para onde o Eric se inclina]. O que na moldura é cor de fundo
   passa a ser o fundo dos controles: a borda grossa e os botões da moldura 9x (com o relevo recalculado a partir do
   fundo, como o Windows derivava as cores 3D da face), a barra de título do 11 e do GNOME. O que é cor própria da
@@ -59,8 +60,9 @@ mockup; **[de memória]** convenção de plataforma lembrada, não conferida em 
   conforme esse fundo, para o título continuar legível.
 - **Barra de título unificada** [D] (2026-12-03): os painéis do app vão até o topo da janela; a faixa de cima junta
   os botões da janela e as appbars de cada painel (a busca da lista, o assunto e os botões do detalhe), e o título
-  da janela some; o botão da barra lateral segue o scaffold (`docs\scaffold.md` R1 e R2), como no macOS 27, onde ela quase nunca aparece. Vale para
-  qualquer moldura; **por padrão, só na do macOS** [mockup: seletor "Barra de título"; `titleBand()` e
+  da janela some; o botão da barra lateral segue o scaffold (`docs\scaffold.md` R1 e R2), como no macOS 27, onde ela quase nunca aparece. Desde
+  2026-12-22, mescla em qualquer moldura do 10/11 para cima (e macOS, iOS, WinUI e Material), menos quando os botões da janela
+  cairiam sobre um card; do 7 para baixo, nunca (`docs\scaffold.md` T3 e T4) [mockup: seletor "Barra de título"; `titleBand()` e
   `titleUnified()` em `app.js`].
 - **Com os menus na janela, a moldura não muda em nada** [D] (2026-12-03): mesma faixa, mesma altura, mesmo fundo,
   os botões da janela no mesmo lugar e do mesmo tamanho, nenhuma divisória. A faixa passa a levar a barra de
@@ -118,7 +120,7 @@ O componente é sempre o mesmo, no mesmo lugar; muda só o desenho.
 
 | Material | componente comum | Material | Windows antigo | Windows 10/11 | macOS | GNOME | KDE |
 |---|---|---|---|---|---|---|---|
-| botão filled | botão padrão | primária cheia | relevo com borda preta | cheio na cor de destaque | azul de destaque | "suggested", destaque | borda e fundo de destaque |
+| botão filled | botão padrão | primária cheia | relevo com borda preta | botão padrão, com borda na cor de destaque | azul de destaque | "suggested", destaque | borda e fundo de destaque |
 | tonal, outlined | botão | tonal, contornado | relevo | claro com borda | cinza chapado, sem sombra nem borda | cinza sem borda | claro com borda |
 | text | botão sem borda | texto na primária | botão de barra | "sutil" | link | chapado | chapado |
 | botão de ícone | botão de barra | ícone, fundo no hover | relevo fino no hover | fundo no hover | fundo no hover | chapado | borda de destaque no hover |
@@ -126,7 +128,7 @@ O componente é sempre o mesmo, no mesmo lugar; muda só o desenho.
 | ações do diálogo | ação de diálogo | botões de texto (todas, inclusive a principal) | botão padrão e botão comum | botão de destaque e comum | cápsulas grandes: azul e cinza | "suggested" ou "destructive" e comum | botão de destaque e comum |
 | rail | item vertical de barra lateral | bloco pintado no escolhido | escolhido em azul-marinho | o rail da Loja (§3.3) | fundo cinza no escolhido | fundo no escolhido | escolhido na cor de destaque |
 | barra de busca | campo de busca | barra preenchida | campo afundado | campo com linha embaixo | pílula cinza | campo cinza | campo com borda |
-| cartão | cartão | superfície | branco com relevo fino | o "card" do WinUI | vista com borda fina, raio 12 | cartão do Adwaita | vista do Breeze |
+| cartão | cartão | superfície | branco com relevo fino | caixa branca com borda fina | vista com borda fina, raio 12 | cartão do Adwaita | vista do Breeze |
 | chip de filtro | botão de alternar | chip | botão afundado | alternar na cor de destaque | botão embutido | pílula | alternar |
 | botão segmentado | segmentado | segmentado | botões juntos | segmentado | segmentado | botões ligados | botões juntos |
 | switch | interruptor | switch | caixa de seleção | interruptor | interruptor | interruptor | interruptor |
@@ -167,7 +169,7 @@ PureBasic). Onde as fontes discordam, vale a captura.
 | campo de busca | cápsula de 28, fundo ~9% mais escuro que o de baixo; na faixa unificada, de vidro, com a altura dos botões (36) | captura do 26 |
 | campo de texto | 24, canto de 6, branco com borda fina; anel de foco de 3,5 na cor de destaque a 50% | de memória [a conferir] |
 | lista suspensa | o botão cinza com as setas duplas; o quadrado azul das versões anteriores saiu | de memória [a conferir] |
-| barra lateral | itens de 32 com ícones de 18 a 20 em cor; seleção cinza bem sutil (~4% mais escura), canto de 8, recuada ~10 das bordas; rótulo do item escolhido em semibold | captura do 27 |
+| barra lateral | itens de 32 com ícones de 18 a 20 em cor; seleção cinza bem sutil (~4% mais escura), canto de 8, recuada ~10 das bordas; rótulo do item escolhido em semibold | captura do 27; o tema usa itens de 28 e recuo de 8, escolha nossa |
 
 O que o mockup ainda não tem: a translucidez e o tom do papel de parede no vidro (o vidro é cor opaca), a janela
 inativa (semáforo cinza, barra lateral mais clara, ícones sem cor), e o fundo semitransparente atrás dos grupos da
@@ -185,6 +187,10 @@ faixa unificada. A leitura da escolha de transparência entra no modo host (§5)
   a barra é desenho do tema (o gancho `sidePanel` no mockup), não arranjo. Histórico: no mesmo dia, o mockup teve o
   painel flutuante do Tahoe (recuado, com sombra); o Eric pediu o Golden Gate, que tirou o recuo e a sombra.
 
+**10/11 é Win32 [D] (2026-12-22):** um tema só para o 10 e o 11, com a cara dos controles comuns do Win32. O WinUI 3 é um tema
+à parte (`uui-theme-winui`), portado do repositório do fabricante (MIT), e o iOS também (`uui-theme-ios`), portado do
+Cupertino do Flutter (BSD-3).
+
 Como cada tema resolve [P, mockup]:
 
 | tema | fundo e rail | conteúdo |
@@ -194,7 +200,8 @@ Como cada tema resolve [P, mockup]:
 | 3.11 | branco (o fundo do 3.11 já é branco) | cartões brancos com **borda preta de 1 px**, como as caixas de lista da época; a seleção é o cartão em azul-marinho |
 | XP | bege | cartões brancos com a borda azulada das caixas de lista |
 | 7 | cinza claro | cartões brancos com borda fina |
-| 10/11 | Mica (cinza claro ou escuro) | o "card" do WinUI: camada mais clara, borda fina, raio 8; a seleção leva a marca de destaque à esquerda |
+| 10/11 | cinza da janela | caixas brancas com borda fina, como as listas do Win32 |
+| WinUI | Mica (cinza claro ou escuro) | o "card" do WinUI: camada mais clara, borda fina, raio 8; a seleção leva a marca de destaque à esquerda |
 | macOS | cinza da janela; o rail na barra lateral, um pouco mais escura, até a borda, sem divisória | a vista (branca ou quase preta) com borda fina, raio 12 |
 | GNOME | o fundo da janela | os cartões do Adwaita (lista em caixa) |
 | KDE | o fundo da janela | a vista do Breeze (branca ou quase preta) com moldura; seleção na cor de destaque |
@@ -323,13 +330,14 @@ código da biblioteca compartilhado. Precisa ser medido em cada host.
 
 Nenhuma fonte entra no repositório (`AGENTS.md`). Cada tema tem uma lista de reserva, e o que falta cai na sem
 serifa do host: macOS `-apple-system`, depois Helvetica Neue, depois Segoe UI; GNOME Adwaita Sans, Cantarell,
-Inter; KDE Noto Sans; 9x Tahoma, Microsoft Sans Serif; 3.11 Microsoft Sans Serif; 7 Segoe UI; Material Roboto,
+Inter; KDE Noto Sans; XP Tahoma, com Trebuchet MS no título; 9x MS Sans Serif, Microsoft Sans Serif; 3.11 Microsoft Sans Serif; 7 Segoe UI; Material Roboto,
 depois Segoe UI. Fora do Mac, o tema macOS sai com a fonte do host, e isso é aceito.
 
 ## 8. Trade dress [P]
 
-Os temas de sistema são evocações desenhadas do zero (`18-visual-dos-controles.md` §3): ideias gerais e medidas
-aproximadas, sem bitmap, ícone ou fonte do fornecedor. O semáforo são três discos de cor; a barra global usa o
+Os temas de sistema são evocações desenhadas do zero (`18-visual-dos-controles.md` §3): desenho nosso, com
+as dimensões do sistema de origem quando há fonte permitida (Eric, 2026-12-22) e marcadas como nossas quando não há,
+sem bitmap, ícone ou fonte do fornecedor. O semáforo são três discos de cor; a barra global usa o
 ícone do app no canto, **nunca** o logotipo do sistema. O tema "o do host" é o padrão também por isso.
 
 ## 9. O mockup (`poc\temas-desktop`)

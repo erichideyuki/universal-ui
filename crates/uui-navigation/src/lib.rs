@@ -5,7 +5,8 @@
 //! window frame.
 //!
 //! Behaviour and arrangement are here; every pixel comes from the theme. The
-//! frame parts (title band, caption buttons) come from the frame theme.
+//! frame parts (title band, caption buttons) come from the frame theme. What an
+//! app gives is in logical pixels.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -16,6 +17,7 @@ extern crate alloc;
 mod breadcrumb;
 mod caption;
 mod frame;
+mod kept;
 mod menubar;
 mod scaffold;
 pub mod scaffold_layout;
@@ -30,8 +32,8 @@ pub use caption::{CaptionButtons, caption_buttons, caption_room};
 pub use frame::{Hit, WindowFrame};
 pub use menubar::{Menu, MenuBar};
 pub use scaffold::{BarPart, Scaffold};
-pub use scaffold_layout::{BarDecl, Bg, PaneDecl, RailMode, TitleBar};
-pub use sidebar::{NavItem, NavigationBar, SideBar};
+pub use scaffold_layout::{BarDecl, Bg, PaneDecl, PaneWidth, RailMode, TitleBar, ToggleAt};
+pub use sidebar::{NavItem, NavigationBar, SideBar, Tint};
 pub use statusbar::{StatusBar, StatusField};
 pub use tabs::{TabItem, Tabs};
 pub use taskpane::{TaskGroup, TaskItem, TaskPane};

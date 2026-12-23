@@ -4,157 +4,128 @@
 //! receives and takes its colours from the palette or, for the system ones,
 //! from the consumer's table.
 
-use uui_scene::shape::{Brush, Corners, Smoothing, arc16, disc16, fill_round, inset, intersect, is_empty, mix, ring16, square, stroke_round};
+use uui_scene::shape::{Brush, Corners, arc16, inset, intersect, is_empty, mix, ring16, square};
+use uui_scene::{fit, mid};
 use uui_theme::{
-    BorderKind, ButtonKind, CaptionButton, ColorRef, Common, Drawn, Edge, IconButtonKind, Part, Place, Rect, Rgb, ScrollPart, State, Target,
+    BorderKind, ButtonKind, CaptionButton, ColorRef, ColorRole, Common, Corner, Drawn, Edge, IconButtonKind, Part, Place, Rect, Rgb, ScrollPart, Sides, Size, State, Target,
 };
 
-use crate::pixel::{CHECK_MARK, DOWN, HELP, LEFT, MENU_CHECK, RESTORE, RIGHT, UP, glyph};
-use super::{XP_MEASURES, XP_PALETTE, XpMode, index, sys};
+use super::{XP_MEASURES, XpLike, XpMode, XpPalette, index};
+use crate::pixel::{Pen, Way, way};
 
-const P: super::XpPalette = XP_PALETTE;
 const M: super::XpMeasures = XP_MEASURES;
 
+/// Left, right and bottom: the box under a header.
+const BODY: Sides = Sides(Sides::LEFT.0 | Sides::RIGHT.0 | Sides::BOTTOM.0);
+
 /// What every painter needs.
-struct Ctx<'a> {
-    t: &'a mut dyn Target,
-    mode: XpMode,
-    s: State,
-    colors: &'a [ColorRef],
-}
+type Ctx<'a> = Pen<'a, XpLike, XpPalette>;
 
 impl Ctx<'_> {
-    fn smooth(&self) -> Smoothing {
-        match self.mode {
-            XpMode::Modern => Smoothing::Smooth,
-            XpMode::Era => Smoothing::Hard,
-        }
-    }
-
-    fn has(&self, s: State) -> bool {
-        self.s.has(s)
-    }
-
-    fn sys(&self, i: usize) -> Rgb {
-        sys(self.colors, i)
-    }
-
     /// Vertical gradient, in bands of 4 pixels in the era mode.
     fn grad(&self, from: Rgb, to: Rgb) -> Brush {
-        match self.mode {
+        match self.theme.mode {
             _ if from == to => Brush::Solid(from),
             XpMode::Modern => Brush::Vertical(from, to),
-            XpMode::Era => Brush::Banded(from, to, 4),
+            XpMode::Era => Brush::Banded(from, to, self.px(4)),
         }
     }
 
-    fn fill(&mut self, r: Rect, color: Rgb) {
-        if !is_empty(r) {
-            self.t.fill(r, color);
-        }
+    /// The colour of a line between contents.
+    fn line(&self) -> Rgb {
+        self.role(ColorRole::Line, self.p.cool_200)
     }
 
-    fn round(&mut self, r: Rect, c: Corners, brush: Brush) {
-        let smooth = self.smooth();
-        fill_round(self.t, r, c, brush, smooth);
-    }
-
-    /// A shape with a 1 pixel border: the border colour below, the face inside.
-    fn framed(&mut self, r: Rect, c: Corners, face: Brush, border: Rgb) {
-        self.round(r, c, Brush::Solid(border));
-        self.round(inset(r, 1), c.inner(1), face);
-    }
-
-    fn stroke(&mut self, r: Rect, c: Corners, width: i32, color: Rgb) {
-        let smooth = self.smooth();
-        stroke_round(self.t, r, c, width, color, smooth);
+    fn error(&self) -> Rgb {
+        self.role(ColorRole::Error, self.p.red_bottom)
     }
 
     /// The orange outline, 1 pixel inside the border of a control whose
     /// corners have the given radius.
     fn focus(&mut self, r: Rect, radius: i32) {
         if self.has(State::FOCUSED) && !self.has(State::DISABLED) {
-            self.stroke(inset(r, 1), Corners::all((radius - 1).max(0)), M.focus_width, P.focus_orange);
+            self.focus_ring(inset(r, self.one), Corners::all(radius).inner(self.one));
         }
     }
 
-    fn glyph(&mut self, r: Rect, rows: &[&str], color: Rgb) {
-        glyph(self.t, rows, r, color);
+    fn focus_ring(&mut self, r: Rect, corners: Corners) {
+        self.stroke(r, corners, self.scale.stroke(M.focus_width), self.p.focus_orange);
     }
 }
-
-const MINIMIZE: &[&str] = &["........", "........", "........", "........", "........", "........", "XXXXXXXX", "XXXXXXXX"];
-const MAXIMIZE: &[&str] = &["XXXXXXXXX", "XXXXXXXXX", "X.......X", "X.......X", "X.......X", "X.......X", "X.......X", "XXXXXXXXX"];
-const CLOSE: &[&str] = &["XX....XX", "XXX..XXX", ".XXXXXX.", "..XXXX..", "..XXXX..", ".XXXXXX.", "XXX..XXX", "XX....XX"];
-const CHEVRON_UP: &[&str] = &["...X...", "..XXX..", ".XX.XX.", "XX...XX", "X.....X"];
-const CHEVRON_DOWN: &[&str] = &["X.....X", "XX...XX", ".XX.XX.", "..XXX..", "...X..."];
 
 /// Glyph colour of a caption button (`tema-xp-like.md` §5.1).
-pub(super) fn caption_glyph_color(button: CaptionButton, s: State) -> Rgb {
+pub(super) fn caption_glyph_color(p: &XpPalette, button: CaptionButton, s: State) -> Rgb {
     let active = s.has(State::ACTIVE);
     if s.has(State::DISABLED) {
-        P.text_gray
+        p.text_gray
     } else if button == CaptionButton::Close {
-        if active { P.white } else { P.blue_50 }
+        if active { p.white } else { p.blue_50 }
     } else if active {
-        P.blue_900
+        p.blue_900
     } else {
-        P.blue_700
+        p.blue_700
     }
 }
 
-fn centre16(r: Rect) -> (i32, i32) {
-    ((r[0] + r[2]) * 8, (r[1] + r[3]) * 8)
-}
-
-/// Paints a part. The theme casts no shadow, so nothing leaves the rectangle:
-/// clipping to it guarantees that for any size.
-pub(super) fn draw(mode: XpMode, t: &mut dyn Target, part: Part, r: Rect, s: State, colors: &[ColorRef]) -> Drawn {
-    let clip = t.clip();
-    t.set_clip(intersect(clip, r));
-    let drawn = draw_part(mode, t, part, r, s, colors);
-    t.set_clip(clip);
+/// Paints a part. The theme casts no shadow of its own, so nothing leaves the
+/// rectangle: clipping to it guarantees that for any size.
+pub(super) fn draw(theme: &XpLike, t: &mut dyn Target, part: Part, r: Rect, s: State, colors: &[ColorRef]) -> Drawn {
+    let p = theme.palette();
+    let tinted;
+    let colors = if theme.tinted() {
+        tinted = super::table(&p);
+        &tinted
+    } else {
+        colors
+    };
+    let mut c = Ctx::new(t, theme, p, s, colors);
+    c.float_shadow(part, r);
+    let clip = c.t.clip();
+    c.t.set_clip(intersect(clip, r));
+    let drawn = draw_part(&mut c, part, r);
+    c.t.set_clip(clip);
     drawn
 }
 
-fn draw_part(mode: XpMode, t: &mut dyn Target, part: Part, r: Rect, s: State, colors: &[ColorRef]) -> Drawn {
-    let mut c = Ctx { t, mode, s, colors };
-    let c = &mut c;
+fn draw_part(c: &mut Ctx, part: Part, r: Rect) -> Drawn {
     match part {
         Part::DialogFace | Part::MenuBar => {
-            let face = c.sys(index::BTN_FACE);
+            let face = c.system(index::BTN_FACE);
             c.fill(r, face);
         }
-        Part::PushButton => button(c, r, c.has(State::DEFAULT), Corners::all(M.button_radius)),
+        Part::PushButton => button(c, r, c.has(State::DEFAULT), c.corner(Corner::Button)),
         Part::CheckBox => check_box(c, r),
         Part::RadioButton => radio(c, r),
-        Part::GroupBox => c.stroke(r, Corners::all(M.group_radius), 1, P.cool_300),
-        Part::FieldFrame => c.stroke(r, Corners::all(M.field_radius), 1, field_border(c)),
+        Part::GroupBox => c.stroke(r, Corners::all(c.px(M.group_radius)), c.one, c.p.cool_300),
+        Part::FieldFrame => c.stroke(r, Corners::all(c.corner(Corner::Field)), c.one, field_border(c)),
         Part::DropButton => drop_button(c, r),
         Part::Scroll { part, vertical } => scroll(c, r, part, vertical),
-        Part::SizeGrip => size_grip(c, r),
-        Part::FocusRect => c.stroke(r, Corners::all(M.button_radius - 1), M.focus_width, P.focus_orange),
+        Part::SizeGrip => c.size_grip(r, c.p.cool_500),
+        Part::FocusRect => c.focus_ring(r, Corners::all(c.px(M.button_radius - 1))),
         Part::Edge(e) => edge(c, r, e),
         Part::WindowBorder { kind, width } => window_border(c, r, kind, width),
         Part::Caption => caption_band(c, r),
         Part::CaptionButton(b) => caption_button(c, r, b),
+        // an option of a drop-down list is a row of a list
+        Part::MenuItem if c.has(State::EMPHASIZED) => {
+            let face = c.system(index::HIGHLIGHT);
+            c.round(r, Corners::all(c.corner(Corner::Row)), Brush::Solid(face));
+        }
         Part::MenuItem => {
             if c.has(State::SELECTED) || c.has(State::HOT) || c.has(State::PUSHED) || c.has(State::OPEN) {
-                marked(c, r, M.menu_item_radius);
+                marked(c, r, c.corner(Corner::MenuItem));
             }
         }
         Part::MenuPopup => {
-            let face = c.sys(index::MENU);
-            c.framed(r, Corners::NONE, Brush::Solid(face), P.cool_400);
+            let face = c.system(index::MENU);
+            c.framed(r, Corners::all(c.corner(Corner::Menu)), Brush::Solid(face), c.p.cool_400);
         }
         Part::MenuSeparator => {
-            let y = (r[1] + r[3]) / 2;
-            c.fill([r[0] + M.separator_margin, y, r[2] - M.separator_margin, y + 1], P.cool_200);
+            let (y, margin) = (mid(r[1], r[3], c.one), c.px(M.separator_margin));
+            c.fill([r[0] + margin, y, r[2] - margin, y + c.one], c.line());
         }
-        Part::MenuCheck | Part::MenuArrow => {
-            let ink = menu_ink(c);
-            c.glyph(r, if part == Part::MenuCheck { MENU_CHECK } else { RIGHT }, ink);
-        }
+        Part::MenuCheck => c.tick(r, M.tick, menu_ink(c)),
+        Part::MenuArrow => c.arrow(r, Way::Right, M.arrow, None, menu_ink(c)),
         Part::Common(common) => return draw_common(c, common, r),
         // a part added to the contract later is the consumer's to fall back
         _ => return Drawn::NotDrawn,
@@ -163,203 +134,181 @@ fn draw_part(mode: XpMode, t: &mut dyn Target, part: Part, r: Rect, s: State, co
 }
 
 fn menu_ink(c: &Ctx) -> Rgb {
-    c.sys(if c.has(State::DISABLED) { index::GRAY_TEXT } else { index::MENU_TEXT })
+    c.system(if c.has(State::DISABLED) { index::GRAY_TEXT } else { index::MENU_TEXT })
 }
 
 /// The selected menu item: pale blue with a border. Also the hover of the
 /// flat (tool bar) buttons.
 fn marked(c: &mut Ctx, r: Rect, radius: i32) {
-    let (face, border) = if c.has(State::DISABLED) { (P.cool_50, P.cool_300) } else { (P.blue_100, P.blue_400) };
+    let (face, border) = if c.has(State::DISABLED) { (c.p.cool_50, c.p.cool_300) } else { (c.p.blue_100, c.p.blue_400) };
     c.framed(r, Corners::all(radius), Brush::Solid(face), border);
 }
 
 /// Face and border of the push button in its state, without the extras.
 fn button_body(c: &mut Ctx, r: Rect, corners: Corners) {
     let (face, border) = if c.has(State::DISABLED) {
-        (Brush::Solid(P.cool_50), P.cool_300)
+        (Brush::Solid(c.p.cool_50), c.p.cool_300)
     } else {
-        let face = if c.has(State::PUSHED) { c.grad(P.cool_200, P.cool_50) } else { c.grad(P.white, P.cool_100) };
-        (face, if c.has(State::HOT) { P.blue_400 } else { P.cool_500 })
+        let face = if c.has(State::PUSHED) { c.grad(c.p.cool_200, c.p.cool_50) } else { c.grad(c.p.white, c.p.cool_100) };
+        (face, if c.has(State::HOT) { c.p.blue_400 } else { c.p.cool_500 })
     };
     c.framed(r, corners, face, border);
 }
 
-fn button(c: &mut Ctx, r: Rect, default: bool, corners: Corners) {
+fn button(c: &mut Ctx, r: Rect, default: bool, radius: i32) {
+    let corners = Corners::all(radius);
     button_body(c, r, corners);
     if default && !c.has(State::DISABLED) {
-        c.stroke(inset(r, 1), corners.inner(1), 1, P.blue_500);
+        c.stroke(inset(r, c.one), corners.inner(c.one), c.one, c.p.blue_500);
     }
-    c.focus(r, M.button_radius);
+    c.focus(r, radius);
 }
 
 /// A button with no container at rest (tool bar, text button).
-fn flat(c: &mut Ctx, r: Rect) {
+fn flat(c: &mut Ctx, r: Rect, radius: i32) {
     let on = c.has(State::SELECTED) || c.has(State::CHECKED) || c.has(State::OPEN);
     if !c.has(State::DISABLED) && c.has(State::PUSHED) {
-        c.framed(r, Corners::all(M.button_radius), c.grad(P.cool_200, P.cool_50), P.blue_400);
+        c.framed(r, Corners::all(radius), c.grad(c.p.cool_200, c.p.cool_50), c.p.blue_400);
     } else if on {
-        marked(c, r, M.button_radius);
+        marked(c, r, radius);
     } else if !c.has(State::DISABLED) && c.has(State::HOT) {
-        c.framed(r, Corners::all(M.button_radius), c.grad(P.white, P.cool_100), P.blue_400);
+        c.framed(r, Corners::all(radius), c.grad(c.p.white, c.p.cool_100), c.p.blue_400);
     }
-    c.focus(r, M.button_radius);
+    c.focus(r, radius);
 }
 
 /// Face of a check box or radio button and the colour of its border and mark.
 fn mark_colors(c: &Ctx) -> (Brush, Rgb, Rgb) {
     if c.has(State::DISABLED) {
-        return (Brush::Solid(P.cool_50), P.cool_300, P.text_gray);
+        return (Brush::Solid(c.p.cool_50), c.p.cool_300, c.p.text_gray);
     }
-    let face = if c.has(State::PUSHED) { c.grad(P.cool_100, P.white) } else { c.grad(P.white, P.cool_100) };
+    let face = if c.has(State::PUSHED) { c.grad(c.p.cool_100, c.p.white) } else { c.grad(c.p.white, c.p.cool_100) };
     // the outline of the focus goes around the label (FocusRect); the border
     // of the box also turns orange so that a consumer without it shows focus
     let border = if c.has(State::FOCUSED) {
-        P.focus_orange
+        c.p.focus_orange
     } else if c.has(State::ERROR) {
-        P.red_bottom
+        c.error()
     } else if c.has(State::HOT) {
-        P.blue_400
+        c.p.blue_400
     } else {
-        P.cool_600
+        c.p.cool_600
     };
-    (face, border, P.blue_600)
+    (face, border, c.p.blue_600)
 }
 
 fn check_box(c: &mut Ctx, r: Rect) {
-    let b = square(r, M.check_box);
+    let b = square(r, c.size(Size::Check));
     let (face, border, mark) = mark_colors(c);
-    c.framed(b, Corners::all(M.check_radius), face, border);
+    c.framed(b, Corners::all(c.corner(Corner::Check)), face, border);
     if c.has(State::MIXED) {
-        c.fill(square(b, M.mixed_square), mark);
+        c.bar(b, M.mixed_square, M.mixed_square, mark);
     } else if c.has(State::CHECKED) {
-        c.glyph(b, CHECK_MARK, mark);
+        c.tick(b, M.tick, mark);
     }
 }
 
 fn radio(c: &mut Ctx, r: Rect) {
-    let b = square(r, M.radio);
+    let b = square(r, c.size(Size::Radio));
     let (face, border, mark) = mark_colors(c);
     c.framed(b, Corners::FULL, face, border);
     if c.has(State::CHECKED) {
-        let (x, y) = centre16(b);
-        let smooth = c.smooth();
-        disc16(c.t, x, y, M.radio_dot * 8, mark, smooth);
+        c.dot(b, M.radio_dot, mark);
     }
 }
 
 fn field_border(c: &Ctx) -> Rgb {
     if c.has(State::DISABLED) {
-        P.cool_300
+        c.p.cool_300
     } else if c.has(State::ERROR) {
-        P.red_bottom
+        c.error()
     } else if c.has(State::FOCUSED) || c.has(State::OPEN) {
-        P.blue_500
+        c.p.blue_500
     } else if c.has(State::HOT) {
-        P.blue_400
+        c.p.blue_400
     } else {
-        P.cool_500
+        c.p.cool_500
     }
 }
 
-fn drop_button(c: &mut Ctx, r: Rect) {
+/// The face of a button inside a field, of a list or of a number: no border of
+/// its own but a line on its left. The answer is what is beside the line, where
+/// the arrow has its middle.
+fn field_button(c: &mut Ctx, r: Rect) -> Rect {
     let face = if c.has(State::DISABLED) {
-        Brush::Solid(P.cool_50)
+        Brush::Solid(c.p.cool_50)
     } else if c.has(State::PUSHED) || c.has(State::OPEN) {
-        c.grad(P.cool_100, P.white)
+        c.grad(c.p.cool_100, c.p.white)
     } else if c.has(State::HOT) {
-        c.grad(P.blue_50, P.blue_200)
+        c.grad(c.p.blue_50, c.p.blue_200)
     } else {
-        c.grad(P.white, P.cool_100)
+        c.grad(c.p.white, c.p.cool_100)
     };
     c.round(r, Corners::NONE, face);
-    c.fill([r[0], r[1], r[0] + 1, r[3]], P.cool_200);
-    let ink = if c.has(State::DISABLED) { P.text_gray } else { P.cool_600 };
-    c.glyph(r, DOWN, ink);
+    c.sides(r, Sides::LEFT, c.line());
+    [r[0] + c.one, r[1], r[2], r[3]]
+}
+
+fn drop_button(c: &mut Ctx, r: Rect) {
+    let room = field_button(c, r);
+    let ink = if c.has(State::DISABLED) { c.p.text_gray } else { c.p.cool_600 };
+    c.arrow(room, Way::Down, M.arrow, None, ink);
 }
 
 /// The blue gradient of the thumb and arrows of the scroll bar.
 fn blue_body(c: &mut Ctx, r: Rect) {
     let (face, border) = if c.has(State::DISABLED) {
-        (Brush::Solid(P.cool_100), P.cool_300)
+        (Brush::Solid(c.p.cool_100), c.p.cool_300)
     } else if c.has(State::PUSHED) {
-        (c.grad(P.blue_300, P.blue_200), P.blue_400)
+        (c.grad(c.p.blue_300, c.p.blue_200), c.p.blue_400)
     } else if c.has(State::HOT) {
-        (c.grad(P.blue_100, P.blue_200), P.blue_400)
+        (c.grad(c.p.blue_100, c.p.blue_200), c.p.blue_400)
     } else {
-        (c.grad(P.blue_200, P.blue_300), P.blue_400)
+        (c.grad(c.p.blue_200, c.p.blue_300), c.p.blue_400)
     };
-    c.framed(r, Corners::all(M.button_radius), face, border);
+    c.framed(r, Corners::all(c.corner(Corner::Button)), face, border);
 }
 
 fn scroll(c: &mut Ctx, r: Rect, part: ScrollPart, vertical: bool) {
-    c.fill(r, P.cool_100);
+    c.fill(r, c.p.cool_100);
     match part {
         ScrollPart::Track => {
             if c.has(State::PUSHED) {
-                c.fill(r, P.cool_200);
+                c.fill(r, c.p.cool_200);
             }
         }
         ScrollPart::Thumb => {
             if c.has(State::DISABLED) {
                 return;
             }
-            let body = if vertical { [r[0] + 1, r[1], r[2] - 1, r[3]] } else { [r[0], r[1] + 1, r[2], r[3] - 1] };
+            let n = c.one;
+            let body = if vertical { [r[0] + n, r[1], r[2] - n, r[3]] } else { [r[0], r[1] + n, r[2], r[3] - n] };
             blue_body(c, body);
-            // three grip lines, only where they fit
-            let long = if vertical { body[3] - body[1] } else { body[2] - body[0] };
-            if long >= 12 {
-                let (mx, my) = ((body[0] + body[2]) / 2, (body[1] + body[3]) / 2);
-                for d in [-2, 0, 2] {
-                    if vertical {
-                        c.fill([mx - 3, my + d, mx + 4, my + d + 1], P.blue_50);
-                    } else {
-                        c.fill([mx + d, my - 3, mx + d + 1, my + 4], P.blue_50);
-                    }
-                }
-            }
+            c.grip(body, vertical, c.p.blue_50);
         }
         ScrollPart::ArrowStart | ScrollPart::ArrowEnd => {
-            blue_body(c, inset(r, 1));
-            let start = part == ScrollPart::ArrowStart;
-            let rows = match (vertical, start) {
-                (true, true) => UP,
-                (true, false) => DOWN,
-                (false, true) => LEFT,
-                (false, false) => RIGHT,
-            };
-            let ink = if c.has(State::DISABLED) { P.text_gray } else { P.cool_600 };
-            let at = if c.has(State::PUSHED) { [r[0] + 1, r[1] + 1, r[2] + 1, r[3] + 1] } else { r };
-            c.glyph(at, rows, ink);
-        }
-    }
-}
-
-/// Six dots of 2 by 2 in a triangle at the bottom right.
-fn size_grip(c: &mut Ctx, r: Rect) {
-    for row in 0..3 {
-        for col in (2 - row)..3 {
-            let (x, y) = (r[2] - 4 * (3 - col), r[3] - 4 * (3 - row));
-            if x >= r[0] && y >= r[1] {
-                c.fill([x + 1, y + 1, x + 3, y + 3], P.cool_500);
-            }
+            blue_body(c, inset(r, c.one));
+            let ink = if c.has(State::DISABLED) { c.p.text_gray } else { c.p.cool_600 };
+            let d = if c.has(State::PUSHED) { c.one } else { 0 };
+            c.arrow([r[0] + d, r[1] + d, r[2] + d, r[3] + d], way(vertical, part == ScrollPart::ArrowStart), M.arrow, None, ink);
         }
     }
 }
 
 /// The colours are the ones measured from `DrawEdge` (`ORIGEM-xp-like.md`).
 fn edge(c: &mut Ctx, r: Rect, e: Edge) {
-    let (highlight, light) = (c.sys(index::BTN_HIGHLIGHT), c.sys(index::LIGHT_3D));
-    let (shadow, dark) = (c.sys(index::BTN_SHADOW), c.sys(index::DK_SHADOW_3D));
-    let face = c.sys(index::BTN_FACE);
+    let (highlight, light) = (c.system(index::BTN_HIGHLIGHT), c.system(index::LIGHT_3D));
+    let (shadow, dark) = (c.system(index::BTN_SHADOW), c.system(index::DK_SHADOW_3D));
+    let face = c.system(index::BTN_FACE);
     uui_theme::draw_edge(c.t, r, e, [(light, dark), (shadow, highlight)], [(highlight, shadow), (dark, light)], face);
 }
 
 /// Dark outline, side colour, title start and light line of the frame.
 fn frame_colors(c: &Ctx) -> (Rgb, Rgb, Rgb, Rgb) {
     if c.has(State::ACTIVE) {
-        (P.blue_700, P.blue_600, c.sys(index::ACTIVE_CAPTION), P.blue_400)
+        (c.p.blue_700, c.p.blue_600, c.system(index::ACTIVE_CAPTION), c.p.blue_400)
     } else {
-        (P.inactive_bottom, P.inactive_top, c.sys(index::INACTIVE_CAPTION), P.inactive_top)
+        (c.p.inactive_bottom, c.p.inactive_top, c.system(index::INACTIVE_CAPTION), c.p.inactive_top)
     }
 }
 
@@ -369,24 +318,31 @@ fn caption_band(c: &mut Ctx, r: Rect) {
     } else {
         (index::INACTIVE_CAPTION, index::GRADIENT_INACTIVE_CAPTION)
     };
-    let brush = c.grad(c.sys(from), c.sys(to));
+    let brush = c.grad(c.system(from), c.system(to));
     c.round(r, Corners::NONE, brush);
 }
 
-/// The top of a window with rounded corners: outline, title colour and the
-/// line of light below the outline. `bottom` is where it ends.
-fn window_top(c: &mut Ctx, r: Rect, bottom: i32) {
+/// The top of a window with rounded corners, down to `bottom`, and beside it
+/// what is left of the corners in a border thinner than their radius: outline,
+/// title colour and the line of light below the outline.
+fn window_top(c: &mut Ctx, r: Rect, bottom: i32, border: i32) {
     let (dark, _, start, light) = frame_colors(c);
-    let top = [r[0], r[1], r[2], bottom];
-    let corners = Corners::top(M.window_radius);
-    c.round(top, corners, Brush::Solid(dark));
-    let inner = [r[0] + 1, r[1] + 1, r[2] - 1, bottom];
-    c.round(inner, corners.inner(1), Brush::Solid(start));
+    let (n, radius) = (c.one, c.px(M.window_radius));
+    let corners = Corners::top(radius);
+    for piece in [[r[0], r[1], r[2], bottom], [r[0], bottom, r[0] + border, r[1] + radius], [r[2] - border, bottom, r[2], r[1] + radius]] {
+        c.within(piece, |c| c.framed(r, corners, Brush::Solid(start), dark));
+    }
     // the light follows the curve of the corners
-    let clip = c.t.clip();
-    c.t.set_clip(intersect(clip, [r[0], r[1], r[2], r[1] + 2]));
-    c.round(inner, corners.inner(1), Brush::Solid(light));
-    c.t.set_clip(clip);
+    c.within([r[0], r[1], r[2], r[1] + 2 * n], |c| c.round(inset(r, n), corners.inner(n), Brush::Solid(light)));
+}
+
+/// The sides and the bottom of a border, below `top`, and its outline.
+fn window_sides(c: &mut Ctx, r: Rect, top: i32, width: i32) {
+    let (dark, side, _, _) = frame_colors(c);
+    c.fill([r[0], top, r[0] + width, r[3]], side);
+    c.fill([r[2] - width, top, r[2], r[3]], side);
+    c.fill([r[0] + width, (r[3] - width).max(top), r[2] - width, r[3]], side);
+    c.sides([r[0], top.min(r[3]), r[2], r[3]], BODY, dark);
 }
 
 /// Everything around the client area (`Common::WindowBack`). Without a border
@@ -398,58 +354,41 @@ fn window_back(c: &mut Ctx, r: Rect, caption: i32, border: i32) {
         caption_band(c, [r[0], r[1], r[2], band_end]);
         return;
     }
-    let (dark, side, _, _) = frame_colors(c);
-    window_top(c, r, band_end);
-    // sides and bottom beside the client area
-    c.fill([r[0], band_end, r[0] + border, r[3]], side);
-    c.fill([r[2] - border, band_end, r[2], r[3]], side);
-    c.fill([r[0] + border, (r[3] - border).max(band_end), r[2] - border, r[3]], side);
-    c.fill([r[0], band_end, r[0] + 1, r[3]], dark);
-    c.fill([r[2] - 1, band_end, r[2], r[3]], dark);
-    c.fill([r[0], r[3] - 1, r[2], r[3]], dark);
+    let n = c.one;
     // the same band a consumer may paint again with `Part::Caption`, here
     // over the whole width inside the outline
-    caption_band(c, [r[0] + 1, band_top.max(r[1] + 2), r[2] - 1, band_end]);
+    let band = [r[0] + n, band_top.max(r[1] + 2 * n), r[2] - n, band_end];
+    caption_band(c, band);
+    let dark = frame_colors(c).0;
+    c.sides([r[0], r[1] + c.px(M.window_radius), r[2], band_end], Sides(Sides::LEFT.0 | Sides::RIGHT.0), dark);
+    window_top(c, r, band[1], border);
+    window_sides(c, r, band_end, border);
 }
 
 /// The border alone (`Part::WindowBorder`); the inside is not touched.
 fn window_border(c: &mut Ctx, r: Rect, kind: BorderKind, width: i32) {
-    let width = if kind == BorderKind::Thin { width.min(1) } else { width };
-    if width <= 0 {
+    let width = if kind == BorderKind::Thin { width.min(c.one) } else { width };
+    if width <= c.one {
+        let dark = frame_colors(c).0;
+        c.stroke(r, Corners::NONE, width, dark);
         return;
     }
-    let (dark, side, _, _) = frame_colors(c);
-    if width == 1 {
-        c.stroke(r, Corners::NONE, 1, dark);
-        return;
-    }
-    window_top(c, r, r[1] + width);
-    let below = r[1] + width;
-    c.fill([r[0], below, r[0] + width, r[3]], side);
-    c.fill([r[2] - width, below, r[2], r[3]], side);
-    c.fill([r[0] + width, r[3] - width, r[2] - width, r[3]], side);
-    c.fill([r[0], below, r[0] + 1, r[3]], dark);
-    c.fill([r[2] - 1, below, r[2], r[3]], dark);
-    c.fill([r[0], r[3] - 1, r[2], r[3]], dark);
+    window_top(c, r, r[1] + width, width);
+    window_sides(c, r, r[1] + width.max(c.px(M.window_radius)), width);
 }
 
 fn caption_button(c: &mut Ctx, r: Rect, button: CaptionButton) {
-    let rows = match button {
-        // the window icon is the consumer's, with no box
-        CaptionButton::SystemMenu => return,
-        CaptionButton::Minimize => MINIMIZE,
-        CaptionButton::Maximize => MAXIMIZE,
-        CaptionButton::Restore => RESTORE,
-        CaptionButton::Close => CLOSE,
-        CaptionButton::Help => HELP,
-    };
+    // the window icon is the consumer's, with no box
+    if button == CaptionButton::SystemMenu {
+        return;
+    }
     let active = c.has(State::ACTIVE);
     let close = button == CaptionButton::Close;
     let (mut top, mut bottom, border) = match (close, active) {
-        _ if c.has(State::DISABLED) => (P.cool_100, P.cool_200, P.cool_400),
-        (false, _) => (P.blue_200, P.blue_300, P.blue_700),
-        (true, true) => (P.red_top, P.red_bottom, P.red_border),
-        (true, false) => (P.inactive_top, P.inactive_bottom, P.blue_700),
+        _ if c.has(State::DISABLED) => (c.p.cool_100, c.p.cool_200, c.p.cool_400),
+        (false, _) => (c.p.blue_200, c.p.blue_300, c.p.blue_700),
+        (true, true) => (c.p.red_top, c.p.red_bottom, c.p.red_border),
+        (true, false) => (c.p.inactive_top, c.p.inactive_bottom, c.p.blue_700),
     };
     if !c.has(State::DISABLED) {
         if c.has(State::PUSHED) {
@@ -457,45 +396,51 @@ fn caption_button(c: &mut Ctx, r: Rect, button: CaptionButton) {
         } else if c.has(State::HOT) {
             // one step lighter: the palette step for the blue, a mix with
             // white for the others
-            (top, bottom) = if close { (mix(top, P.white, 48), mix(bottom, P.white, 48)) } else { (P.blue_100, P.blue_200) };
+            (top, bottom) = if close { (mix(top, c.p.white, 48), mix(bottom, c.p.white, 48)) } else { (c.p.blue_100, c.p.blue_200) };
         }
     }
     let face = c.grad(top, bottom);
-    c.framed(r, Corners::all(M.caption_button_radius), face, border);
-    c.glyph(r, rows, caption_glyph_color(button, c.s));
-    c.focus(r, M.caption_button_radius);
+    let radius = c.px(M.caption_button_radius);
+    c.framed(r, Corners::all(radius), face, border);
+    let size = match button {
+        CaptionButton::Maximize => (9, 8),
+        CaptionButton::Restore => (9, 9),
+        CaptionButton::Help => (6, 9),
+        _ => (8, 8),
+    };
+    c.caption_glyph(button, r, size, caption_glyph_color(&c.p, button, c.s));
+    c.focus(r, radius);
 }
 
 /// White field with its border; `Common::Field`.
 fn field(c: &mut Ctx, r: Rect) {
-    let face = if c.has(State::DISABLED) { P.cool_50 } else { c.sys(index::WINDOW) };
+    let face = if c.has(State::DISABLED) { c.p.cool_50 } else { c.system(index::WINDOW) };
     let border = field_border(c);
-    c.framed(r, Corners::all(M.field_radius), Brush::Solid(face), border);
+    c.framed(r, Corners::all(c.corner(Corner::Field)), Brush::Solid(face), border);
 }
 
 /// A groove of the progress bar family: white with a cool border.
 fn groove(c: &mut Ctx, r: Rect, radius: i32) {
-    c.framed(r, Corners::all(radius), Brush::Solid(P.white), P.cool_400);
+    c.framed(r, Corners::all(radius), Brush::Solid(c.p.white), c.p.cool_400);
 }
 
 fn progress_fill(c: &mut Ctx, r: Rect) {
     if !is_empty(r) {
-        let brush = if c.has(State::DISABLED) { Brush::Solid(P.cool_300) } else { c.grad(P.green_top, P.green_bottom) };
-        c.round(r, Corners::all(M.progress_fill_radius), brush);
+        let brush = if c.has(State::DISABLED) { Brush::Solid(c.p.cool_300) } else { c.grad(c.p.green_top, c.p.green_bottom) };
+        c.round(r, Corners::all(c.px(M.progress_fill_radius)), brush);
     }
 }
 
 fn progress_ring(c: &mut Ctx, r: Rect, from: i32, sweep: i32) {
     let b = square(r, i32::MAX);
     let side = b[2] - b[0];
-    let w = (side / 7).max(2);
-    let (x, y) = centre16(b);
+    let w = (side / 7).max(c.px(2));
+    let (x, y) = ((b[0] + b[2]) * 8, (b[1] + b[3]) * 8);
     let radius = (side * 8 - w * 8).max(0);
-    let smooth = c.smooth();
-    ring16(c.t, x, y, radius, w * 16, P.cool_200, smooth);
-    let ink = if c.has(State::DISABLED) { P.cool_400 } else { P.green_bottom };
+    ring16(c.t, x, y, radius, w * 16, c.p.cool_200, c.smooth);
+    let ink = if c.has(State::DISABLED) { c.p.cool_400 } else { c.p.green_bottom };
     if sweep > 0 {
-        arc16(c.t, (x, y), radius, w * 16, from, sweep, ink, smooth);
+        arc16(c.t, (x, y), radius, w * 16, from, sweep, ink, c.smooth);
     }
 }
 
@@ -503,81 +448,88 @@ fn progress_ring(c: &mut Ctx, r: Rect, from: i32, sweep: i32) {
 fn row(c: &mut Ctx, r: Rect, radius: i32) {
     let corners = Corners::all(radius);
     if c.has(State::SELECTED) {
-        let face = if c.has(State::DISABLED) { P.cool_200 } else { c.sys(index::HIGHLIGHT) };
+        let face = if c.has(State::DISABLED) { c.p.cool_200 } else { c.system(index::HIGHLIGHT) };
         c.round(r, corners, Brush::Solid(face));
     } else if !c.has(State::DISABLED) && c.has(State::PUSHED) {
-        c.round(r, corners, Brush::Solid(P.blue_200));
+        c.round(r, corners, Brush::Solid(c.p.blue_200));
     } else if !c.has(State::DISABLED) && c.has(State::HOT) {
-        c.round(r, corners, Brush::Solid(P.blue_100));
+        c.round(r, corners, Brush::Solid(c.p.blue_100));
     }
-    c.focus(r, radius + 1);
+    c.focus(r, radius);
 }
 
 /// A band with a line on one of its long sides.
 fn band(c: &mut Ctx, r: Rect, line_on_top: bool) {
-    let face = c.sys(index::BTN_FACE);
+    let face = c.system(index::BTN_FACE);
     c.fill(r, face);
-    let y = if line_on_top { r[1] } else { r[3] - 1 };
-    c.fill([r[0], y, r[2], y + 1], P.cool_200);
+    c.sides(r, if line_on_top { Sides::TOP } else { Sides::BOTTOM }, c.line());
 }
 
 /// The header of a collapsible group, rounded on top, and also below when
-/// closed.
-fn group_header(c: &mut Ctx, r: Rect) {
-    let n = M.task_header_radius;
+/// closed; its corners.
+fn group_header(c: &mut Ctx, r: Rect) -> Corners {
+    let n = c.px(M.task_header_radius);
     let corners = if c.has(State::OPEN) { Corners::top(n) } else { Corners::all(n) };
     let face = if c.has(State::DISABLED) {
-        Brush::Solid(P.cool_100)
+        Brush::Solid(c.p.cool_100)
     } else if c.has(State::PUSHED) {
-        c.grad(P.blue_100, P.white)
+        c.grad(c.p.blue_100, c.p.white)
     } else if c.has(State::HOT) {
-        c.grad(P.blue_50, P.blue_200)
+        c.grad(c.p.blue_50, c.p.blue_200)
     } else {
-        c.grad(P.white, P.blue_100)
+        c.grad(c.p.white, c.p.blue_100)
     };
     c.round(r, corners, face);
     c.focus(r, n);
+    corners
 }
 
 fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
-    let button_corners = Corners::all(M.button_radius);
+    let button_radius = c.corner(match common {
+        Common::Fab => Corner::Fab,
+        Common::IconButton(_) => Corner::IconButton,
+        _ => Corner::Button,
+    });
+    let button_corners = Corners::all(button_radius);
     match common {
-        Common::Button(ButtonKind::Filled) | Common::Fab | Common::IconButton(IconButtonKind::Filled) => button(c, r, true, button_corners),
+        Common::Button(ButtonKind::Filled) | Common::Fab | Common::IconButton(IconButtonKind::Filled) => button(c, r, true, button_radius),
         Common::Button(ButtonKind::Tonal | ButtonKind::Outlined | ButtonKind::Elevated) | Common::IconButton(IconButtonKind::Tonal | IconButtonKind::Outlined) => {
             if c.has(State::SELECTED) || c.has(State::CHECKED) {
-                marked(c, r, M.button_radius);
-                c.focus(r, M.button_radius);
+                marked(c, r, button_radius);
+                c.focus(r, button_radius);
             } else {
-                button(c, r, c.has(State::DEFAULT), button_corners);
+                button(c, r, c.has(State::DEFAULT), button_radius);
             }
         }
-        Common::Button(ButtonKind::Text) | Common::IconButton(IconButtonKind::Standard) => flat(c, r),
+        Common::Button(ButtonKind::Text) | Common::IconButton(IconButtonKind::Standard) => flat(c, r, button_radius),
         // nothing behind a group of tools, no track behind segments, no band
         // behind the tabs, loose caption buttons, and no dimming (the theme
         // uses no transparency)
         Common::ToolGroup | Common::SegmentTrack | Common::TabStrip | Common::CaptionGroup | Common::Scrim => {}
         Common::Switch { .. } => return Drawn::NotDrawn,
         Common::SliderTrack { value } => {
-            let y = (r[1] + r[3]) / 2;
-            let g = [r[0], y - 3, r[2], y + 3];
-            groove(c, g, M.progress_radius);
-            let filled = (r[2] - r[0] - 2) * i32::from(value.min(1000)) / 1000;
-            let ink = if c.has(State::DISABLED) { P.cool_300 } else { P.blue_600 };
-            c.round([g[0] + 1, g[1] + 1, g[0] + 1 + filled, g[3] - 1], Corners::all(M.progress_fill_radius), Brush::Solid(ink));
+            let h = fit(r[3] - r[1], c.scale.px16(M.slider_groove));
+            let y = mid(r[1], r[3], h);
+            let g = [r[0], y, r[2], y + h];
+            groove(c, g, c.px(M.progress_radius));
+            let i = inset(g, c.one);
+            let filled = (i[2] - i[0]).max(0) * i32::from(value.min(1000)) / 1000;
+            let ink = if c.has(State::DISABLED) { c.p.cool_300 } else { c.p.blue_600 };
+            c.round([i[0], i[1], i[0] + filled, i[3]], Corners::all(c.px(M.progress_fill_radius)), Brush::Solid(ink));
         }
         Common::SliderThumb => {
             blue_body(c, r);
-            c.focus(r, M.button_radius);
+            c.focus(r, button_radius);
         }
         Common::Progress { value } => {
-            groove(c, r, M.progress_radius);
-            let i = inset(r, 2);
+            groove(c, r, c.px(M.progress_radius));
+            let i = inset(r, 2 * c.one);
             let filled = (i[2] - i[0]) * i32::from(value.min(1000)) / 1000;
             progress_fill(c, [i[0], i[1], i[0] + filled, i[3]]);
         }
         Common::ProgressBusy { phase } => {
-            groove(c, r, M.progress_radius);
-            let i = inset(r, 2);
+            groove(c, r, c.px(M.progress_radius));
+            let i = inset(r, 2 * c.one);
             let w = (i[2] - i[0]).max(0);
             let block = w * 3 / 10;
             // enters on the left and leaves on the right
@@ -589,131 +541,135 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
         Common::Field { .. } | Common::Breadcrumb => field(c, r),
         Common::WindowBack { caption, border } => window_back(c, r, caption, border),
         Common::CaptionButton(b, _) => caption_button(c, r, b),
-        Common::Tab => tab(c, r),
-        Common::TabPanel => c.framed(r, Corners::NONE, Brush::Solid(P.white), P.cool_400),
+        Common::Tab(_) => tab(c, r),
+        Common::TabPanel => c.framed(r, Corners::NONE, Brush::Solid(c.p.white), c.p.cool_400),
         Common::Segment(place) => {
-            let corners = place.corners(M.button_radius);
+            let radius = c.corner(Corner::Segment);
+            let corners = place.corners(radius);
             // neighbours share one border line: a joined segment pushes its
             // left border out of its rectangle, where the clip drops it
             let joined = matches!(place, Place::Middle | Place::Last);
-            let body = [r[0] - i32::from(joined), r[1], r[2], r[3]];
+            let body = [r[0] - if joined { c.one } else { 0 }, r[1], r[2], r[3]];
             if c.has(State::SELECTED) {
-                let (face, border) = if c.has(State::DISABLED) { (P.cool_200, P.cool_300) } else { (P.blue_200, P.blue_600) };
+                let (face, border) = if c.has(State::DISABLED) { (c.p.cool_200, c.p.cool_300) } else { (c.p.blue_200, c.p.blue_600) };
                 c.framed(body, corners, Brush::Solid(face), border);
             } else {
                 button_body(c, body, corners);
             }
-            c.focus(r, M.button_radius);
+            c.focus(r, radius);
         }
         Common::Chip => {
+            let radius = c.corner(Corner::Chip);
             if c.has(State::CHECKED) || c.has(State::SELECTED) {
-                marked(c, r, M.button_radius);
+                marked(c, r, radius);
             } else {
-                button_body(c, r, button_corners);
+                button_body(c, r, Corners::all(radius));
             }
-            c.focus(r, M.button_radius);
+            c.focus(r, radius);
         }
         Common::Badge => {
-            let face = if c.has(State::DISABLED) { P.cool_400 } else { P.blue_600 };
-            c.round(r, Corners::FULL, Brush::Solid(face));
+            let face = if c.has(State::DISABLED) { c.p.cool_400 } else { c.p.blue_600 };
+            // the light line keeps it apart from a chosen item, of the same blue
+            c.framed(r, Corners::FULL, Brush::Solid(face), c.p.white);
         }
         Common::Card(kind) => card(c, r, kind),
-        Common::ListRow => row(c, r, 0),
-        Common::SideItem | Common::RailItem | Common::NavigationItem => row(c, r, M.button_radius),
+        Common::ListRow => row(c, r, c.corner(Corner::Row)),
+        Common::SideItem | Common::RailItem | Common::NavigationItem => row(c, r, c.corner(Corner::SideItem)),
         Common::CalendarDay => {
-            row(c, r, M.button_radius);
+            row(c, r, button_radius);
             // today
             if c.has(State::DEFAULT) {
-                let ink = if c.has(State::SELECTED) { P.blue_200 } else { P.blue_500 };
-                c.stroke(r, button_corners, 1, ink);
+                let ink = if c.has(State::SELECTED) { c.p.blue_200 } else { c.p.blue_500 };
+                c.stroke(r, button_corners, c.one, ink);
             }
         }
-        Common::ColumnHeader => {
+        Common::ColumnHeader(place) => {
             let face = if c.has(State::PUSHED) {
-                c.grad(P.cool_100, P.white)
+                c.grad(c.p.cool_100, c.p.white)
             } else if c.has(State::HOT) && !c.has(State::DISABLED) {
-                c.grad(P.blue_50, P.blue_200)
+                c.grad(c.p.blue_50, c.p.blue_200)
             } else {
-                c.grad(P.white, P.cool_100)
+                c.grad(c.p.white, c.p.cool_100)
             };
             c.round(r, Corners::NONE, face);
-            c.fill([r[2] - 1, r[1] + 3, r[2], r[3] - 3], P.cool_300);
-            c.fill([r[0], r[3] - 1, r[2], r[3]], P.cool_400);
-            c.focus(r, 1);
-        }
-        Common::Divider => {
-            let (x, y) = ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
-            if r[3] - r[1] > r[2] - r[0] {
-                c.fill([x, r[1], x + 1, r[3]], P.cool_200);
-            } else {
-                c.fill([r[0], y, r[2], y + 1], P.cool_200);
+            if !place.is_last() {
+                c.fill([r[2] - c.one, r[1] + c.px(3), r[2], r[3] - c.px(3)], c.p.cool_300);
             }
+            c.sides(r, Sides::BOTTOM, c.p.cool_400);
+            c.focus(r, 0);
         }
+        Common::SpinButton { up } => {
+            let mut room = field_button(c, r);
+            if up {
+                c.sides(r, Sides::BOTTOM, c.line());
+                room[3] -= c.one;
+            }
+            let ink = if c.has(State::DISABLED) { c.p.text_gray } else { c.p.cool_600 };
+            c.arrow(room, if up { Way::Up } else { Way::Down }, M.arrow - 1, None, ink);
+        }
+        Common::Divider => c.middle_line(r, c.line()),
         Common::ToolBar | Common::CommandBar => band(c, r, false),
         Common::StatusBar | Common::NavigationBar => band(c, r, true),
         Common::SideBar | Common::TaskPane => {
-            let face = c.grad(P.blue_200, P.blue_300);
-            c.round(r, Corners::NONE, face);
+            // a colour of the app is used as it is
+            let (from, to) = (c.role(ColorRole::SideBar, c.p.blue_200), c.role(ColorRole::SideBar, c.p.blue_300));
+            c.round(r, Corners::NONE, c.grad(from, to));
+        }
+        Common::PopupList => {
+            let face = c.system(index::WINDOW);
+            c.framed(r, Corners::all(c.corner(Corner::Menu)), Brush::Solid(face), c.p.blue_400);
         }
         Common::Tooltip => {
-            let back = c.sys(index::INFO_BK);
-            c.framed(r, Corners::all(M.field_radius), Brush::Solid(back), P.cool_600);
-        },
-        Common::Dialog => {
-            let face = c.sys(index::BTN_FACE);
-            c.framed(r, button_corners, Brush::Solid(face), P.blue_700);
+            let back = c.system(index::INFO_BK);
+            c.framed(r, Corners::all(c.corner(Corner::Tooltip)), Brush::Solid(back), c.p.cool_600);
         }
-        Common::Snackbar => c.framed(r, button_corners, Brush::Solid(P.white), P.blue_700),
+        Common::Dialog { .. } => {
+            let face = c.system(index::BTN_FACE);
+            c.framed(r, Corners::all(c.corner(Corner::Dialog)), Brush::Solid(face), c.p.blue_700);
+        }
+        Common::Snackbar => c.framed(r, Corners::all(c.corner(Corner::Snackbar)), Brush::Solid(c.p.white), c.p.blue_700),
         Common::ExpanderHeader => {
-            group_header(c, r);
+            let corners = group_header(c, r);
             // the header needs an edge on a face of its own colour
-            let n = M.task_header_radius;
-            let corners = if c.has(State::OPEN) { Corners::top(n) } else { Corners::all(n) };
-            c.stroke(r, corners, 1, P.blue_300);
-            c.focus(r, n);
+            c.stroke(r, corners, c.one, c.p.blue_300);
         }
         Common::ExpanderBody => {
-            c.fill(r, P.white);
-            c.fill([r[0], r[1], r[0] + 1, r[3]], P.blue_300);
-            c.fill([r[2] - 1, r[1], r[2], r[3]], P.blue_300);
-            c.fill([r[0], r[3] - 1, r[2], r[3]], P.blue_300);
+            c.fill(r, c.p.white);
+            c.sides(r, BODY, c.p.blue_300);
         }
         Common::TaskPaneHeader => {
             group_header(c, r);
-            let right = [r[2] - M.task_toggle - 4, r[1], r[2] - 4, r[3]];
+            // the circle below the arrow, which is the icon of the component
+            let (side, gap) = (c.size(Size::Icon), c.px(4));
+            let right = [r[2] - side - gap, r[1], r[2] - gap, r[3]];
             if right[0] >= r[0] {
-                let dot = square(right, M.task_toggle);
-                c.framed(dot, Corners::FULL, Brush::Solid(P.white), P.blue_400);
-                let rows = if c.has(State::OPEN) { CHEVRON_UP } else { CHEVRON_DOWN };
-                c.glyph(dot, rows, if c.has(State::DISABLED) { P.text_gray } else { P.blue_700 });
+                c.framed(square(right, side), Corners::FULL, Brush::Solid(c.p.white), c.p.blue_400);
             }
         }
         Common::TaskPaneBody => {
-            c.fill(r, P.blue_50);
-            c.fill([r[0], r[1], r[0] + 1, r[3]], P.white);
-            c.fill([r[2] - 1, r[1], r[2], r[3]], P.white);
-            c.fill([r[0], r[3] - 1, r[2], r[3]], P.white);
+            c.fill(r, c.p.blue_50);
+            c.sides(r, BODY, c.p.white);
         }
         Common::TreeToggle => {
             let ink = if c.has(State::DISABLED) {
-                P.text_gray
+                c.p.text_gray
             } else if c.has(State::SELECTED) {
                 // on the solid selection of its row
-                c.sys(index::HIGHLIGHT_TEXT)
+                c.system(index::HIGHLIGHT_TEXT)
             } else if c.has(State::HOT) {
-                P.blue_600
+                c.p.blue_600
             } else {
-                P.cool_600
+                c.p.cool_600
             };
-            c.glyph(r, if c.has(State::OPEN) { DOWN } else { RIGHT }, ink);
+            c.arrow(r, if c.has(State::OPEN) { Way::Down } else { Way::Right }, M.arrow, None, ink);
         }
         Common::NavButton => {
             button_body(c, square(r, i32::MAX), Corners::FULL);
             if c.has(State::FOCUSED) {
-                c.stroke(inset(square(r, i32::MAX), 1), Corners::FULL, M.focus_width, P.focus_orange);
+                c.focus_ring(inset(square(r, i32::MAX), c.one), Corners::FULL);
             }
         }
-        Common::BreadcrumbSegment => flat(c, r),
+        Common::BreadcrumbSegment => flat(c, r, button_radius),
         // a part added to the contract later falls back to the nearest one
         _ => return Drawn::NotDrawn,
     }
@@ -723,25 +679,27 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
 /// Tabs attached to the panel below: the current one is taller and has no
 /// line at the bottom.
 fn tab(c: &mut Ctx, r: Rect) {
-    let n = M.button_radius;
+    let n = c.corner(Corner::Button);
     let corners = Corners::top(n);
     let selected = c.has(State::SELECTED);
-    let r = if selected { r } else { [r[0], r[1] + 2, r[2], r[3]] };
+    let r = if selected { r } else { [r[0], r[1] + c.px(M.tab_rise), r[2], r[3]] };
     let face = if selected {
-        Brush::Solid(P.white)
+        Brush::Solid(c.p.white)
     } else if c.has(State::DISABLED) {
-        Brush::Solid(P.cool_50)
+        Brush::Solid(c.p.cool_50)
     } else if c.has(State::PUSHED) {
-        c.grad(P.cool_200, P.cool_50)
+        c.grad(c.p.cool_200, c.p.cool_50)
     } else {
-        c.grad(P.white, P.cool_100)
+        c.grad(c.p.white, c.p.cool_100)
     };
     let hot = c.has(State::HOT) && !c.has(State::DISABLED);
-    c.round(r, corners, Brush::Solid(if hot { P.blue_400 } else { P.cool_400 }));
-    let below = i32::from(!selected);
-    c.round([r[0] + 1, r[1] + 1, r[2] - 1, r[3] - below], corners.inner(1), face);
+    // the current one runs into the panel: its lower line falls outside, where
+    // the clip drops it
+    let body = [r[0], r[1], r[2], r[3] + if selected { c.one } else { 0 }];
+    c.framed(body, corners, face, if hot { c.p.blue_400 } else { c.p.cool_400 });
     if selected {
-        c.fill([r[0] + 2, r[1], r[2] - 2, r[1] + 2], P.blue_500);
+        let d = c.px(2);
+        c.fill([r[0] + d, r[1], r[2] - d, r[1] + d], c.p.blue_500);
     }
     c.focus(r, n);
 }
@@ -750,25 +708,26 @@ fn tab(c: &mut Ctx, r: Rect) {
 fn card(c: &mut Ctx, r: Rect, kind: uui_theme::CardKind) {
     use uui_theme::CardKind;
     let mut border = match kind {
-        CardKind::Filled => P.blue_300,
-        CardKind::Elevated => P.blue_400,
-        CardKind::Outlined => P.cool_300,
+        CardKind::Filled => c.p.blue_300,
+        CardKind::Elevated => c.p.blue_400,
+        CardKind::Outlined | CardKind::Pane => c.p.cool_300,
     };
-    let mut face = c.sys(index::WINDOW);
+    let mut face = c.system(index::WINDOW);
     if c.has(State::DISABLED) {
-        (face, border) = (P.cool_50, P.cool_300);
+        (face, border) = (c.p.cool_50, c.p.cool_300);
     } else if c.has(State::SELECTED) || c.has(State::CHECKED) {
-        border = P.blue_600;
+        border = c.p.blue_600;
     } else if c.has(State::PUSHED) {
-        face = P.blue_50;
-        border = P.blue_500;
+        face = c.p.blue_50;
+        border = c.p.blue_500;
     } else if c.has(State::HOT) {
-        border = P.blue_500;
+        border = c.p.blue_500;
     }
-    let corners = Corners::all(M.button_radius);
+    let radius = c.corner(Corner::Card);
+    let corners = Corners::all(radius);
     c.framed(r, corners, Brush::Solid(face), border);
     if (c.has(State::SELECTED) || c.has(State::CHECKED)) && !c.has(State::DISABLED) {
-        c.stroke(r, corners, 2, border);
+        c.stroke(r, corners, c.scale.stroke(2), border);
     }
-    c.focus(r, M.button_radius);
+    c.focus(r, radius);
 }

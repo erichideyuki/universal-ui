@@ -9,11 +9,15 @@
 | `Stage`, the functions of `web.rs`, the page (`docs/site`) | ours |
 | Wallpaper of the window examples (`stage.rs`: gradient, bands and their colours) | ours, drawn so that a translucent frame has something behind it |
 | Canvas, pointer, keyboard, clipboard and `IntersectionObserver` calls | public web platform APIs |
+| Arrangement of the examples "Notes", "Editor with inspector" and "Cards on one surface" | our design, from Apple's published guidance (Human Interface Guidelines and AppKit reference on split views, side bars and toolbars, read 2026-12-22); the widths are ours, except the inspector's 270 (`NSSplitViewItem`, inspector) |
+| Tokens as CSS variables (`--uui-*`, `--md-*`), read with `getComputedStyle` | the CSS custom properties standard; the names come from the themes |
+| What each `uui.*` token is for, on the Tokens page | the comments of the lists in `uui-theme`, made a table by `build.rs`; the Material roles marked as not drawn are found by `tests/tokens.rs` |
 | Roles, states and properties of the accessibility mirror | the public W3C WAI-ARIA vocabulary |
 | Text and focusability of a combo box in the mirror | measured in Chrome on 2026-12-21 (accessibility tree over the DevTools protocol) |
 
-Our choices, to be reviewed: examples no wider than 720 or 960 px, 500 ms and 4 px for a double click, 20 px for a wheel
-line.
+Our choices, to be reviewed: examples no wider than 720 to 1080 px, 500 ms and 4 px for a double click, 20 px for a wheel
+line, the height range of the token example's sliders and its three accent colours (`0xA83A3A`, `0x3A7A3A` and `0x3A5AA8`,
+each with one channel or two above the others, from no palette).
 
 Prior knowledge, to be replaced:
 

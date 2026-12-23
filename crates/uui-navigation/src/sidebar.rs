@@ -4,14 +4,28 @@
 //! navigation bar of small screens. One stop of the Tab order; the arrows move
 //! and Enter or Space chooses, so that looking around does not change screens.
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use uui_controls::items::{Pointer, Track, Typed, among, key_step, step};
+use uui_controls::items::{Pointer, Track, Typed, key_step, step};
 use uui_controls::{Badge, Icon, draw_icon};
-use uui_core::shape::{intersect, is_empty};
+use uui_core::shape::{centred, contains, intersect, is_empty};
 use uui_core::*;
 
+use crate::kept::{Kept, painted, repaint};
+
+/// Colour of the icon of a destination.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tint {
+    /// What the theme gives the icons of a side bar.
+    #[default]
+    Theme,
+    /// The colour of the label.
+    Mono,
+    /// A colour of its own.
+    Fixed(Rgb),
+}
 
 /// A destination, or a section title of a side bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,8 +36,17 @@ pub struct NavItem {
     pub icon: Icon,
     /// Short text of a badge.
     pub badge: Option<String>,
+    /// Plain text at the end of the row; not shown in a rail.
+    pub count: Option<String>,
+    /// Colour of the icon.
+    pub tint: Tint,
     /// A title of a group of destinations: not chosen, not shown in a rail.
     pub section: bool,
+    /// Depth, 0 at the top. An item belongs to the last one before it with a
+    /// lower level.
+    pub level: u8,
+    /// `Some` when the items that belong to it can be folded, open or not.
+    pub expanded: Option<bool>,
     /// A disabled destination is skipped.
     pub enabled: bool,
 }
@@ -31,10 +54,10 @@ pub struct NavItem {
 impl NavItem {
     /// A destination.
     pub fn new(icon: Icon, label: &str) -> NavItem {
-        NavItem { label: label.into(), icon, badge: None, section: false, enabled: true }
+        NavItem { label: label.into(), icon, badge: None, count: None, tint: Tint::Theme, section: false, level: 0, expanded: None, enabled: true }
     }
 
-    /// A section title.
+    /// A section title. With [`NavItem::expanded`] it folds its section.
     pub fn section(label: &str) -> NavItem {
         NavItem { section: true, ..NavItem::new(Icon::More, label) }
     }
@@ -45,16 +68,61 @@ impl NavItem {
         self
     }
 
+    /// Adds a plain dim text at the end, such as the number of notes in a
+    /// folder.
+    pub fn count(mut self, text: &str) -> NavItem {
+        self.count = Some(text.into());
+        self
+    }
+
+    /// Sets the colour of the icon.
+    pub fn tint(mut self, tint: Tint) -> NavItem {
+        self.tint = tint;
+        self
+    }
+
+    /// Sets the depth. What is right under a section title is not indented.
+    pub fn level(mut self, level: u8) -> NavItem {
+        self.level = level;
+        self
+    }
+
+    /// Lets the user fold what belongs to it; it starts open or not.
+    pub fn expanded(mut self, on: bool) -> NavItem {
+        self.expanded = Some(on);
+        self
+    }
+
     /// Enables or disables it.
     pub fn enabled(mut self, on: bool) -> NavItem {
         self.enabled = on;
         self
     }
 
+    /// The keyboard and the pointer reach it.
     fn can(&self) -> bool {
-        self.enabled && !self.section
+        self.enabled && !self.is_title()
+    }
+
+    /// A section title that does nothing.
+    fn is_title(&self) -> bool {
+        self.section && self.expanded.is_none()
     }
 }
+
+/// What an event did to the items.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Did {
+    Nothing,
+    Used,
+    /// The keyboard went to an item.
+    Moved(usize),
+    /// An item was activated.
+    Chose(usize),
+}
+
+/// Rectangle of an item; empty when it is not in the component.
+type Places<'a> = &'a dyn Fn(usize) -> Rect;
 
 /// What the two components share.
 #[derive(Clone, Debug, Default)]
@@ -69,141 +137,202 @@ struct Nav {
 }
 
 impl Nav {
-    fn current(&self) -> Option<usize> {
-        let ok = |i: &usize| self.items.get(*i).is_some_and(NavItem::can);
-        self.active.filter(ok).or(self.selected.filter(ok)).or_else(|| step(self.items.len(), None, true, |i| self.items[i].can()))
+    fn can(&self, rect: Places<'_>, i: usize) -> bool {
+        self.items.get(i).is_some_and(NavItem::can) && !is_empty(rect(i))
     }
 
-    fn choose(&mut self, cx: &mut EventCx<'_>, i: usize) {
-        if self.items.get(i).is_some_and(NavItem::can) {
-            (self.selected, self.active) = (Some(i), Some(i));
+    fn current(&self, rect: Places<'_>) -> Option<usize> {
+        let ok = |i: &usize| self.can(rect, *i);
+        self.active.filter(ok).or(self.selected.filter(ok)).or_else(|| step(self.items.len(), None, true, |i| ok(&i)))
+    }
+
+    fn choose(&mut self, cx: &mut EventCx<'_>, rect: Places<'_>, i: usize) {
+        if self.can(rect, i) && !self.items[i].section {
+            self.go(cx, rect, i);
+            for i in self.selected.replace(i).into_iter().chain([i]) {
+                repaint(cx, rect(i));
+            }
             cx.emit(Action::Select(i));
-            cx.redraw();
         }
+    }
+
+    /// Moves the keyboard to an item.
+    fn go(&mut self, cx: &mut EventCx<'_>, rect: Places<'_>, i: usize) {
+        for i in self.current(rect).into_iter().chain([i]) {
+            repaint(cx, rect(i));
+        }
+        self.active = Some(i);
     }
 
     /// Keys, focus and pointer; `forward` and `back` are the arrows along the
-    /// component. Returns the item that became the current one by keyboard.
-    fn event(&mut self, cx: &mut EventCx<'_>, event: Event, rects: &[Rect], forward: Key, back: Key) -> (bool, Option<usize>) {
-        if let Some(pointer) = self.track.pointer(cx, event, among(rects)) {
-            let used = match pointer {
-                Pointer::Down(i) => {
-                    if self.items[i].can() {
-                        self.active = Some(i);
-                    }
-                    true
-                }
-                Pointer::Activate(i) => {
-                    self.choose(cx, i);
-                    true
-                }
-                Pointer::Used => true,
-                Pointer::Pass => false,
-            };
-            return (used, None);
-        }
+    /// component.
+    fn event(&mut self, cx: &mut EventCx<'_>, event: Event, rect: Places<'_>, forward: Key, back: Key) -> Did {
+        let view = cx.rect;
         let n = self.items.len();
-        let from = self.current();
+        let at = |x, y| (0..n).find(|i| contains(rect(*i), x, y)).filter(|_| contains(view, x, y));
+        if let Some(pointer) = self.track.follow(cx, event, at, |i| intersect(rect(i), view)) {
+            return match pointer {
+                Pointer::Down(i) => {
+                    if self.can(rect, i) {
+                        self.go(cx, rect, i);
+                    }
+                    Did::Used
+                }
+                Pointer::Activate(i) => Did::Chose(i),
+                Pointer::Used => Did::Used,
+                Pointer::Pass => Did::Nothing,
+            };
+        }
+        let from = self.current(rect);
         let to = match event {
             Event::Focus(on) => {
                 self.focused = on;
-                cx.redraw();
-                return (true, on.then_some(from).flatten());
+                return from.filter(|_| on).map_or(Did::Used, Did::Moved);
             }
-            Event::Item(i) => {
-                self.choose(cx, i);
-                return (true, None);
+            Event::Item(i) => return Did::Chose(i),
+            Event::Key(key, m) if self.focused && !(m.ctrl || m.alt || m.meta) => match key_step(key, back, forward, n, from, |i| self.can(rect, i)) {
+                None if matches!(key, Key::Enter | Key::Space) => return from.map_or(Did::Used, Did::Chose),
+                None => return Did::Nothing,
+                to => to,
+            },
+            Event::Text(c) if self.focused => {
+                let (items, typed) = (&self.items, &mut self.typed);
+                typed.find(cx.env.clock, c, from, n, |i| (items[i].can() && !is_empty(rect(i))).then(|| items[i].label.as_str()))
             }
-            Event::Key(key, m) if self.focused && !(m.ctrl || m.alt || m.meta) => {
-                let can = |i: usize| self.items[i].can();
-                match key_step(key, back, forward, n, from, can) {
-                    None if matches!(key, Key::Enter | Key::Space) => {
-                        if let Some(i) = from {
-                            self.choose(cx, i);
-                        }
-                        return (true, None);
-                    }
-                    None => return (false, None),
-                    to => to,
-                }
-            }
-            Event::Text(c) if self.focused => self.typed.find(cx.env.clock, c, from, n, |i| self.items[i].can().then(|| self.items[i].label.as_str())),
-            _ => return (false, None),
+            _ => return Did::Nothing,
         };
-        self.active = to.or(self.active);
-        cx.redraw();
-        (true, to)
+        to.map_or(Did::Used, |to| {
+            self.go(cx, rect, to);
+            Did::Moved(to)
+        })
     }
 
-    fn state(&self, cx: &Paint<'_>, i: usize) -> State {
-        let focus = cx.state.has(State::FOCUSED) && self.current() == Some(i);
+    /// The item with the focus mark, if it is to be shown.
+    fn marked(&self, cx: &Paint<'_>, rect: Places<'_>) -> Option<usize> {
+        if cx.state.has(State::FOCUSED) { self.current(rect) } else { None }
+    }
+
+    fn state(&self, cx: &Paint<'_>, i: usize, marked: Option<usize>) -> State {
         self.track
             .state(cx.state, cx.state.at_rest(), i)
             .when(!self.items[i].enabled, State::DISABLED)
             .when(self.selected == Some(i), State::SELECTED)
-            .when(focus, State::FOCUSED)
+            .when(marked == Some(i), State::FOCUSED)
     }
 
-    /// Icon above label.
-    fn paint_stacked(&self, cx: &mut Paint<'_>, part: Common, i: usize, r: Rect) {
-        let state = self.state(cx, i);
-        cx.common(part, r, state);
-        let inner = cx.env.content(Part::Common(part), r, state);
-        let item = &self.items[i];
-        let (side, line) = (cx.size(Size::Icon), cx.env.line(TextRole::Small));
-        let y = inner[1] + ((inner[3] - inner[1] - side - line - 2) / 2).max(0);
-        let x = (inner[0] + inner[2] - side) / 2;
-        let color = cx.label(part, state);
-        draw_icon(cx.target, item.icon, [x, y, x + side, y + side], side, color, false);
-        cx.text(TextRole::Small, &item.label, [inner[0] + 2, y + side + 2, inner[2] - 2, y + side + 2 + line], Align::Centre, color);
-        if let Some(badge) = &item.badge {
-            let (w, h) = Badge::new(badge).extent(cx.env);
-            badge_in(cx, badge, [x + side - 4, y - h / 3, x + side - 4 + w, y - h / 3 + h]);
+    fn tint(cx: &Paint<'_>, item: &NavItem, state: State, label: Rgb) -> Rgb {
+        match item.tint {
+            _ if state.has(State::DISABLED) => label,
+            Tint::Theme => cx.env.style.side_icon(state).unwrap_or(label),
+            Tint::Mono => label,
+            Tint::Fixed(color) => color,
         }
     }
 
-    /// Icon beside label.
-    fn paint_row(&self, cx: &mut Paint<'_>, i: usize, r: Rect) {
+    /// The icon of an item with its label below.
+    fn stacked_icon(part: Common) -> Size {
+        if part == Common::RailItem { Size::Icon } else { Size::NavigationIcon }
+    }
+
+    /// Height of an icon, the space below it and a label.
+    fn stack(env: &Env, part: Common) -> i32 {
+        env.size(Nav::stacked_icon(part)) + env.px(2) + env.line(TextRole::Navigation)
+    }
+
+    /// Icon above label. The two, with 2 px between them, are in the middle of
+    /// the item: a theme that draws a mark around the icon finds it there.
+    fn paint_stacked(&self, cx: &mut Paint<'_>, part: Common, i: usize, r: Rect, state: State) {
+        cx.common(part, r, state);
+        let inner = cx.env.content(Part::Common(part), r, state);
+        let item = &self.items[i];
+        let (side, line, gap) = (cx.size(Nav::stacked_icon(part)), cx.env.line(TextRole::Navigation), cx.px(2));
+        let y = mid(inner[1], inner[3], Nav::stack(cx.env, part)).max(inner[1]);
+        let x = mid(inner[0], inner[2], side);
+        let color = cx.label(part, state);
+        let icon = if part == Common::RailItem { Nav::tint(cx, item, state, color) } else { color };
+        draw_icon(cx.target, item.icon, [x, y, x + side, y + side], side, icon, false);
+        let top = y + side + gap;
+        cx.text(TextRole::Navigation, &item.label, [inner[0] + gap, top, inner[2] - gap, top + line], Align::Centre, color);
+        if let Some(badge) = &item.badge {
+            let (w, h) = Badge::new(badge).extent(cx.env);
+            let (x, y) = (x + side - cx.px(4), y - h / 3);
+            badge_in(cx, badge, [x, y, x + w, y + h]);
+        }
+    }
+
+    /// Icon beside label. `r` is the highlight; the marks keep `Gap` from its
+    /// ends. `fold` is the column of the disclosure marks.
+    fn paint_row(&self, cx: &mut Paint<'_>, i: usize, r: Rect, state: State, depth: i32, fold: i32) {
         let item = &self.items[i];
         let gap = cx.size(Size::Gap);
-        if item.section {
+        if item.is_title() {
             let color = cx.color(ColorRole::TextDim);
             cx.text(TextRole::Small, &item.label, [r[0] + gap, r[1], r[2] - gap, r[3]], Align::Start, color);
             return;
         }
-        let state = self.state(cx, i);
-        cx.common(Common::SideItem, r, state);
-        let inner = cx.env.content(Part::Common(Common::SideItem), r, state);
-        let side = cx.size(Size::Icon);
-        let color = cx.label(Common::SideItem, state);
-        draw_icon(cx.target, item.icon, [inner[0] + gap, inner[1], inner[0] + gap + side, inner[3]], side, color, false);
+        let part = Common::SideItem;
+        cx.common(part, r, state);
+        let inner = cx.env.content(Part::Common(part), r, state);
+        let color = cx.label(part, state);
+        let quiet = !state.has(State::SELECTED) && !state.has(State::DISABLED);
+        let dim = if quiet { cx.color(ColorRole::TextDim) } else { color };
         let mut end = inner[2] - gap;
+        if let (true, Some(open)) = (item.section, item.expanded) {
+            // at the end, so that the title starts where the icons do
+            let side = cx.size(Size::SideIndent);
+            fold_mark(cx, [end - side, inner[1], end, inner[3]], state, open, dim);
+            cx.text(TextRole::Small, &item.label, [inner[0] + gap, inner[1], end - side, inner[3]], Align::Start, dim);
+            return;
+        }
+        let mut x = inner[0] + gap + depth * cx.size(Size::SideIndent);
+        if let Some(open) = item.expanded {
+            // the theme draws the mark for a row of a tree: a chosen item whose
+            // face is not that of a chosen row takes the mark of any other
+            let state = if cx.label(Common::ListRow, state) == color { state } else { state.without(State::SELECTED) };
+            fold_mark(cx, [x, inner[1], x + fold, inner[3]], state, open, dim);
+        }
+        x += fold;
+        let side = cx.size(Size::Icon);
+        let tint = Nav::tint(cx, item, state, color);
+        draw_icon(cx.target, item.icon, [x, inner[1], x + side, inner[3]], side, tint, false);
+        x += side + gap;
         if let Some(badge) = &item.badge {
             let w = Badge::new(badge).extent(cx.env).0;
             badge_in(cx, badge, [end - w, inner[1], end, inner[3]]);
             end -= w + gap;
         }
-        cx.text(TextRole::Body, &item.label, [inner[0] + 2 * gap + side, inner[1], end, inner[3]], Align::Start, color);
+        if let Some(count) = &item.count {
+            let w = cx.env.width(TextRole::Body, count).min((end - x).max(0));
+            cx.text(TextRole::Body, count, [end - w, inner[1], end, inner[3]], Align::End, dim);
+            end -= w + gap;
+        }
+        let role = cx.env.style.side_text(state);
+        cx.text(role, &item.label, [x, inner[1], end, inner[3]], Align::Start, color);
     }
 
-    fn accessible(&self, rects: Vec<Rect>) -> Vec<AccessItem> {
-        let total = self.items.iter().filter(|t| !t.section).count() as u32;
-        let mut n = 0;
-        rects
-            .into_iter()
-            .zip(&self.items)
-            .enumerate()
-            .filter(|(_, (q, t))| !t.section && !is_empty(*q))
-            .map(|(index, (rect, t))| {
-                n += 1;
-                let mut access = Access::new(Role::ListItem, &t.label);
-                access.selected = Some(self.selected == Some(index));
-                access.disabled = !t.enabled;
-                access.value = t.badge.clone();
-                access.position = Some((n, total));
-                AccessItem { index, rect, access }
-            })
-            .collect()
+    /// `parent` gives the parent of an item in a bar with levels, whose items
+    /// are those of a tree.
+    fn accessible(&self, rect: Places<'_>, view: Rect, parent: Option<&dyn Fn(usize) -> Option<usize>>) -> Vec<AccessItem> {
+        let told = |i: &usize| !self.items[*i].is_title() && !is_empty(rect(*i));
+        let mut out = Vec::new();
+        for index in (0..self.items.len()).filter(told) {
+            let shown = intersect(rect(index), view);
+            if is_empty(shown) {
+                continue;
+            }
+            let t = &self.items[index];
+            let sibling = |i: &usize| parent.is_none_or(|p| p(*i) == p(index));
+            let place = (0..=index).filter(told).filter(sibling).count() as u32;
+            let total = place + (index + 1..self.items.len()).filter(told).filter(sibling).count() as u32;
+            let mut access = Access::new(if parent.is_some() { Role::TreeItem } else { Role::ListItem }, &t.label);
+            access.selected = (!t.section).then_some(self.selected == Some(index));
+            access.disabled = !t.enabled;
+            access.value = t.badge.clone().or_else(|| t.count.clone());
+            access.position = Some((place, total));
+            access.expanded = t.expanded.filter(|_| parent.is_some());
+            out.push(AccessItem { index, rect: shown, access });
+        }
+        out
     }
 }
 
@@ -211,6 +340,16 @@ impl Nav {
 fn badge_in(cx: &mut Paint<'_>, text: &str, rect: Rect) {
     let state = cx.state.at_rest();
     Badge::new(text).paint(&mut Paint { target: &mut *cx.target, env: &mut *cx.env, rect, child_rects: &[], state, focused: false });
+}
+
+/// The mark of an item that folds, in the middle of a place: the expand mark of
+/// the theme's trees, or an arrow.
+fn fold_mark(cx: &mut Paint<'_>, place: Rect, state: State, open: bool, color: Rgb) {
+    let side = place[2] - place[0];
+    let place = centred(place, side, side);
+    if !cx.try_part(Part::Common(Common::TreeToggle), place, state.without(State::FOCUSED).when(open, State::OPEN)) {
+        draw_icon(cx.target, if open { Icon::Chevron } else { Icon::Right }, place, side, color, false);
+    }
 }
 
 /// How the side bar shows its destinations.
@@ -224,13 +363,55 @@ enum Shape {
 }
 
 /// The side bar of destinations, open (icon beside label) or as a rail (icon
-/// above label). Emits `Select(i)`; `i` counts section titles too.
+/// above label). Emits `Select(i)`, where `i` counts section titles too, and
+/// `Open(bool)` when an item or a section is folded or unfolded (see
+/// [`SideBar::toggled`]).
+///
+/// The items may have levels, as folders do. A rail shows only those of the
+/// first level.
 #[derive(Clone, Debug, Default)]
 pub struct SideBar {
     nav: Nav,
     shape: Shape,
     bare: bool,
+    toggled: Option<usize>,
     bar: ScrollBar,
+    plan: Kept<Plan>,
+}
+
+/// Where an item is in the content, before it scrolls.
+#[derive(Clone, Copy, Debug)]
+struct Line {
+    /// Top and bottom; equal when the item is not shown.
+    span: (i32, i32),
+    /// How many items, titles apart, it is inside of.
+    depth: i32,
+    parent: Option<usize>,
+}
+
+/// The items of a side bar in a rectangle.
+#[derive(Clone, Debug)]
+struct Plan {
+    rail: bool,
+    /// Some item folds: the keyboard and the roles are those of a tree.
+    tree: bool,
+    /// Width of the column of the fold marks; 0 when only sections fold.
+    fold: i32,
+    lines: Vec<Line>,
+    /// Length of the content.
+    content: i32,
+    left: i32,
+    right: i32,
+}
+
+impl Plan {
+    /// Rectangle of item `i`, for content that starts at `top`.
+    fn rect(&self, top: i32, i: usize) -> Rect {
+        match self.lines.get(i) {
+            Some(l) if l.span.0 < l.span.1 => [self.left, top + l.span.0, self.right, top + l.span.1],
+            _ => [0; 4],
+        }
+    }
 }
 
 impl SideBar {
@@ -273,65 +454,150 @@ impl SideBar {
         self.nav.selected
     }
 
-    /// Chooses a destination, without emitting.
+    /// Chooses a destination, without emitting. What it is inside of is not
+    /// unfolded.
     pub fn set_selected(&mut self, i: Option<usize>) {
         self.nav.selected = i.filter(|i| self.nav.items.get(*i).is_some_and(|t| !t.section));
         self.nav.active = self.nav.selected;
     }
 
-    /// The destinations, to change badges and enabled states.
+    /// The item folded or unfolded last by the user.
+    pub fn toggled(&self) -> Option<usize> {
+        self.toggled
+    }
+
+    /// The destinations.
+    pub fn items(&self) -> &[NavItem] {
+        &self.nav.items
+    }
+
+    /// The destinations, to change badges, counts and enabled states.
     pub fn items_mut(&mut self) -> &mut Vec<NavItem> {
+        self.plan.clear();
         &mut self.nav.items
     }
 
-    fn is_rail(&self, env: &Env, r: Rect) -> bool {
-        match self.shape {
-            Shape::Auto => r[2] - r[0] <= env.style.size(Size::Rail),
-            s => s == Shape::Rail,
+    /// The lines of the items and the length of the content.
+    fn lines(&self, env: &Env, rail: bool) -> (Vec<Line>, i32) {
+        let items = &self.nav.items;
+        let gap = env.size(Size::Gap);
+        let row = if rail {
+            env.size(Size::RailItem).max(Nav::stack(env, Common::RailItem))
+        } else {
+            // a theme may give the chosen item another font
+            let role = |state| env.row(Size::SideItem, env.style.side_text(state));
+            role(State::NONE).max(role(State::SELECTED))
+        };
+        let (pad, title) = (gap / 2, env.row(Size::SideSection, TextRole::Small));
+        let first_level = items.iter().filter(|t| !t.section).map(|t| t.level).min().unwrap_or(0);
+        // the items the current one is inside of, and the level of a folded one
+        let mut path: Vec<usize> = Vec::new();
+        let mut folded: Option<u8> = None;
+        let mut y = pad;
+        let mut lines = Vec::with_capacity(items.len());
+        for (i, t) in items.iter().enumerate() {
+            while path.last().is_some_and(|p| items[*p].level >= t.level) {
+                path.pop();
+            }
+            let parent = path.last().copied();
+            let depth = path.iter().filter(|p| !items[**p].section).count() as i32;
+            path.push(i);
+            let hidden = if rail { t.section || t.level != first_level } else { folded.is_some_and(|l| t.level > l) };
+            if hidden {
+                lines.push(Line { span: (0, 0), depth, parent });
+                continue;
+            }
+            folded = (t.expanded == Some(false)).then_some(t.level);
+            if t.section && y > pad {
+                y += gap;
+            }
+            let h = if t.section { title } else { row };
+            lines.push(Line { span: (y, y + h), depth, parent });
+            y += h;
+        }
+        (lines, y + pad)
+    }
+
+    fn plan(&self, env: &Env, r: Rect) -> Rc<Plan> {
+        self.plan.get(r, || {
+            let rail = match self.shape {
+                Shape::Auto => r[2] - r[0] <= env.size(Size::Rail),
+                s => s == Shape::Rail,
+            };
+            let (lines, content) = self.lines(env, rail);
+            // the only owner of the inset: the theme fills all it is given
+            let inset = if rail { 0 } else { env.size(Size::SideInset) };
+            let items = &self.nav.items;
+            Plan {
+                rail,
+                tree: !rail && items.iter().any(|t| t.expanded.is_some()),
+                fold: if items.iter().any(|t| !t.section && t.expanded.is_some()) { env.size(Size::SideIndent) } else { 0 },
+                lines,
+                content,
+                left: r[0] + inset,
+                right: r[2] - self.bar.thickness(env, r, content) - inset,
+            }
+        })
+    }
+
+    /// Where the content starts now.
+    fn top(&self, r: Rect, plan: &Plan) -> i32 {
+        r[1] - self.bar.offset(r, plan.content)
+    }
+
+    fn show(&mut self, cx: &mut EventCx<'_>, plan: &Plan, i: usize) {
+        let (from, to) = plan.lines[i].span;
+        let pad = cx.size(Size::Gap) / 2;
+        if self.bar.show(cx.rect, plan.content, from - pad, to + pad) {
+            cx.redraw();
         }
     }
 
-    fn height(&self, env: &Env, rail: bool, t: &NavItem) -> i32 {
-        match (rail, t.section) {
-            (true, true) => 0,
-            (true, false) => env.style.size(Size::RailItem),
-            (false, _) => env.style.size(Size::SideItem),
+    /// The item under a point whose fold mark is there.
+    fn mark_at(&self, env: &Env, plan: &Plan, top: i32, x: i32, y: i32) -> Option<usize> {
+        let i = (0..plan.lines.len()).find(|i| contains(plan.rect(top, *i), x, y))?;
+        let t = &self.nav.items[i];
+        let from = plan.left + env.size(Size::Gap) + plan.lines[i].depth * env.size(Size::SideIndent);
+        (plan.tree && t.can() && !t.section && t.expanded.is_some() && (from..from + plan.fold).contains(&x)).then_some(i)
+    }
+
+    /// Folds or unfolds an item.
+    fn fold(&mut self, cx: &mut EventCx<'_>, i: usize) {
+        let items = &mut self.nav.items;
+        let Some(open) = &mut items[i].expanded else { return };
+        *open = !*open;
+        let open = *open;
+        self.toggled = Some(i);
+        cx.emit(Action::Open(open));
+        // an item takes the choice from inside it, as in a tree; a section
+        // cannot be chosen, and keeps it for when it opens
+        let level = items[i].level;
+        let inside = |s: usize| s > i && items[i + 1..=s].iter().all(|t| t.level > level);
+        if !open && !items[i].section && self.nav.selected.is_some_and(inside) {
+            self.nav.selected = Some(i);
+            cx.emit(Action::Select(i));
         }
+        self.nav.active = Some(i);
+        self.nav.track = Track::default();
+        self.plan.clear();
+        cx.redraw();
+        // it may ask for another height
+        cx.relayout();
     }
 
-    fn content(&self, env: &Env, rail: bool) -> i32 {
-        self.nav.items.iter().map(|t| self.height(env, rail, t)).sum::<i32>() + 2 * (env.style.size(Size::Gap) / 2)
-    }
-
-    fn rects(&self, env: &Env, r: Rect) -> Vec<Rect> {
-        let rail = self.is_rail(env, r);
-        let content = self.content(env, rail);
-        let pad = env.style.size(Size::Gap) / 2;
-        let right = r[2] - self.bar.thickness(env, r, content);
-        let side = if rail { 0 } else { env.style.size(Size::Gap) };
-        let mut y = r[1] + pad - self.bar.offset(r, content);
-        self.nav
-            .items
-            .iter()
-            .map(|t| {
-                let h = self.height(env, rail, t);
-                y += h;
-                if h == 0 { [0; 4] } else { [r[0] + side, y - h, right - side, y] }
-            })
-            .collect()
-    }
-
-    /// The rectangles the pointer and the eye can reach.
-    fn visible(&self, env: &Env, r: Rect) -> Vec<Rect> {
-        self.rects(env, r).into_iter().map(|q| intersect(q, r)).collect()
-    }
-
-    fn show(&mut self, env: &Env, r: Rect, i: usize) {
-        let rail = self.is_rail(env, r);
-        let pad = env.style.size(Size::Gap) / 2;
-        let top = pad + self.nav.items[..i].iter().map(|t| self.height(env, rail, t)).sum::<i32>();
-        let h = self.height(env, rail, &self.nav.items[i]);
-        self.bar.show(r, self.content(env, rail), top - pad, top + h + pad);
+    /// Right unfolds or goes in, Left folds or goes out.
+    fn fold_key(&mut self, cx: &mut EventCx<'_>, plan: &Plan, rect: Places<'_>, inwards: bool) {
+        let Some(i) = self.nav.current(rect) else { return };
+        let to = match (inwards, self.nav.items[i].expanded) {
+            (true, Some(false)) | (false, Some(true)) => return self.fold(cx, i),
+            (true, Some(true)) => (i + 1..plan.lines.len()).find(|k| plan.lines[*k].parent == Some(i) && self.nav.can(rect, *k)),
+            (true, None) => None,
+            (false, _) => plan.lines[i].parent.filter(|p| self.nav.can(rect, *p)),
+        };
+        if let Some(to) = to {
+            self.nav.go(cx, rect, to);
+            self.show(cx, plan, to);
+        }
     }
 }
 
@@ -339,7 +605,12 @@ impl Widget for SideBar {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let rail = self.shape == Shape::Rail;
         let w = cx.size(if rail { Size::Rail } else { Size::SideBar });
-        (w.min(max.0), self.content(cx.env, rail).min(max.1))
+        (w.min(max.0), self.lines(cx.env, rail).1.min(max.1))
+    }
+
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        self.plan.clear();
+        self.plan(cx.env, r);
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
@@ -348,38 +619,71 @@ impl Widget for SideBar {
             let state = cx.state.at_rest();
             cx.common(Common::SideBar, r, state);
         }
-        let rail = self.is_rail(cx.env, r);
+        let plan = self.plan(cx.env, r);
+        let top = self.top(r, &plan);
+        let rect = |i: usize| plan.rect(top, i);
+        let marked = self.nav.marked(cx, &rect);
         let old = cx.target.clip();
         cx.target.set_clip(intersect(old, r));
-        for (i, q) in self.rects(cx.env, r).into_iter().enumerate() {
-            if is_empty(intersect(q, r)) {
+        for (i, line) in plan.lines.iter().enumerate() {
+            let q = rect(i);
+            if !painted(cx, q) {
                 continue;
             }
-            if rail {
-                self.nav.paint_stacked(cx, Common::RailItem, i, q);
+            let state = self.nav.state(cx, i, marked);
+            if plan.rail {
+                self.nav.paint_stacked(cx, Common::RailItem, i, q, state);
             } else {
-                self.nav.paint_row(cx, i, q);
+                self.nav.paint_row(cx, i, q, state, line.depth, plan.fold);
             }
         }
         cx.target.set_clip(old);
-        self.bar.paint(cx, r, self.content(cx.env, rail));
+        self.bar.paint(cx, r, plan.content);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let rail = self.is_rail(cx.env, cx.rect);
-        let content = self.content(cx.env, rail);
-        if let Some(used) = self.bar.event(cx.env, cx.rect, content, event)
-            && !matches!(event, Event::Key(..))
-        {
+        let r = cx.rect;
+        let plan = self.plan(cx.env, r);
+        self.bar.follow(cx, r, plan.content, event);
+        if let Some(used) = self.bar.event(cx.env, r, plan.content, event) {
             cx.redraw();
             return used;
         }
-        let rects = self.visible(cx.env, cx.rect);
-        let (used, moved) = self.nav.event(cx, event, &rects, Key::Down, Key::Up);
-        if let Some(i) = moved {
-            self.show(cx.env, cx.rect, i);
+        let top = self.top(r, &plan);
+        let rect = |i: usize| plan.rect(top, i);
+        match event {
+            Event::Down { x, y, button: Button::Main, .. } => {
+                if let Some(i) = self.mark_at(cx.env, &plan, top, x, y) {
+                    self.fold(cx, i);
+                    return true;
+                }
+            }
+            Event::Key(key @ (Key::Left | Key::Right), m) if plan.tree && self.nav.focused && !(m.ctrl || m.alt || m.meta) => {
+                self.fold_key(cx, &plan, &rect, key == Key::Right);
+                return true;
+            }
+            _ => {}
         }
-        used
+        match self.nav.event(cx, event, &rect, Key::Down, Key::Up) {
+            Did::Nothing => return false,
+            Did::Used => {}
+            Did::Moved(i) => self.show(cx, &plan, i),
+            Did::Chose(i) if self.nav.can(&rect, i) => {
+                // assistive technology has only one action: on the chosen item it folds
+                let again = plan.tree && matches!(event, Event::Item(_)) && self.nav.selected == Some(i) && self.nav.items[i].expanded.is_some();
+                if self.nav.items[i].section || again {
+                    self.fold(cx, i);
+                } else {
+                    self.nav.choose(cx, &rect, i);
+                }
+            }
+            Did::Chose(_) => {}
+        }
+        true
+    }
+
+    fn repaints_items(&self) -> bool {
+        true
     }
 
     fn focusable(&self) -> bool {
@@ -387,12 +691,17 @@ impl Widget for SideBar {
     }
 
     fn access(&self) -> Access {
-        Access { active_item: self.nav.current(), ..Access::new(Role::Navigation, &self.nav.name) }
+        let plan = self.plan.last();
+        let rect = |i: usize| plan.as_ref().map_or([0, 0, 1, 1], |p| p.rect(0, i));
+        let role = if plan.as_ref().is_some_and(|p| p.tree) { Role::Tree } else { Role::Navigation };
+        Access { active_item: self.nav.current(&rect), ..Access::new(role, &self.nav.name) }
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
-        let rects = self.visible(env, r);
-        self.nav.accessible(rects)
+        let plan = self.plan(env, r);
+        let top = self.top(r, &plan);
+        let parent = |i: usize| plan.lines[i].parent;
+        self.nav.accessible(&|i| plan.rect(top, i), r, if plan.tree { Some(&parent) } else { None })
     }
 }
 
@@ -424,44 +733,53 @@ impl NavigationBar {
         (self.nav.selected, self.nav.active) = (i, i);
     }
 
-    fn rects(&self, r: Rect) -> Vec<Rect> {
-        let n = self.nav.items.iter().filter(|t| !t.section).count() as i32;
-        let (mut x, mut left, mut shares) = (r[0], r[2] - r[0], n);
-        self.nav
-            .items
-            .iter()
-            .map(|t| {
-                if t.section {
-                    return [0; 4];
-                }
-                let w = left / shares;
-                (x, left, shares) = (x + w, left - w, shares - 1);
-                [x - w, r[1], x, r[3]]
-            })
-            .collect()
+    /// Where each item goes: equal shares, without the section titles.
+    fn places(&self, r: Rect) -> impl Fn(usize) -> Rect + use<> {
+        let shown: Vec<bool> = self.nav.items.iter().map(|t| !t.section).collect();
+        let n = shown.iter().filter(|s| **s).count() as i32;
+        move |i| {
+            if !shown.get(i).is_some_and(|s| *s) {
+                return [0; 4];
+            }
+            let at = shown[..i].iter().filter(|s| **s).count() as i32;
+            let x = |k: i32| r[0] + (r[2] - r[0]) * k / n;
+            [x(at), r[1], x(at + 1), r[3]]
+        }
     }
 }
 
 impl Widget for NavigationBar {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let w = self.nav.items.len() as i32 * cx.size(Size::Rail);
-        (w.min(max.0), cx.size(Size::NavigationBar).min(max.1))
+        (w.min(max.0), cx.size(Size::NavigationBar).max(Nav::stack(cx.env, Common::NavigationItem)).min(max.1))
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let r = cx.rect;
         let state = cx.state.at_rest();
         cx.common(Common::NavigationBar, r, state);
-        for (i, q) in self.rects(r).into_iter().enumerate() {
-            if !is_empty(q) {
-                self.nav.paint_stacked(cx, Common::NavigationItem, i, q);
+        let rect = self.places(r);
+        let marked = self.nav.marked(cx, &rect);
+        for i in 0..self.nav.items.len() {
+            if painted(cx, rect(i)) {
+                let state = self.nav.state(cx, i, marked);
+                self.nav.paint_stacked(cx, Common::NavigationItem, i, rect(i), state);
             }
         }
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let rects = self.rects(cx.rect);
-        self.nav.event(cx, event, &rects, Key::Right, Key::Left).0
+        let rect = self.places(cx.rect);
+        match self.nav.event(cx, event, &rect, Key::Right, Key::Left) {
+            Did::Nothing => return false,
+            Did::Chose(i) => self.nav.choose(cx, &rect, i),
+            Did::Used | Did::Moved(_) => {}
+        }
+        true
+    }
+
+    fn repaints_items(&self) -> bool {
+        true
     }
 
     fn focusable(&self) -> bool {
@@ -469,10 +787,10 @@ impl Widget for NavigationBar {
     }
 
     fn access(&self) -> Access {
-        Access { active_item: self.nav.current(), ..Access::new(Role::Navigation, &self.nav.name) }
+        Access { active_item: self.nav.current(&|_| [0, 0, 1, 1]), ..Access::new(Role::Navigation, &self.nav.name) }
     }
 
     fn access_items(&self, _: &mut Env, r: Rect) -> Vec<AccessItem> {
-        self.nav.accessible(self.rects(r))
+        self.nav.accessible(&self.places(r), r, None)
     }
 }

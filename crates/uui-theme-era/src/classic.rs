@@ -6,18 +6,21 @@
 //! pixel for pixel with the default colour table (`tests/classic.rs` compares
 //! them). They are written again over [`Target`] because `ubox_ui_era::Theme`
 //! keeps the built-in palette for 3.11 and 9x, while this theme must paint with
-//! the caller's colour table. `ORIGEM-classic.md` records where each value
-//! comes from.
+//! the caller's colour table and at any scale. `ORIGEM-classic.md` records where
+//! each value comes from.
 
 use ubox_ui_era::Palette;
+use uui_scene::shape::mix;
 use uui_theme::{
-    ButtonKind, CaptionAlign, CaptionButton, CaptionShape, ColorRef, ColorRole, Common, Drawn, Label, Metric, Part,
-    Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole, TextStyle, Theme, rgb,
+    ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Label,
+    Metric, Part, Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
 
 mod common;
 mod draw;
 mod frame;
+mod measures;
+mod win32;
 
 /// Indices of the colour table: the public `COLOR_*` numbers.
 mod index {
@@ -44,9 +47,12 @@ mod index {
     pub const LIGHT_3D: usize = 22;
 }
 
+/// A colour table, by the public `COLOR_*` numbers.
+type Table = [ColorRef; 25];
+
 /// The 21 colours of an `ubox-ui-era` palette plus indices 21 to 24
 /// (3DDKSHADOW, 3DLIGHT, INFOTEXT, INFOBK).
-const fn table(base: Palette, light_3d: ColorRef) -> [ColorRef; 25] {
+const fn table(base: Palette, light_3d: ColorRef, dark_shadow: ColorRef) -> Table {
     let mut out = [0; 25];
     let base = *base.colors();
     let mut i = 0;
@@ -54,19 +60,22 @@ const fn table(base: Palette, light_3d: ColorRef) -> [ColorRef; 25] {
         out[i] = base[i];
         i += 1;
     }
-    out[index::DARK_SHADOW] = 0x000000;
+    out[index::DARK_SHADOW] = dark_shadow;
     out[index::LIGHT_3D] = light_3d;
     out[23] = base[index::WINDOW_TEXT];
     out[24] = base[index::WINDOW];
     out
 }
 
-static W311_COLORS: [ColorRef; 25] = table(Palette::W311, 0xC0C0C0);
-static W9X_COLORS: [ColorRef; 25] = table(Palette::W9X, 0xDFDFDF);
-static W10_COLORS: [ColorRef; 25] = table(Palette::W10, 0xF0F0F0);
+const W311_COLORS: Table = table(Palette::W311, 0xC0C0C0, 0);
+const W9X_COLORS: Table = table(Palette::W9X, 0xDFDFDF, 0);
+const W10_COLORS: Table = table(Palette::W10, 0xE3E3E3, 0x696969);
 
-/// The close-button red of the 10/11 frame, also the error colour.
+/// The error colour: the close-button red of the 10/11 frame and, on the grey
+/// face of 3.11 and 9x, where that is too light to read, the dark red of the
+/// sixteen colours.
 const ERROR: Rgb = rgb(ubox_ui_era::CLOSE_HOVER);
+const ERROR_DARK: Rgb = 0x0080_0000;
 
 /// Which classic look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -80,30 +89,17 @@ pub enum ClassicEra {
 }
 
 /// The classic Windows looks, as controls theme and as frame theme.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+///
+/// The colours, the measures and the fonts follow the tokens. The corners and
+/// [`Effect::Smooth`] act on the flat look only: the bevels of 3.11 and 9x are
+/// square.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Classic {
+    tune: Tuning,
     era: ClassicEra,
+    /// The colours of the era with those the app changed.
+    table: Table,
 }
-
-/// The measures of one era, in the order of [`SIZES`].
-const MEASURES: [[i32; 38]; 3] = [
-    // 3.11
-    [24, 12, 75, 24, 16, 40, 22, 4, 13, 13, 13, 11, 20, 22, 16, 21, 8, 21, 21, 18, 18, 18, 8, 3, 20, 20, 30, 20, 20, 54, 72, 180, 44, 17, 8, 6, 8, 22],
-    // 9x
-    [23, 12, 75, 24, 16, 40, 21, 4, 13, 13, 13, 11, 20, 22, 16, 21, 8, 21, 21, 18, 18, 18, 8, 3, 20, 19, 44, 20, 20, 54, 72, 180, 44, 16, 8, 6, 8, 22],
-    // 10/11
-    [32, 14, 75, 34, 16, 40, 32, 8, 13, 40, 20, 20, 20, 22, 4, 32, 12, 28, 28, 32, 28, 30, 9, 4, 30, 30, 44, 24, 36, 58, 72, 220, 56, 17, 16, 8, 12, 32],
-];
-
-/// The order of the columns of [`MEASURES`].
-const SIZES: [Size; 38] = [
-    Size::Button, Size::ButtonPad, Size::ButtonMin, Size::IconButton, Size::Icon, Size::Fab, Size::Field, Size::FieldPad,
-    Size::Check, Size::SwitchWidth, Size::SwitchHeight, Size::SliderThumb, Size::SliderThumbHeight, Size::SliderTrack,
-    Size::Progress, Size::Tab, Size::TabPad, Size::Segment, Size::Chip, Size::Row, Size::ColumnHeader, Size::MenuItem,
-    Size::MenuSeparator, Size::MenuPad, Size::MenuLead, Size::MenuBar, Size::ToolBar, Size::StatusBar, Size::SideItem,
-    Size::RailItem, Size::Rail, Size::SideBar, Size::NavigationBar, Size::ScrollBar, Size::CardPad, Size::Gap,
-    Size::Spacing, Size::CalendarDay,
-];
 
 const CAPTIONS: [CaptionShape; 3] = [
     CaptionShape {
@@ -113,6 +109,7 @@ const CAPTIONS: [CaptionShape; 3] = [
         // 18 of the button and the black line beside it
         width: 19,
         close_width: 19,
+        joins: false,
         button_height: 18,
         centre_title: true,
         icon: false,
@@ -121,6 +118,7 @@ const CAPTIONS: [CaptionShape; 3] = [
     CaptionShape {
         height: 18,
         width: 16,
+        joins: false,
         // the 2 pixels before the close button are part of its box
         close_width: 18,
         button_height: 14,
@@ -134,7 +132,7 @@ const CAPTIONS: [CaptionShape; 3] = [
         width: 45,
         close_width: 45,
         button_height: 29,
-        // docs/scaffold.md A9: as tall as the row, up to 48
+        // docs/scaffold.md A9: as tall as the row, up to 48, and always as wide
         align: CaptionAlign::Stretch { most: 48 },
         gap: 1,
         border: 1,
@@ -147,17 +145,17 @@ const CAPTIONS: [CaptionShape; 3] = [
 impl Classic {
     /// The look of Windows 3.11.
     pub const fn w311() -> Classic {
-        Classic { era: ClassicEra::W311 }
+        Classic { tune: Tuning::NEW, era: ClassicEra::W311, table: W311_COLORS }
     }
 
     /// The look of Windows 95, 98 and ME.
     pub const fn w9x() -> Classic {
-        Classic { era: ClassicEra::W9x }
+        Classic { tune: Tuning::NEW, era: ClassicEra::W9x, table: W9X_COLORS }
     }
 
-    /// The flat look of Windows 10 and 11.
+    /// The Win32 controls of Windows 10 and 11: the common controls version 6.
     pub const fn w10() -> Classic {
-        Classic { era: ClassicEra::W10 }
+        Classic { tune: Tuning::NEW, era: ClassicEra::W10, table: W10_COLORS }
     }
 
     /// Which look this is.
@@ -169,7 +167,17 @@ impl Classic {
         matches!(self.era, ClassicEra::W10)
     }
 
-    fn table(&self) -> &'static [ColorRef; 25] {
+    /// Where the measure comes from: a tag of `ORIGEM-classic.md`, `"ours"`
+    /// when no source gives it, or `None` when this look has no value of its own.
+    pub const fn source(&self, size: Size) -> Option<&'static str> {
+        match measures::measures(size)[self.era as usize] {
+            (0.., tag) => Some(tag),
+            _ => None,
+        }
+    }
+
+    /// The colours of the era, without the changes of the app.
+    const fn base(&self) -> &'static Table {
         match self.era {
             ClassicEra::W311 => &W311_COLORS,
             ClassicEra::W9x => &W9X_COLORS,
@@ -177,13 +185,86 @@ impl Classic {
         }
     }
 
+    /// Puts the colours the app changed in the table. The accent, the lines,
+    /// the side bar and the errors are not here: a system table has no place of
+    /// their own for them, so the parts ask [`Classic::role`].
+    fn retint(&mut self) {
+        use index::*;
+        self.table = *self.base();
+        let roles: [(ColorRole, &[usize]); 6] = [
+            (ColorRole::View, &[WINDOW]),
+            (ColorRole::Text, &[WINDOW_TEXT, MENU_TEXT, BUTTON_TEXT]),
+            (ColorRole::TextDisabled, &[GRAY_TEXT]),
+            (ColorRole::Selection, &[HIGHLIGHT]),
+            (ColorRole::OnSelection, &[HIGHLIGHT_TEXT]),
+            // the window of 3.11 is not the face of its buttons
+            (ColorRole::Window, if self.era == ClassicEra::W311 { &[] } else { &[FACE, MENU] }),
+        ];
+        for (role, places) in roles {
+            if let Some(color) = self.tuned(role) {
+                places.iter().for_each(|i| self.table[*i] = rgb(color));
+            }
+        }
+    }
+
+    /// The colour the app gave to a role, if any.
+    fn tuned(&self, role: ColorRole) -> Option<Rgb> {
+        match self.tune.get(Token::Color(role)) {
+            Some(Value::Color(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// The colour the app gave to a role, or that of the table.
+    fn role(&self, colors: &[ColorRef], role: ColorRole, i: usize) -> Rgb {
+        self.tuned(role).unwrap_or_else(|| self.c(colors, i))
+    }
+
+    fn accent(&self, colors: &[ColorRef]) -> Rgb {
+        self.role(colors, ColorRole::Accent, index::HIGHLIGHT)
+    }
+
+    fn on_accent(&self, colors: &[ColorRef]) -> Rgb {
+        self.role(colors, ColorRole::OnAccent, index::HIGHLIGHT_TEXT)
+    }
+
+    /// Links and text buttons of 10/11.
+    fn link(&self, colors: &[ColorRef]) -> Rgb {
+        let accent = self.accent(colors);
+        let own = if accent == rgb(W10_COLORS[index::HIGHLIGHT]) { win32::LINK } else { accent };
+        self.tuned(ColorRole::Link).unwrap_or(if self.night(colors) { mix(own, 0x00FF_FFFF, 120) } else { own })
+    }
+
+    /// Separators and quiet borders.
+    fn line(&self, colors: &[ColorRef]) -> Rgb {
+        if self.flat() {
+            return self.tint(colors, win32::SEPARATOR);
+        }
+        self.role(colors, ColorRole::Line, if self.era == ClassicEra::W311 { index::WINDOW_FRAME } else { index::SHADOW })
+    }
+
+    /// The background of a window: the face, except in 3.11.
+    fn ground(&self, colors: &[ColorRef]) -> Rgb {
+        self.role(colors, ColorRole::Window, if self.era == ClassicEra::W311 { index::WINDOW } else { index::FACE })
+    }
+
     /// A colour of the caller's table, or of the default one past its end.
     fn raw(&self, colors: &[ColorRef], i: usize) -> ColorRef {
-        colors.get(i).copied().unwrap_or(self.table()[i])
+        colors.get(i).copied().unwrap_or(self.table[i])
     }
 
     fn c(&self, colors: &[ColorRef], i: usize) -> Rgb {
         rgb(self.raw(colors, i))
+    }
+
+    /// Logical pixels in display pixels.
+    const fn px(&self, v: i32) -> i32 {
+        self.tune.scale.px(v)
+    }
+
+    /// The thickness of `v` lines or layers of a bevel.
+    const fn stroke(&self, v: i32) -> i32 {
+        self.tune.scale.stroke(1) * v
     }
 }
 
@@ -211,10 +292,15 @@ impl Theme for Classic {
 
     fn content(&self, part: Part, r: Rect, state: State) -> Rect {
         match part {
-            Part::FieldFrame | Part::Common(Common::Field { .. }) => {
-                let d = if self.era == ClassicEra::W9x { 2 } else { 1 };
-                [r[0] + d, r[1] + d, r[2] - d, r[3] - d]
+            Part::FieldFrame | Part::Common(Common::Field { .. } | Common::Combo { .. } | Common::ListFrame) => {
+                let d = self.stroke(if self.era == ClassicEra::W9x { 2 } else { 1 });
+                // the line at the foot of a text box, with the focus
+                let thick = self.flat() && state.has(State::FOCUSED) && matches!(part, Part::Common(Common::Field { .. }));
+                let foot = if thick { self.stroke(2) } else { d };
+                [r[0] + d, r[1] + d, r[2] - d, r[3] - foot]
             }
+            // the tabs that are not chosen are 2 lower
+            Part::Common(Common::Tab(_)) if !state.has(State::SELECTED) => [r[0], r[1] + self.px(2), r[2], r[3]],
             Part::PushButton
             | Part::DropButton
             | Part::CaptionButton(_)
@@ -224,10 +310,12 @@ impl Theme for Classic {
                 | Common::Fab
                 | Common::Chip
                 | Common::Segment(_)
-                | Common::ColumnHeader
+                | Common::ColumnHeader(_)
+                | Common::SpinButton { .. }
                 | Common::CaptionButton(..),
             ) if !self.flat() && state.has(State::PUSHED) && !state.has(State::DISABLED) => {
-                [r[0] + 1, r[1] + 1, r[2] + 1, r[3] + 1]
+                let d = self.stroke(1);
+                [r[0] + d, r[1] + d, r[2] + d, r[3] + d]
             }
             _ => r,
         }
@@ -240,19 +328,32 @@ impl Theme for Classic {
         let caption = matches!(part, Part::Caption | Part::Common(Common::WindowBack { .. }));
         if caption {
             if self.flat() {
-                return Label { color: frame::colors10(active).title, emboss: None };
+                return Label { color: frame::colors10(active, self.night(colors)).title, emboss: None };
             }
             return plain(if active { CAPTION_TEXT } else { INACTIVE_CAPTION_TEXT });
         }
         if state.has(State::DISABLED) {
             // 9x draws disabled text embossed
             let emboss = (self.era == ClassicEra::W9x).then(|| self.raw(colors, LIGHT));
-            return Label { color: self.raw(colors, GRAY_TEXT), emboss };
+            let gray = self.raw(colors, GRAY_TEXT);
+            // the menus and the buttons of 10/11 have lighter ones, all grey
+            let own = self.flat() && gray == W10_COLORS[GRAY_TEXT];
+            let color = match part {
+                Part::MenuItem | Part::MenuCheck | Part::MenuArrow | Part::Common(Common::MenuTitle) if own => 0x009F_9F9F,
+                Part::PushButton | Part::Common(Common::Button(_)) if own => 0x0083_8383,
+                _ => gray,
+            };
+            return Label { color, emboss };
         }
         let selected = state.has(State::SELECTED);
         // on the dark selection of 3.11 and 9x the text turns light; 10/11 selects with a light grey
-        let on = |yes: bool, other: usize| plain(if yes && !self.flat() { HIGHLIGHT_TEXT } else { other });
+        // unless the app gave it a colour of selection
+        let dark = !self.flat() || self.tuned(ColorRole::Selection).is_some();
+        let on = |yes: bool, other: usize| plain(if yes && dark { HIGHLIGHT_TEXT } else { other });
         match part {
+            // an option of a drop-down list, on the full highlight
+            Part::MenuItem if self.flat() && lit(state) && state.has(State::EMPHASIZED) => plain(HIGHLIGHT_TEXT),
+            Part::Common(Common::Tooltip) if self.flat() && self.raw(colors, WINDOW_TEXT) == W10_COLORS[WINDOW_TEXT] => Label { color: 0x0057_5757, emboss: None },
             Part::MenuItem | Part::MenuCheck | Part::MenuArrow => on(lit(state), MENU_TEXT),
             Part::Common(
                 Common::ListRow
@@ -263,11 +364,13 @@ impl Theme for Classic {
                 | Common::Card(_),
             ) => on(selected, WINDOW_TEXT),
             Part::Common(Common::BreadcrumbSegment) => on(lit(state), WINDOW_TEXT),
-            Part::Common(Common::Badge) => plain(HIGHLIGHT_TEXT),
-            Part::Common(Common::Button(ButtonKind::Text)) if self.flat() => plain(HIGHLIGHT),
+            Part::Common(Common::Badge) => Label { color: rgb(self.on_accent(colors)), emboss: None },
+            Part::Common(Common::Button(ButtonKind::Text)) if self.flat() => Label { color: rgb(self.link(colors)), emboss: None },
             Part::FieldFrame
             | Part::Common(
                 Common::Field { .. }
+                | Common::Combo { .. }
+                | Common::ListFrame
                 | Common::Breadcrumb
                 | Common::Tooltip
                 | Common::ExpanderBody
@@ -283,8 +386,12 @@ impl Theme for Classic {
         // 3.11 shares the outline between neighbours, so an arrow is one short
         let arrow = if self.era == ClassicEra::W311 { scroll - 1 } else { scroll };
         match part {
-            Part::CheckBox => Some((13, 13)),
-            Part::RadioButton => Some((12, 12)),
+            Part::CheckBox => Some((self.size(Size::Check), self.size(Size::Check))),
+            Part::RadioButton => Some((self.size(Size::Radio), self.size(Size::Radio))),
+            // as wide as a scroll bar (H5: 17, the value of the bar there)
+            Part::DropButton if !self.flat() => Some((17, 17)),
+            // H6: the same, and as tall as the field, without the line around both
+            Part::DropButton => Some((16, self.size(Size::Select) - 2)),
             Part::Scroll { part: ScrollPart::ArrowStart | ScrollPart::ArrowEnd, vertical } => {
                 Some(if vertical { (scroll, arrow) } else { (arrow, scroll) })
             }
@@ -305,7 +412,8 @@ impl Theme for Classic {
             Metric::CaptionButtonWidth => [ubox_ui_era::CAPTION_BUTTON_WIDTH, 16, 45][i],
             Metric::SizingBorder => [ubox_ui_era::FRAME_WIDTH, 4, 8][i],
             Metric::FixedBorder => return (!self.flat()).then_some(4),
-            Metric::MenuHeight => [ubox_ui_era::MENU_BAR_HEIGHT, 19, 30][i],
+            Metric::MenuHeight if self.era == ClassicEra::W311 => ubox_ui_era::MENU_BAR_HEIGHT,
+            Metric::MenuHeight => self.size(Size::MenuBar),
             Metric::ScrollWidth | Metric::ScrollHeight => self.size(Size::ScrollBar),
             Metric::FieldInset => [1, 2, 1][i],
             _ => return None,
@@ -313,22 +421,77 @@ impl Theme for Classic {
     }
 
     fn default_colors(&self) -> &[ColorRef] {
-        self.table()
+        &self.table
     }
 }
 
 impl Style for Classic {
+    fn tuning(&self) -> &Tuning {
+        &self.tune
+    }
+
+    fn tuning_mut(&mut self) -> &mut Tuning {
+        &mut self.tune
+    }
+
+    fn set_token(&mut self, name: &str, value: Option<Value>) -> bool {
+        let known = Token::parse(name).is_some_and(|t| self.tune.set(t, value));
+        self.retint();
+        known
+    }
+
+    fn own_corner(&self, corner: Corner) -> i32 {
+        if !self.flat() {
+            return 0;
+        }
+        match corner {
+            Corner::MenuItem => 0,
+            Corner::Field | Corner::Row | Corner::SideItem => 2,
+            Corner::Check | Corner::IconButton => 3,
+            _ => 4,
+        }
+    }
+
+    fn own_effect(&self, effect: Effect) -> i32 {
+        i32::from(match effect {
+            // the hard shadow of 3.11 and the soft one of 10/11
+            Effect::Shadow => self.era != ClassicEra::W9x,
+            Effect::Smooth => self.flat(),
+            _ => false,
+        })
+    }
+
+    fn list_check(&self) -> bool {
+        // the current value of a combo box has the selection alone
+        false
+    }
+
+    fn spill(&self) -> i32 {
+        if self.flat() { draw::SHADOW_REACH } else { 4 }
+    }
+
+    fn reach(&self, part: Part) -> i32 {
+        // only what floats has a shadow; a focus mark is inside its part
+        match part {
+            Part::MenuPopup | Part::Common(Common::Dialog { .. } | Common::Snackbar | Common::Tooltip | Common::Card(CardKind::Elevated)) => self.spill(),
+            _ => 0,
+        }
+    }
+
     fn draws(&self, part: Common) -> bool {
         match part {
             // 3.11 and 9x have no switch: it is drawn as a check box
             Common::Switch { .. } => self.flat(),
+            // the bar of 10/11 does not light its titles as the items of a menu
+            Common::MenuTitle => self.flat(),
             Common::NavButton
             | Common::Breadcrumb
             | Common::BreadcrumbSegment
             | Common::CommandBar
             | Common::TaskPane
-            | Common::MenuTitle
             | Common::PopupList => false,
+            // in 10/11 only the text box has a line of its own at the foot
+            Common::Select { .. } | Common::Combo { .. } | Common::ListFrame => self.flat(),
             _ => true,
         }
     }
@@ -341,36 +504,49 @@ impl Style for Classic {
         }
     }
 
-    fn text(&self, role: TextRole) -> TextStyle {
+    fn own_text(&self, role: TextRole) -> TextStyle {
         const W311: &[&str] = &["Microsoft Sans Serif", "MS Sans Serif", "Arial"];
-        const W9X: &[&str] = &["Tahoma", "Microsoft Sans Serif", "MS Sans Serif", "Arial"];
-        const W10: &[&str] = &["Segoe UI Variable Text", "Segoe UI"];
-        let (faces, ui, small, title) = match self.era {
-            ClassicEra::W311 => (W311, 12, 11, 13),
-            ClassicEra::W9x => (W9X, 11, 11, 13),
-            ClassicEra::W10 => (W10, 14, 12, 20),
+        // L-7f: the dialog font of 95 and 98; Tahoma only came with 2000
+        const W9X: &[&str] = &["MS Sans Serif", "Microsoft Sans Serif", "Tahoma", "Arial"];
+        const W10: &[&str] = &["Segoe UI"];
+        use TextRole::*;
+        let (faces, (size, line, weight)) = match self.era {
+            ClassicEra::W311 => (W311, match role {
+                Small | Navigation => (11, 13, 400),
+                Title => (13, 16, 700),
+                Headline => (18, 22, 700),
+                _ => (12, 15, 700),
+            }),
+            ClassicEra::W9x => (W9X, match role {
+                Body | Button | Small | Menu | Tab | Segment | Navigation => (11, 13, 400),
+                Strong | Caption => (11, 13, 700),
+                Title => (13, 16, 700),
+                Headline => (18, 22, 700),
+            }),
+            // H6: 9 pt everywhere, and 12 pt for the main instruction
+            ClassicEra::W10 => (W10, match role {
+                Body | Button | Menu | Small | Tab | Segment | Navigation => (12, 15, 400),
+                Strong => (12, 15, 700),
+                Title => (16, 21, 400),
+                Headline => (20, 28, 400),
+                // w11/01 §1.1
+                Caption => (12, 16, 400),
+            }),
         };
-        let (size, weight) = match role {
-            TextRole::Body | TextRole::Menu if self.era == ClassicEra::W311 => (ui, 700),
-            TextRole::Button if self.era == ClassicEra::W311 => (ui, 700),
-            TextRole::Body | TextRole::Menu | TextRole::Button => (ui, 400),
-            TextRole::Strong => (ui, if self.flat() { 600 } else { 700 }),
-            TextRole::Small => (small, 400),
-            TextRole::Title => (title, if self.flat() { 600 } else { 700 }),
-            TextRole::Headline => (if self.flat() { 28 } else { 18 }, if self.flat() { 600 } else { 700 }),
-            // w11/01 §1.1: the 10/11 title is 12 px, regular
-            TextRole::Caption if self.flat() => (12, 400),
-            TextRole::Caption => (ui, 700),
-        };
-        TextStyle { faces, size, weight, line: size + size / 4 + 2, smooth: self.flat() }
+        TextStyle { faces, size, weight, line, smooth: self.flat() }
     }
 
-    fn size(&self, size: Size) -> i32 {
-        let row = &MEASURES[self.era as usize];
-        SIZES.iter().position(|s| *s == size).map_or(row[0], |i| row[i])
+    // no source gives them the weight of a title
+    fn header_text(&self) -> TextRole {
+        TextRole::Body
     }
 
-    fn color(&self, role: ColorRole) -> Rgb {
+    fn own_size(&self, size: Size) -> Option<i32> {
+        let (value, _) = measures::measures(size)[self.era as usize];
+        (value >= 0).then_some(value)
+    }
+
+    fn own_color(&self, role: ColorRole) -> Rgb {
         use index::*;
         let w311 = self.era == ClassicEra::W311;
         let i = match role {
@@ -379,13 +555,17 @@ impl Style for Classic {
             ColorRole::Text => WINDOW_TEXT,
             ColorRole::TextDim => if self.flat() { GRAY_TEXT } else { WINDOW_TEXT },
             ColorRole::Placeholder | ColorRole::TextDisabled => GRAY_TEXT,
+            ColorRole::Link if self.flat() => return self.link(&self.table),
+            ColorRole::Line if self.flat() => return self.tint(&self.table, win32::SEPARATOR),
             ColorRole::Accent | ColorRole::Link | ColorRole::Selection => HIGHLIGHT,
             ColorRole::OnAccent | ColorRole::OnSelection | ColorRole::OnError => HIGHLIGHT_TEXT,
             ColorRole::Line => if w311 { WINDOW_FRAME } else { SHADOW },
-            ColorRole::Error => return ERROR,
+            ColorRole::InverseLink => return self.color(ColorRole::Text),
+            ColorRole::Backdrop => return self.color(ColorRole::Window),
+            ColorRole::Error => return if !self.flat() { ERROR_DARK } else if self.night(&self.table) { mix(ERROR, 0x00FF_FFFF, 90) } else { ERROR },
             _ => WINDOW_TEXT,
         };
-        rgb(self.table()[i])
+        rgb(self.base()[i])
     }
 
     fn caption(&self) -> CaptionShape {

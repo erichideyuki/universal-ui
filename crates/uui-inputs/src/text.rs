@@ -10,7 +10,7 @@ use uui_controls::{Icon, draw_icon};
 use uui_core::{Button as Pointer, shape::contains, *};
 
 use crate::edit::{Edited, Editor};
-use crate::field::{Blink, Frame, Line, byte_at, scroll_for, x_of};
+use crate::field::{Blink, Frame, Line, byte_at, caret_rect, scroll_for, x_of};
 
 /// Character shown for each one of a password.
 const BULLET: char = '•';
@@ -23,16 +23,6 @@ pub(crate) enum Reserve {
     Spin,
     /// The drop button of a combo box.
     Drop,
-}
-
-impl Reserve {
-    pub fn width(self, env: &Env) -> i32 {
-        match self {
-            Reserve::None => 0,
-            Reserve::Spin => env.style.size(Size::IconButton) * 3 / 4,
-            Reserve::Drop => crate::select::drop_width(env),
-        }
-    }
 }
 
 /// A field with one line of text.
@@ -117,6 +107,13 @@ impl TextField {
         self
     }
 
+    /// As high as a drop-down list, for an owner that opens one (a date field).
+    pub fn drop_down(mut self) -> TextField {
+        self.frame.height = Size::Select;
+        self.frame.combo = true;
+        self
+    }
+
     /// Width it asks for; 200 by default.
     pub fn width(mut self, px: i32) -> TextField {
         self.frame.width = px;
@@ -183,21 +180,29 @@ impl TextField {
     }
 
     fn button_side(env: &Env, boxed: Rect) -> i32 {
-        env.style.size(Size::IconButton).min(boxed[3] - boxed[1])
+        env.size(Size::IconButton).min(boxed[3] - boxed[1] - 2 * env.stroke(1))
     }
 
     fn trailing_rect(&self, env: &Env, r: Rect) -> Option<Rect> {
         self.trailing.as_ref()?;
         let b = self.box_rect(env, r);
         let side = Self::button_side(env, b);
-        let y = b[1] + (b[3] - b[1] - side) / 2;
-        let end = b[2] - 1;
+        let y = mid(b[1], b[3], side);
+        // as far from the end as from the top, up to a point
+        let end = b[2] - (y - b[1]).clamp(env.stroke(1), env.px(4));
         Some([end - side, y, end, y + side])
     }
 
     /// True when the point is on the trailing button of a field at `r`.
     pub fn hits_trailing(&self, env: &Env, r: Rect, x: i32, y: i32) -> bool {
         self.trailing_rect(env, r).is_some_and(|q| contains(q, x, y))
+    }
+
+    /// The place of the two spin buttons, one above the other, as far from the border as a drop button.
+    fn spin_rect(&self, env: &Env, r: Rect) -> Rect {
+        let boxed = self.box_rect(env, r);
+        let b = self.frame.above_line(env, boxed, shape::inset(boxed, crate::select::button_inset(env)));
+        [b[2] - env.size(Size::IconButtonWidth) * 3 / 4, b[1], b[2], b[3]]
     }
 
     /// The text as painted, and a byte position of the text in it.
@@ -220,14 +225,18 @@ impl TextField {
     fn area(&self, env: &Env, r: Rect) -> Rect {
         let b = self.frame.boxes(env, r, self.frame.line_box(env));
         let mut a = self.frame.value_area(env, &b);
-        let gap = env.style.size(Size::Gap);
+        let gap = env.size(Size::Gap);
         if self.leading.is_some() {
-            a[0] += env.style.size(Size::Icon) + gap;
+            a[0] += env.size(Size::Icon) + gap;
         }
         if let Some(q) = self.trailing_rect(env, r) {
             a[2] = a[2].min(q[0] - gap / 2);
         }
-        a[2] -= self.reserve.width(env);
+        a[2] = match self.reserve {
+            Reserve::None => a[2],
+            Reserve::Spin => self.spin_rect(env, r)[0] - env.px(2),
+            Reserve::Drop => crate::select::drop_rect(env, b.boxed)[0] - env.px(2),
+        };
         a
     }
 
@@ -237,7 +246,7 @@ impl TextField {
         let shown = self.shown();
         let caret = x_of(env, &shown, self.to_shown(self.editor.caret()));
         let width = env.width(TextRole::Body, &shown);
-        self.scroll = scroll_for(self.scroll, caret, width, area[2] - area[0]);
+        self.scroll = scroll_for(env, self.scroll, caret, width, area[2] - area[0]);
     }
 
     fn position_at(&self, env: &mut Env, r: Rect, x: i32) -> usize {
@@ -299,7 +308,7 @@ impl Widget for TextField {
             let caret = (cx.focused && self.blink.shown() && !state.has(State::DISABLED)).then(|| self.to_shown(self.editor.caret()));
             let selection = if cx.focused { (self.to_shown(from), self.to_shown(to)) } else { (0, 0) };
             let scroll = if cx.focused { self.scroll } else { 0 };
-            Line { text: &shown, area, scroll, selection, caret, color }.paint(cx);
+            Line { text: &shown, area, scroll, selection, caret, color, joined: false }.paint(cx);
         }
         if let (Some((icon, _)), Some(q)) = (&self.trailing, self.trailing_rect(cx.env, r)) {
             let hot = State::NONE.when(state.has(State::DISABLED), State::DISABLED).when(self.over && cx.state.has(State::HOT), State::HOT);
@@ -326,7 +335,9 @@ impl Widget for TextField {
                 let over = self.hits_trailing(cx.env, cx.rect, x, y);
                 if over != self.over {
                     self.over = over;
-                    cx.redraw();
+                    if let Some(q) = self.trailing_rect(cx.env, cx.rect) {
+                        cx.redraw_in(q);
+                    }
                 }
                 if self.dragging {
                     let at = self.position_at(cx.env, cx.rect, x);
@@ -368,7 +379,9 @@ impl Widget for TextField {
                 true
             }
             Event::Tick => {
-                self.blink.tick(cx);
+                let (area, shown) = (self.area(cx.env, cx.rect), self.shown());
+                let caret = caret_rect(cx.env, area, self.scroll, &shown, self.to_shown(self.editor.caret()));
+                self.blink.tick(cx, caret);
                 true
             }
             _ => false,
@@ -568,11 +581,12 @@ impl NumberField {
         self.field.set_text(&self.value.to_string());
     }
 
-    /// The up and down buttons of a field at `r`.
+    /// The up and down buttons of a field at `r`: equal halves, with a row
+    /// between them when the height is odd.
     fn buttons(&self, env: &Env, r: Rect) -> [Rect; 2] {
-        let b = self.field.box_rect(env, r);
-        let (w, mid, end) = (self.field.reserve.width(env), b[1] + (b[3] - b[1]) / 2, b[2] - 1);
-        [[end - w, b[1] + 1, end, mid], [end - w, mid, end, b[3] - 1]]
+        let [left, top, right, bottom] = self.field.spin_rect(env, r);
+        let half = (bottom - top) / 2;
+        [[left, top, right, top + half], [left, bottom - half, right, bottom]]
     }
 
     fn put(&mut self, cx: &mut EventCx<'_>, value: i32) {
@@ -621,9 +635,16 @@ impl Widget for NumberField {
                 .at_rest()
                 .when(limit, State::DISABLED)
                 .when(self.held == Some(if i == 0 { 1 } else { -1 }), State::PUSHED);
-            cx.common(Common::IconButton(IconButtonKind::Standard), q, state);
-            let color = cx.label(Common::IconButton(IconButtonKind::Standard), state);
+            let part = Common::SpinButton { up: i == 0 };
+            // a theme with its own button draws its arrow too, as in a drop button
+            if cx.try_part(Part::Common(part), q, state) {
+                continue;
+            }
+            cx.common(part, q, state);
+            let color = cx.label(part, state);
             let side = (q[3] - q[1]).min(q[2] - q[0]).min(cx.size(Size::Icon) * 3 / 4);
+            let (dx, dy) = cx.env.label_shift(Part::Common(part), q, state);
+            let q = [q[0] + dx, q[1] + dy, q[2] + dx, q[3] + dy];
             draw_icon(cx.target, if i == 0 { Icon::Up } else { Icon::Chevron }, q, side, color, false);
         }
     }
@@ -632,17 +653,11 @@ impl Widget for NumberField {
         let writable = !self.field.is_read_only();
         match event {
             Event::Down { x, y, button: Pointer::Main, .. } => {
-                let [up, down] = self.buttons(cx.env, cx.rect);
-                let by = if contains(up, x, y) {
-                    1
-                } else if contains(down, x, y) {
-                    -1
-                } else {
-                    0
-                };
-                if by == 0 {
+                let spin = self.field.spin_rect(cx.env, cx.rect);
+                if !contains(spin, x, y) {
                     return self.field.event(cx, event);
                 }
+                let by = if 2 * y < spin[1] + spin[3] { 1 } else { -1 };
                 if writable {
                     self.held = Some(by);
                     self.add(cx, by * self.step);

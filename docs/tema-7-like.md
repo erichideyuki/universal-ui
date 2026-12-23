@@ -1,7 +1,8 @@
 # Tema "7-like moderno"
 
 Estado: **aprovado pelo Eric em 2026-12-08** (desenho e mockup; as pendências 7L6 a 7L10 continuam abertas, §8).
-Nada foi implementado nem medido. O mockup é
+Implemented in `crates/uui-theme-era` (`src/seven_like.rs`, `src/seven_like/`); the source of every value is in its
+`ORIGEM-seven-like.md`. O mockup é
 [`mockups/7-like.html`](mockups/7-like.html) (autocontido; abre direto no navegador).
 
 O que este documento propõe: as medidas, a paleta e as regras de desenho de cada controle do tema padrão do 7. É o
@@ -11,22 +12,26 @@ do 10/11.
 
 ## 1. Decisões que valem aqui (Eric, 2026-12-08)
 
+- **Dimensions follow the original (Eric, 2026-12-22).** This replaces the part of the rules below that forbade every
+  measure of the original. The controls have the **dimensions** of the original system; the **drawing, the colours and
+  the shapes stay ours**. A dimension enters only with an allowed source; what has none stays our own choice and is
+  marked so (§4). The same rule as in `tema-xp-like.md` §1.
 - **O Aero não entra, em nada.** Moldura, vidro e controles são desenho nosso.
 - **Sem área de trabalho, barra de tarefas e Iniciar.** O UniversalBox não os tem: ele roda os programas, e as
   janelas deles aparecem como janelas no host. O tema cobre só o que fica dentro dessas janelas e a moldura delas.
 - **Evocação da época, não cópia.** A primeira versão (moldura azul-noite, tirada da imagem de inspiração) ficou
   longe demais da época, e a borda escura demais (Eric, 2026-12-08). Esta versão usa o que caracteriza a época:
   moldura clara de "vidro" azul-céu e botões com brilho em dois tons. É uma evocação, como o XP-like.
-- **Nenhum bitmap, medida ou cor exata do original.**
-  - Cada número deste documento é escolha nossa, tirado de uma escala nossa (§3).
+- **No bitmap, shape or exact colour of the original** (dimensions: see the first item).
+  - Every colour of this document is our choice, from a scale of ours (§3).
   - Onde o resultado lembra a época (vidro claro com brilho, botões em dois tons, fechar vermelho agrupado com os
     outros botões, trilha de endereço, painel de navegação), é escolha nossa, e está dito assim.
-  - Nenhum número foi tirado de captura do original, nem medido em pixels da imagem de referência.
+  - No number was taken from a screenshot of the original, nor measured on the reference image.
   - Quanto mais perto da época, mais pesa a conferência de coincidências pelo lado sujo (7L9).
 - **Ícones são nossos.**
   - Nada que lembre os ícones do 7.
   - Nenhum logotipo do Windows.
-  - Os glifos do tema (setas, marca, X, minimizar, maximizar, lupa, voltar, avançar) são tabelas de pixels nossas.
+  - Os glifos do tema (setas, marca, X, minimizar, maximizar, lupa, voltar, avançar) são nossos, gerados de poucos parâmetros.
 - **A moldura é vidro (Eric, 2026-12-08).** Ela deixa ver o que está atrás da janela, desfocado onde houver GPU.
   O vidro desce de nível conforme o que o renderer e o host oferecem (§2): com desfoque (degrau 2), translúcido sem
   desfoque (degrau 1, alfa) e opaco (degrau 0), até a variante sem efeito do hardware mínimo. O título não tem halo.
@@ -104,12 +109,12 @@ moldura inativa, um azul "céu" de acento, um cinza "névoa" claro, e acentos ve
 | `titulo-inativo` | `#6E7A8A` | título da janela inativa |
 | `ceu-800` | `#174A8A` | texto do cabeçalho de seção, borda da check box marcada, borda do voltar, borda do ícone de informação |
 | `ceu-700` | `#1F5FAF` | cabeçalho de grupo do painel, legenda da caixa de grupo, marca (baixo), voltar (baixo) |
-| `ceu-600` | `#2A74CC` | marca (cima), borda do botão padrão, borda do campo com foco, seleção de lista, voltar (meio, embaixo) |
-| `ceu-500` | `#4A90DE` | contorno de foco, borda da check box sob o mouse, botões do título apertados (baixo) |
-| `ceu-400` | `#74ABE8` | borda sob o mouse, voltar (meio, em cima), botões do título sob o mouse (baixo) |
-| `ceu-300` | `#9CC4EF` | borda do item selecionado, botões do título (baixo), voltar (cima), botão apertado (baixo) |
-| `ceu-200` | `#C6DDF7` | botões do título (meio, embaixo), botão sob o mouse (baixo), linha interna do campo com foco, linhas da barra de comandos |
-| `ceu-100` | `#DFECFB` | item selecionado (fundo), barra de comandos (baixo), botão sob o mouse (meio, embaixo) |
+| `ceu-600` | `#2A74CC` | marca (cima), borda do botão padrão, borda do campo com foco, seleção de texto, voltar (meio, embaixo) |
+| `ceu-500` | `#4A90DE` | contorno de foco, borda da check box sob o mouse, borda do item selecionado da lista com o foco, botões do título apertados (baixo) |
+| `ceu-400` | `#74ABE8` | borda sob o mouse, borda do item selecionado, voltar (meio, em cima), botões do título sob o mouse (baixo) |
+| `ceu-300` | `#9CC4EF` | borda do item de menu e do botão ligado, item selecionado da lista com o foco (baixo), botões do título (baixo), voltar (cima), botão apertado (baixo) |
+| `ceu-200` | `#C6DDF7` | item selecionado (fundo), botões do título (meio, embaixo), botão sob o mouse (baixo), linha interna do campo com foco, linhas da barra de comandos |
+| `ceu-100` | `#DFECFB` | borda do item sob o mouse, barra de comandos (baixo), botão sob o mouse (meio, embaixo) |
 | `ceu-50` | `#F0F6FD` | item sob o mouse (fundo), barra de comandos (cima), botões do título (meio, em cima) |
 | `nevoa-900` | `#1A2330` | texto, título ativo, glifos dos botões do título |
 | `nevoa-700` | `#4A5667` | glifos (setas, lupa, divisas da trilha) |
@@ -138,7 +143,7 @@ moldura inativa, um azul "céu" de acento, um cinza "névoa" claro, e acentos ve
 | face do diálogo | `COLOR_3DFACE` | `nevoa-50` |
 | área cliente | `COLOR_WINDOW` | `branco` |
 | texto | `COLOR_WINDOWTEXT`, `COLOR_BTNTEXT` | `nevoa-900` |
-| seleção | `COLOR_HIGHLIGHT`, `COLOR_HIGHLIGHTTEXT` | `ceu-600`, `branco` |
+| seleção (de texto; os itens têm a deles, §5.3) | `COLOR_HIGHLIGHT`, `COLOR_HIGHLIGHTTEXT` | `ceu-600`, `branco` |
 | texto desativado | `COLOR_GRAYTEXT` | `cinza-texto` |
 | título ativo | `COLOR_ACTIVECAPTION`, `COLOR_GRADIENTACTIVECAPTION`, `COLOR_CAPTIONTEXT` | `vidro-200`, `vidro-400`, `nevoa-900` |
 | título inativo | `COLOR_INACTIVECAPTION`, `COLOR_GRADIENTINACTIVECAPTION`, `COLOR_INACTIVECAPTIONTEXT` | `fosco-alto`, `fosco-baixo`, `titulo-inativo` |
@@ -148,38 +153,55 @@ moldura inativa, um azul "céu" de acento, um cinza "névoa" claro, e acentos ve
 - **Na box,** o que o programa vê no `GetSysColor` com este visual é a mesma pergunta FR11 de
   `estrutura-e-fronteira.md`, agora para o 7 (§8, 7L8).
 
-## 4. Medidas
+## 4. Dimensions
 
-Como no XP-like: na box, as medidas que o programa observa vêm do bridge pela personalidade, e o tema desenha no
-retângulo que recebe. Os números abaixo são os padrões do tema (`Theme::metric`, `Theme::preferred`) para os apps do
-universal-ui e dizem como o desenho se distribui dentro de um retângulo de qualquer tamanho.
+As in the XP-like: in the box, what the program observes comes from the bridge through the personality, and the theme
+draws in the rectangle it receives. The numbers below are the answers of the theme for the apps of universal-ui, in
+logical pixels, and each one is a token.
 
-| medida | valor | observação |
+Sources, in short (the full list is in `ORIGEM-seven-like.md`): **vendor** = the vendor's guide for this version;
+**host** = the version 6 controls of the host, which is a later system: the layout looks unchanged, but it was not
+measured on the original (medium or low confidence); **WPF** = sizes in the MIT source of WPF's theme for this version;
+**ours** = no allowed source, our choice.
+
+| measure | value | source |
 |---|---|---|
-| altura do título | 30 | o título fica à esquerda, depois do ícone, sem negrito |
-| botões do título | **aprovado:** grupo solto, centrado na altura do título (4 px acima e abaixo); altura 20; minimizar e maximizar 28 de largura, fechar 40; raio 4 nos quatro cantos do grupo. **Descartada:** a faixa colada no topo (altura 21, fechar 46, raio 4 só embaixo), que fica no mockup só para comparação | divisórias de 1 px entre eles. Nos dois desenhos, o último botão termina na linha da área cliente, sem invadir a borda: a 5 px da borda de fora na janela redimensionável e a 3 px na fixa (regra do Eric, 2026-12-08, a mesma do XP-like) |
-| borda redimensionável | 6 | 1 px `vidro-borda` por fora + 4 de moldura + 1 px `vidro-linha` em volta da área cliente |
-| borda fixa e de diálogo | 4 | 1 + 2 + 1 |
-| raio dos cantos da janela | 6, nos quatro cantos | |
-| barra de navegação (dentro da moldura) | 36 | botões redondos de 26 de diâmetro; campo da trilha e busca com 24 de altura; busca com 220 de largura; 6 px entre as peças |
-| barra de comandos | 32 | botões de texto com 24 de altura, raio 3 |
-| painel de navegação | 200 de largura | cabeçalho de grupo 24; item 22, recuado 22 |
-| cabeçalho de seção do conteúdo | 24 | linha de 1 px centrada na altura, do fim do texto até a borda, a 8 px do texto |
-| altura da barra de menus | 22 | |
-| item do menu suspenso | 24 | coluna de ícones de 30 + 1 px de linha |
-| barra de rolagem | 16 | 1 px de linha do lado de dentro + 15 de botões e polegar |
-| altura mínima do botão | 24 | raio 3; o brilho divide a altura ao meio |
-| caixa da check box | 14 × 14, raio 2 | |
-| rádio | 14 de diâmetro | |
-| campo | altura 23; raio 3; 1 px de borda | `FieldInset` = 2 (borda + 1 px de folga) |
-| item de lista | 20 | |
-| barra de progresso | altura 16; raio 3 por fora, 2 na parte cheia | |
-| caixa de grupo | raio 4 | |
-| abas | altura 22, a selecionada 25; raio 3 só em cima | |
-| contorno de foco | 2 px, a 1 px por dentro da borda, raio 2 | |
+| caption height | 30; the title is on the left, after the icon | ours |
+| caption buttons | **approved:** a loose group, centred in the caption; 20 high; minimize and maximize 28 wide, close 40; radius 4 on the four corners of the group. **Dropped:** the strip attached to the top | ours. The last button ends on the client line, 5 px from the outer edge of the sizing border and 3 px from that of the fixed one (Eric's rule, 2026-12-08) |
+| sizing border | 6: 1 px `vidro-borda` outside, 4 of frame, 1 px `vidro-linha` around the client area | ours |
+| fixed and dialog border | 4: 1 + 2 + 1 | ours |
+| radius of the window | 6, on the four corners | ours |
+| button | 23 high, at least 75 wide, 10 on each side of the label | vendor; the padding is ours |
+| tool-bar button | 23 x 22 | host |
+| check box, radio | 13; the radio has the size of the box, so that both have one centre | WPF; the radio is ours (12 there) |
+| row of a check box | 17; 5 from the box to the label | vendor |
+| field, drop-down list | 23 high, 6 from the edge to the text; drop button 17 wide | vendor, host |
+| slider | thumb 11 x 22 in an area of 24, groove of 4 | vendor (area), WPF |
+| progress bar | 15 | vendor |
+| tab | 22 for the current one, 2 less for the others; 6 on each side of the label | host |
+| list row; tree row | 19; 18 | host, low |
+| menu item | 22 | WPF, low |
+| menu bar | 20 | host, low |
+| status bar | 23 | host |
+| scroll bar | 17: 1 px of line on the inner side + 16 of buttons and thumb | host |
+| between related controls; dialog margin | 7; 11 | vendor |
+| side of a group box | 9 | vendor |
+| menu separator, margin, icon column | 7, 2, 30 + 1 px of line | ours |
+| column header, side-bar item | 22 | ours |
+| segment, chip | 23 | ours, from the button and the drop-down list |
+| navigation bar (inside the frame) | 36: round buttons of 26, address and search fields of 24, search 220 wide, 6 between the pieces | ours |
+| command bar | 32 | ours |
+| navigation pane | 200 wide; group header 24 | ours |
+| section header of the contents | 24, with a 1 px line centred in the height, 8 px after the text | ours |
+| calendar day | 24 | ours |
+| radius | 3; check box and row 2; group box and card 4; progress bar 3 outside, 2 in the filled part | ours |
+| focus outline | 2 thick, 1 px inside the border, radius 2 | ours |
 
-**Fontes:** as mesmas do XP-like (Segoe UI, depois Tahoma, depois a sem serifa do host). Título em peso normal,
-13 px; texto dos controles 12 px; cabeçalho de seção 13 px.
+**Fonts** (vendor): Segoe UI 12 regular, line 15, for controls and for the window caption; 16 for a title (the vendor's
+main instruction). Tahoma, then the sans serif of the host, are our fallbacks.
+
+**Scale, marks and tokens:** the rules of `tema-xp-like.md` §4. `uui.color.accent` recolours the sky blues (`ceu-*`); the
+glass keeps its own.
 
 ## 5. Regras de desenho por controle
 
@@ -193,17 +215,18 @@ de C para D.
 | **botão padrão** (`State::DEFAULT`) | o normal, com a borda em `ceu-600` | — | — | — | — |
 | **check box** | caixa: degradê `branco`→`nevoa-50`; borda `nevoa-500`, raio 2 | degradê `ceu-50`→`ceu-100`; borda `ceu-500` | degradê `ceu-200`→`ceu-100`; borda `ceu-600` | contorno de foco em volta do rótulo | borda `nevoa-300`, face `nevoa-50` |
 | marcada | caixa cheia: degradê `ceu-600`→`ceu-700`, borda `ceu-800`; marca nossa de 2 px em `branco` | degradê `ceu-500`→`ceu-600`, borda `ceu-700` | | | caixa cheia `nevoa-300`, marca `branco` |
-| mista | a caixa cheia da marcada, com uma barra `branco` de 8 × 2 centrada | | | | |
+| mista | a caixa cheia da marcada, com uma barra `branco` de cerca de 8 × 3 centrada | | | | |
 | **rádio** | círculo com os degradês da check box; borda `nevoa-500` | como a check box | como a check box | como a check box | borda `nevoa-300` |
-| marcado | círculo cheio como a check box marcada; ponto `branco` de 6 px | | | | círculo `nevoa-300`, ponto `branco` |
+| marcado | círculo cheio como a check box marcada; ponto `branco` de 5 px | | | | círculo `nevoa-300`, ponto `branco` |
 | **caixa de grupo** | borda 1 px `nevoa-300`, raio 4; legenda em `ceu-700` interrompe a linha | — | — | — | legenda `cinza-texto` |
 | **campo** (`FieldFrame`) | interior `COLOR_WINDOW`; borda `nevoa-400`, raio 3 | borda `ceu-400` | — | borda `ceu-600` e uma segunda linha de 1 px `ceu-200` por dentro | borda `nevoa-300`, interior `nevoa-50` |
-| **combo** (`DropButton`) | segmento à direita, dentro do campo, largura 16; liso, sem degradê; linha de 1 px `nevoa-200` à esquerda; seta `nevoa-700` | fundo `ceu-50`; linha `ceu-300` | fundo `ceu-100`; linha `ceu-300` | — | seta `cinza-texto` |
-| **lista do combo** | fundo `branco`, borda `nevoa-500`, cantos retos; item selecionado `COLOR_HIGHLIGHT` | — | — | — | — |
-| **caixa de lista** | interior `COLOR_WINDOW`; borda `nevoa-400`, raio 3; seleção `COLOR_HIGHLIGHT` | — | — | — | — |
+| **combo** (`DropButton`) | segmento à direita, dentro do campo, largura 17 com a linha; liso, sem degradê; linha de 1 px `nevoa-200` à esquerda; seta `nevoa-700` | fundo `ceu-50`; linha `ceu-300` | fundo `ceu-100`; linha `ceu-300` | — | seta `cinza-texto` |
+| **buttons of a number field** | two, one above the other, each flat with the line on the left and the arrow of the combo button; one more line of 1 px `nevoa-200` between them | as the combo button | as the combo button | — | as the combo button |
+| **lista do combo** | fundo `branco`, borda `nevoa-500`, cantos retos; item selecionado como o do painel (§5.3) | — | — | — | — |
+| **caixa de lista** | interior `COLOR_WINDOW`; borda `nevoa-400`, raio 3; item selecionado e sob o mouse como os do painel (§5.3) | — | — | — | — |
 | **barra de rolagem** | trilho `nevoa-100` com 1 px `nevoa-200` do lado de dentro; setas sem caixa, glifo `nevoa-700`; polegar: degradê `nevoa-50`→`nevoa-200`, borda `nevoa-400`, raio 3, 3 traços de 1 px `nevoa-400` no centro | seta ou polegar: degradê `ceu-50`→`ceu-200`, borda `ceu-400`, glifo `ceu-700` | degradê `ceu-200`→`ceu-100`, borda `ceu-600` | — | trilho só, setas `nevoa-300` |
 | **barra de progresso** | trilho `nevoa-100` com borda `nevoa-400`, raio 3; parte cheia contínua, brilho `verde-brilho`→`verde-alto` \| `verde-medio`→`verde-baixo`, raio 2, a 1 px da borda | — | — | — | — |
-| **abas** | degradê `nevoa-50`→`nevoa-100`; borda `nevoa-400`, raio 3 em cima; a selecionada é `branco`, 3 px mais alta e sem linha embaixo, emendada no painel | degradê `ceu-50`→`ceu-100`; borda `ceu-400` | — | contorno de foco em volta do rótulo | texto `cinza-texto` |
+| **abas** | degradê `nevoa-50`→`nevoa-100`; borda `nevoa-400`, raio 3 em cima; a selecionada é `branco`, 2 px mais alta e sem linha embaixo, emendada no painel | degradê `ceu-50`→`ceu-100`; borda `ceu-400` | — | contorno de foco em volta do rótulo | texto `cinza-texto` |
 | **painel das abas** | `branco`, borda `nevoa-400` | — | — | — | — |
 | **alça de tamanho** | a do XP-like, em `nevoa-500` | — | — | — | — |
 | **retângulo de foco** (`FocusRect`) | contorno de 2 px `ceu-500`, raio 2 (sólido, não pontilhado) | — | — | — | — |
@@ -224,7 +247,7 @@ de C para D.
 | sem efeito | lisos: `ceu-200`, sob o mouse `ceu-300`, apertado `ceu-400`; fechar `vermelho-alto`, `vermelho-claro`, `vermelho-baixo` | `nevoa-100` |
 | **menu de sistema** | o ícone da janela, do consumidor; sem caixa | — |
 
-Glifos (tabelas nossas, centradas):
+Glifos (nossos, centrados, gerados de parâmetros em `src/pixel.rs`; tamanhos nominais):
 - **minimizar:** barra de 9 × 2 em baixo de uma caixa de 9 × 9;
 - **maximizar:** quadrado de 9 × 9 com 2 px em cima;
 - **restaurar:** o do XP-like;
@@ -257,7 +280,7 @@ propostos: `NavButton` (redondo), `Breadcrumb`, `BreadcrumbSegment`, `SearchFiel
 | **trilha** | campo `branco`, borda `vidro-borda`, raio 3; segmentos com 20 de altura, separados por divisas nossas `nevoa-700`; segmento sob o mouse: `ceu-100` com borda `ceu-300`, raio 2; seta de histórico à direita |
 | **busca** | campo `branco`, borda `vidro-borda`, raio 3; texto de dica `cinza-texto`; lupa nossa `nevoa-700` à direita |
 | **barra de comandos** | degradê `ceu-50`→`ceu-100`; 1 px `ceu-200` embaixo; botões sem caixa; sob o mouse: degradê `branco`→`ceu-200`, borda `ceu-300`, raio 3 |
-| **painel de navegação** | fundo `branco`, 1 px `nevoa-200` à direita; cabeçalho de grupo em `ceu-700`, seminegrito, com divisa `nevoa-700` (para baixo aberto, para a direita fechado); item selecionado `ceu-100` com borda `ceu-300`, raio 3; sob o mouse `ceu-50` com borda `ceu-200` |
+| **painel de navegação** | fundo `branco`, 1 px `nevoa-200` à direita; cabeçalho de grupo em `ceu-700`, seminegrito, com divisa `nevoa-700` (para baixo aberto, para a direita fechado); item selecionado `ceu-200` com borda `ceu-400`, raio 3, texto e divisa `nevoa-900`; na lista que tem o foco, degradê `ceu-200`→`ceu-300` com borda `ceu-500`; sob o mouse `ceu-50` com borda `ceu-100`; desabilitado `nevoa-100` com borda `nevoa-300` |
 | **cabeçalho de seção** | texto `ceu-800`, 13 px; linha de 1 px `nevoa-200` até a borda |
 | **item da vista** | como o item do painel (selecionado e sob o mouse), raio 3 |
 | **barra de detalhes** | degradê `ceu-50`→`ceu-100`; 1 px `ceu-200` em cima; texto secundário `nevoa-700` |
@@ -290,7 +313,7 @@ por medida deste documento. A conferência de coincidências com o original é u
 
 | marca | decisão |
 |---|---|
-| 7L1 | **aprovada (Eric, 2026-12-08):** a paleta da §3 e as medidas da §4 |
+| 7L1 | **aprovada (Eric, 2026-12-08):** a paleta da §3. The dimensions of §4 were changed by the directive of 2026-12-22 (§1); those marked ours change if the bridge answers them (frame, caption buttons, popup menu, column header) |
 | 7L2 | **aprovada (Eric, 2026-12-08):** os modos com efeito e sem efeito, e a escolha pela profundidade da tela |
 | 7L3 | **aprovada (Eric, 2026-12-08):** a moldura de vidro em quatro níveis (com desfoque, sem desfoque, opaco, sem efeito) e o título escuro sem halo. Os alfas da §2 continuam escolha a medir |
 | 7L4 | **aprovada (Eric, 2026-12-08):** os botões do título em grupo solto, centrado no título, com o fechar só um pouco mais largo. A faixa colada no topo, o traço mais reconhecível da época, foi descartada. A conferência da 7L9 continua valendo |

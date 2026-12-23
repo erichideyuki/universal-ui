@@ -6,7 +6,7 @@ version = "0.0.0"
 edition = "2024"
 license = "MPL-2.0"
 publish = false
-description = "Material 3 theme of universal-ui: reference, Lite and super-dense"
+description = "Material 3 theme of universal-ui: Material and Material dense"
 
 [dependencies]
 uui-scene = { path = "../uui-scene" }
@@ -15,3 +15,4 @@ uui-theme = { path = "../uui-theme" }
 [dev-dependencies]
 uui-testkit = { path = "../uui-testkit" }
 uui-core = { path = "../uui-core" }
+uui-render-soft = { path = "../uui-render-soft" }

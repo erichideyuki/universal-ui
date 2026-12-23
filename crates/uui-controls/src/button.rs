@@ -7,43 +7,45 @@ use alloc::string::String;
 
 use uui_core::{
     Access, Action, Align, Arrange, ButtonKind, Checked, Common, Env, Event, EventCx, Extent, Flex, IconButtonKind, Measure, Paint, Part,
-    Rect, Role, Size, State, TextRole, Widget,
+    Rect, Role, Size, State, TextRole, Widget, mid,
 };
 
-use crate::common::middle;
 use crate::items::press;
 use crate::{Icon, draw_icon};
 
-/// Space between an icon and its label.
-const fn icon_gap(gap: i32) -> i32 {
-    gap * 3 / 4
-}
-
-/// Paints icon and label centred as one group on a part.
-fn paint_content(cx: &mut Paint<'_>, common: Common, state: State, icon: Option<Icon>, text: &str) {
+/// Paints an icon of a size in the middle of a part.
+fn paint_icon(cx: &mut Paint<'_>, common: Common, state: State, (icon, size): (Icon, Size)) {
     let part = Part::Common(common);
     let r = cx.env.content(part, cx.rect, state.without(State::PUSHED));
-    let side = if icon.is_some() { cx.size(Size::Icon) } else { 0 };
-    let gap = if icon.is_some() && !text.is_empty() { icon_gap(cx.size(Size::Gap)) } else { 0 };
-    let width = cx.env.width(TextRole::Button, text);
-    let x = r[0] + ((r[2] - r[0] - side - gap - width) / 2).max(0);
-    if let Some(icon) = icon {
-        let (dx, dy) = cx.env.label_shift(part, cx.rect, state);
-        let color = cx.label(common, state);
-        let at = middle(r, x, side, side);
-        draw_icon(cx.target, icon, [at[0] + dx, at[1] + dy, at[2] + dx, at[3] + dy], side, color, false);
-    }
-    if !text.is_empty() {
-        let at = [x + side + gap, r[1], (x + side + gap + width).min(r[2]), r[3]];
-        cx.label_text(TextRole::Button, common, state, text, at, Align::Start);
-    }
+    let (dx, dy) = cx.env.label_shift(part, cx.rect, state);
+    let (side, color) = (cx.size(size), cx.label(common, state));
+    draw_icon(cx.target, icon, [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy], side, color, false);
 }
 
-/// Width of a padded button content.
-fn content_width(env: &mut Env, icon: bool, text: &str) -> i32 {
-    let side = if icon { env.style.size(Size::Icon) } else { 0 };
-    let gap = if icon && !text.is_empty() { icon_gap(env.style.size(Size::Gap)) } else { 0 };
-    side + gap + env.width(TextRole::Button, text) + 2 * env.style.size(Size::ButtonPad)
+/// Paints icon and label centred as one group on a part; `icon` comes with its
+/// side, and `gap` goes between the two.
+fn paint_content(cx: &mut Paint<'_>, common: Common, state: State, icon: Option<(Icon, i32)>, gap: Size, text: &str) {
+    let part = Part::Common(common);
+    let r = cx.env.content(part, cx.rect, state.without(State::PUSHED));
+    let side = icon.map_or(0, |(_, side)| side);
+    let gap = if icon.is_some() && !text.is_empty() { cx.size(gap) } else { 0 };
+    let width = cx.env.width(TextRole::Button, text);
+    let x = mid(r[0], r[2], side + gap + width).max(r[0]);
+    if let Some((icon, _)) = icon {
+        let (dx, dy) = cx.env.label_shift(part, cx.rect, state);
+        let color = cx.label(common, state);
+        draw_icon(cx.target, icon, [x + dx, r[1] + dy, x + side + dx, r[3] + dy], side, color, false);
+    }
+    let at = [x + side + gap, r[1], (x + side + gap + width).min(r[2]), r[3]];
+    cx.label_text(TextRole::Button, common, state, text, at, Align::Start);
+}
+
+/// Width of a padded button content, with an icon of this size; `space` is
+/// the padding of each side and the gap.
+fn content_width(env: &mut Env, icon: Option<Size>, space: (Size, Size), text: &str) -> i32 {
+    let side = icon.map_or(0, |i| env.size(i));
+    let gap = if icon.is_some() && !text.is_empty() { env.size(space.1) } else { 0 };
+    side + gap + env.width(TextRole::Button, text) + 2 * env.size(space.0)
 }
 
 /// A push button with a label and an optional icon.
@@ -109,15 +111,16 @@ impl Button {
 
 impl Widget for Button {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let width = content_width(cx.env, self.icon.is_some(), &self.text).max(cx.size(Size::ButtonMin));
-        (width.min(max.0), cx.size(Size::Button))
+        let width = content_width(cx.env, self.icon.map(|_| Size::ButtonIcon), (Size::ButtonPad, Size::ButtonGap), &self.text).max(cx.size(Size::ButtonMin));
+        (width.min(max.0), cx.env.row(Size::Button, TextRole::Button))
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let common = Common::Button(self.kind);
         let state = cx.state.when(self.default && !cx.state.has(State::DISABLED), State::DEFAULT);
         cx.common(common, cx.rect, state);
-        paint_content(cx, common, state, self.icon, &self.text);
+        let side = cx.size(Size::ButtonIcon);
+        paint_content(cx, common, state, self.icon.map(|i| (i, side)), Size::ButtonGap, &self.text);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
@@ -195,15 +198,14 @@ impl IconButton {
 
 impl Widget for IconButton {
     fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
-        let side = cx.size(Size::IconButton);
-        (side, side)
+        (cx.size(Size::IconButtonWidth), cx.size(Size::IconButton))
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let common = Common::IconButton(self.kind);
         let state = cx.state.when(self.is_on(), State::CHECKED);
         cx.common(common, cx.rect, state);
-        paint_content(cx, common, state, Some(self.icon), "");
+        paint_icon(cx, common, state, (self.icon, Size::IconButtonIcon));
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
@@ -269,13 +271,18 @@ impl Fab {
 impl Widget for Fab {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let side = cx.size(Size::Fab);
-        let width = if self.extended { content_width(cx.env, true, &self.name).max(side) } else { side };
+        let width = if self.extended { content_width(cx.env, Some(Size::Icon), (Size::FabPad, Size::FabGap), &self.name).max(side) } else { side };
         (width.min(max.0), side)
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
         cx.common(Common::Fab, cx.rect, cx.state);
-        paint_content(cx, Common::Fab, cx.state, Some(self.icon), if self.extended { &self.name } else { "" });
+        if self.extended {
+            let side = cx.size(Size::Icon);
+            paint_content(cx, Common::Fab, cx.state, Some((self.icon, side)), Size::FabGap, &self.name);
+        } else {
+            paint_icon(cx, Common::Fab, cx.state, (self.icon, Size::Icon));
+        }
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
@@ -299,9 +306,6 @@ impl Widget for Fab {
     }
 }
 
-/// Space around the buttons of a group.
-const GROUP_PAD: i32 = 2;
-
 /// A row of buttons over a common background.
 #[derive(Clone, Debug, Default)]
 pub struct ToolGroup {
@@ -315,24 +319,25 @@ impl ToolGroup {
         ToolGroup { name: name.into(), gap: 0 }
     }
 
-    /// Space between the buttons.
+    /// Space between the buttons, in logical pixels.
     pub fn gap(mut self, gap: i32) -> ToolGroup {
         self.gap = gap;
         self
     }
 
-    fn row(&self) -> Flex {
-        Flex::row().pad(GROUP_PAD).gap(self.gap)
+    fn row(&self, env: &Env) -> Flex {
+        // a `Flex` takes logical pixels, and converts them
+        Flex::row().pad(env.style.size(Size::ToolGroupPad)).gap(self.gap)
     }
 }
 
 impl Widget for ToolGroup {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        self.row().measure(cx, max)
+        self.row(cx.env).measure(cx, max)
     }
 
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
-        self.row().arrange(cx, r);
+        self.row(cx.env).arrange(cx, r);
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {

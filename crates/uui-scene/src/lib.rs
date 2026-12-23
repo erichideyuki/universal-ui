@@ -99,6 +99,13 @@ pub trait Target {
     /// The drawable area, `[0, 0, width, height]`.
     fn bounds(&self) -> Rect;
 
+    /// Display pixels per logical pixel of what is drawn now. Only a drawing
+    /// whose detail depends on it asks (the strokes of an icon); rectangles are
+    /// in display pixels already. A renderer has no scale: [`Scaled`] tells it.
+    fn scale(&self) -> Scale {
+        Scale::ONE
+    }
+
     /// The current clip rectangle, always inside [`Target::bounds`].
     fn clip(&self) -> Rect;
 
@@ -128,4 +135,56 @@ pub trait Target {
     fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis);
 }
 
+/// A target that tells the scale of what is drawn on it.
+pub struct Scaled<'a> {
+    /// Where the drawing goes.
+    pub target: &'a mut dyn Target,
+    /// Display pixels per logical pixel.
+    pub scale: Scale,
+}
+
+impl Target for Scaled<'_> {
+    fn bounds(&self) -> Rect {
+        self.target.bounds()
+    }
+
+    fn scale(&self) -> Scale {
+        self.scale
+    }
+
+    fn clip(&self) -> Rect {
+        self.target.clip()
+    }
+
+    fn set_clip(&mut self, clip: Rect) {
+        self.target.set_clip(clip);
+    }
+
+    fn fill(&mut self, r: Rect, color: Rgb) {
+        self.target.fill(r, color);
+    }
+
+    fn pattern(&mut self, r: Rect, pattern: &Pattern8, origin: (i32, i32), fg: Rgb, bg: Option<Rgb>) {
+        self.target.pattern(r, pattern, origin, fg, bg);
+    }
+
+    fn invert(&mut self, r: Rect) {
+        self.target.invert(r);
+    }
+
+    fn mask(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
+        self.target.mask(x, y, mask, color);
+    }
+
+    fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
+        self.target.image(x, y, image);
+    }
+
+    fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis) {
+        self.target.gradient(r, from, to, axis);
+    }
+}
+
+mod scale;
 pub mod shape;
+pub use scale::{Scale, fit, mid};

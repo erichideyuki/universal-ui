@@ -9,6 +9,8 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | `icon.rs` | our own drawings, from `poc/janela/src/lite_icons.rs`, except the six of the next row |
 | `icon.rs`: Plus, Left, UpDown, SideBar, Calendar, Warning | drawn in this round, not in that file: Plus is the two strokes of Close upright; Left is Right mirrored; UpDown is an up and a down arrow, one over the other; SideBar is a rectangle with a line; Calendar is a framed page with two rings; Warning is a triangle with a bar and a dot |
 | `items.rs`: type-ahead, one letter moves on, a prefix ends after a pause | WAI-ARIA APG, "Listbox" and "Menu" patterns; the pause of 1000 ms is our choice (behaviour of `universal-material` `select`, read, not copied) |
+| marks and labels: size converted before anything is added, mark in the middle of its row, capitals of the label on the middle of the mark | our own design, after comparing Flutter 3.50.4, Compose (AndroidX `c6ccc207`), egui 0.38.1 and Avalonia 12.2.2; nothing copied |
+| a radio button in the middle of the column of the check boxes | measured on the host: Windows draws its 12 px radio inside the 13 px cell of the check box |
 | Button, IconButton, Fab: Enter and Space, role button, toggle button state | WAI-ARIA Authoring Practices, "Button" pattern |
 | CheckBox: Space, mixed state | WAI-ARIA APG, "Checkbox" (tri-state) pattern |
 | RadioGroup: one tab stop, arrows move and choose with wrap, Space | WAI-ARIA APG, "Radio Group" pattern |
@@ -22,22 +24,28 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 |---|---|
 | Space acts on key down (the tree has no key-up event) | |
 | disabled label beside a box or switch takes `label` of `Part::CheckBox` / `RadioButton` (emboss); enabled, `ColorRole::Text` | |
-| keyboard focus: `Part::FocusRect` around the label (`docs/tema-xp-like.md` and `docs/tema-7-like.md`, check box row), 3 px beside and 1 px above and below the text; around the box when there is no label; the box gets the state too | |
-| a box, radio mark or switch is centred on the capitals of the label, taken as 7/10 of the font size | |
-| indicator before the label; gap between them | `Size::Gap` |
+| keyboard focus: `Part::FocusRect` around the label (`docs/tema-xp-like.md` and `docs/tema-7-like.md`, check box row), 3 px beside and 1 px above and below the letters (ascent and descent); 2 px around the box when there is no label; the box gets the state too | |
+| indicator before the label; gap between them | `Size::LabelGap` |
+| height of a row with a mark | the largest of the mark, the line and `Size::CheckRow` |
+| thickness of the strokes of an icon, from the scale and the step of its side, so that the icons a theme puts side by side have one weight | sides under 18: 1, scaled to the nearest pixel; from 18 on: a tenth of the side (2 up to 24), scaled down |
+| Trash with one line inside, Grid, Rows and Keyboard with more room between their strokes than in `lite_icons.rs` | so that they do not fill up at 12 to 16 pixels |
+| an icon with a stroke through its middle moves half a pixel when that makes the stroke sharp | |
+| the track of a slider takes the parity of the thumb | at most 1 px |
 | gap between icon and label | 3/4 of `Size::Gap` |
 | space between radio items | `Size::Gap / 2` in a column, `2 * Size::Gap` in a row |
-| ToolGroup padding; gap between its buttons by default | 2; 0 |
+| ToolGroup padding; gap between its buttons by default | `Size::ToolGroupPad`; 0 |
 | natural length of slider and progress bar | 160 |
 | default PageUp/PageDown of a slider | a tenth of the range |
 | a press on the slider track jumps to that value | |
 | switch slide, frame interval | 120 ms, 16 ms |
 | busy phase | one step each 8 ms |
 | progress ring side; ring without theme drawing | `Size::IconButton`; a bar |
-| Badge: dot side, side padding, height | `Size::Gap`, `Size::Gap / 2` each side, small line |
+| Badge: dot side, side padding, height; the dot takes the room of a small line and is in its middle | `Size::Gap`, `Size::Gap / 2` each side, small line |
+| a control is never lower than its line of text | |
 | Divider thickness of the rectangle; length of a vertical one | `Size::MenuSeparator`; `Size::Button` |
 | vertical divider told to the theme by the shape of the rectangle | |
 | Avatar painted as a tonal icon button; initials of first and last word; side | `Size::IconButton` |
+| side of the icon in a button; in an icon button and a floating button | `Size::ButtonIcon`; `Size::Icon` |
 
 ## Prior knowledge, to be replaced
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! A list of rows with an optional icon and a second line.
+//! A list of rows with an optional icon and up to three lines.
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;
@@ -11,7 +11,7 @@ use uui_controls::{ListItem, draw_icon};
 use uui_core::shape::{inset, intersect};
 use uui_core::*;
 
-use crate::rows::{Selection, SelectionMode, border, paint_frame, row_state, target};
+use crate::rows::{frame_clips, Mark, Selection, SelectionMode, border, dim, highlight, hover, marks, paint_frame, repaint, row_pad, row_state, target};
 
 /// A virtualized list. Emits `Select(i)` when the selection changes (read all
 /// of it with [`List::selection`]) and `Click` when a row is activated by
@@ -19,7 +19,10 @@ use crate::rows::{Selection, SelectionMode, border, paint_frame, row_state, targ
 #[derive(Clone, Debug)]
 pub struct List {
     items: Vec<ListItem>,
-    two_lines: bool,
+    /// Lines of the tallest row, 1 to 3: every row has its height.
+    lines: i32,
+    /// Some row has an icon, so every label leaves room for one.
+    icons: bool,
     selection: Selection,
     active: Option<usize>,
     hot: Option<usize>,
@@ -27,10 +30,11 @@ pub struct List {
     typed: Typed,
     visible: usize,
     framed: bool,
+    separators: bool,
     name: String,
 }
 
-/// Width a list asks for when nothing limits it (our choice).
+/// Width a list asks for when nothing limits it, in logical pixels (our choice).
 const WIDTH: i32 = 240;
 
 impl List {
@@ -38,7 +42,8 @@ impl List {
     pub fn new<T: Into<ListItem>>(items: impl IntoIterator<Item = T>) -> List {
         let mut list = List {
             items: Vec::new(),
-            two_lines: false,
+            lines: 1,
+            icons: false,
             selection: Selection::default(),
             active: None,
             hot: None,
@@ -46,6 +51,7 @@ impl List {
             typed: Typed::default(),
             visible: 8,
             framed: true,
+            separators: false,
             name: String::new(),
         };
         list.set_items(items);
@@ -76,17 +82,26 @@ impl List {
         self
     }
 
-    /// Without the border around the rows.
+    /// Without the border around the rows and without a background: what is
+    /// behind shows.
     pub fn frameless(mut self) -> List {
         self.framed = false;
+        self
+    }
+
+    /// A line between the rows, from the start of the text. It is left out
+    /// beside a selected row and beside the one under the pointer.
+    pub fn separators(mut self) -> List {
+        self.separators = true;
         self
     }
 
     /// Replaces the rows; the selection is cleared.
     pub fn set_items<T: Into<ListItem>>(&mut self, items: impl IntoIterator<Item = T>) {
         self.items = items.into_iter().map(Into::into).collect();
-        self.two_lines = self.items.iter().any(|i| i.secondary.is_some());
-        self.selection.set.clear();
+        self.lines = self.items.iter().map(|i| if i.tertiary.is_some() { 3 } else { 1 + i32::from(i.secondary.is_some()) }).max().unwrap_or(1);
+        self.icons = self.items.iter().any(|i| i.icon.is_some());
+        self.selection.clear();
         (self.active, self.hot) = (None, None);
         self.bar.scroll_to(0);
     }
@@ -117,11 +132,18 @@ impl List {
     }
 
     fn row(&self, env: &Env) -> i32 {
-        env.style.size(Size::Row) + if self.two_lines { env.line(TextRole::Small) } else { 0 }
+        let own = match self.lines {
+            2 => env.size(Size::Row2),
+            3 => env.size(Size::Row3),
+            _ => 0,
+        };
+        let more = (self.lines - 1) * env.line(TextRole::Small);
+        // letters larger than the row was made for make it higher
+        if own > 0 { own.max(env.line(TextRole::Body) + more) } else { env.row(Size::Row, TextRole::Body) + more }
     }
 
     fn rows(&self, env: &Env, r: Rect) -> Rows {
-        Rows::new(env, &self.bar, inset(r, border(env, self.framed)), self.row(env), self.items.len(), 0)
+        Rows::new(env, &self.bar, inset(r, border(env, self.framed)), self.row(env), self.items.len(), row_pad(env, self.framed))
     }
 
     fn reveal(&mut self, cx: &mut EventCx<'_>, i: usize) {
@@ -129,28 +151,113 @@ impl List {
         cx.reveal(self.rows(cx.env, cx.rect).rect(i));
     }
 
-    fn go(&mut self, cx: &mut EventCx<'_>, i: usize, mods: Mods) {
-        self.active = Some(i);
-        // a range may pass over disabled rows; a single selection stays off them
-        let range = mods.shift && self.selection.mode == SelectionMode::Multiple;
-        if (range || self.items[i].enabled) && self.selection.moved(i, mods, |p| p) {
-            self.drop_disabled();
-            cx.emit(Action::Select(i));
+    fn mark(&self, i: usize) -> Mark {
+        (self.selection.set.contains(&i), self.active == Some(i))
+    }
+
+    /// Makes a change of the selection or of the current row, and asks for the
+    /// paint of the rows that look different after it.
+    fn change(&mut self, cx: &mut EventCx<'_>, f: impl FnOnce(&mut List, &mut EventCx<'_>)) {
+        let before = self.rows(cx.env, cx.rect);
+        let old = marks(&before, |i| self.mark(i));
+        f(self, cx);
+        if repaint(cx, &before, &old, &self.rows(cx.env, cx.rect), |i| self.mark(i)) {
+            self.hot = None;
         }
-        self.reveal(cx, i);
-        cx.redraw();
+    }
+
+    /// The row to be shown pressed or activated is painted again even when
+    /// nothing changes in it: the theme may draw the press moving.
+    fn touch(&self, cx: &mut EventCx<'_>, i: usize) {
+        cx.redraw_in(self.rows(cx.env, cx.rect).rect(i));
+    }
+
+    /// Paints what is in a row filled in `q`; returns where its text starts.
+    fn paint_item(&self, cx: &mut Paint<'_>, item: &ListItem, q: Rect, st: State) -> i32 {
+        let (gap, side) = (cx.size(Size::Gap), cx.size(Size::Icon));
+        let pad = cx.size(Size::RowPad);
+        let (mut left, right) = (q[0] + pad, q[2] - pad);
+        if self.icons {
+            if let Some(icon) = item.icon {
+                let color = cx.label(Common::ListRow, st);
+                let most = q[3] - q[1] - cx.px(2);
+                draw_icon(cx.target, icon, [left, q[1], left + side, q[3]], side.min(most), color, false);
+            }
+            left += side + gap;
+        }
+        let (body, small) = if self.lines > 1 { (cx.env.line(TextRole::Body), cx.env.line(TextRole::Small)) } else { (q[3] - q[1], 0) };
+        let top = mid(q[1], q[3], body + (self.lines - 1) * small);
+        let first = [left, top, right, top + body];
+        let faint = dim(cx, st);
+        let mut end = right;
+        if let Some(text) = &item.trailing {
+            // the label keeps at least half of the line
+            let w = cx.env.width(TextRole::Small, text).min((right - left) / 2);
+            cx.text(TextRole::Small, text, [right - w, first[1], right, first[3]], Align::End, faint);
+            end -= w + gap;
+        }
+        let role = if item.strong { TextRole::Strong } else { TextRole::Body };
+        cx.label_text(role, Common::ListRow, st, &item.label, [left, first[1], end, first[3]], Align::Start);
+        let second = first[3];
+        if let Some(text) = &item.secondary {
+            cx.text(TextRole::Small, text, [left, second, right, second + small], Align::Start, faint);
+        }
+        if let Some((icon, text)) = &item.tertiary {
+            let third = second + small;
+            let mut at = left;
+            if let Some(icon) = icon {
+                draw_icon(cx.target, *icon, [at, third, at + small, third + small], small, faint, false);
+                at += small + gap / 2;
+            }
+            cx.text(TextRole::Small, text, [at, third, right, third + small], Align::Start, faint);
+        }
+        left
+    }
+
+    fn go(&mut self, cx: &mut EventCx<'_>, i: usize, mods: Mods) {
+        self.change(cx, |list, cx| {
+            list.active = Some(i);
+            // a range may pass over disabled rows; a single selection stays off them
+            let range = mods.shift && list.selection.mode == SelectionMode::Multiple;
+            if (range || list.items[i].enabled) && list.selection.moved(i, mods, |p| p) {
+                list.drop_disabled();
+                cx.emit(Action::Select(i));
+            }
+            list.reveal(cx, i);
+        });
     }
 
     fn drop_disabled(&mut self) {
         let items = &self.items;
         self.selection.set.retain(|i| items[*i].enabled);
     }
+
+    /// Paints what the frame holds, inside `view`.
+    fn paint_inside(&self, cx: &mut Paint<'_>, view: Rect) {
+        let old = cx.target.clip();
+        cx.target.set_clip(intersect(old, view));
+        let rows = self.rows(cx.env, cx.rect);
+        let lit = |i: usize| self.hot == Some(i) || self.selection.set.contains(&i);
+        for i in rows.painted(cx.target.clip()) {
+            let (item, q) = (&self.items[i], rows.rect(i));
+            let st = row_state(cx, self.selection.set.contains(&i), self.hot == Some(i), self.active == Some(i), item.enabled);
+            let fill = highlight(cx.env, q);
+            cx.common(Common::ListRow, fill, st);
+            let start = self.paint_item(cx, item, fill, st);
+            // the fill of a lit row stays clean
+            if self.separators && i + 1 < self.items.len() && !lit(i) && !lit(i + 1) {
+                cx.common(Common::Divider, [start, q[3] - cx.env.stroke(1), fill[2], q[3]], State::NONE);
+            }
+        }
+        cx.target.set_clip(old);
+        self.bar.paint(cx, view, rows.content());
+    }
 }
 
 impl Widget for List {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let edge = 2 * border(cx.env, self.framed);
-        let w = if max.0 >= UNBOUNDED { WIDTH } else { max.0 };
+        let edge = 2 * (border(cx.env, self.framed) + row_pad(cx.env, self.framed));
+        let w = if max.0 >= UNBOUNDED { cx.px(WIDTH) } else { max.0 };
         let h = self.row(cx.env) * self.items.len().min(self.visible).max(1) as i32 + edge;
         (w, h.min(max.1))
     }
@@ -159,76 +266,53 @@ impl Widget for List {
         true
     }
 
-    fn paint(&self, cx: &mut Paint<'_>) {
-        let view = paint_frame(cx, self.framed);
-        let old = cx.target.clip();
-        cx.target.set_clip(intersect(old, view));
-        let (gap, icon_side) = (cx.size(Size::Gap), cx.size(Size::Icon));
-        let has_icons = self.items.iter().any(|i| i.icon.is_some());
-        let rows = self.rows(cx.env, cx.rect);
-        for i in rows.shown() {
-            let (item, q) = (&self.items[i], rows.rect(i));
-            let st = row_state(cx.state, self.selection.set.contains(&i), self.hot == Some(i), self.active == Some(i), item.enabled);
-            cx.common(Common::ListRow, q, st);
-            let color = cx.label(Common::ListRow, st);
-            let mut left = q[0] + gap;
-            if has_icons {
-                if let Some(icon) = item.icon {
-                    draw_icon(cx.target, icon, [left, q[1], left + icon_side, q[3]], icon_side.min(q[3] - q[1] - 2), color, false);
-                }
-                left += icon_side + gap;
-            }
-            if self.two_lines {
-                let (body, small) = (cx.env.line(TextRole::Body), cx.env.line(TextRole::Small));
-                let top = q[1] + (q[3] - q[1] - body - small) / 2;
-                cx.label_text(TextRole::Body, Common::ListRow, st, &item.label, [left, top, q[2] - gap, top + body], Align::Start);
-                if let Some(s) = &item.secondary {
-                    let dim = if st.has(State::SELECTED) || st.has(State::DISABLED) { color } else { cx.color(ColorRole::TextDim) };
-                    cx.text(TextRole::Small, s, [left, top + body, q[2] - gap, top + body + small], Align::Start, dim);
-                }
-            } else {
-                cx.label_text(TextRole::Body, Common::ListRow, st, &item.label, [left, q[1], q[2] - gap, q[3]], Align::Start);
-            }
-        }
-        cx.target.set_clip(old);
-        self.bar.paint(cx, view, rows.content());
+    fn repaints_items(&self) -> bool {
+        true
     }
 
+    fn paint(&self, cx: &mut Paint<'_>) {
+        let view = paint_frame(cx, self.framed);
+        let clips = frame_clips(cx.env, self.framed, view);
+        cx.in_clips(&clips, |cx| self.paint_inside(cx, view));
+    }
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let rows = self.rows(cx.env, cx.rect);
+        self.bar.follow(cx, rows.view, rows.content(), event);
         if !matches!(event, Event::Key(..))
             && let Some(used) = self.bar.event(cx.env, rows.view, rows.content(), event)
         {
-            cx.redraw();
+            // a wheel at the limit moves nothing
+            if used {
+                self.hot = None;
+                cx.no_ink();
+                cx.redraw();
+            }
             return used;
         }
         match event {
             Event::Down { x, y, count, button: Button::Main, mods } => {
                 if let Some(i) = rows.at(x, y).filter(|i| self.items[*i].enabled) {
-                    self.active = Some(i);
-                    if self.selection.press(i, mods, |p| p) {
-                        self.drop_disabled();
-                        cx.emit(Action::Select(i));
-                    }
-                    if count == 2 {
-                        cx.emit(Action::Click);
-                    }
-                    self.reveal(cx, i);
-                    cx.redraw();
+                    self.change(cx, |list, cx| {
+                        list.active = Some(i);
+                        if list.selection.press(i, mods, |p| p) {
+                            list.drop_disabled();
+                            cx.emit(Action::Select(i));
+                        }
+                        if count == 2 {
+                            cx.emit(Action::Click);
+                        }
+                        list.reveal(cx, i);
+                    });
+                    self.touch(cx, i);
                 }
                 true
             }
             Event::Move { x, y } => {
-                let hot = rows.at(x, y);
-                if hot != self.hot {
-                    self.hot = hot;
-                    cx.redraw();
-                }
+                hover(cx, &rows, &mut self.hot, rows.at(x, y));
                 true
             }
             Event::Leave => {
-                self.hot = None;
-                cx.redraw();
+                hover(cx, &rows, &mut self.hot, None);
                 true
             }
             Event::Focus(true) => {
@@ -240,17 +324,20 @@ impl Widget for List {
             }
             Event::Key(key, mods) => match key {
                 Key::Space => {
-                    if let Some(i) = self.active.filter(|i| self.items[*i].enabled)
-                        && self.selection.toggle(i, i)
-                    {
-                        cx.emit(Action::Select(i));
-                        cx.redraw();
+                    if let Some(i) = self.active.filter(|i| self.items[*i].enabled) {
+                        self.change(cx, |list, cx| {
+                            if list.selection.toggle(i, i) {
+                                cx.emit(Action::Select(i));
+                            }
+                        });
+                        self.touch(cx, i);
                     }
                     true
                 }
                 Key::Enter => match self.active.filter(|i| self.items[*i].enabled) {
-                    Some(_) => {
+                    Some(i) => {
                         cx.emit(Action::Click);
+                        self.touch(cx, i);
                         true
                     }
                     // nothing to activate: a dialog may want the key
@@ -279,12 +366,13 @@ impl Widget for List {
                 true
             }
             Event::Item(i) if i < self.items.len() && self.items[i].enabled => {
-                self.active = Some(i);
-                if self.selection.only(i, i) {
-                    cx.emit(Action::Select(i));
-                }
-                self.reveal(cx, i);
-                cx.redraw();
+                self.change(cx, |list, cx| {
+                    list.active = Some(i);
+                    if list.selection.only(i, i) {
+                        cx.emit(Action::Select(i));
+                    }
+                    list.reveal(cx, i);
+                });
                 true
             }
             _ => false,
@@ -304,7 +392,8 @@ impl Widget for List {
             .map(|index| {
                 let item = &self.items[index];
                 let mut access = Access::new(Role::ListItem, &item.label);
-                access.value = item.secondary.clone();
+                let texts: Vec<&str> = [item.secondary.as_deref(), item.tertiary.as_ref().map(|t| t.1.as_str()), item.trailing.as_deref()].into_iter().flatten().collect();
+                access.value = (!texts.is_empty()).then(|| texts.join(", "));
                 access.selected = Some(self.selection.set.contains(&index));
                 access.disabled = !item.enabled;
                 access.position = Some((index as u32 + 1, total));

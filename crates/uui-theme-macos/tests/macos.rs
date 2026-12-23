@@ -4,17 +4,18 @@
 //! part, partial painting and the reference sheets.
 
 use uui_render_soft::Pixels;
-use uui_scene::{Rect, Rgb, Target};
-use uui_testkit::{BlockText, check, shot};
+use uui_scene::{Rect, Rgb, Scale, Target, shape};
+use uui_testkit::marks::{MARGIN, SCALES, extent, part_shot, weight_centre};
+use uui_testkit::{BlockText, Shot, check, shot};
 use uui_theme::{
-    Bevel, BorderKind, ButtonKind, CaptionAlign, CaptionButton, CardKind, ColorRole, Common, Drawn, Edge, FieldKind,
-    IconButtonKind, Part, Place, ScrollPart, Side, Sides, Size, State, Style, TextRole, Theme, rgb,
+    Bevel, BorderKind, ButtonKind, CaptionAlign, CaptionButton, CardKind, ColorRole, Common, Corner, Drawn, Edge, FieldKind,
+    IconButtonKind, Part, Place, ScrollPart, Side, Sides, Size, State, Style, TextRole, Theme, Token, Value, rgb,
 };
 use uui_theme_macos::{ACCENT_DARK, Macos, measures};
 
 use uui_core::{Align, Env};
 
-use uui_testkit::every::{assert_tiles_equal, every_part};
+use uui_testkit::every::{assert_last_header, assert_reach, assert_tiles_equal, every_part};
 
 const HOT: State = State::HOT;
 const PUSHED: State = State::PUSHED;
@@ -24,6 +25,7 @@ const CHECKED: State = State::CHECKED;
 const SELECTED: State = State::SELECTED;
 const ACTIVE: State = State::ACTIVE;
 const OPEN: State = State::OPEN;
+const EMPHASIZED: State = State::EMPHASIZED;
 const NONE: State = State::NONE;
 
 fn light() -> Macos {
@@ -54,7 +56,7 @@ fn caption_shape_is_the_mac_frame() {
     assert_eq!(c.margin, (32 - 14) / 2);
     assert_eq!(c.unified_margin + c.width / 2, 26);
     assert_eq!(c.align, CaptionAlign::Centre);
-    assert!(c.centre_title && c.unified && c.group_hover && !c.icon && !c.system_box);
+    assert!(c.centre_title && c.group_hover && !c.icon && !c.system_box);
     assert!(light().own_side_bar());
 }
 
@@ -63,12 +65,18 @@ fn measures_follow_the_document() {
     let s = light();
     assert_eq!(s.size(Size::Button), 24);
     assert_eq!(s.size(Size::Field), 24);
-    assert_eq!(s.size(Size::SideItem), 32);
+    assert_eq!([Size::SideItem, Size::SideSection, Size::SideInset, Size::SideIndent].map(|v| s.size(v)), [28, 28, 8, 16]);
+    assert_eq!([Size::Row, Size::Row2, Size::Row3, Size::ListInset, Size::RowPad].map(|v| s.size(v)), [26, 48, 62, 8, 8]);
+    assert_eq!([Size::TreeRow, Size::TableRow, Size::Select, Size::Radio].map(|v| s.size(v)), [26, 26, 24, 14]);
+    // the capsule of the document: 36 around buttons of 28
+    assert_eq!(s.size(Size::IconButton) + 2 * s.size(Size::ToolGroupPad), 36);
+    assert_eq!(s.size(Size::ToolGroupGap), 8);
     assert_eq!(s.size(Size::ToolBar), 52);
-    assert_eq!(measures::CONTROL_RADIUS, 6);
     assert_eq!(measures::CAPSULE_FROM, 28);
-    assert_eq!(measures::ITEM_RADIUS, 8);
-    assert_eq!(s.text(TextRole::Body).size, 13);
+    assert_eq!([Corner::Button, Corner::Field, Corner::SideItem, Corner::Row].map(|c| s.corner(c)), [6, 6, 8, 8]);
+    // the text styles of the Human Interface Guidelines: size and line
+    let font = |r| (s.text(r).size, s.text(r).line);
+    assert_eq!([TextRole::Body, TextRole::Small, TextRole::Title, TextRole::Headline].map(font), [(13, 16), (11, 14), (17, 22), (22, 26)]);
     assert_eq!(s.text(TextRole::Caption).weight, 600);
     assert_eq!(s.text(TextRole::Body).faces, ["-apple-system", "Helvetica Neue", "Segoe UI"]);
     assert_eq!(s.preferred(Part::Scroll { part: ScrollPart::ArrowStart, vertical: true }), None);
@@ -82,7 +90,7 @@ fn palettes_and_accent() {
         assert_eq!(rgb(s.default_colors()[15]), p.window);
         assert_eq!(rgb(s.default_colors()[5]), p.view);
     }
-    assert_eq!((measures::LIGHT.window, measures::DARK.window), (0xECECEC, 0x2B2B2D));
+    assert_eq!((measures::LIGHT.window, measures::DARK.window), (0xF5F5F5, 0x2B2B2D));
     assert_eq!(i32::from(measures::LIGHT.contour_alpha), 255 * 20 / 100);
     let purple = Macos::new(false, 0x8040C0);
     assert_eq!(purple.color(ColorRole::Accent), 0x8040C0);
@@ -104,7 +112,7 @@ fn system_parts_take_the_colour_table() {
     let face = shot(8, 8, 0, |t| {
         s.draw(t, Part::DialogFace, [0, 0, 8, 8], NONE, &[]);
     });
-    assert_eq!(face.at(4, 4), 0xECECEC);
+    assert_eq!(face.at(4, 4), 0xF5F5F5);
 }
 
 #[test]
@@ -112,9 +120,8 @@ fn every_part_is_done_in_every_state() {
     let states = [NONE, HOT, PUSHED, FOCUSED, DISABLED, CHECKED, SELECTED, OPEN, ACTIVE, State::DEFAULT, State::MIXED, State::ERROR];
     for s in [light(), dark()] {
         for part in every_part() {
-            // drawn as a raised card
-            if part == Part::Common(Common::PopupList) {
-                assert!(!s.draws(Common::PopupList));
+            if matches!(part, Part::Common(c) if !s.draws(c)) {
+                assert!(matches!(part, Part::Common(Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)));
                 continue;
             }
             for state in states {
@@ -131,10 +138,18 @@ fn every_part_is_done_in_every_state() {
 }
 
 #[test]
-fn only_elevated_surfaces_paint_outside() {
+fn only_elevated_surfaces_and_the_focus_ring_paint_outside() {
     let s = light();
+    let ringed = |p: Part| {
+        matches!(
+            p,
+            Part::PushButton | Part::CheckBox | Part::RadioButton | Part::FieldFrame
+                | Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Switch { .. } | Common::SliderThumb | Common::Field { .. })
+                | Part::Common(Common::Chip | Common::Card(_) | Common::NavButton | Common::Breadcrumb)
+        )
+    };
     let elevated = |p: Part| {
-        matches!(p, Part::MenuPopup | Part::Common(Common::Tooltip | Common::Dialog | Common::Snackbar | Common::Card(CardKind::Elevated)))
+        matches!(p, Part::MenuPopup | Part::Common(Common::Tooltip | Common::Dialog { .. } | Common::Snackbar | Common::PopupList | Common::Card(CardKind::Elevated)))
     };
     for part in every_part() {
         for state in [NONE, HOT, PUSHED, FOCUSED, SELECTED, CHECKED] {
@@ -144,13 +159,72 @@ fn only_elevated_surfaces_paint_outside() {
             if elevated(part) {
                 continue;
             }
+            let d = if ringed(part) && state == FOCUSED { measures::FOCUS_RING } else { 0 };
             for y in 0..120 {
                 for x in 0..160 {
-                    if !(50..110).contains(&x) || !(45..75).contains(&y) {
+                    if !(50 - d..110 + d).contains(&x) || !(45 - d..75 + d).contains(&y) {
                         assert_eq!(out.at(x, y), 0x00FF_00FF, "{part:?} {state:?} painted ({x}, {y})");
                     }
                 }
             }
+        }
+    }
+}
+
+/// Only what floats has the reach of a shadow, so a hover repaints little more
+/// than the control.
+#[test]
+fn parts_stay_within_what_they_say() {
+    for mut s in [light(), dark()] {
+        assert_reach(&mut s);
+        for part in [Part::PushButton, Part::Common(Common::Button(ButtonKind::Filled)), Part::Common(Common::IconButton(IconButtonKind::Standard))] {
+            assert_eq!(s.reach(part), measures::FOCUS_RING);
+        }
+        assert_eq!(s.reach(Part::Common(Common::ListRow)), 0);
+        assert_eq!(s.reach(Part::Common(Common::Dialog { foot: 0 })), s.spill());
+        assert!(s.set_token("uui.effect.shadow", Some(Value::Number(0))));
+        assert_eq!(s.reach(Part::Common(Common::Dialog { foot: 0 })), 0);
+    }
+}
+
+#[test]
+fn the_focus_ring_covers_nothing_of_a_control() {
+    for scale in SCALES {
+        for mut s in [light(), dark()] {
+            s.set_scale(scale);
+            let width = scale.px(measures::FOCUS_RING);
+            let field = Common::Field { kind: FieldKind::Outlined, notch: None };
+            for part in [Part::PushButton, Part::FieldFrame, Part::Common(field), Part::Common(Common::Chip), Part::Common(Common::Button(ButtonKind::Filled))] {
+                let size = (scale.px(60), scale.px(24));
+                let (rest, focused) = (part_shot(&s, part, size, NONE, 0x00F5_F5F5), part_shot(&s, part, size, FOCUSED, 0x00F5_F5F5));
+                // rows and columns through the middle: clear of the round corners
+                let (x, y) = (MARGIN + size.0 / 2, MARGIN + size.1 / 2);
+                assert!((MARGIN..MARGIN + size.1).all(|y| rest.at(x, y) == focused.at(x, y)), "{part:?} {scale:?}");
+                assert!((MARGIN..MARGIN + size.0).all(|x| rest.at(x, y) == focused.at(x, y)), "{part:?} {scale:?}");
+                let e = extent(&focused, |c| c != 0x00F5_F5F5).unwrap();
+                assert_eq!(e, [MARGIN - width, MARGIN - width, MARGIN + size.0 + width, MARGIN + size.1 + width], "{part:?} {scale:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_accent_reads_as_text() {
+    // relative luminance with the exponent of sRGB, 0 to 1
+    let luminance = |c: Rgb| {
+        let line = |s: u32| {
+            let v = f64::from(c >> s & 0xFF) / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * line(16) + 0.7152 * line(8) + 0.0722 * line(0)
+    };
+    for accent in [Macos::ACCENT, ACCENT_DARK, 0x00FF_CC00, 0x0080_40C0] {
+        for dark in [false, true] {
+            let s = Macos::new(dark, accent);
+            let (a, b) = (luminance(s.color(ColorRole::Link)) + 0.05, luminance(s.color(ColorRole::Window)) + 0.05);
+            assert!(a.max(b) / a.min(b) > 4.45, "{accent:06X} dark {dark}: {}", a.max(b) / a.min(b));
+            let today = s.label(Part::Common(Common::CalendarDay), State::DEFAULT, s.default_colors()).color;
+            assert_eq!(rgb(today), s.color(ColorRole::Link));
         }
     }
 }
@@ -161,9 +235,12 @@ fn the_client_area_of_a_window_is_left_alone() {
     let out = shot(200, 120, 0x00FF_00FF, |t| {
         s.draw(t, Part::Common(Common::WindowBack { caption: 32, border: 1 }), [0, 0, 200, 120], ACTIVE, s.default_colors());
     });
+    let radius = s.caption().bottom_radius;
     for y in 33..119 {
         for x in 1..199 {
-            assert_eq!(out.at(x, y), 0x00FF_00FF, "({x}, {y})");
+            // the contour goes round the bottom corners
+            let corner = y >= 120 - radius && !(radius..200 - radius).contains(&x);
+            assert!(corner || out.at(x, y) == 0x00FF_00FF, "({x}, {y})");
         }
     }
     // the top corner is rounded away, the contour is there
@@ -204,7 +281,7 @@ fn labels_are_readable_on_what_is_painted() {
         Part::Common(Common::Button(ButtonKind::Outlined)),
         Part::Common(Common::Button(ButtonKind::Text)),
         Part::Common(Common::Segment(Place::Middle)),
-        Part::Common(Common::Tab),
+        Part::Common(Common::Tab(Place::Only)),
         Part::Common(Common::Chip),
         Part::Common(Common::ListRow),
         Part::Common(Common::SideItem),
@@ -214,20 +291,286 @@ fn labels_are_readable_on_what_is_painted() {
     ];
     for s in [light(), dark()] {
         for part in parts {
-            for state in [NONE, HOT, PUSHED, SELECTED, CHECKED, State::DEFAULT] {
+            for state in [NONE, HOT, PUSHED, SELECTED, SELECTED.with(EMPHASIZED), CHECKED, State::DEFAULT] {
                 let back = s.color(ColorRole::Window);
                 let out = shot(60, 24, back, |t| {
                     s.draw(t, part, [0, 0, 60, 24], state, s.default_colors());
                 });
                 let label = rgb(s.label(part, state, s.default_colors()).color);
                 let under = out.at(30, 12);
-                // link-coloured text is thinner in contrast than black or white
+                // the accent as text is thinner in contrast than black or white
                 let link = part == Part::Common(Common::Button(ButtonKind::Text)) || (part == Part::Common(Common::CalendarDay) && state == State::DEFAULT);
                 let least = if link { 50 } else { 90 };
                 assert!((luma(label) - luma(under)).abs() >= least, "{part:?} {state:?} dark {}: {label:06X} on {under:06X}", s.dark());
             }
         }
     }
+}
+
+// ----- marks, at every scale -----
+
+fn scaled(mut s: Macos, scale: Scale) -> Macos {
+    s.set_scale(scale);
+    // the shadow under a knob is not part of its place
+    assert!(s.set_token("uui.effect.shadow", Some(Value::Number(0))));
+    s
+}
+
+/// The middle of what differs is the middle of the painted rectangle.
+fn assert_middle(a: &Shot, b: &Shot, what: &str) {
+    let (x, y) = weight_centre(a, b).expect(what);
+    let (cx, cy) = (a.width * 32, a.height * 32);
+    assert!((x - cx).abs() <= 2 && (y - cy).abs() <= 2, "{what}: middle at {x},{y} and not {cx},{cy} (1/64)");
+}
+
+#[test]
+fn round_marks_are_in_the_middle() {
+    let back = 0x00F5_F5F5;
+    for scale in SCALES {
+        for base in [light(), dark()] {
+            let s = scaled(base, scale);
+            let blank = |(w, h): (i32, i32)| shot(w + 2 * MARGIN, h + 2 * MARGIN, back, |_| ());
+            let size = |v: i32| scale.px(v);
+            // the dot and the dash alone: against the same with the mark in the colour of the face
+            let mut hidden = s.clone();
+            assert!(hidden.set_token("uui.color.on-accent", Some(Value::Color(s.color(ColorRole::Accent)))));
+            let side = (size(s.size(Size::Radio)), size(s.size(Size::Radio)));
+            for (part, state) in [(Part::RadioButton, CHECKED), (Part::CheckBox, State::MIXED)] {
+                assert_middle(&part_shot(&hidden, part, side, state, back), &part_shot(&s, part, side, state, back), &format!("{part:?} {scale:?}"));
+                assert_middle(&blank(side), &part_shot(&s, part, side, NONE, back), &format!("{part:?} box {scale:?}"));
+            }
+            // the glyphs of the lights appear under the pointer
+            let side = (size(measures::LIGHT_SIZE), size(measures::LIGHT_SIZE));
+            for button in [CaptionButton::Close, CaptionButton::Minimize, CaptionButton::Maximize, CaptionButton::Restore] {
+                let part = Part::Common(Common::CaptionButton(button, Place::Only));
+                let rest = part_shot(&s, part, side, ACTIVE, back);
+                assert_middle(&blank(side), &rest, &format!("{button:?} {scale:?}"));
+                assert_middle(&rest, &part_shot(&s, part, side, ACTIVE.with(HOT), back), &format!("{button:?} glyph {scale:?}"));
+            }
+            let thumb = (size(s.size(Size::SliderThumb)), size(s.size(Size::SliderThumbHeight)));
+            for state in [NONE, HOT, PUSHED, FOCUSED] {
+                assert_middle(&blank(thumb), &part_shot(&s, Part::Common(Common::SliderThumb), thumb, state, back), &format!("thumb {state:?} {scale:?}"));
+            }
+            let (w, h) = s.preferred(Part::DropButton).unwrap();
+            let drop = (size(w), size(h));
+            assert_middle(&blank(drop), &part_shot(&s, Part::DropButton, drop, NONE, back), &format!("drop arrows {scale:?}"));
+            // full, so that it is the same on both sides
+            let track = (size(120), size(s.size(Size::SliderTrack)));
+            assert_middle(&blank(track), &part_shot(&s, Part::Common(Common::SliderTrack { value: 1000 }), track, NONE, back), &format!("slider track {scale:?}"));
+        }
+    }
+}
+
+#[test]
+fn ticks_and_chevrons_have_equal_margins() {
+    let back = 0x00F5_F5F5;
+    for scale in SCALES {
+        let s = scaled(light(), scale);
+        let mut hidden = s.clone();
+        hidden.set_token("uui.color.on-accent", Some(Value::Color(Macos::ACCENT)));
+        let check = |a: &Shot, b: &Shot, what: &str| {
+            let changed = Shot { pixels: a.pixels.iter().zip(&b.pixels).map(|(a, b)| u32::from(a != b)).collect(), ..a.clone() };
+            let e = extent(&changed, |c| c != 0).expect(what);
+            let margins = [e[0], a.width - e[2], e[1], a.height - e[3]];
+            assert!((margins[0] - margins[1]).abs() <= 1 && (margins[2] - margins[3]).abs() <= 1, "{what} {scale:?}: {margins:?}");
+        };
+        let side = (scale.px(14), scale.px(14));
+        check(&part_shot(&hidden, Part::CheckBox, side, CHECKED, back), &part_shot(&s, Part::CheckBox, side, CHECKED, back), "tick");
+        // a box of any parity
+        for side in [(scale.px(14), scale.px(14)), (15, 18), (16, 17)] {
+            let blank = shot(side.0 + 2 * MARGIN, side.1 + 2 * MARGIN, back, |_| ());
+            for (part, state) in [(Common::TreeToggle, NONE), (Common::TreeToggle, OPEN)].map(|(c, s)| (Part::Common(c), s)).into_iter().chain([(Part::MenuArrow, NONE), (Part::MenuCheck, NONE)]) {
+                check(&blank, &part_shot(&s, part, side, state, back), &format!("{part:?} {state:?}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_switch_is_the_same_on_both_sides() {
+    for scale in SCALES {
+        let s = scaled(light(), scale);
+        let (w, h) = (scale.px(s.size(Size::SwitchWidth)), scale.px(s.size(Size::SwitchHeight)));
+        // the shade of the pushed handle is nowhere else
+        let handle = |position| {
+            let part = Part::Common(Common::Switch { position });
+            extent(&part_shot(&s, part, (w, h), PUSHED, 0), |c| c == shape::mix(measures::KNOB, 0, 15)).unwrap()
+        };
+        let (off, on) = (handle(0), handle(1000));
+        assert_eq!(off[0] - MARGIN, MARGIN + w - on[2], "{scale:?}: sides");
+        assert_eq!((off[1], off[3]), (on[1], on[3]));
+        assert_eq!(off[1] - MARGIN, MARGIN + h - off[3], "{scale:?}: above and below");
+        assert_eq!(off[2] - off[0], off[3] - off[1], "{scale:?}: round");
+    }
+}
+
+#[test]
+fn lines_and_corners_grow_with_the_scale() {
+    let s = scaled(light(), Scale::ratio(2, 1));
+    let field = Part::Common(Common::Field { kind: FieldKind::Outlined, notch: None });
+    let out = part_shot(&s, field, (100, 48), NONE, 0);
+    let line = measures::LIGHT.field_line;
+    assert_eq!([0, 1, 2].map(|x| out.at(MARGIN + x, MARGIN + 24) == line), [true, true, false]);
+    let one = part_shot(&light(), field, (100, 24), NONE, 0);
+    let cut = |o: &Shot| (0..40).take_while(|x| o.at(MARGIN + x, MARGIN) != line).count();
+    assert!(cut(&out) > cut(&one) + 3, "{} and {}", cut(&out), cut(&one));
+}
+
+#[test]
+fn parts_painted_in_tiles_are_the_same_at_every_scale() {
+    let parts = every_part();
+    let states = [NONE, HOT.with(SELECTED), SELECTED.with(EMPHASIZED).with(FOCUSED), CHECKED.with(ACTIVE)];
+    for (i, scale) in SCALES.into_iter().enumerate() {
+        let mut s = if i % 2 == 0 { light() } else { dark() };
+        s.set_scale(scale);
+        let (w, h, across) = (90, 60, 12);
+        let rows = (parts.len() as i32 + across - 1) / across;
+        let state = states[i % states.len()];
+        assert_tiles_equal((w * across, h * rows), (53, 37), &format!("{scale:?}"), |t| {
+            for (n, part) in parts.iter().enumerate() {
+                let (x, y) = (n as i32 % across * w, n as i32 / across * h);
+                s.draw(t, *part, [x + 14, y + 12, x + w - 14, y + h - 16], state, s.default_colors());
+            }
+        });
+    }
+}
+
+// ----- selection, tokens and shadows -----
+
+#[test]
+fn only_the_list_in_use_has_the_accent() {
+    for s in [light(), dark()] {
+        let row = Part::Common(Common::ListRow);
+        let face = |st| part_shot(&s, row, (100, 26), st, 0).at(MARGIN + 50, MARGIN + 13);
+        let label = |st| rgb(s.label(row, st, s.default_colors()).color);
+        let strong = SELECTED.with(EMPHASIZED);
+        assert_eq!((face(strong), label(strong)), (s.color(ColorRole::Accent), s.color(ColorRole::OnAccent)));
+        assert_eq!((face(SELECTED), label(SELECTED)), (s.palette().side_selected, s.color(ColorRole::Text)));
+        assert_ne!(face(strong.with(DISABLED)), s.color(ColorRole::Accent));
+        // the corners are rounded
+        assert_eq!(part_shot(&s, row, (100, 26), strong, 0).at(MARGIN, MARGIN), 0);
+    }
+}
+
+#[test]
+fn a_side_bar_item_fills_what_it_receives() {
+    let s = light();
+    let item = Part::Common(Common::SideItem);
+    let quiet = s.palette().side_selected;
+    let out = part_shot(&s, item, (200, 28), SELECTED.with(ACTIVE), 0);
+    assert_eq!([out.at(MARGIN, MARGIN + 14), out.at(MARGIN + 199, MARGIN + 14)], [quiet, quiet]);
+    assert_eq!(s.side_icon(ACTIVE), Some(Macos::ACCENT));
+    assert_eq!(s.side_icon(NONE), Some(s.color(ColorRole::TextDim)));
+    assert_eq!((s.side_text(SELECTED), s.side_text(HOT)), (TextRole::Strong, TextRole::Body));
+}
+
+#[test]
+fn a_tool_bar_shows_what_is_behind() {
+    let out = part_shot(&light(), Part::Common(Common::ToolBar), (60, 40), NONE, 0x0012_3456);
+    assert!(out.pixels.iter().all(|p| *p == 0x0012_3456));
+}
+
+#[test]
+fn tokens_reach_the_drawing() {
+    let mut s = light();
+    let paint = |s: &Macos, part, state| part_shot(s, part, (60, 24), state, 0);
+    let middle = |s: &Macos, part, state| paint(s, part, state).at(MARGIN + 30, MARGIN + 12);
+    let (row, fill) = (Part::Common(Common::ListRow), Part::Common(Common::Button(ButtonKind::Filled)));
+    let green = Value::Color(0x0020_8040);
+    assert!(s.set_token("uui.color.accent", Some(green)));
+    assert_eq!(middle(&s, fill, NONE), 0x0020_8040);
+    assert_eq!(middle(&s, row, SELECTED.with(EMPHASIZED)), 0x0020_8040);
+    assert_eq!(middle(&s, Part::MenuItem, HOT), 0x0020_8040);
+    assert_eq!(s.color(ColorRole::Selection), 0x0020_8040);
+    assert_ne!(s.color(ColorRole::Link), light().color(ColorRole::Link), "it follows the accent");
+    // the selection may also differ from the accent
+    assert!(s.set_token("uui.color.selection", Some(Value::Color(0x0080_2020))));
+    assert_eq!((middle(&s, row, SELECTED.with(EMPHASIZED)), middle(&s, fill, NONE)), (0x0080_2020, 0x0020_8040));
+    assert!(s.set_token("uui.color.window", Some(Value::Color(0x0011_2233))));
+    assert_eq!(middle(&s, Part::DialogFace, NONE), 0x0011_2233);
+    assert_eq!(middle(&s, Part::Common(Common::WindowBack { caption: 30, border: 1 }), ACTIVE), 0x0011_2233);
+    // a wrong kind changes nothing, and `None` gives the theme's value back
+    assert!(!s.set_token("uui.color.window", Some(Value::Px(3))));
+    for name in ["uui.color.accent", "uui.color.selection", "uui.color.window"] {
+        assert!(s.set_token(name, None));
+    }
+    assert_eq!((s.palette(), s.default_colors()), (light().palette(), light().default_colors()));
+
+    // every corner changes the drawing of its part
+    let part = |c: Corner| {
+        Part::Common(match c {
+            Corner::Button => return Part::PushButton,
+            Corner::IconButton => Common::IconButton(IconButtonKind::Tonal),
+            Corner::Fab => Common::Fab,
+            Corner::Field => Common::Field { kind: FieldKind::Outlined, notch: None },
+            Corner::Chip => Common::Chip,
+            Corner::Segment => Common::SegmentTrack,
+            Corner::Check => return Part::CheckBox,
+            Corner::Card => Common::Card(CardKind::Filled),
+            Corner::Dialog => Common::Dialog { foot: 0 },
+            Corner::Menu => return Part::MenuPopup,
+            Corner::MenuItem => return Part::MenuItem,
+            Corner::Row => Common::ListRow,
+            Corner::SideItem => Common::SideItem,
+            Corner::Tooltip => Common::Tooltip,
+            Corner::Snackbar => Common::Snackbar,
+            _ => unreachable!("{c:?}"),
+        })
+    };
+    for c in Corner::ALL {
+        let mut s = light();
+        let look = |s: &Macos| part_shot(s, part(*c), (60, 24), SELECTED, 0x00F5_F5F5);
+        let before = look(&s);
+        assert!(s.set_token(&Token::Corner(*c).name(), Some(Value::Px(0))));
+        assert!(before != look(&s), "{c:?}");
+    }
+    // a button as high as a capsule keeps the radius the app chose
+    let mut s = light();
+    s.set_token("uui.corner.button", Some(Value::Px(2)));
+    assert_ne!(part_shot(&s, Part::PushButton, (80, 32), NONE, 0).at(MARGIN + 3, MARGIN + 1), 0);
+    // the size of a mark
+    s.set_token("uui.size.radio", Some(Value::Px(20)));
+    assert_eq!(s.preferred(Part::RadioButton), Some((20, 20)));
+    let e = extent(&part_shot(&s, Part::RadioButton, (20, 20), CHECKED, 0), |c| c != 0);
+    assert_eq!(e, Some([MARGIN, MARGIN, MARGIN + 20, MARGIN + 20]));
+}
+
+#[test]
+fn shadows_are_those_of_the_shape_and_can_be_dropped() {
+    for scale in SCALES {
+        for (part, (blur, dy, alpha), corner) in [
+            (Part::MenuPopup, measures::MENU_SHADOW, Corner::Menu),
+            (Part::Common(Common::Dialog { foot: 0 }), measures::DIALOG_SHADOW, Corner::Dialog),
+            (Part::Common(Common::Tooltip), measures::CARD_SHADOW, Corner::Tooltip),
+        ] {
+            let mut s = light();
+            s.set_scale(scale);
+            let r = [130, 110, 330, 250];
+            let with = shot(460, 390, 0x00F5_F5F5, |t| {
+                s.draw(t, part, r, NONE, s.default_colors());
+            });
+            let radius = scale.px(s.corner(corner));
+            s.set_token("uui.effect.shadow", Some(Value::Number(0)));
+            let whole = shot(460, 390, 0x00F5_F5F5, |t| {
+                shape::shadow(t, r, radius, scale.px(blur), scale.px(dy), alpha);
+                s.draw(t, part, r, NONE, s.default_colors());
+            });
+            assert!(with == whole, "{part:?} {scale:?}");
+            assert_eq!(s.spill(), measures::FOCUS_RING);
+            let none = shot(460, 390, 0x00F5_F5F5, |t| {
+                s.draw(t, part, r, NONE, s.default_colors());
+            });
+            assert_eq!(extent(&none, |c| c != 0x00F5_F5F5), Some(r), "{part:?} {scale:?}");
+        }
+    }
+}
+
+#[test]
+fn hard_corners_have_no_mixed_colours() {
+    let mut s = light();
+    s.set_token("uui.effect.smooth", Some(Value::Number(0)));
+    let out = part_shot(&s, Part::PushButton, (60, 24), State::DEFAULT, 0);
+    assert!(out.pixels.iter().all(|p| [0, Macos::ACCENT].contains(p)));
 }
 
 // ----- sheets -----
@@ -374,7 +717,7 @@ fn controls(s: &mut Sheet<'_>, theme: &Macos) {
     s.common(Common::TabStrip, [510, y, 750, y + 24], NONE);
     for i in 0..3 {
         let r = [516 + i * 76, y, 590 + i * 76, y + 24];
-        s.labelled(Part::Common(Common::Tab), r, [SELECTED, HOT, DISABLED][i as usize], "Tab");
+        s.labelled(Part::Common(Common::Tab(Place::Only)), r, [SELECTED, HOT, DISABLED][i as usize], "Tab");
     }
     y += 30;
     for (i, st) in [NONE, HOT, FOCUSED, CHECKED, CHECKED.with(HOT), DISABLED].into_iter().enumerate() {
@@ -385,21 +728,22 @@ fn controls(s: &mut Sheet<'_>, theme: &Macos) {
     y += 32;
     // list, column headers, side bar, rail, navigation bar
     s.t.fill([8, y, 258, y + 132], theme.color(ColorRole::View));
-    s.common(Common::ColumnHeader, [8, y, 138, y + 24], NONE);
-    s.text(Part::Common(Common::ColumnHeader), [14, y, 138, y + 24], NONE, "Name", Align::Start);
-    s.common(Common::ColumnHeader, [138, y, 258, y + 24], HOT);
-    s.text(Part::Common(Common::ColumnHeader), [144, y, 258, y + 24], HOT, "Size", Align::Start);
-    for (i, st) in [NONE, HOT, SELECTED, SELECTED.with(FOCUSED), FOCUSED, DISABLED, SELECTED.with(DISABLED)].into_iter().enumerate().take(4) {
-        let r = [8, y + 28 + i as i32 * 26, 258, y + 54 + i as i32 * 26];
+    s.common(Common::ColumnHeader(Place::Middle), [8, y, 138, y + 24], NONE);
+    s.text(Part::Common(Common::ColumnHeader(Place::Middle)), [14, y, 138, y + 24], NONE, "Name", Align::Start);
+    s.common(Common::ColumnHeader(Place::Middle), [138, y, 258, y + 24], HOT);
+    s.text(Part::Common(Common::ColumnHeader(Place::Middle)), [144, y, 258, y + 24], HOT, "Size", Align::Start);
+    for (i, st) in [NONE, HOT, SELECTED, SELECTED.with(EMPHASIZED)].into_iter().enumerate() {
+        let r = [16, y + 28 + i as i32 * 26, 250, y + 54 + i as i32 * 26];
         s.common(Common::ListRow, r, st);
         s.text(Part::Common(Common::ListRow), [r[0] + 8, r[1], r[2], r[3]], st, "List row", Align::Start);
     }
     s.common(Common::SideBar, [268, y, 448, y + 132], NONE);
     for (i, st) in [NONE, HOT, SELECTED, FOCUSED].into_iter().enumerate() {
-        let r = [268, y + 2 + i as i32 * 32, 448, y + 34 + i as i32 * 32];
+        let r = [276, y + 8 + i as i32 * 28, 440, y + 36 + i as i32 * 28];
         s.common(Common::SideItem, r, st);
-        s.t.fill([290, r[1] + 9, 304, r[1] + 23], theme.color(ColorRole::Accent));
-        s.text(Part::Common(Common::SideItem), [312, r[1], r[2], r[3]], st, "Side item", Align::Start);
+        let icon = theme.side_icon(st.when(i > 0, ACTIVE)).unwrap();
+        s.t.fill([284, r[1] + 6, 300, r[1] + 22], icon);
+        s.env.label_text(s.t, theme.side_text(st), Part::Common(Common::SideItem), st, "Side item", [308, r[1], r[2], r[3]], Align::Start);
     }
     for (i, st) in [SELECTED, HOT].into_iter().enumerate() {
         let r = [456, y + i as i32 * 54, 530, y + 52 + i as i32 * 54];
@@ -466,8 +810,8 @@ fn controls(s: &mut Sheet<'_>, theme: &Macos) {
     y += 176;
     // floating surfaces
     s.labelled(Part::Common(Common::Tooltip), [16, y + 8, 116, y + 30], NONE, "Tooltip");
-    s.common(Common::Dialog, [140, y + 8, 360, y + 88], NONE);
-    s.text(Part::Common(Common::Dialog), [160, y + 16, 340, y + 40], NONE, "Dialog", Align::Start);
+    s.common(Common::Dialog { foot: 0 }, [140, y + 8, 360, y + 88], NONE);
+    s.text(Part::Common(Common::Dialog { foot: 0 }), [160, y + 16, 340, y + 40], NONE, "Dialog", Align::Start);
     s.labelled(Part::Common(Common::Button(ButtonKind::Tonal)), [168, y + 52, 244, y + 76], NONE, "Cancel");
     s.labelled(Part::PushButton, [252, y + 52, 340, y + 76], State::DEFAULT, "OK");
     s.labelled(Part::Common(Common::Snackbar), [382, y + 30, 540, y + 66], NONE, "Snackbar");
@@ -550,4 +894,20 @@ fn control_sheets() {
 fn window_sheet() {
     let image = assert_tiles_equal((760, FRAMES_HEIGHT), (53, 37), "windows", frames_sheet);
     check(env!("CARGO_MANIFEST_DIR"), "windows", &image);
+}
+
+/// The last column header has nothing to be divided from, its title has the
+/// weight of the theme, and without a surface of the reverse colour the action
+/// of a snackbar has the colour of its message.
+#[test]
+fn headers_and_the_action_of_a_snackbar() {
+    for mut theme in [light(), dark()] {
+        assert_last_header(&theme, true);
+        assert_eq!(theme.header_text(), TextRole::Strong);
+        for text in [None, Some(Value::Color(0x0012_3456))] {
+            assert!(theme.set_token("uui.color.text", text));
+            let message = theme.label(Part::Common(Common::Snackbar), State::ACTIVE, theme.default_colors()).color;
+            assert_eq!(theme.color(ColorRole::InverseLink), rgb(message), "{} {text:?}", theme.name());
+        }
+    }
 }

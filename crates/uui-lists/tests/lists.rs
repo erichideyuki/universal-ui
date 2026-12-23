@@ -20,7 +20,7 @@ impl Widget for Page {
 }
 
 fn screen(widget: impl Widget, size: (i32, i32)) -> (Ui, NodeId) {
-    let mut ui = ui(Box::new(Plain), Box::new(Plain), size, Page);
+    let mut ui = ui(Box::new(Plain::default()), Box::new(Plain::default()), size, Page);
     let holder = ui.add(ui.root(), Flex::column().pad(10));
     let id = ui.add(holder, widget);
     ui.layout();
@@ -141,7 +141,7 @@ fn a_range_skips_disabled_rows() {
 
 #[test]
 fn list_in_a_scroll_area_is_revealed() {
-    let mut ui = ui(Box::new(Plain), Box::new(Plain), (200, 100), Scroll::new());
+    let mut ui = ui(Box::new(Plain::default()), Box::new(Plain::default()), (200, 100), Scroll::new());
     let holder = ui.add(ui.root(), Flex::column().pad(10));
     let id = ui.add(holder, List::new(names(8)));
     ui.layout();
@@ -321,6 +321,14 @@ fn sheet() {
     ui.set_enabled(id, false);
     tiles.push((255, 195, shot_ui(&mut ui, (250, 120))));
 
+    // three lines, inset, with lines between the rows and no frame
+    let note = |title: &str, day: &str| ListItem::new(title).strong().trailing(day).secondary("Milk and bread").tertiary(Some(Icon::Folder), "Home");
+    let notes = List::new([note("Shopping", "9:41"), note("Trip", "Monday"), note("A title too long for its line", "12/01")]).frameless().separators();
+    let (mut ui, _) = screen(notes, (250, 120));
+    ui.set_token("uui.size.list-inset", Some(Value::Px(8)));
+    ui.set_token("uui.size.row-3", Some(Value::Px(50)));
+    tiles.push((510, 195, shot_ui(&mut ui, (250, 120))));
+
     let mut sheet = uui_testkit::Shot { width: 760, height: 320, pixels: vec![0x00A0_B0A0; 760 * 320] };
     for (x, y, part) in tiles {
         for row in 0..part.height {
@@ -349,4 +357,84 @@ fn a_long_tree_exposes_only_what_shows() {
     assert_eq!(ui.get::<Tree>(id).unwrap().selection(), Some(499));
     let shown = ui.access().iter().filter(|n| n.access.role == Role::TreeItem).count();
     assert!(shown <= 6, "{shown}");
+}
+
+#[test]
+fn a_sort_is_a_total_order() {
+    let cells = ["10", "9", "9a", "", " 2", "-3", "abc", "ABC", "1b", "99999999999999999999", "007"];
+    let sorted = |cells: &[&str], up| {
+        let mut t = Table::new(vec![Column::new("A", 60)]).sorted(0, up);
+        t.set_rows(cells.iter().map(|c| vec![(*c).into()]).collect());
+        t.order().iter().map(|i| cells[*i].to_lowercase()).collect::<Vec<_>>()
+    };
+    // the same cells in any order give the same table
+    let all = sorted(&cells, true);
+    assert_eq!(all[..4], ["-3", " 2", "007", "9"]);
+    for turn in 0..cells.len() {
+        let mut c = cells;
+        c.rotate_left(turn);
+        assert_eq!(sorted(&c, true), all);
+        c.reverse();
+        assert_eq!(sorted(&c, true), all);
+        let mut down = sorted(&c, false);
+        down.reverse();
+        assert_eq!(down, all);
+    }
+}
+
+#[test]
+fn a_row_goes_to_its_place() {
+    let cells = ["b", "10", "a", "B", "9", "a", "", "10"];
+    for ascending in [true, false] {
+        let one_by_one = cells.iter().fold(Table::new(vec![Column::new("A", 60)]).sorted(0, ascending), |t, c| t.row([*c]));
+        let mut at_once = Table::new(vec![Column::new("A", 60)]).sorted(0, ascending);
+        at_once.set_rows(cells.iter().map(|c| vec![(*c).into()]).collect());
+        assert_eq!(one_by_one.order(), at_once.order());
+    }
+}
+
+#[test]
+fn a_range_does_not_start_in_rows_that_are_gone() {
+    let (mut ui, id) = screen(List::new(names(20)).mode(SelectionMode::Multiple), (200, 200));
+    press(&mut ui, Key::End);
+    ui.get_mut::<List>(id).unwrap().set_items(names(3));
+    ui.key(Key::Down, SHIFT);
+    assert_eq!(chosen(&ui, id), [0]);
+
+    let (mut ui, id) = screen(Table::new(vec![Column::new("A", 60)]).mode(SelectionMode::Multiple), (200, 200));
+    let rows = |n: usize| (0..n).map(|i| vec![i.to_string()]).collect::<Vec<_>>();
+    ui.get_mut::<Table>(id).unwrap().set_rows(rows(20));
+    press(&mut ui, Key::End);
+    ui.get_mut::<Table>(id).unwrap().set_rows(rows(3));
+    ui.key(Key::Down, SHIFT);
+    assert_eq!(ui.get::<Table>(id).unwrap().selection().iter().copied().collect::<Vec<_>>(), [0]);
+}
+
+/// Lists, trees and tables ask for the frame of a list, in the corner the theme
+/// gives it; a theme without one gets the frame of a field and the view.
+#[test]
+fn lists_trees_and_tables_have_a_frame_of_their_own() {
+    let size = (200, 120);
+    let build = |style: Box<dyn Style>, kind: usize| {
+        let mut ui = uui_testkit::ui(style, Box::new(Plain::default()), size, Flex::column().align(Align::Stretch));
+        let root = ui.root();
+        match kind {
+            0 => ui.add(root, List::new(names(3))),
+            1 => ui.add(root, Tree::new(nodes())),
+            _ => ui.add(root, table()),
+        };
+        ui.set_token("uui.corner.card", Some(Value::Px(12)));
+        shot_ui(&mut ui, size)
+    };
+    for kind in 0..3 {
+        let look = uui_testkit::Recorder::default();
+        build(Box::new(look.clone()), kind);
+        assert_eq!(look.painted(|c| c == Common::ListFrame).len(), 1, "{kind}");
+        assert!(look.painted(|c| matches!(c, Common::Field { .. })).is_empty(), "{kind}");
+    }
+    // the rows stay off the corners of that frame: its card is rounder
+    let look = uui_testkit::Recorder::default();
+    let round = build(Box::new(look), 2);
+    let plain = build(Box::<Plain>::default(), 2);
+    assert_ne!(round.at(3, 2), plain.at(3, 2));
 }

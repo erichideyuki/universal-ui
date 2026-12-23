@@ -16,8 +16,11 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | choice | value |
 |---|---|
 | card, group box and expander lay their children in a column | pad `Size::CardPad`, gap `Size::Gap` |
-| group box title on the top line, the frame clipped around it, in every theme; in the colour the theme gives the label of `Part::GroupBox` | 2 px on each side of the title |
-| expander header height | `Size::SideItem`, at least the strong line |
+| group box title on the top line, the frame clipped around it, unless `Style::group_title` puts it above; in the colour the theme gives the label of `Part::GroupBox` | 2 px on each side of the title; the line of the frame in the middle of the title |
+| title above the frame: half a `Size::Gap` under it, `Size::CardPad` on top of the contents | |
+| cards, group boxes and the body of an expander tell their children that they stand on a card | |
+| expander header height | `Size::ExpanderHeader` (`Size::SideItem` without a value of its own), at least the strong line |
+| colour of the expand mark | `Style::expander_icon`, or that of the title |
 | expand mark at the end of the header: chevron down closed, up open | |
 | the width of an expander does not change when it opens | |
 | focus that Tab would give to a hidden child opens the panel | |

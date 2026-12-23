@@ -91,24 +91,29 @@ examples! {
         part dates, "Dates", (720, 380), "Arrow keys move by day and week, Page Up and Page Down by month.";
     }
     "Lists" {
-        part lists, "List", (720, 0), "The second list has 10,000 rows and allows several choices, with Ctrl and Shift.";
+        part lists, "List", (720, 0), "The first list has a second line, a text at the end and separators. The second one has 10,000 rows and allows several choices, with Ctrl and Shift.";
         part tables, "Table", (720, 0), "Click a header to sort; drag its edge to resize. This is the simple table, not the data grid.";
         part trees, "Tree", (720, 0), "Left and Right close and open a branch.";
     }
     "Navigation" {
         part tabs, "Tabs", (720, 0), "Attached, spread or segmented: the theme says which.";
         part bars, "Menu bar, tool bar, path and status bar", (720, 340), "A narrow tool bar moves its last buttons to a menu.";
-        part side_bars, "Side bar, rail, task pane and navigation bar", (900, 0), "The same destinations in the shapes a screen may need.";
+        part side_bars, "Side bar, rail, task pane and navigation bar", (900, 0), "The first one has levels, counts and sections that fold. The others are the shapes a screen may need.";
     }
     "Overlays" {
-        part menus, "Menus", (720, 320), "Submenus, check marks, shortcuts and disabled entries. The square button is the overflow menu.";
+        part menus, "Menus", (720, 380), "Submenus, check marks, shortcuts and disabled entries. The square button is the overflow menu.";
         part dialogs, "Dialogs", (720, 320), "The shape gives the order and the arrangement of the buttons. It is data: the app, or the host, chooses it.";
         part snackbars, "Snackbar", (720, 180), "Goes away by itself, or with its action.";
     }
     "Windows" {
         window window, "Window", (720, 420), "The frame, the title bar and the window buttons come from the frame theme; the rest, from the theme of the controls.";
-        window window_unified, "Unified title bar", (960, 460), "The window title goes away and the panes reach the top. The side bar button follows the scaffold rules.";
-        window window_reserved, "Reserved title bar", (960, 460), "The first row stays free, so that a card never sits behind the window buttons.";
+        window window_notes, "Notes", (1080, 560), "Flat panes with a line between them, up to the top of the window. The side bar has levels, counts and folding; the list, three lines.";
+        window window_editor, "Editor with inspector", (1080, 560), "The last button of the bar hides the inspector, and the page takes its place. The filter stays at the bottom of the side bar.";
+        window window_files, "Files", (1080, 620), "The bar is over the card, in the row of the window buttons: no title bar is needed. The frames up to Windows 7 always have one.";
+        window window_cards, "Cards on one surface", (1080, 500), "Side bar and window are one surface, with the contents in cards. With the window buttons on the right the title bar is separate, because they would be half over a card; on macOS they are on the other side, and go into the bar of the first card when the side bar closes.";
         part settings, "Settings", (720, 0), "Many components together, to compare themes.";
+    }
+    "Tokens" {
+        part tokens, "Tokens from the app", (720, 0), "The app changes a value of the theme by its name; every component that uses it follows.";
     }
 }

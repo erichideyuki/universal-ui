@@ -24,5 +24,11 @@ uui-scene = { path = "../uui-scene" }
 uui-surfaces = { path = "../uui-surfaces" }
 uui-text-web = { path = "../uui-text-web" }
 uui-theme-era = { path = "../uui-theme-era" }
+uui-theme-ios = { path = "../uui-theme-ios" }
 uui-theme-macos = { path = "../uui-theme-macos" }
 uui-theme-material = { path = "../uui-theme-material" }
+uui-theme-winui = { path = "../uui-theme-winui" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }
+uui-text = { path = "../uui-text" }

@@ -12,6 +12,7 @@
 
 extern crate alloc;
 
+mod corners;
 mod dialog;
 mod menu;
 mod popup_list;

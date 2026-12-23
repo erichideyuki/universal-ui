@@ -4,7 +4,9 @@
 //! the frame around the rows.
 
 use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
 
+use uui_controls::items::Rows;
 use uui_core::shape::{Brush, Corners, Smoothing, fill_round, inset};
 use uui_core::*;
 
@@ -27,6 +29,12 @@ pub(crate) struct Selection {
 }
 
 impl Selection {
+    /// Nothing chosen: for other rows, where the old positions mean nothing.
+    pub fn clear(&mut self) {
+        self.set.clear();
+        self.anchor = 0;
+    }
+
     /// Only this row. True when something changed.
     pub fn only(&mut self, i: usize, at: usize) -> bool {
         self.anchor = at;
@@ -103,33 +111,113 @@ pub(crate) fn target(key: Key, from: Option<usize>, n: usize, page: usize) -> Op
 
 /// Space the frame takes on each side.
 pub(crate) fn border(env: &Env, framed: bool) -> i32 {
-    if framed { env.style.metric(Metric::FieldInset).unwrap_or(1).max(1) } else { 0 }
+    if !framed {
+        return 0;
+    }
+    match env.style.list_line() {
+        Some(0) => 0,
+        Some(line) => env.stroke(line),
+        None => env.stroke(env.style.metric(Metric::FieldInset).unwrap_or(1).max(1)),
+    }
 }
 
-/// Corner of the view inside a frame: wide enough for the frames of the themes
-/// we have (our choice).
-const CORNER: i32 = 5;
-
-/// Paints the frame and the view background; returns the inside.
+/// Paints the frame and the view background; returns the inside. Without a
+/// frame what is behind shows.
 pub(crate) fn paint_frame(cx: &mut Paint<'_>, framed: bool) -> Rect {
     let r = cx.rect;
-    let inner = inset(r, border(cx.env, framed));
-    if framed {
-        let st = cx.state.without(State::HOT.with(State::PUSHED));
-        cx.common(Common::Field { kind: FieldKind::Outlined, notch: None }, r, st);
+    if !framed {
+        return r;
     }
-    // the theme rounds its frame; the view stays off the corners
-    let view = cx.color(ColorRole::View);
-    let corners = if framed { Corners::all(CORNER) } else { Corners::NONE };
-    fill_round(cx.target, inner, corners, Brush::Solid(view), Smoothing::Smooth);
+    let thick = border(cx.env, framed);
+    let st = cx.state.without(State::HOT.with(State::PUSHED));
+    let inner = inset(r, thick);
+    // a theme with a frame of lists has the background of the rows in it
+    if !cx.try_part(Part::Common(Common::ListFrame), r, st) {
+        cx.common(Common::ListFrame, r, st);
+        // the theme rounds its frame; the view stays off the corners
+        let view = cx.color(ColorRole::View);
+        let corners = Corners::all(cx.px(cx.env.style.corner(cx.env.style.list_corner()))).inner(thick);
+        fill_round(cx.target, inner, corners, Brush::Solid(view), Smoothing::Smooth);
+    }
     inner
 }
 
+/// The clips that keep rows, headers and bars off the round corners of the
+/// frame, whose inside is `inner`.
+pub(crate) fn frame_clips(env: &Env, framed: bool, inner: Rect) -> Vec<Rect> {
+    let radius = if framed { env.px(env.style.corner(env.style.list_corner())) } else { 0 };
+    corner_clips(inner, Corners::all(radius).inner(border(env, framed)), false)
+}
+
+/// The part of a row its theme fills.
+pub(crate) fn highlight(env: &Env, row: Rect) -> Rect {
+    let side = env.size(Size::ListInset);
+    [row[0] + side, row[1], row[2] - side, row[3]]
+}
+
+/// Space before the first row and after the last one of a framed component: a
+/// highlight that is off the sides of the frame is off its top too (half as
+/// much, our choice).
+pub(crate) fn row_pad(env: &Env, framed: bool) -> i32 {
+    if framed { env.size(Size::ListInset) / 2 } else { 0 }
+}
+
+/// Colour of the secondary text of a row: dim, unless the state gives the label
+/// a colour of its own, which is then the one that can be read there.
+pub(crate) fn dim(cx: &Paint<'_>, st: State) -> Rgb {
+    let label = cx.label(Common::ListRow, st);
+    if label == cx.label(Common::ListRow, st.only(State::ACTIVE)) {
+        let own = if st.has(State::SELECTED) { cx.env.style.selected_dim() } else { None };
+        own.unwrap_or_else(|| cx.color(ColorRole::TextDim))
+    } else {
+        label
+    }
+}
+
+/// What a row shows of the selection: chosen, and with the focus.
+pub(crate) type Mark = (bool, bool);
+
+/// The rows whose marks can be seen: those in view and the next one, which
+/// takes away the separator before it.
+fn seen(rows: &Rows) -> core::ops::Range<usize> {
+    let shown = rows.shown();
+    shown.start..(shown.end + 1).min(rows.count)
+}
+
+/// The marks of the rows in view, for [`repaint`].
+pub(crate) fn marks(rows: &Rows, mark: impl Fn(usize) -> Mark) -> Vec<Mark> {
+    seen(rows).map(mark).collect()
+}
+
+/// Asks for the paint of the rows whose marks changed, or of everything when
+/// the rows moved: then the answer is true.
+pub(crate) fn repaint(cx: &mut EventCx<'_>, before: &Rows, old: &[Mark], now: &Rows, mark: impl Fn(usize) -> Mark) -> bool {
+    let moved = !before.same_place(now);
+    if moved {
+        // another row may be where the press was
+        cx.no_ink();
+        cx.redraw();
+    } else {
+        seen(now).zip(old).filter(|(i, old)| mark(*i) != **old).for_each(|(i, _)| cx.redraw_in(now.rect(i)));
+    }
+    moved
+}
+
+/// The pointer is over another row, or over none.
+pub(crate) fn hover(cx: &mut EventCx<'_>, rows: &Rows, hot: &mut Option<usize>, now: Option<usize>) {
+    let old = core::mem::replace(hot, now);
+    if old != now {
+        old.into_iter().chain(now).filter(|i| *i < rows.count).for_each(|i| cx.redraw_in(rows.rect(i)));
+    }
+}
+
 /// State of a row from the state of the component.
-pub(crate) fn row_state(widget: State, selected: bool, hot: bool, focus: bool, enabled: bool) -> State {
+pub(crate) fn row_state(cx: &Paint<'_>, selected: bool, hot: bool, focus: bool, enabled: bool) -> State {
+    let widget = cx.state;
     widget
-        .only(State::ACTIVE.with(State::DISABLED))
+        .only(State::ACTIVE.with(State::DISABLED).with(State::NESTED))
         .when(selected, State::SELECTED)
+        .when(selected && cx.focused && widget.has(State::ACTIVE) && !widget.has(State::DISABLED), State::EMPHASIZED)
         .when(hot && !widget.has(State::DISABLED), State::HOT)
         .when(focus && widget.has(State::FOCUSED), State::FOCUSED)
         .when(!enabled, State::DISABLED)

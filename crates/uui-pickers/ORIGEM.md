@@ -19,6 +19,7 @@ No code, value or drawing of another product.
 | days of the neighbouring months are left blank; six weeks of room always | |
 | the wheel changes month only in the popup | |
 | the calendar paints a raised card (`Common::Card`) behind itself as a popup | |
+| cells are `CalendarDayWidth` by `CalendarDay`; the row of weekday names is 4 higher than its line | |
 | error texts "Not a date" and "Date out of range" (not localisable yet) | |
 | a date is taken on pick, Enter or focus leaving; bad text stays with an error | |
 

@@ -94,7 +94,9 @@ pub enum Event {
         /// Vertical position.
         y: i32,
     },
-    /// Button up after a captured press.
+    /// Button up after a captured press. When the press ends in another way (a
+    /// layer opened, the widget was disabled), it comes with a point outside of
+    /// everything: let go without acting.
     Up {
         /// Horizontal position.
         x: i32,

@@ -7,12 +7,12 @@ use uui_scene::shape::{Brush, Corners, Smoothing, fill_round};
 use uui_scene::{Rect, Rgb, Target};
 use uui_testkit::{Shot, check, shot};
 use uui_theme::{
-    Bevel, BorderKind, ButtonKind, CaptionAlign, CaptionButton, CardKind, Common, Drawn, Edge, FieldKind, IconButtonKind, Metric, Part, Place, ScrollPart, Side, Sides, Size,
-    State, Style, TextRole, Theme, rgb,
+    Bevel, BorderKind, ButtonKind, CaptionAlign, CaptionButton, CardKind, ColorRole, Common, Drawn, Edge, FieldKind, IconButtonKind, Metric, Part, Place, ScrollPart, Side, Sides, Size,
+    State, Style, TextRole, Theme, Value, rgb,
 };
 use uui_theme_era::{Glass, SEVEN_LIKE_PALETTE, SevenLike};
 
-use uui_testkit::every::{assert_tiles_equal, every_part};
+use uui_testkit::every::{assert_last_header, assert_tiles_equal, every_part};
 
 const DIR: &str = env!("CARGO_MANIFEST_DIR");
 const N: State = State::NONE;
@@ -61,42 +61,107 @@ fn system_colours_of_the_document() {
     }
 }
 
+/// Every measure with where it comes from (`ORIGEM-seven-like.md`): the
+/// guide of the vendor for the 7 (L-7), the controls of the host at version 6
+/// (H6), the MIT source of WPF's Aero theme (WPF), the bridge, or us.
+const SIZES: &[(Size, i32, &str)] = &[
+    (Size::Button, 23, "L-7"),
+    (Size::ButtonMin, 75, "L-7"),
+    (Size::ButtonPad, 10, "ours"),
+    (Size::ButtonGap, 5, "ours"),
+    (Size::ButtonIcon, 16, "Icon"),
+    (Size::IconButton, 22, "H6"),
+    (Size::IconButtonWidth, 23, "H6"),
+    (Size::IconButtonIcon, 16, "Icon"),
+    (Size::Icon, 16, "L-icons"),
+    (Size::NavigationIcon, 16, "Icon"),
+    (Size::Fab, 32, "ours"),
+    (Size::FabPad, 10, "ButtonPad"),
+    (Size::FabGap, 5, "ButtonGap"),
+    (Size::Field, 23, "L-7"),
+    (Size::Select, 23, "H6"),
+    (Size::FieldPad, 6, "H6"),
+    (Size::Check, 13, "WPF"),
+    (Size::Radio, 13, "Check: the 12 of WPF is not in the middle of its cell"),
+    (Size::CheckRow, 17, "L-7"),
+    (Size::LabelGap, 5, "L-7"),
+    (Size::SwitchWidth, 26, "ours"),
+    (Size::SwitchHeight, 13, "Check"),
+    (Size::SliderThumb, 11, "WPF"),
+    (Size::SliderThumbHeight, 22, "WPF"),
+    (Size::SliderTrack, 24, "L-7"),
+    (Size::Progress, 15, "L-7"),
+    (Size::Tab, 22, "H6"),
+    (Size::TabPad, 6, "H6, WPF"),
+    (Size::Segment, 23, "Button"),
+    (Size::Chip, 23, "Select"),
+    (Size::Row, 19, "H6"),
+    (Size::Row2, 0, "the component"),
+    (Size::Row3, 0, "the component"),
+    (Size::TreeRow, 18, "H6"),
+    (Size::TableRow, 19, "H6"),
+    (Size::ListInset, 0, "ours"),
+    (Size::RowPad, 7, "Gap"),
+    (Size::ColumnHeader, 22, "ours"),
+    (Size::MenuItem, 22, "WPF"),
+    (Size::MenuSeparator, 7, "ours"),
+    (Size::MenuPad, 2, "ours"),
+    (Size::MenuPadX, 2, "ours"),
+    // the icon column of 30, its line and 6 before the label
+    (Size::MenuLead, 37, "ours"),
+    (Size::MenuBar, 20, "H6"),
+    (Size::ToolBar, 32, "ours"),
+    (Size::ToolGroupPad, 0, "ours"),
+    (Size::ToolGroupGap, 0, "ours"),
+    (Size::StatusBar, 23, "H6"),
+    (Size::SideItem, 22, "ours"),
+    (Size::SideSection, 22, "SideItem"),
+    (Size::ExpanderHeader, 22, "SideItem"),
+    (Size::SideInset, 0, "ours"),
+    (Size::SideIndent, 16, "ours"),
+    (Size::RailItem, 48, "ours"),
+    (Size::Rail, 64, "ours"),
+    (Size::SideBar, 200, "ours"),
+    (Size::NavigationBar, 54, "ours"),
+    (Size::ScrollBar, 17, "H6"),
+    (Size::CardPad, 9, "L-7"),
+    (Size::DialogPad, 11, "L-7"),
+    (Size::Gap, 7, "L-7"),
+    (Size::Spacing, 11, "L-7"),
+    (Size::CalendarDay, 24, "ours"),
+    (Size::CalendarDayWidth, 24, "ours"),
+];
+
 #[test]
-fn measures_of_the_document() {
+fn sizes_and_their_sources() {
+    let style = SevenLike::new(Glass::Opaque);
+    let origin = include_str!("../ORIGEM-seven-like.md");
+    let mut all = Size::ALL.to_vec();
+    all.sort_by_key(|s| SIZES.iter().position(|t| t.0 == *s));
+    assert_eq!(SIZES.iter().map(|s| s.0).collect::<Vec<_>>(), all, "every size, once");
+    for (size, value, source) in SIZES {
+        assert_eq!(style.size(*size), *value, "{size:?}, {source}");
+        for tag in source.split(", ").filter(|t| ["L-7", "L-icons", "H6", "WPF"].contains(t)) {
+            assert!(origin.contains(&format!("| {tag} |")), "{tag} is not in the ORIGEM");
+        }
+    }
+}
+
+#[test]
+fn measures_of_the_frame() {
     let style = SevenLike::new(Glass::Opaque);
     let metrics = [
         (Metric::CaptionHeight, 30),
         (Metric::CaptionButtonWidth, 28),
         (Metric::SizingBorder, 6),
         (Metric::FixedBorder, 4),
-        (Metric::MenuHeight, 22),
-        (Metric::ScrollWidth, 16),
-        (Metric::ScrollHeight, 16),
+        (Metric::MenuHeight, 20),
+        (Metric::ScrollWidth, 17),
+        (Metric::ScrollHeight, 17),
         (Metric::FieldInset, 2),
     ];
     for (m, v) in metrics {
         assert_eq!(style.metric(m), Some(v), "{m:?}");
-    }
-    let sizes = [
-        (Size::Button, 24),
-        (Size::Field, 23),
-        (Size::Check, 14),
-        (Size::Row, 20),
-        (Size::Progress, 16),
-        // 22, and 25 when selected: the rectangle is the selected one
-        (Size::Tab, 25),
-        (Size::MenuBar, 22),
-        (Size::MenuItem, 24),
-        // the icon column of 30, its line and 6 before the label
-        (Size::MenuLead, 37),
-        (Size::ScrollBar, 16),
-        (Size::ToolBar, 32),
-        (Size::SideBar, 200),
-        (Size::SideItem, 22),
-        (Size::Gap, 6),
-    ];
-    for (s, v) in sizes {
-        assert_eq!(style.size(s), v, "{s:?}");
     }
     let shape = style.caption();
     assert_eq!((shape.height, shape.width, shape.close_width, shape.button_height), (30, 28, 40, 20));
@@ -105,15 +170,17 @@ fn measures_of_the_document() {
     assert_eq!(shape.align, CaptionAlign::Top);
     // the last button ends on the client line: 5 px from the outer edge of a border of 6
     assert_eq!(shape.border + shape.margin, 5);
-    assert!(shape.icon && !shape.centre_title && !shape.unified);
-    let title = style.text(TextRole::Caption);
-    assert_eq!((title.size, title.weight), (13, 400));
-    assert_eq!(style.text(TextRole::Body).size, 12);
-    assert_eq!(style.text(TextRole::Body).faces, ["Segoe UI", "Tahoma"]);
-    assert_eq!(style.preferred(Part::CheckBox), Some((14, 14)));
-    assert_eq!(style.preferred(Part::DropButton), Some((16, 21)));
+    assert!(shape.icon && !shape.centre_title);
+    // L-7f: 9 pt for everything, 12 pt for the main instruction
+    for role in [TextRole::Body, TextRole::Button, TextRole::Menu, TextRole::Caption] {
+        let text = style.text(role);
+        assert_eq!((text.faces[0], text.size, text.weight, text.line), ("Segoe UI", 12, 400, 15), "{role:?}");
+    }
+    assert_eq!(style.text(TextRole::Title).size, 16);
+    assert_eq!(style.preferred(Part::CheckBox), Some((13, 13)));
+    assert_eq!(style.preferred(Part::DropButton), Some((17, 21)));
     assert_eq!(style.preferred(Part::CaptionButton(CaptionButton::Close)), Some((40, 20)));
-    assert_eq!(style.preferred(Part::Scroll { part: ScrollPart::ArrowStart, vertical: true }), Some((15, 15)));
+    assert_eq!(style.preferred(Part::Scroll { part: ScrollPart::ArrowStart, vertical: true }), Some((16, 16)));
 }
 
 const WINDOW: Rect = [0, 0, 120, 90];
@@ -200,7 +267,7 @@ fn every_part_is_drawn_inside_its_rectangle() {
             if let Part::Common(c) = part
                 && !style.draws(c)
             {
-                assert_eq!(c, Common::MenuTitle);
+                assert!(matches!(c, Common::MenuTitle | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame));
                 continue;
             }
             for s in STATES {
@@ -227,11 +294,11 @@ fn labels_are_readable_on_what_is_painted() {
         Part::MenuItem,
         Part::Common(Common::ListRow),
         Part::Common(Common::SideItem),
-        Part::Common(Common::Tab),
+        Part::Common(Common::Tab(Place::Only)),
         Part::Common(Common::Segment(Place::Only)),
         Part::Common(Common::Chip),
         Part::Common(Common::CalendarDay),
-        Part::Common(Common::ColumnHeader),
+        Part::Common(Common::ColumnHeader(Place::Middle)),
         Part::Common(Common::NavButton),
         Part::Common(Common::Badge),
         Part::Common(Common::IconButton(IconButtonKind::Filled)),
@@ -249,6 +316,40 @@ fn labels_are_readable_on_what_is_painted() {
                 let contrast = luma(ink).abs_diff(luma(painted.at(30, 15)));
                 assert!(contrast >= 90, "{glass:?} {part:?} {s:?}: contrast {contrast}");
             }
+        }
+    }
+}
+
+#[test]
+fn what_is_chosen_looks_the_same_everywhere() {
+    let items = [Common::ListRow, Common::SideItem, Common::RailItem, Common::NavigationItem, Common::CalendarDay, Common::Card(CardKind::Outlined)];
+    for glass in GLASSES {
+        let style = SevenLike::new(glass);
+        let face = |part, s| {
+            shot(60, 30, 0xFF00FF, |t| {
+                style.draw(t, Part::Common(part), [0, 0, 60, 30], s, style.default_colors());
+            })
+            .at(30, 15)
+        };
+        for part in items {
+            assert_eq!(face(part, State::SELECTED), named("ceu-200"), "{part:?}");
+            assert_eq!(face(part, State::HOT), named("ceu-50"), "{part:?}");
+            assert_eq!(rgb(style.label(Part::Common(part), State::SELECTED, style.default_colors()).color), named("nevoa-900"), "{part:?}");
+        }
+        // the mark that folds shows on both selections
+        for s in [State::SELECTED, State::SELECTED.with(State::EMPHASIZED)] {
+            let paint = |fold: bool| {
+                shot(40, 20, 0xFF00FF, |t| {
+                    style.draw(t, Part::Common(Common::SideItem), [0, 0, 40, 20], s, style.default_colors());
+                    if fold {
+                        style.draw(t, Part::Common(Common::TreeToggle), [10, 0, 30, 20], s, style.default_colors());
+                    }
+                })
+            };
+            let luma = |c: Rgb| ((c >> 16 & 0xFF) * 3 + (c >> 8 & 0xFF) * 6 + (c & 0xFF)) / 10;
+            let (with, bare) = (paint(true), paint(false));
+            let most = with.pixels.iter().zip(&bare.pixels).map(|(a, b)| luma(*a).abs_diff(luma(*b))).max();
+            assert!(most > Some(120), "{s:?} {most:?}");
         }
     }
 }
@@ -351,24 +452,25 @@ fn controls(t: &mut dyn Target, style: &SevenLike) {
         text(t, name, 100 + i as i32 * 92, 8, style.color(uui_theme::ColorRole::Text));
     }
     let mut y = 18;
-    let rows: [(&str, Part, State, i32, i32); 17] = [
-        ("button", Part::PushButton, N, 80, 24),
-        ("text button", Part::Common(Common::Button(ButtonKind::Text)), N, 80, 24),
-        ("icon tonal", Part::Common(Common::IconButton(IconButtonKind::Tonal)), N, 24, 24),
-        ("icon filled", Part::Common(Common::IconButton(IconButtonKind::Filled)), N, 24, 24),
-        ("check", Part::CheckBox, N, 14, 14),
-        ("checked", Part::CheckBox, State::CHECKED, 14, 14),
-        ("mixed", Part::CheckBox, State::MIXED, 14, 14),
-        ("radio", Part::RadioButton, N, 14, 14),
-        ("radio on", Part::RadioButton, State::CHECKED, 14, 14),
-        ("switch off", Part::Common(Common::Switch { position: 0 }), N, 28, 14),
-        ("switch on", Part::Common(Common::Switch { position: 1000 }), N, 28, 14),
-        ("chip", Part::Common(Common::Chip), N, 60, 22),
-        ("chip on", Part::Common(Common::Chip), State::CHECKED, 60, 22),
+    let rows: [(&str, Part, State, i32, i32); 18] = [
+        ("button", Part::PushButton, N, 75, 23),
+        ("text button", Part::Common(Common::Button(ButtonKind::Text)), N, 75, 23),
+        ("icon tonal", Part::Common(Common::IconButton(IconButtonKind::Tonal)), N, 23, 22),
+        ("icon filled", Part::Common(Common::IconButton(IconButtonKind::Filled)), N, 23, 22),
+        ("check", Part::CheckBox, N, 13, 13),
+        ("checked", Part::CheckBox, State::CHECKED, 13, 13),
+        ("mixed", Part::CheckBox, State::MIXED, 13, 13),
+        ("radio", Part::RadioButton, N, 13, 13),
+        ("radio on", Part::RadioButton, State::CHECKED, 13, 13),
+        ("switch off", Part::Common(Common::Switch { position: 0 }), N, 26, 13),
+        ("switch on", Part::Common(Common::Switch { position: 1000 }), N, 26, 13),
+        ("chip", Part::Common(Common::Chip), N, 60, 23),
+        ("chip on", Part::Common(Common::Chip), State::CHECKED, 60, 23),
         ("field", Part::Common(Common::Field { kind: FieldKind::Outlined, notch: None }), N, 82, 23),
         ("search", Part::Common(Common::Field { kind: FieldKind::Search, notch: None }), N, 82, 23),
-        ("list row", Part::Common(Common::ListRow), N, 82, 20),
-        ("list sel", Part::Common(Common::ListRow), State::SELECTED, 82, 20),
+        ("list row", Part::Common(Common::ListRow), N, 82, 19),
+        ("list sel", Part::Common(Common::ListRow), State::SELECTED, 82, 19),
+        ("list strong", Part::Common(Common::ListRow), State::SELECTED.with(State::EMPHASIZED), 82, 19),
     ];
     for (name, part, base, w, h) in rows {
         title(t, style, name, y + h / 2);
@@ -384,7 +486,7 @@ fn controls(t: &mut dyn Target, style: &SevenLike) {
         title(t, style, name, y + 12);
         for (i, (label, s)) in [("normal", N), ("hot", State::HOT), ("selected", State::SELECTED), ("focus", State::FOCUSED), ("today", State::DEFAULT), ("disabled", State::DISABLED)].into_iter().enumerate() {
             let x = 100 + i as i32 * 92;
-            labelled(t, style, part, [x, y, x + 82, y + 24], s, label);
+            labelled(t, style, part, [x, y, x + 82, y + 22], s, label);
         }
         y += 27;
     }
@@ -393,27 +495,27 @@ fn controls(t: &mut dyn Target, style: &SevenLike) {
     for (i, (_, s)) in states.iter().enumerate() {
         let x = 100 + i as i32 * 92;
         draw(t, style, Part::Common(Common::Field { kind: FieldKind::Outlined, notch: None }), [x, y, x + 82, y + 23], *s);
-        draw(t, style, Part::DropButton, [x + 65, y + 2, x + 81, y + 21], *s);
+        draw(t, style, Part::DropButton, [x + 64, y + 1, x + 81, y + 22], *s);
     }
     y += 30;
     // tabs on their panel
     title(t, style, "tabs", y + 14);
-    draw(t, style, Part::Common(Common::TabStrip), [100, y, 420, y + 25], N);
-    draw(t, style, Part::Common(Common::TabPanel), [100, y + 25, 420, y + 55], N);
+    draw(t, style, Part::Common(Common::TabStrip), [100, y, 420, y + 22], N);
+    draw(t, style, Part::Common(Common::TabPanel), [100, y + 22, 420, y + 55], N);
     for (i, (name, s)) in [("selected", State::SELECTED), ("normal", N), ("hot", State::HOT), ("focus", State::FOCUSED), ("disabled", State::DISABLED)].into_iter().enumerate() {
         let x = 102 + i as i32 * 60;
-        labelled(t, style, Part::Common(Common::Tab), [x, y, x + 60, y + 25], s, name);
+        labelled(t, style, Part::Common(Common::Tab(Place::Only)), [x, y, x + 60, y + 22], s, name);
     }
     for (i, (name, s)) in [("one", N), ("two", State::SELECTED), ("three", State::HOT), ("four", State::DISABLED)].into_iter().enumerate() {
         let x = 450 + i as i32 * 60;
-        labelled(t, style, Part::Common(Common::Segment(Place::of(i, 4))), [x, y + 2, x + 60, y + 26], s, name);
+        labelled(t, style, Part::Common(Common::Segment(Place::of(i, 4))), [x, y, x + 60, y + 23], s, name);
     }
     y += 62;
     // bars of progress and sliders
     title(t, style, "progress", y + 8);
     for (i, part) in [Common::Progress { value: 0 }, Common::Progress { value: 600 }, Common::ProgressBusy { phase: 120 }].into_iter().enumerate() {
         let x = 100 + i as i32 * 130;
-        draw(t, style, Part::Common(part), [x, y, x + 120, y + 16], N);
+        draw(t, style, Part::Common(part), [x, y, x + 120, y + 15], N);
     }
     for (i, part) in [Common::ProgressRing { value: 0 }, Common::ProgressRing { value: 650 }, Common::ProgressRingBusy { phase: 90 }].into_iter().enumerate() {
         let x = 500 + i as i32 * 40;
@@ -424,8 +526,8 @@ fn controls(t: &mut dyn Target, style: &SevenLike) {
     title(t, style, "slider", y + 10);
     for (i, (_, s)) in states.iter().enumerate() {
         let x = 100 + i as i32 * 92;
-        draw(t, style, Part::Common(Common::SliderTrack { value: 500 }), [x, y + 2, x + 82, y + 18], *s);
-        draw(t, style, Part::Common(Common::SliderThumb), [x + 36, y, x + 47, y + 20], *s);
+        draw(t, style, Part::Common(Common::SliderTrack { value: 500 }), [x, y, x + 82, y + 24], *s);
+        draw(t, style, Part::Common(Common::SliderThumb), [x + 36, y + 1, x + 47, y + 23], *s);
     }
     y += 28;
     // scroll bars: vertical ones side by side, then horizontal
@@ -433,16 +535,16 @@ fn controls(t: &mut dyn Target, style: &SevenLike) {
     for (i, (_, s)) in [("normal", N), ("hot", State::HOT), ("pushed", State::PUSHED), ("disabled", State::DISABLED)].into_iter().enumerate() {
         let x = 100 + i as i32 * 30;
         let v = |part| Part::Scroll { part, vertical: true };
-        draw(t, style, v(ScrollPart::Track), [x, y + 15, x + 16, y + 75], s);
-        draw(t, style, v(ScrollPart::Thumb), [x, y + 22, x + 16, y + 54], s);
-        draw(t, style, v(ScrollPart::ArrowStart), [x, y, x + 16, y + 15], s);
-        draw(t, style, v(ScrollPart::ArrowEnd), [x, y + 75, x + 16, y + 90], s);
+        draw(t, style, v(ScrollPart::Track), [x, y + 16, x + 17, y + 75], s);
+        draw(t, style, v(ScrollPart::Thumb), [x, y + 22, x + 17, y + 54], s);
+        draw(t, style, v(ScrollPart::ArrowStart), [x, y, x + 17, y + 16], s);
+        draw(t, style, v(ScrollPart::ArrowEnd), [x, y + 75, x + 17, y + 91], s);
         let h = |part| Part::Scroll { part, vertical: false };
         let (x, y) = (230, y + i as i32 * 22);
-        draw(t, style, h(ScrollPart::Track), [x + 15, y, x + 125, y + 16], s);
-        draw(t, style, h(ScrollPart::Thumb), [x + 30, y, x + 80, y + 16], s);
-        draw(t, style, h(ScrollPart::ArrowStart), [x, y, x + 15, y + 16], s);
-        draw(t, style, h(ScrollPart::ArrowEnd), [x + 125, y, x + 140, y + 16], s);
+        draw(t, style, h(ScrollPart::Track), [x + 16, y, x + 125, y + 17], s);
+        draw(t, style, h(ScrollPart::Thumb), [x + 30, y, x + 80, y + 17], s);
+        draw(t, style, h(ScrollPart::ArrowStart), [x, y, x + 16, y + 17], s);
+        draw(t, style, h(ScrollPart::ArrowEnd), [x + 125, y, x + 141, y + 17], s);
     }
     draw(t, style, Part::SizeGrip, [372, y + 70, 388, y + 86], N);
     // group box, cards, tooltip, snackbar
@@ -461,24 +563,24 @@ fn controls(t: &mut dyn Target, style: &SevenLike) {
     labelled(t, style, Part::Common(Common::Fab), [670, y + 60, 702, y + 92], N, "fab");
     y += 100;
     // menu, pane and bars
-    draw(t, style, Part::MenuBar, [8, y, 248, y + 22], N);
-    labelled(t, style, Part::MenuItem, [10, y + 1, 56, y + 21], State::SELECTED, "file");
-    labelled(t, style, Part::MenuItem, [58, y + 1, 104, y + 21], N, "edit");
-    let m = [8, y + 22, 178, y + 130];
+    draw(t, style, Part::MenuBar, [8, y, 248, y + 20], N);
+    labelled(t, style, Part::MenuItem, [10, y, 56, y + 19], State::SELECTED, "file");
+    labelled(t, style, Part::MenuItem, [58, y, 104, y + 19], N, "edit");
+    let m = [8, y + 20, 178, y + 119];
     draw(t, style, Part::MenuPopup, m, N);
     for (i, (name, s)) in [("open", N), ("selected", State::SELECTED), ("disabled", State::DISABLED), ("submenu", State::HOT)].into_iter().enumerate() {
-        let y = m[1] + 2 + i as i32 * 24 + if i > 1 { 7 } else { 0 };
-        draw(t, style, Part::MenuItem, [m[0] + 2, y, m[2] - 2, y + 24], s);
+        let y = m[1] + 2 + i as i32 * 22 + if i > 1 { 7 } else { 0 };
+        draw(t, style, Part::MenuItem, [m[0] + 2, y, m[2] - 2, y + 22], s);
         let ink = rgb(style.label(Part::MenuItem, s, c).color);
-        text(t, name, m[0] + 2 + 31 + 8, y + 12, ink);
+        text(t, name, m[0] + 2 + 31 + 8, y + 11, ink);
         if i == 0 || i == 2 {
-            draw(t, style, Part::MenuCheck, [m[0] + 2, y, m[0] + 33, y + 24], s);
+            draw(t, style, Part::MenuCheck, [m[0] + 2, y, m[0] + 33, y + 22], s);
         }
         if i == 3 {
-            draw(t, style, Part::MenuArrow, [m[2] - 20, y, m[2] - 8, y + 24], s);
+            draw(t, style, Part::MenuArrow, [m[2] - 20, y, m[2] - 8, y + 22], s);
         }
     }
-    draw(t, style, Part::MenuSeparator, [m[0] + 2, m[1] + 50, m[2] - 2, m[1] + 57], N);
+    draw(t, style, Part::MenuSeparator, [m[0] + 2, m[1] + 46, m[2] - 2, m[1] + 53], N);
     let p = [260, y, 400, y + 130];
     draw(t, style, Part::Common(Common::SideBar), p, N);
     labelled(t, style, Part::Common(Common::ExpanderHeader), [p[0] + 2, y + 2, p[2] - 4, y + 26], State::OPEN, "favourites");
@@ -493,13 +595,13 @@ fn controls(t: &mut dyn Target, style: &SevenLike) {
     draw(t, style, Part::Common(Common::CommandBar), right, N);
     for (i, (name, s)) in [("organize", N), ("open", State::HOT), ("share", State::PUSHED), ("burn", State::SELECTED)].into_iter().enumerate() {
         let x = 414 + i as i32 * 62;
-        labelled(t, style, Part::Common(Common::Button(ButtonKind::Text)), [x, y + 4, x + 60, y + 28], s, name);
+        labelled(t, style, Part::Common(Common::Button(ButtonKind::Text)), [x, y + 4, x + 60, y + 27], s, name);
     }
     for (i, (name, s)) in [("name", N), ("date", State::HOT), ("size", State::PUSHED)].into_iter().enumerate() {
         let x = 410 + i as i32 * 80;
-        labelled(t, style, Part::Common(Common::ColumnHeader), [x, y + 40, x + 80, y + 62], s, name);
+        labelled(t, style, Part::Common(Common::ColumnHeader(Place::Middle)), [x, y + 40, x + 80, y + 62], s, name);
     }
-    draw(t, style, Part::Common(Common::StatusBar), [410, y + 70, 750, y + 92], N);
+    draw(t, style, Part::Common(Common::StatusBar), [410, y + 70, 750, y + 93], N);
     text(t, "3 items", 416, y + 81, rgb(c[18]));
     draw(t, style, Part::Common(Common::Divider), [410, y + 96, 750, y + 100], N);
     for (i, (name, s)) in [("edge", Bevel::Raised), ("sunken", Bevel::Sunken)].into_iter().enumerate() {
@@ -508,7 +610,7 @@ fn controls(t: &mut dyn Target, style: &SevenLike) {
         text(t, name, x + 10, y + 115, rgb(c[18]));
     }
     draw(t, style, Part::FocusRect, [540, y + 104, 600, y + 126], N);
-    draw(t, style, Part::Common(Common::Dialog), [610, y + 104, 750, y + 130], N);
+    draw(t, style, Part::Common(Common::Dialog { foot: 0 }), [610, y + 104, 750, y + 130], N);
     text(t, "dialog", 660, y + 117, rgb(c[18]));
     y += 140;
     // navigation row on the frame
@@ -587,8 +689,8 @@ fn sheet_of_windows() {
             window(t, &style, [386, y, 748, y + 136], N);
             for (x, s, name) in [(30, State::ACTIVE, ["translucent active", "opaque active", "plain active"]), (404, N, ["translucent inactive", "opaque inactive", "plain inactive"])] {
                 text(t, name[row], x, y + 60, rgb(style.default_colors()[18]));
-                draw(t, &style, Part::Common(Common::Button(ButtonKind::Outlined)), [x, y + 80, x + 80, y + 104], s);
-                draw(t, &style, Part::Common(Common::Button(ButtonKind::Filled)), [x + 88, y + 80, x + 168, y + 104], s);
+                draw(t, &style, Part::Common(Common::Button(ButtonKind::Outlined)), [x, y + 80, x + 75, y + 103], s);
+                draw(t, &style, Part::Common(Common::Button(ButtonKind::Filled)), [x + 82, y + 80, x + 157, y + 103], s);
             }
         }
         // caption buttons in every state
@@ -626,4 +728,55 @@ fn sheet_of_windows() {
         draw(t, &style, Part::Common(Common::Scrim), [138, 740, 260, 820], N);
     });
     check(DIR, "seven-like-windows", &image);
+}
+
+/// The option a drop-down list is on looks as a chosen row (§5), and not as
+/// the item of a menu.
+#[test]
+fn an_option_is_selected_as_a_row() {
+    let style = SevenLike::new(Glass::Opaque);
+    let look = |part, s| {
+        let image = shot(60, 20, 0xFF00FF, |t| draw(t, &style, part, [0, 0, 60, 20], s));
+        (image, style.label(part, s, style.default_colors()).color)
+    };
+    let option = look(Part::MenuItem, State::HOT.with(State::EMPHASIZED));
+    assert!(option == look(Part::Common(Common::ListRow), State::SELECTED));
+    assert!(option != look(Part::MenuItem, State::HOT.with(State::SELECTED)));
+}
+
+/// The buttons of a number field are flat and set apart by lines, as the drop
+/// button, and their arrows have its colour.
+#[test]
+fn spin_buttons_look_as_the_drop_button() {
+    let style = SevenLike::new(Glass::Opaque);
+    let r = [0, 0, 17, 10];
+    let ink = |part| style.label(part, N, style.default_colors()).color;
+    for s in [N, State::HOT, State::PUSHED, State::DISABLED] {
+        let paint = |part| shot(17, 10, 0xFF00FF, |t| draw(t, &style, part, r, s));
+        let drop = paint(Part::DropButton);
+        for up in [true, false] {
+            let part = Part::Common(Common::SpinButton { up });
+            let spin = paint(part);
+            // the line on the left, the face, and the line between the two
+            assert_eq!((spin.at(0, 5), spin.at(2, 1)), (drop.at(0, 5), drop.at(2, 1)), "{s:?} {up}");
+            assert_eq!(spin.at(9, 9), if up { spin.at(0, 5) } else { spin.at(2, 1) }, "{s:?} {up}");
+            assert_eq!(ink(part), ink(Part::DropButton));
+        }
+    }
+}
+
+/// The last column header has nothing to be divided from, its title has the
+/// weight of the theme, and without a surface of the reverse colour the action
+/// of a snackbar has the colour of its message.
+#[test]
+fn headers_and_the_action_of_a_snackbar() {
+    for mut theme in GLASSES.map(SevenLike::new) {
+        assert_last_header(&theme, true);
+        assert_eq!(theme.header_text(), TextRole::Body);
+        for text in [None, Some(Value::Color(0x0012_3456))] {
+            assert!(theme.set_token("uui.color.text", text));
+            let message = theme.label(Part::Common(Common::Snackbar), State::ACTIVE, theme.default_colors()).color;
+            assert_eq!(theme.color(ColorRole::InverseLink), rgb(message), "{} {text:?}", theme.name());
+        }
+    }
 }

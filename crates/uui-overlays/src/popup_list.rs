@@ -6,13 +6,16 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use uui_controls::items::{Pointer, Rows, Track, Typed};
+use uui_controls::items::{Pointer, Rows, Track, Typed, step};
 use uui_controls::{Icon, ListItem, draw_icon};
-use uui_core::shape::intersect;
+use uui_core::shape::contains;
 use uui_core::*;
 
+use crate::corners::{content_pad, lit, row_clips};
+
 /// An open drop-down list. Tells its owner `Select(i)` for a choice and
-/// `Dismiss` when Escape closes it. Indexes are those of the items given.
+/// `Dismiss` when it closes without one. A [`PopupList::passive`] one tells
+/// `Value(i)` when another option is highlighted. Indexes are those of the items given.
 #[derive(Clone, Debug)]
 pub struct PopupList {
     items: Vec<ListItem>,
@@ -52,8 +55,7 @@ impl PopupList {
         self
     }
 
-    /// The highlighted option. An owner that keeps the focus (combo box)
-    /// reopens the list with it.
+    /// The highlighted option.
     pub fn active(mut self, i: Option<usize>) -> PopupList {
         self.active = i.filter(|i| *i < self.items.len());
         self
@@ -65,7 +67,8 @@ impl PopupList {
         self
     }
 
-    /// Never takes the focus: the owner keeps the keyboard.
+    /// Never takes the focus: the owner keeps the keyboard, and sends the
+    /// arrow keys with [`EventCx::tell_owned`].
     pub fn passive(mut self) -> PopupList {
         self.passive = true;
         self
@@ -91,7 +94,7 @@ impl PopupList {
     /// Its rows, as they are scrolled: before the first event, so that the
     /// active option shows.
     fn rows(&self, env: &Env, r: Rect) -> (Rows, ScrollBar) {
-        let rows = |bar: &ScrollBar| Rows::new(env, bar, r, env.style.size(Size::MenuItem), self.items.len(), env.style.size(Size::MenuPad));
+        let rows = |bar: &ScrollBar| Rows::new(env, bar, r, env.row(Size::MenuItem, TextRole::Body), self.items.len(), env.size(Size::MenuPad));
         let mut bar = self.bar;
         if !self.scrolled && let Some(i) = self.active {
             rows(&bar).reveal(&mut bar, i);
@@ -99,24 +102,82 @@ impl PopupList {
         (rows(&bar), bar)
     }
 
+    /// Tells an owner that keeps the focus which option is highlighted, since
+    /// it answers for it to assistive technology and to Enter.
+    fn tell(&self, cx: &mut EventCx<'_>) {
+        if self.passive && let Some(i) = self.active {
+            cx.emit(Action::Value(i as i32));
+        }
+    }
+
     fn mark(&mut self, cx: &mut EventCx<'_>, i: Option<usize>) {
         if let Some(i) = i {
-            self.active = Some(i);
-            self.rows(cx.env, cx.rect).0.reveal(&mut self.bar, i);
-            cx.redraw();
+            let (before, side) = (self.active.replace(i), cx.size(Size::MenuPadX));
+            if before != Some(i) {
+                self.tell(cx);
+            }
+            let rows = self.rows(cx.env, cx.rect).0;
+            rows.reveal(&mut self.bar, i);
+            if rows.same_place(&self.rows(cx.env, cx.rect).0) {
+                before.into_iter().chain([i]).for_each(|i| cx.redraw_in(Self::row(&rows, side, i)));
+            } else {
+                cx.no_ink();
+                cx.redraw();
+            }
         }
+    }
+
+    /// The highlight of row `i`, `side` away from the sides of the popup. It
+    /// goes on under the scroll bar; only the text keeps clear of it.
+    fn row(rows: &Rows, side: i32, i: usize) -> Rect {
+        let q = rows.rect(i);
+        [rows.view[0] + side, q[1], rows.view[2] - side, q[3]]
     }
 
     /// Width of the column of the check mark, or the space before the label.
     fn lead(env: &Env) -> i32 {
         if !env.style.list_check() {
-            return env.style.size(Size::Gap);
+            return env.size(Size::Gap);
         }
-        env.style.size(Size::Icon) + env.style.size(Size::Gap)
+        env.size(Size::Icon) + env.size(Size::Gap)
     }
 
-    /// The enabled option `steps` away, stopping at the ends.
+    /// One option, highlighted in `q`; what it holds goes from `from` to `to`.
+    /// The labels leave room for icons when one has it. The options are menu
+    /// items to the theme: the pointer looks the same over both.
+    fn paint_item(&self, cx: &mut Paint<'_>, i: usize, q: Rect, (from, to): (i32, i32), base: State, has_icons: bool) {
+        let item = &self.items[i];
+        let st = base
+            .when(!item.enabled, State::DISABLED)
+            .when(self.selected == Some(i), State::CHECKED)
+            .when(self.active == Some(i), State::HOT)
+            // it is where the keyboard goes
+            .when(self.active == Some(i) && base.has(State::ACTIVE), State::EMPHASIZED);
+        cx.part(Part::MenuItem, q, st);
+        let color = cx.env.label(Part::MenuItem, st);
+        let (lead, gap, side) = (Self::lead(cx.env), cx.size(Size::Gap), cx.size(Size::Icon));
+        let mut left = from;
+        if self.selected == Some(i) && cx.env.style.list_check() {
+            let color = cx.env.label(Part::MenuCheck, st);
+            draw_icon(cx.target, Icon::Check, [left, q[1], left + lead, q[3]], side * 3 / 4, color, false);
+        }
+        left += lead;
+        if has_icons {
+            if let Some(icon) = item.icon {
+                let size = side.min(q[3] - q[1] - cx.px(2));
+                draw_icon(cx.target, icon, [left, q[1], left + side, q[3]], size, color, false);
+            }
+            left += side + gap;
+        }
+        cx.env.label_text(cx.target, TextRole::Body, Part::MenuItem, st, &item.label, [left, q[1], to - gap, q[3]], Align::Start);
+    }
+
+    /// The enabled option `steps` away, stopping at the ends. Under an editable
+    /// field a single step goes round, as in the "Combobox" pattern.
     fn walk(&self, from: Option<usize>, down: bool, steps: usize) -> Option<usize> {
+        if self.passive && steps == 1 {
+            return step(self.items.len(), from, down, |i| self.items[i].enabled);
+        }
         let mut at = from;
         for _ in 0..steps {
             let next = match (at, down) {
@@ -139,7 +200,7 @@ impl PopupList {
 }
 
 impl Widget for PopupList {
-    fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let mut w = 0;
         let mut icon = 0;
         for i in &self.items {
@@ -148,9 +209,11 @@ impl Widget for PopupList {
                 icon = cx.size(Size::Icon) + cx.size(Size::Gap);
             }
         }
-        let pad = 2 * cx.size(Size::MenuPad);
-        let shown = self.items.len().min(self.max_rows) as i32;
-        (pad + Self::lead(cx.env) + icon + w + 2 * cx.size(Size::Gap) + cx.size(Size::ScrollBar), pad + shown * cx.size(Size::MenuItem))
+        let (pad, side) = (2 * cx.size(Size::MenuPad), 2 * content_pad(cx.env));
+        let (count, row) = (self.items.len().min(self.max_rows) as i32, cx.env.row(Size::MenuItem, TextRole::Body));
+        // beside a field with little room it scrolls, and still shows two
+        let shown = count.min(((max.1 - pad) / row).max(2));
+        (side + Self::lead(cx.env) + icon + w + 2 * cx.size(Size::Gap) + cx.size(Size::ScrollBar), pad + shown * row)
     }
 
     fn focusable(&self) -> bool {
@@ -161,52 +224,47 @@ impl Widget for PopupList {
         true
     }
 
+    fn repaints_items(&self) -> bool {
+        true
+    }
+
     fn paint(&self, cx: &mut Paint<'_>) {
         let r = cx.rect;
         let base = cx.state.only(State::ACTIVE);
         cx.common(Common::PopupList, r, base);
-        let old = cx.target.clip();
-        cx.target.set_clip(intersect(old, [r[0], r[1] + 1, r[2], r[3] - 1]));
-        let (lead, gap, icon_side) = (Self::lead(cx.env), cx.size(Size::Gap), cx.size(Size::Icon));
         let (rows, bar) = self.rows(cx.env, r);
         let has_icons = self.items.iter().any(|i| i.icon.is_some());
-        for i in rows.shown() {
-            let (item, q) = (&self.items[i], rows.rect(i));
-            let st = base.when(!item.enabled, State::DISABLED).when(self.active == Some(i), State::SELECTED.with(State::HOT));
-            cx.common(Common::ListRow, q, st);
-            let color = cx.label(Common::ListRow, st);
-            let side = q[3] - q[1];
-            if self.selected == Some(i) && cx.env.style.list_check() {
-                draw_icon(cx.target, Icon::Check, [q[0], q[1], q[0] + lead, q[3]], icon_side * 3 / 4, color, false);
+        let clips = row_clips(cx.env, Part::Common(Common::PopupList), r, rows.content() > r[3] - r[1]);
+        cx.in_clips(&clips, |cx| {
+            for i in rows.painted(cx.target.clip()) {
+                let (q, free, pad) = (Self::row(&rows, cx.size(Size::MenuPadX), i), rows.rect(i), content_pad(cx.env));
+                let q = lit(cx.env, q, rows.view[2] - free[2]);
+                self.paint_item(cx, i, q, (free[0] + pad, free[2] - pad), base, has_icons);
             }
-            let mut left = q[0] + lead;
-            if has_icons {
-                if let Some(icon) = item.icon {
-                    draw_icon(cx.target, icon, [left, q[1], left + icon_side, q[3]], icon_side.min(side - 2), color, false);
-                }
-                left += icon_side + gap;
-            }
-            cx.label_text(TextRole::Body, Common::ListRow, st, &item.label, [left, q[1], q[2] - gap, q[3]], Align::Start);
-        }
-        cx.target.set_clip(old);
-        bar.paint(cx, r, rows.content());
+        });
+        cx.in_clips(&clips, |cx| bar.paint(cx, r, rows.content()));
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let (rows, bar) = self.rows(cx.env, cx.rect);
         (self.bar, self.scrolled) = (bar, true);
+        self.bar.follow(cx, cx.rect, rows.content(), event);
         if !matches!(event, Event::Key(..) | Event::Tick | Event::Focus(_))
             && let Some(used) = self.bar.event(cx.env, cx.rect, rows.content(), event)
         {
+            cx.no_ink();
             cx.redraw();
             return used;
         }
-        let items = &self.items;
-        if let Some(pointer) = self.track.pointer(cx, event, |x, y| rows.at(x, y).filter(|i| items[*i].enabled)) {
+        let (items, side, before) = (&self.items, cx.size(Size::MenuPadX), self.active);
+        let row = |i| Self::row(&rows, side, i);
+        let at = |x, y| rows.at(x, y).filter(|i| contains(row(*i), x, y) && items[*i].enabled);
+        if let Some(pointer) = self.track.follow(cx, event, at, row) {
             // the last option pointed at stays the active one
-            if self.track.hot.is_some() && self.track.hot != self.active {
+            if self.track.hot.is_some() && self.track.hot != before {
                 self.active = self.track.hot;
-                cx.redraw();
+                before.into_iter().chain(self.active).for_each(|i| cx.redraw_in(row(i)));
+                self.tell(cx);
             }
             if let Pointer::Activate(i) = pointer {
                 self.choose(cx, i);
@@ -230,7 +288,10 @@ impl Widget for PopupList {
                     Key::Enter | Key::Space | Key::Tab => {
                         match self.active {
                             Some(i) => self.choose(cx, i),
-                            None => cx.close(),
+                            None => {
+                                cx.emit(Action::Dismiss);
+                                cx.close();
+                            }
                         }
                         return true;
                     }
@@ -263,14 +324,14 @@ impl Widget for PopupList {
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
         let n = self.items.len() as u32;
-        let rows = self.rows(env, r).0;
+        let (rows, side) = (self.rows(env, r).0, env.size(Size::MenuPadX));
         rows.shown()
             .map(|index| {
                 let mut access = Access::new(Role::ListItem, &self.items[index].label);
                 access.selected = Some(self.selected == Some(index));
                 access.disabled = !self.items[index].enabled;
                 access.position = Some((index as u32 + 1, n));
-                AccessItem { index, rect: rows.rect(index), access }
+                AccessItem { index, rect: Self::row(&rows, side, index), access }
             })
             .collect()
     }

@@ -11,10 +11,12 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use uui_controls::items::{Pointer, Track, Typed, among, step};
+use uui_controls::items::{Pointer, Track, Typed, step};
 use uui_controls::{Icon, draw_icon};
-use uui_core::shape::{contains, intersect};
+use uui_core::shape::centred;
 use uui_core::*;
+
+use crate::corners::{content_pad, lit, row_at, row_clips, seen};
 
 /// One line of a menu, as data: the app declares commands and the menu
 /// presents them.
@@ -94,7 +96,7 @@ pub struct MenuPopup {
     name: String,
 }
 
-/// Smallest width of a menu (our choice).
+/// Smallest width of a menu, in logical pixels (our choice).
 const MIN_WIDTH: i32 = 120;
 
 impl MenuPopup {
@@ -157,38 +159,48 @@ impl MenuPopup {
     }
 
     fn height_of(env: &Env, e: &MenuEntry) -> i32 {
-        env.style.size(if e.separator { Size::MenuSeparator } else { Size::MenuItem })
+        if e.separator { env.size(Size::MenuSeparator) } else { env.row(Size::MenuItem, TextRole::Menu) }
     }
 
     fn content(&self, env: &Env) -> i32 {
-        self.entries.iter().map(|e| Self::height_of(env, e)).sum::<i32>() + 2 * env.style.size(Size::MenuPad)
+        self.entries.iter().map(|e| Self::height_of(env, e)).sum::<i32>() + 2 * env.size(Size::MenuPad)
     }
 
-    /// Rectangle of each entry in a popup at `r`.
+    /// Rectangle of each entry in a popup at `r`: its highlight, which goes on
+    /// under the scroll bar.
     fn rows(&self, env: &Env, r: Rect) -> Vec<Rect> {
-        let pad = env.style.size(Size::MenuPad);
+        let (pad, side) = (env.size(Size::MenuPad), env.size(Size::MenuPadX));
         let content = self.content(env);
-        let right = r[2] - pad - self.bar.thickness(env, r, content);
         let mut y = r[1] + pad - self.bar.offset(r, content);
         self.entries
             .iter()
             .map(|e| {
                 let h = Self::height_of(env, e);
                 y += h;
-                [r[0] + pad, y - h, right, y]
+                [r[0] + side, y - h, r[2] - side, y]
             })
             .collect()
     }
 
+    /// Marks an entry by the keyboard, and scrolls to it.
     fn mark(&mut self, cx: &mut EventCx<'_>, i: Option<usize>) {
-        self.active = i;
+        let before = core::mem::replace(&mut self.active, i);
         if let Some(i) = i {
             let pad = cx.size(Size::MenuPad);
             let top: i32 = self.entries[..i].iter().map(|e| Self::height_of(cx.env, e)).sum::<i32>() + pad;
             let content = self.content(cx.env);
-            self.bar.show(cx.rect, content, top - pad, top + Self::height_of(cx.env, &self.entries[i]) + pad);
+            if self.bar.show(cx.rect, content, top - pad, top + Self::height_of(cx.env, &self.entries[i]) + pad) {
+                cx.no_ink();
+                cx.redraw();
+            }
         }
-        cx.redraw();
+        self.redraw(cx, [before, i]);
+    }
+
+    /// Paints these entries again.
+    fn redraw(&self, cx: &mut EventCx<'_>, which: impl IntoIterator<Item = Option<usize>>) {
+        let rows = self.rows(cx.env, cx.rect);
+        which.into_iter().flatten().for_each(|i| cx.redraw_in(rows[i]));
     }
 
     fn open(&mut self, cx: &mut EventCx<'_>, i: usize, keyboard: bool) {
@@ -206,8 +218,8 @@ impl MenuPopup {
         let pad = cx.size(Size::MenuPad);
         cx.close_owned();
         cx.open(sub, Layer { anchor: Anchor::Beside([cx.rect[0], r[1] - pad, cx.rect[2], r[3]]), modal: false, light: true, takes_focus: true });
-        self.open_sub = Some(i);
-        cx.redraw();
+        let before = self.open_sub.replace(i);
+        self.redraw(cx, [before, Some(i)]);
     }
 
     fn choose(&mut self, cx: &mut EventCx<'_>, i: usize, keyboard: bool) {
@@ -268,6 +280,49 @@ impl MenuPopup {
         true
     }
 
+    /// One entry at `q`; what it holds keeps clear of the last `bar` pixels.
+    fn paint_entry(&self, cx: &mut Paint<'_>, i: usize, q: Rect, bar: i32, base: State) {
+        let e = &self.entries[i];
+        if e.separator {
+            cx.part(Part::MenuSeparator, [q[0], q[1], q[2] - bar, q[3]], base);
+            return;
+        }
+        let st = base
+            .when(!e.enabled, State::DISABLED)
+            .when(self.active == Some(i) || self.open_sub == Some(i), State::SELECTED.with(State::HOT))
+            .when(self.open_sub == Some(i), State::OPEN);
+        cx.part(Part::MenuItem, lit(cx.env, q, bar), st);
+        let color = cx.env.label(Part::MenuItem, st);
+        let (gap, edge, height) = (cx.size(Size::Gap), cx.px(2), q[3] - q[1]);
+        // what the row holds, wherever its highlight ends
+        let inset = content_pad(cx.env) - cx.size(Size::MenuPadX);
+        let (left, right) = (q[0] + inset, q[2] - inset - bar);
+        let start = left + cx.size(Size::MenuLead);
+        let lead = [left, q[1], start, q[3]];
+        if e.checked == Some(true) {
+            let mark = centred(lead, (start - left).min(height) - 2 * edge, height - 2 * edge);
+            if !cx.try_part(Part::MenuCheck, mark, st.with(State::CHECKED)) {
+                draw_icon(cx.target, Icon::Check, mark, mark[2] - mark[0] - edge, color, false);
+            }
+        } else if let Some(icon) = e.icon {
+            let size = cx.size(Size::Icon).min(height - edge);
+            draw_icon(cx.target, icon, lead, size, color, false);
+        }
+        let end = right - if e.submenu.is_empty() { gap } else { height };
+        let text = [start, q[1], end, q[3]];
+        cx.env.label_text(cx.target, TextRole::Menu, Part::MenuItem, st, &e.label, text, Align::Start);
+        if let Some(s) = &e.shortcut {
+            let dim = if st.has(State::SELECTED) || !e.enabled { color } else { cx.color(ColorRole::TextDim) };
+            cx.text(TextRole::Menu, s, text, Align::End, dim);
+        }
+        if !e.submenu.is_empty() {
+            let column = [end, q[1], right, q[3]];
+            if !cx.try_part(Part::MenuArrow, shape::inset(column, 2 * edge), st) {
+                draw_icon(cx.target, Icon::Right, column, height - 2 * edge, color, false);
+            }
+        }
+    }
+
     fn accessible(&self, i: usize) -> Access {
         let e = &self.entries[i];
         let mut a = Access::new(Role::MenuItem, &e.label);
@@ -280,7 +335,7 @@ impl MenuPopup {
 }
 
 impl Widget for MenuPopup {
-    fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let (mut label, mut short, mut arrow) = (0, 0, 0);
         for e in &self.entries {
             label = label.max(cx.env.width(TextRole::Menu, &e.label));
@@ -291,11 +346,20 @@ impl Widget for MenuPopup {
                 arrow = cx.size(Size::MenuItem);
             }
         }
-        let w = 2 * cx.size(Size::MenuPad) + cx.size(Size::MenuLead) + label + short + arrow + 2 * cx.size(Size::Gap);
-        (w.max(MIN_WIDTH), self.content(cx.env))
+        let w = 2 * content_pad(cx.env) + cx.size(Size::MenuLead) + label + short + arrow + 2 * cx.size(Size::Gap);
+        // beside a button with little room it scrolls, and still shows two
+        let least = 2 * (cx.env.row(Size::MenuItem, TextRole::Menu) + cx.size(Size::MenuPad));
+        let content = self.content(cx.env);
+        let height = content.min(max.1.max(least));
+        let bar = if content > height { cx.size(Size::ScrollBar) } else { 0 };
+        (w.max(cx.px(MIN_WIDTH)) + bar, height)
     }
 
     fn focusable(&self) -> bool {
+        true
+    }
+
+    fn repaints_items(&self) -> bool {
         true
     }
 
@@ -304,64 +368,35 @@ impl Widget for MenuPopup {
         let base = cx.state.only(State::ACTIVE);
         cx.part(Part::MenuPopup, r, base);
         let content = self.content(cx.env);
-        let (lead, gap, pad) = (cx.size(Size::MenuLead), cx.size(Size::Gap), cx.size(Size::MenuPad));
-        let old = cx.target.clip();
-        cx.target.set_clip(intersect(old, [r[0], r[1] + pad.min(1), r[2], r[3] - pad.min(1)]));
-        for (i, (e, q)) in self.entries.iter().zip(self.rows(cx.env, r)).enumerate() {
-            if e.separator {
-                cx.part(Part::MenuSeparator, q, base);
-                continue;
-            }
-            let st = base
-                .when(!e.enabled, State::DISABLED)
-                .when(self.active == Some(i) || self.open_sub == Some(i), State::SELECTED.with(State::HOT))
-                .when(e.checked == Some(true), State::CHECKED)
-                .when(self.open_sub == Some(i), State::OPEN);
-            cx.part(Part::MenuItem, q, st.without(State::CHECKED));
-            let color = cx.env.label(Part::MenuItem, st.without(State::CHECKED));
-            let side = q[3] - q[1];
-            let mark = [q[0], q[1], q[0] + lead.min(q[2] - q[0]), q[3]];
-            if e.checked == Some(true) {
-                let inset = [mark[0] + (lead - side).max(0) / 2 + 2, q[1] + 2, mark[0] + (lead + side).min(2 * lead) / 2 - 2, q[3] - 2];
-                if !cx.try_part(Part::MenuCheck, inset, st) {
-                    draw_icon(cx.target, Icon::Check, inset, side - 6, color, false);
-                }
-            } else if let Some(icon) = e.icon {
-                let size = cx.size(Size::Icon).min(side - 2);
-                draw_icon(cx.target, icon, mark, size, color, false);
-            }
-            let arrow = if e.submenu.is_empty() { gap } else { side };
-            let end = q[2] - arrow;
-            let text = [q[0] + lead, q[1], end, q[3]];
-            cx.env.label_text(cx.target, TextRole::Menu, Part::MenuItem, st.without(State::CHECKED), &e.label, text, Align::Start);
-            if let Some(s) = &e.shortcut {
-                let dim = if st.has(State::SELECTED) || !e.enabled { color } else { cx.color(ColorRole::TextDim) };
-                cx.text(TextRole::Menu, s, text, Align::End, dim);
-            }
-            if !e.submenu.is_empty() {
-                let box_ = [end, q[1], q[2], q[3]];
-                let inner = [box_[0] + 4, box_[1] + 4, box_[2] - 4, box_[3] - 4];
-                if !cx.try_part(Part::MenuArrow, inner, st) {
-                    draw_icon(cx.target, Icon::Right, box_, side - 4, color, false);
+        let rows = self.rows(cx.env, r);
+        let bar = self.bar.thickness(cx.env, r, content);
+        let clips = row_clips(cx.env, Part::MenuPopup, r, bar > 0);
+        cx.in_clips(&clips, |cx| {
+            for (i, q) in rows.iter().enumerate() {
+                if seen(cx, *q) {
+                    self.paint_entry(cx, i, *q, bar, base);
                 }
             }
-        }
-        cx.target.set_clip(old);
-        self.bar.paint(cx, r, content);
+        });
+        cx.in_clips(&clips, |cx| self.bar.paint(cx, r, content));
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let content = self.content(cx.env);
+        self.bar.follow(cx, cx.rect, content, event);
         if let Some(used) = self.bar.event(cx.env, cx.rect, content, event)
             && !matches!(event, Event::Key(..))
         {
+            cx.no_ink();
             cx.redraw();
             return used;
         }
         let rows = self.rows(cx.env, cx.rect);
-        let (view, entries) = (cx.rect, &self.entries);
-        let at = |x, y| if contains(view, x, y) { among(&rows)(x, y).filter(|i| !entries[*i].separator) } else { None };
-        if let Some(pointer) = self.track.pointer(cx, event, at) {
+        let ([x0, y0, x1, y1], entries) = (cx.rect, &self.entries);
+        let view = [x0, y0, x1 - self.bar.thickness(cx.env, cx.rect, content), y1];
+        let at = |x, y| row_at(view, &rows, x, y).filter(|i| !entries[*i].separator);
+        if let Some(pointer) = self.track.follow(cx, event, at, |i| rows[i]) {
+            let before = [self.active, self.open_sub];
             match (pointer, self.track.hot) {
                 (Pointer::Down(i), _) => {
                     self.active = Some(i);
@@ -375,12 +410,15 @@ impl Widget for MenuPopup {
                     }
                     self.active = Some(i);
                     self.open(cx, i, false);
-                    cx.redraw();
                 }
                 _ => {}
             }
             if event == Event::Leave && self.open_sub.is_none() {
                 self.active = None;
+            }
+            let now = [self.active, self.open_sub];
+            if now != before {
+                self.redraw(cx, before.into_iter().chain(now));
             }
             return true;
         }
@@ -401,13 +439,15 @@ impl Widget for MenuPopup {
             }
             Event::Layer(action) => {
                 match action {
-                    Action::Dismiss => self.open_sub = None,
+                    Action::Dismiss => {
+                        let closed = self.open_sub.take();
+                        self.redraw(cx, [closed]);
+                    }
                     other => {
                         cx.emit(other);
                         cx.close();
                     }
                 }
-                cx.redraw();
                 true
             }
             _ => false,
@@ -498,11 +538,11 @@ impl MenuButton {
 impl Widget for MenuButton {
     fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
         if self.overflow {
-            let side = cx.size(Size::IconButton);
-            return (side, side);
+            return (cx.size(Size::IconButtonWidth), cx.size(Size::IconButton));
         }
-        let icon = if self.icon.is_some() { cx.size(Size::Icon) + cx.size(Size::Gap) } else { 0 };
-        let w = icon + cx.env.width(TextRole::Button, &self.label) + 2 * cx.size(Size::ButtonPad) + cx.size(Size::Icon);
+        let side = cx.size(Size::ButtonIcon);
+        let icon = if self.icon.is_some() { side + cx.size(Size::ButtonGap) } else { 0 };
+        let w = icon + cx.env.width(TextRole::Button, &self.label) + 2 * cx.size(Size::ButtonPad) + side;
         (w.max(cx.size(Size::ButtonMin)), cx.size(Size::Button))
     }
 
@@ -516,20 +556,21 @@ impl Widget for MenuButton {
         let part = self.part();
         cx.common(part, r, st);
         let color = cx.label(part, st);
-        let side = cx.size(Size::Icon);
         if self.overflow {
+            let side = cx.size(Size::IconButtonIcon);
             draw_icon(cx.target, self.icon.unwrap_or(Icon::More), cx.env.content(Part::Common(part), r, st), side, color, false);
             return;
         }
-        let pad = cx.size(Size::ButtonPad);
+        let (pad, side) = (cx.size(Size::ButtonPad), cx.size(Size::ButtonIcon));
         let mut left = r[0] + pad;
         if let Some(icon) = self.icon {
             draw_icon(cx.target, icon, [left, r[1], left + side, r[3]], side, color, false);
-            left += side + cx.size(Size::Gap);
+            left += side + cx.size(Size::ButtonGap);
         }
         let mark = [r[2] - pad / 2 - side, r[1], r[2] - pad / 2, r[3]];
         cx.label_text(TextRole::Button, part, st, &self.label, [left, r[1], mark[0], r[3]], Align::Centre);
-        draw_icon(cx.target, Icon::Chevron, mark, side - 4, color, false);
+        let size = side - cx.px(4);
+        draw_icon(cx.target, Icon::Chevron, mark, size, color, false);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {

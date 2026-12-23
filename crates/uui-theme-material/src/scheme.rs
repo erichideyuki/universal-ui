@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Colour schemes, as `0x00RRGGBB`. Copied from our own `poc/janela/src/lite_colors.rs` (the "Material colour
-//! calculation" row, HCT), which was generated from the mockup's colour code. Not edited by hand.
+//! The reference palettes (`md.ref.palette.*`), as `0x00RRGGBB`, one per seed. Not edited by hand: `ORIGEM.md` says
+//! where they come from.
 
-/// A seed colour: one of the schemes computed beforehand (no floating point at run time).
+/// A seed colour: one of the palettes computed beforehand (no floating point at run time).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Seed {
     #[default]
-    /// `#415f91` (`Azul` in the proof of concept).
+    /// `#415f91`.
     Blue,
-    /// `#2e7d32` (`Verde` in the proof of concept).
+    /// `#2e7d32`.
     Green,
-    /// `#b3261e` (`Vermelho` in the proof of concept).
+    /// `#b3261e`.
     Red,
-    /// `#6750a4` (`Roxo` in the proof of concept).
+    /// `#6750a4`: the baseline scheme Material publishes.
     Purple,
-    /// `#c75b12` (`Laranja` in the proof of concept).
+    /// `#c75b12`.
     Orange,
-    /// `#00696d` (`Petroleo` in the proof of concept).
+    /// `#00696d`.
     Teal,
 }
 
@@ -36,76 +36,66 @@ impl Seed {
     }
 }
 
-/// The colour roles of Material 3 that the theme uses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Scheme {
-    /// `primary`.
-    pub primary: u32,
-    /// `on-primary`.
-    pub on_primary: u32,
-    /// `primary-container`.
-    pub primary_container: u32,
-    /// `on-primary-container`.
-    pub on_primary_container: u32,
-    /// `secondary-container`.
-    pub secondary_container: u32,
-    /// `on-secondary-container`.
-    pub on_secondary_container: u32,
-    /// `surface`.
-    pub surface: u32,
-    /// `surface-low`.
-    pub surface_low: u32,
-    /// `surface-container`.
-    pub surface_container: u32,
-    /// `surface-high`.
-    pub surface_high: u32,
-    /// `surface-highest`.
-    pub surface_highest: u32,
-    /// `on-surface`.
-    pub on_surface: u32,
-    /// `on-surface-variant`.
-    pub on_surface_variant: u32,
-    /// `outline`.
-    pub outline: u32,
-    /// `outline-variant`.
-    pub outline_variant: u32,
-    /// `error`.
-    pub error: u32,
-    /// `on-error`.
-    pub on_error: u32,
-}
+/// Tones kept: 10, 20, 30, 40, 80, 90 and 100 of primary, secondary, tertiary and error; 0, 4, 6, 10, 12, 17, 20, 22,
+/// 24, 87, 90, 92, 94, 95, 96, 98 and 100 of neutral; 30, 50, 60, 80 and 90 of neutral variant. They are the first
+/// tokens of the table in `tokens.rs`, in the same order.
+pub(crate) const TONES: usize = 4 * 7 + 17 + 5;
 
-/// `SCHEMES[seed][dark]`.
+/// `PALETTES[seed]`.
 #[rustfmt::skip]
-pub static SCHEMES: [[Scheme; 2]; 6] = [
+pub(crate) static PALETTES: [[u32; TONES]; 6] = [
     // Blue
     [
-        Scheme { primary: 0x415F91, on_primary: 0xFFFFFF, primary_container: 0xD6E3FF, on_primary_container: 0x001A46, secondary_container: 0xDAE2F9, on_secondary_container: 0x131C2B, surface: 0xFDFBFF, surface_low: 0xF3F3FA, surface_container: 0xEDEDF4, surface_high: 0xE7E8EE, surface_highest: 0xE2E2E9, on_surface: 0x191C20, on_surface_variant: 0x44474E, outline: 0x74777F, outline_variant: 0xC4C6D0, error: 0xBA1A1A, on_error: 0xFFFFFF },
-        Scheme { primary: 0xAAC7FF, on_primary: 0x0A305F, primary_container: 0x274777, on_primary_container: 0xD6E3FF, secondary_container: 0x3E4759, on_secondary_container: 0xDAE2F9, surface: 0x1D2024, surface_low: 0x191C20, surface_container: 0x111318, surface_high: 0x282A2F, surface_highest: 0x33353A, on_surface: 0xE2E2E9, on_surface_variant: 0xC4C6D0, outline: 0x8E9099, outline_variant: 0x44474E, error: 0xFFB3AA, on_error: 0x6C0001 },
+        0x001B3E, 0x0A305F, 0x274777, 0x415F91, 0xAAC7FF, 0xD6E3FF, 0xFFFFFF,
+        0x131C2B, 0x283141, 0x3E4759, 0x565F71, 0xBEC6DC, 0xDAE2F9, 0xFFFFFF,
+        0x28132E, 0x3F2844, 0x573E5C, 0x6F5575, 0xDCBCE0, 0xF9D8FD, 0xFFFFFF,
+        0x410002, 0x690005, 0x93000A, 0xBA1A1A, 0xFFB4AB, 0xFFDAD6, 0xFFFFFF,
+        0x000000, 0x0C0E13, 0x111318, 0x191C20, 0x1D2024, 0x282A2F, 0x2E3036, 0x33353A, 0x37393E, 0xD9D9E0, 0xE2E2E9, 0xE7E8EE, 0xEDEDF4, 0xF0F0F7, 0xF3F3FA, 0xF9F9FF, 0xFFFFFF,
+        0x44474E, 0x74777F, 0x8E9099, 0xC4C6D0, 0xE0E2EC,
     ],
     // Green
     [
-        Scheme { primary: 0x3C6939, on_primary: 0xFFFFFF, primary_container: 0xBCF0B4, on_primary_container: 0x002200, secondary_container: 0xD6E8CE, on_secondary_container: 0x111F0F, surface: 0xFAFDF4, surface_low: 0xF1F5EB, surface_container: 0xECEFE6, surface_high: 0xE6E9E0, surface_highest: 0xE0E4DB, on_surface: 0x191D17, on_surface_variant: 0x424940, outline: 0x72796F, outline_variant: 0xC2C9BD, error: 0xBA1A1A, on_error: 0xFFFFFF },
-        Scheme { primary: 0xA1D39A, on_primary: 0x0A390F, primary_container: 0x245024, on_primary_container: 0xBCF0B4, secondary_container: 0x3B4B38, on_secondary_container: 0xD6E8CE, surface: 0x1D211B, surface_low: 0x191D17, surface_container: 0x10140F, surface_high: 0x272B25, surface_highest: 0x323630, on_surface: 0xE0E4DB, on_surface_variant: 0xC2C9BD, outline: 0x8C9388, outline_variant: 0x424940, error: 0xFFB3AA, on_error: 0x6C0001 },
+        0x002204, 0x0A390F, 0x245024, 0x3C6939, 0xA1D39A, 0xBCF0B4, 0xFFFFFF,
+        0x111F0F, 0x253423, 0x3B4B38, 0x52634F, 0xBACCB3, 0xD6E8CE, 0xFFFFFF,
+        0x002023, 0x00363B, 0x1F4D52, 0x38656A, 0xA0CFD4, 0xBCEBF0, 0xFFFFFF,
+        0x410002, 0x690005, 0x93000A, 0xBA1A1A, 0xFFB4AB, 0xFFDAD6, 0xFFFFFF,
+        0x000000, 0x0B0F0A, 0x10140F, 0x191D17, 0x1D211B, 0x272B25, 0x2D322C, 0x323630, 0x363A34, 0xD8DBD2, 0xE0E4DB, 0xE6E9E0, 0xECEFE6, 0xEFF2E9, 0xF1F5EB, 0xF7FBF1, 0xFFFFFF,
+        0x424940, 0x72796F, 0x8C9388, 0xC2C9BD, 0xDEE5D8,
     ],
     // Red
     [
-        Scheme { primary: 0x904A42, on_primary: 0xFFFFFF, primary_container: 0xFFDAD5, on_primary_container: 0x3B0906, secondary_container: 0xFFDAD5, on_secondary_container: 0x2C1512, surface: 0xFCFCFC, surface_low: 0xFFF0EE, surface_container: 0xFCEAE7, surface_high: 0xF7E4E1, surface_highest: 0xF1DEDC, on_surface: 0x231918, on_surface_variant: 0x534341, outline: 0x857370, outline_variant: 0xD8C2BE, error: 0xBA1A1A, on_error: 0xFFFFFF },
-        Scheme { primary: 0xFFB4A9, on_primary: 0x561E18, primary_container: 0x73342C, on_primary_container: 0xFFDAD5, secondary_container: 0x5D3F3B, on_secondary_container: 0xFFDAD5, surface: 0x271D1C, surface_low: 0x231918, surface_container: 0x1A1110, surface_high: 0x322826, surface_highest: 0x3D3231, on_surface: 0xF1DEDC, on_surface_variant: 0xD8C2BE, outline: 0xA08C89, outline_variant: 0x534341, error: 0xFFB3AA, on_error: 0x6C0001 },
+        0x3B0906, 0x561E18, 0x73342C, 0x904A42, 0xFFB4AA, 0xFFDAD5, 0xFFFFFF,
+        0x2C1512, 0x442926, 0x5D3F3B, 0x775652, 0xE7BDB7, 0xFFDAD5, 0xFFFFFF,
+        0x261A00, 0x3E2E04, 0x574419, 0x705C2E, 0xDFC38C, 0xFCDFA6, 0xFFFFFF,
+        0x410002, 0x690005, 0x93000A, 0xBA1A1A, 0xFFB4AB, 0xFFDAD6, 0xFFFFFF,
+        0x000000, 0x140C0B, 0x1A1110, 0x231918, 0x271D1C, 0x322826, 0x392E2C, 0x3D3231, 0x423735, 0xE8D6D3, 0xF1DEDC, 0xF7E4E1, 0xFCEAE7, 0xFFEDEA, 0xFFF0EE, 0xFFF8F7, 0xFFFFFF,
+        0x534341, 0x857370, 0xA08C89, 0xD8C2BE, 0xF5DDDA,
     ],
-    // Purple
+    // Purple: the published baseline
     [
-        Scheme { primary: 0x65558F, on_primary: 0xFFFFFF, primary_container: 0xE9DDFF, on_primary_container: 0x201047, secondary_container: 0xE8DEF8, on_secondary_container: 0x1E192B, surface: 0xFCFCFC, surface_low: 0xF8F2FA, surface_container: 0xF2ECF4, surface_high: 0xECE6EE, surface_highest: 0xE6E0E9, on_surface: 0x1D1B20, on_surface_variant: 0x49454E, outline: 0x7A757F, outline_variant: 0xCAC4CF, error: 0xBA1A1A, on_error: 0xFFFFFF },
-        Scheme { primary: 0xCFBDFE, on_primary: 0x36275D, primary_container: 0x4D3D75, on_primary_container: 0xE9DDFF, secondary_container: 0x4A4458, on_secondary_container: 0xE8DEF8, surface: 0x211F24, surface_low: 0x1D1B20, surface_container: 0x141218, surface_high: 0x2B292F, surface_highest: 0x36343A, on_surface: 0xE6E0E9, on_surface_variant: 0xCAC4CF, outline: 0x948F99, outline_variant: 0x49454E, error: 0xFFB3AA, on_error: 0x6C0001 },
+        0x21005D, 0x381E72, 0x4F378B, 0x6750A4, 0xD0BCFF, 0xEADDFF, 0xFFFFFF,
+        0x1D192B, 0x332D41, 0x4A4458, 0x625B71, 0xCCC2DC, 0xE8DEF8, 0xFFFFFF,
+        0x31111D, 0x492532, 0x633B48, 0x7D5260, 0xEFB8C8, 0xFFD8E4, 0xFFFFFF,
+        0x410E0B, 0x601410, 0x8C1D18, 0xB3261E, 0xF2B8B5, 0xF9DEDC, 0xFFFFFF,
+        0x000000, 0x0F0D13, 0x141218, 0x1D1B20, 0x211F26, 0x2B2930, 0x322F35, 0x36343B, 0x3B383E, 0xDED8E1, 0xE6E0E9, 0xECE6F0, 0xF3EDF7, 0xF5EFF7, 0xF7F2FA, 0xFEF7FF, 0xFFFFFF,
+        0x49454F, 0x79747E, 0x938F99, 0xCAC4D0, 0xE7E0EC,
     ],
     // Orange
     [
-        Scheme { primary: 0x8D4E2A, on_primary: 0xFFFFFF, primary_container: 0xFFDBCA, on_primary_container: 0x380D00, secondary_container: 0xFFDBCA, on_secondary_container: 0x2B160B, surface: 0xFCFCFC, surface_low: 0xFFF1EB, surface_container: 0xFCEAE3, surface_high: 0xF6E5DD, surface_highest: 0xF0DFD8, on_surface: 0x221A15, on_surface_variant: 0x52443D, outline: 0x85736C, outline_variant: 0xD7C2B9, error: 0xBA1A1A, on_error: 0xFFFFFF },
-        Scheme { primary: 0xFFB690, on_primary: 0x542202, primary_container: 0x703715, on_primary_container: 0xFFDBCA, secondary_container: 0x5C4032, on_secondary_container: 0xFFDBCA, surface: 0x271E19, surface_low: 0x221A15, surface_container: 0x1A120E, surface_high: 0x322823, surface_highest: 0x3D332E, on_surface: 0xF0DFD8, on_surface_variant: 0xD7C2B9, outline: 0xA08D84, outline_variant: 0x52443D, error: 0xFFB3AA, on_error: 0x6C0001 },
+        0x341100, 0x542202, 0x703715, 0x8D4E2A, 0xFFB690, 0xFFDBCB, 0xFFFFFF,
+        0x2B160B, 0x432B1E, 0x5C4032, 0x765848, 0xE6BEAB, 0xFFDBCB, 0xFFFFFF,
+        0x1F1C00, 0x353107, 0x4C481C, 0x646032, 0xCFC890, 0xEBE4AA, 0xFFFFFF,
+        0x410002, 0x690005, 0x93000A, 0xBA1A1A, 0xFFB4AB, 0xFFDAD6, 0xFFFFFF,
+        0x000000, 0x140C09, 0x1A120E, 0x221A15, 0x271E19, 0x322823, 0x382E2A, 0x3D332E, 0x413732, 0xE8D7CF, 0xF0DFD8, 0xF6E5DD, 0xFCEAE3, 0xFFEDE6, 0xFFF1EB, 0xFFF8F6, 0xFFFFFF,
+        0x52443D, 0x85736C, 0xA08D84, 0xD7C2B9, 0xF4DED4,
     ],
     // Teal
     [
-        Scheme { primary: 0x00696E, on_primary: 0xFFFFFF, primary_container: 0x9CF1F5, on_primary_container: 0x002123, secondary_container: 0xCCE8E9, on_secondary_container: 0x041F20, surface: 0xF7FDFD, surface_low: 0xEFF5F5, surface_container: 0xE9EFEF, surface_high: 0xE3E9E9, surface_highest: 0xDDE4E3, on_surface: 0x161D1D, on_surface_variant: 0x3F4949, outline: 0x6F7979, outline_variant: 0xBEC8C9, error: 0xBA1A1A, on_error: 0xFFFFFF },
-        Scheme { primary: 0x80D4D8, on_primary: 0x00373A, primary_container: 0x005053, on_primary_container: 0x9CF1F5, secondary_container: 0x324B4C, on_secondary_container: 0xCCE8E9, surface: 0x1A2121, surface_low: 0x161D1D, surface_container: 0x0E1415, surface_high: 0x252B2B, surface_highest: 0x303636, on_surface: 0xDDE4E3, on_surface_variant: 0xBEC8C9, outline: 0x899393, outline_variant: 0x3F4949, error: 0xFFB3AA, on_error: 0x6C0001 },
+        0x002021, 0x003739, 0x004F52, 0x00696D, 0x80D4D8, 0x9CF1F5, 0xFFFFFF,
+        0x041F21, 0x1B3436, 0x324B4C, 0x4A6364, 0xB1CCCD, 0xCCE8E9, 0xFFFFFF,
+        0x071C36, 0x1F314C, 0x364764, 0x4E5F7D, 0xB5C7E9, 0xD5E3FF, 0xFFFFFF,
+        0x410002, 0x690005, 0x93000A, 0xBA1A1A, 0xFFB4AB, 0xFFDAD6, 0xFFFFFF,
+        0x000000, 0x090F10, 0x0E1415, 0x161D1D, 0x1A2121, 0x252B2B, 0x2B3232, 0x303636, 0x343A3B, 0xD5DBDB, 0xDDE4E3, 0xE3E9E9, 0xE9EFEF, 0xECF2F2, 0xEFF5F5, 0xF4FBFA, 0xFFFFFF,
+        0x3F4949, 0x6F7979, 0x899393, 0xBEC8C9, 0xDAE4E5,
     ],
 ];

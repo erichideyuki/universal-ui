@@ -49,10 +49,11 @@ impl Expander {
     }
 
     fn header_height(env: &Env) -> i32 {
-        env.style.size(Size::SideItem).max(env.line(TextRole::Strong))
+        env.row(Size::ExpanderHeader, TextRole::Strong)
     }
 
     fn body(env: &Env) -> Flex {
+        // a `Flex` takes logical pixels, and converts them
         Flex::column().pad(env.style.size(Size::CardPad)).gap(env.style.size(Size::Gap))
     }
 
@@ -77,7 +78,7 @@ impl Widget for Expander {
             return (title.min(max.0), head);
         }
         // the width does not change when the panel opens
-        let (w, h) = Expander::body(cx.env).measure(cx, (max.0, (max.1 - head).max(0)));
+        let (w, h) = Expander::body(cx.env).measure(cx, (max.0, crate::left(max.1, head)));
         (w.max(title).min(max.0), head + if self.open { h } else { 0 })
     }
 
@@ -103,14 +104,16 @@ impl Widget for Expander {
         let mark = [head[2] - pad - side, head[1], head[2] - pad, head[3]];
         cx.label_text(TextRole::Strong, Common::ExpanderHeader, state, &self.title, [head[0] + pad, head[1], mark[0] - pad, head[3]], Align::Start);
         // themes cannot draw icons, so the mark is the component's
-        let color = cx.label(Common::ExpanderHeader, state);
+        let color = cx.env.style.expander_icon(state).unwrap_or_else(|| cx.label(Common::ExpanderHeader, state));
         draw_icon(cx.target, if self.open { Icon::Up } else { Icon::Chevron }, mark, side, color, false);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let head = Expander::header(cx.env, cx.rect);
         let on_head = |x, y| shape::contains(head, x, y).then_some(());
-        if let Some(pointer) = self.track.pointer(cx, event, on_head) {
+        // the theme may paint around the header too
+        let reach = shape::inset(head, -cx.env.spill());
+        if let Some(pointer) = self.track.follow(cx, event, on_head, |()| reach) {
             if let Pointer::Activate(()) = pointer {
                 self.set(cx, !self.open);
             }
@@ -123,7 +126,12 @@ impl Widget for Expander {
             Event::Item(_) => self.set(cx, !self.open),
             _ => return false,
         }
-        cx.redraw();
+        cx.redraw_in(reach);
+        true
+    }
+
+    /// The body stays as it is while the header changes.
+    fn repaints_items(&self) -> bool {
         true
     }
 
@@ -132,6 +140,11 @@ impl Widget for Expander {
     }
 
     fn clips(&self) -> bool {
+        true
+    }
+
+    /// Some themes draw the body as a card.
+    fn card_under(&self, _: &Env, _: Rect, _: NodeId) -> bool {
         true
     }
 

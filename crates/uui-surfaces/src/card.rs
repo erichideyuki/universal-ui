@@ -6,7 +6,7 @@ use alloc::string::String;
 
 use uui_controls::items::press;
 use uui_core::{
-    Access, Action, Arrange, CardKind, Common, Cursor, Event, EventCx, Extent, Flex, Measure, Paint, Rect, Role, Size, Widget,
+    Access, Action, Arrange, CardKind, Common, Cursor, Env, Event, EventCx, Extent, Flex, Measure, NodeId, Paint, Rect, Role, Size, Widget,
 };
 
 /// A surface with its children in a column.
@@ -39,35 +39,41 @@ impl Card {
         self.name(name)
     }
 
-    /// Space inside the border; `Size::CardPad` by default.
+    /// Space inside the border, in logical pixels; `Size::CardPad` by default.
     pub fn pad(mut self, pad: i32) -> Card {
         self.pad = Some(pad);
         self
     }
 
-    /// Space between children; `Size::Gap` by default.
+    /// Space between children, in logical pixels; `Size::Gap` by default.
     pub fn gap(mut self, gap: i32) -> Card {
         self.gap = Some(gap);
         self
     }
 
-    fn column(&self, size: impl Fn(Size) -> i32) -> Flex {
+    fn column(&self, env: &Env) -> Flex {
+        // a `Flex` takes logical pixels, and converts them
+        let size = |s| env.style.size(s);
         Flex::column().pad(self.pad.unwrap_or_else(|| size(Size::CardPad))).gap(self.gap.unwrap_or_else(|| size(Size::Gap)))
     }
 }
 
 impl Widget for Card {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        self.column(|s| cx.size(s)).measure(cx, max)
+        self.column(cx.env).measure(cx, max)
     }
 
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
-        self.column(|s| cx.size(s)).arrange(cx, r);
+        self.column(cx.env).arrange(cx, r);
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let state = if self.clickable { cx.state } else { cx.state.at_rest() };
         cx.common(Common::Card(self.kind), cx.rect, state);
+    }
+
+    fn card_under(&self, _: &Env, _: Rect, _: NodeId) -> bool {
+        true
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {

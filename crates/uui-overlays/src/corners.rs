@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Where the rows of a popup go in it, and what of them its corners cut.
+
+use alloc::vec::Vec;
+
+use uui_core::shape::{Corners, contains, intersect, is_empty};
+use uui_core::*;
+
+/// Space between the edge of a popup and what its rows hold. It does not
+/// change when the highlight goes from edge to edge.
+pub(crate) fn content_pad(env: &Env) -> i32 {
+    env.size(Size::MenuPad).max(env.size(Size::MenuPadX))
+}
+
+/// Where the rows of the popup `part` at `r` may paint: inside the border the
+/// theme has at the sides ([`Theme::content`]), and out of its round corners
+/// when a row gets that far. `scrolled` rows reach the top and the bottom.
+pub(crate) fn row_clips(env: &Env, part: Part, r: Rect, scrolled: bool) -> Vec<Rect> {
+    let (pad, side, line) = (env.size(Size::MenuPad), env.size(Size::MenuPadX), env.stroke(1));
+    let inner = env.content(part, r, State::NONE);
+    let area = intersect(r, [inner[0], r[1] + pad.min(line), inner[2], r[3] - pad.min(line)]);
+    let radius = env.px(env.style.corner(Corner::Menu)).min((r[2] - r[0]).min(r[3] - r[1]) / 2);
+    let from = if scrolled { pad.min(line) } else { pad };
+    if corner_cut(radius, from, false) <= side {
+        return alloc::vec![area];
+    }
+    corner_clips(r, Corners::all(radius), false).into_iter().map(|c| intersect(c, area)).filter(|c| !is_empty(*c)).collect()
+}
+
+/// What is lit of the row `q` beside a scroll bar of width `bar`: a highlight
+/// from edge to edge goes on under the bar, and one with a margin keeps it.
+pub(crate) fn lit(env: &Env, q: Rect, bar: i32) -> Rect {
+    [q[0], q[1], if env.size(Size::MenuPadX) > 0 { q[2] - bar } else { q[2] }, q[3]]
+}
+
+/// Whether a row must be painted for the clip of now: its letters or its focus
+/// mark may leave it a little.
+pub(crate) fn seen(cx: &Paint<'_>, q: Rect) -> bool {
+    !is_empty(intersect(shape::inset(cx.target.clip(), -cx.px(2)), q))
+}
+
+/// The row under a point of a popup at `r`.
+pub(crate) fn row_at(r: Rect, rows: &[Rect], x: i32, y: i32) -> Option<usize> {
+    if contains(r, x, y) { rows.iter().position(|q| contains(*q, x, y)) } else { None }
+}

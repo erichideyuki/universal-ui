@@ -20,9 +20,10 @@ mod paint;
 
 pub use measures::{ACCENT_DARK, Palette};
 
+use uui_scene::shape::mix;
 use uui_theme::{
-    CaptionShape, ColorRef, ColorRole, Common, Drawn, FieldLabel, Label, Metric, Part, Rect, Rgb, Size, State, Style,
-    TabLayout, Target, TextRole, TextStyle, Theme, rgb,
+    CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, FieldLabel, Label, Metric, Part, Rect, Rgb, Size, State, Style,
+    TabLayout, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
 
 /// Entries of the colour table, one for each public `COLOR_*` number up to 30.
@@ -31,18 +32,22 @@ const COLORS: usize = 31;
 /// The macOS-like theme.
 #[derive(Clone, Debug)]
 pub struct Macos {
+    tune: Tuning,
     dark: bool,
     accent: Rgb,
+    /// The palette and the colour table with what the app changed.
+    palette: Palette,
     colors: [ColorRef; COLORS],
 }
 
-/// Builds the default colour table from the palette.
-fn color_table(p: &Palette, accent: Rgb) -> [ColorRef; COLORS] {
+/// Builds the default colour table from the palette, the selection, the text on
+/// it and the links.
+fn color_table(p: &Palette, [selection, on_selection, link]: [Rgb; 3]) -> [ColorRef; COLORS] {
     // indices of the public `COLOR_*` constants
     let table: [Rgb; COLORS] = [
         p.window, p.window, p.window, p.window, p.menu, p.view, p.border, p.text, p.text, p.title_text, // 0..=9
-        p.window, p.window, p.window, accent, measures::ON_ACCENT, p.window, p.border, p.text_disabled, p.text, p.text_dim, // 10..=19
-        p.view, p.border, p.line, p.text, p.menu, p.button, accent, p.window, p.window, accent, p.window, // 20..=30
+        p.window, p.window, p.window, selection, on_selection, p.window, p.border, p.text_disabled, p.text, p.text_dim, // 10..=19
+        p.view, p.border, p.line, p.text, p.menu, p.button, link, p.window, p.window, selection, p.window, // 20..=30
     ];
     let mut out = [0; COLORS];
     for (o, c) in out.iter_mut().zip(table) {
@@ -64,20 +69,69 @@ impl Macos {
     /// The theme in the light or dark scheme with an accent. The mockup uses
     /// [`ACCENT_DARK`] as the accent of the dark scheme.
     pub fn new(dark: bool, accent: Rgb) -> Macos {
-        let palette = if dark { &measures::DARK } else { &measures::LIGHT };
-        Macos { dark, accent, colors: color_table(palette, accent) }
+        let mut theme = Macos { tune: Tuning::NEW, dark, accent, palette: measures::LIGHT, colors: [0; COLORS] };
+        theme.refresh();
+        theme
     }
 
-    /// The palette of the scheme.
-    pub fn palette(&self) -> &'static Palette {
+    /// The palette of the scheme, with what the app changed.
+    pub fn palette(&self) -> &Palette {
+        &self.palette
+    }
+
+    fn own_palette(&self) -> &'static Palette {
         if self.dark { &measures::DARK } else { &measures::LIGHT }
     }
+
+    /// Builds again what is kept ready for painting.
+    fn refresh(&mut self) {
+        let own = self.own_palette();
+        let text = self.color(ColorRole::Text);
+        self.palette = Palette {
+            window: self.color(ColorRole::Window),
+            view: self.color(ColorRole::View),
+            side_bar: self.color(ColorRole::SideBar),
+            text,
+            text_dim: self.color(ColorRole::TextDim),
+            text_disabled: self.color(ColorRole::TextDisabled),
+            title_text: if text == own.text { own.title_text } else { text },
+            line: self.color(ColorRole::Line),
+            error: self.color(ColorRole::Error),
+            ..*own
+        };
+        self.colors = color_table(&self.palette, [ColorRole::Selection, ColorRole::OnSelection, ColorRole::Link].map(|r| self.color(r)));
+    }
+}
+
+/// Relative luminance of a colour, 0 to 65535: the curve of sRGB as a cubic.
+fn luminance(c: Rgb) -> u32 {
+    let line = |shift: u32| {
+        let v = u64::from(c >> shift & 0xFF);
+        (13 * v * 65025 + 682 * v * v * 255 + 305 * v * v * v) / 253_013
+    };
+    ((2126 * line(16) + 7152 * line(8) + 722 * line(0)) / 10_000) as u32
+}
+
+/// The accent as text on `back`: moved towards the colour of the text until it
+/// reads, at 4.5 to 1. The accents of both schemes are too close to the window.
+fn readable(accent: Rgb, text: Rgb, back: Rgb) -> Rgb {
+    let reads = |c: Rgb| {
+        // 3277 is the 0.05 of the formula of contrast
+        let (a, b) = (luminance(c) + 3277, luminance(back) + 3277);
+        a.max(b) * 2 >= a.min(b) * 9
+    };
+    (0..=255).step_by(5).map(|share| mix(accent, text, share)).find(|c| reads(*c)).unwrap_or(text)
 }
 
 /// True for the states that paint a menu item with the accent. An item that is
 /// only open (a menu-bar title) gets the grey layer instead.
 fn highlighted(state: State) -> bool {
     (state.has(State::HOT) || state.has(State::SELECTED)) && !state.has(State::OPEN) && !state.has(State::DISABLED)
+}
+
+/// True for a selected row painted with the accent. The others are a quiet grey.
+fn emphasized(state: State) -> bool {
+    state.has(State::SELECTED) && state.has(State::EMPHASIZED) && !state.has(State::DISABLED)
 }
 
 impl Theme for Macos {
@@ -93,7 +147,7 @@ impl Theme for Macos {
         let c = |i: usize| colors.get(i).copied().unwrap_or(self.colors[i]);
         let p = self.palette();
         let own = |v: Rgb| rgb(v);
-        let on = own(measures::ON_ACCENT);
+        let on = own(self.color(ColorRole::OnAccent));
         let active = state.has(State::ACTIVE);
         let selected = state.has(State::SELECTED);
         let color = if state.has(State::DISABLED) {
@@ -112,10 +166,10 @@ impl Theme for Macos {
                 Part::MenuItem if highlighted(state) => c(14),
                 Part::MenuItem | Part::Common(Common::MenuTitle) | Part::MenuBar | Part::MenuPopup => c(7),
                 Part::MenuCheck | Part::MenuArrow if highlighted(state) => c(14),
-                Part::Common(Common::ListRow) if selected => c(14),
+                Part::Common(Common::ListRow) if emphasized(state) => c(14),
                 Part::Common(Common::CalendarDay) if selected => on,
-                Part::Common(Common::CalendarDay) if state.has(State::DEFAULT) => own(self.accent),
-                Part::Common(Common::ColumnHeader | Common::StatusBar) => own(p.text_dim),
+                Part::Common(Common::CalendarDay) if state.has(State::DEFAULT) => own(self.color(ColorRole::Link)),
+                Part::Common(Common::ColumnHeader(_) | Common::StatusBar) => own(p.text_dim),
                 Part::PushButton => c(18),
                 _ => c(8),
             }
@@ -126,7 +180,8 @@ impl Theme for Macos {
     fn preferred(&self, part: Part) -> Option<(i32, i32)> {
         let square = |v| Some((v, v));
         match part {
-            Part::CheckBox | Part::RadioButton => square(measures::size(Size::Check)),
+            Part::CheckBox => square(self.size(Size::Check)),
+            Part::RadioButton => square(self.size(Size::Radio)),
             Part::CaptionButton(_) | Part::Common(Common::CaptionButton(..)) => square(measures::LIGHT_SIZE),
             Part::DropButton => Some((18, 22)),
             Part::SizeGrip => square(14),
@@ -142,8 +197,8 @@ impl Theme for Macos {
             Metric::CaptionHeight => measures::TITLE_BAR,
             Metric::CaptionButtonWidth => measures::LIGHT_SIZE,
             Metric::SizingBorder | Metric::FixedBorder => measures::CAPTION.border,
-            Metric::MenuHeight => measures::size(Size::MenuBar),
-            Metric::ScrollWidth | Metric::ScrollHeight => measures::size(Size::ScrollBar),
+            Metric::MenuHeight => self.size(Size::MenuBar),
+            Metric::ScrollWidth | Metric::ScrollHeight => self.size(Size::ScrollBar),
             Metric::FieldInset => 1,
             _ => return None,
         })
@@ -155,37 +210,66 @@ impl Theme for Macos {
 }
 
 impl Style for Macos {
-    fn draws(&self, part: Common) -> bool {
-        part != Common::PopupList
+    fn tuning(&self) -> &Tuning {
+        &self.tune
+    }
+
+    fn tuning_mut(&mut self) -> &mut Tuning {
+        &mut self.tune
+    }
+
+    fn set_token(&mut self, name: &str, value: Option<Value>) -> bool {
+        let done = Token::parse(name).is_some_and(|t| self.tune.set(t, value));
+        self.refresh();
+        done
+    }
+
+    fn own_corner(&self, corner: Corner) -> i32 {
+        measures::corner(corner)
+    }
+
+    fn own_effect(&self, effect: Effect) -> i32 {
+        i32::from(effect != Effect::Ripple)
     }
 
     fn name(&self) -> &'static str {
         "macOS"
     }
 
+    fn draws(&self, part: Common) -> bool {
+        !matches!(part, Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
+    }
+
     fn dark(&self) -> bool {
         self.dark
     }
 
-    fn text(&self, role: TextRole) -> TextStyle {
+    fn own_text(&self, role: TextRole) -> TextStyle {
         let (size, weight, line) = measures::font(role);
         TextStyle { faces: measures::FACES, size, weight, line, smooth: true }
     }
 
-    fn size(&self, size: Size) -> i32 {
+    fn own_size(&self, size: Size) -> Option<i32> {
         measures::size(size)
     }
 
-    fn color(&self, role: ColorRole) -> Rgb {
-        let p = self.palette();
+    fn own_color(&self, role: ColorRole) -> Rgb {
+        let p = self.own_palette();
         match role {
             ColorRole::Window => p.window,
             ColorRole::View => p.view,
             ColorRole::Text => p.text,
-            ColorRole::TextDim | ColorRole::Placeholder => p.text_dim,
+            ColorRole::TextDim => p.text_dim,
+            // these follow the role they repeat, also when the app changes it
+            ColorRole::Placeholder => self.color(ColorRole::TextDim),
+            ColorRole::InverseLink => self.color(ColorRole::Text),
+            ColorRole::Backdrop => self.color(ColorRole::Window),
             ColorRole::TextDisabled => p.text_disabled,
-            ColorRole::Accent | ColorRole::Link | ColorRole::Selection => self.accent,
-            ColorRole::OnAccent | ColorRole::OnSelection | ColorRole::OnError => measures::ON_ACCENT,
+            ColorRole::Accent => self.accent,
+            ColorRole::Selection => self.color(ColorRole::Accent),
+            ColorRole::Link => readable(self.color(ColorRole::Accent), self.color(ColorRole::Text), self.color(ColorRole::Window)),
+            ColorRole::OnAccent | ColorRole::OnError => measures::ON_ACCENT,
+            ColorRole::OnSelection => self.color(ColorRole::OnAccent),
             ColorRole::Line => p.line,
             ColorRole::Error => p.error,
             ColorRole::SideBar => p.side_bar,
@@ -205,8 +289,58 @@ impl Style for Macos {
         TabLayout::Segmented
     }
 
+    fn spill(&self) -> i32 {
+        // the focus ring and the shadows leave the rectangle
+        if self.effect(Effect::Shadow) == 0 { measures::FOCUS_RING } else { measures::DIALOG_SHADOW.0 + measures::DIALOG_SHADOW.1 }
+    }
+
+    fn reach(&self, part: Part) -> i32 {
+        let (blur, down, _) = match part {
+            Part::MenuPopup | Part::Common(Common::PopupList) => measures::MENU_SHADOW,
+            Part::Common(Common::Dialog { .. }) => measures::DIALOG_SHADOW,
+            Part::Common(Common::Card(CardKind::Elevated) | Common::Tooltip | Common::Snackbar) => measures::CARD_SHADOW,
+            _ => (0, 0, 0),
+        };
+        let shadow = if self.effect(Effect::Shadow) == 0 { 0 } else { blur + down };
+        // what has the focus ring around it and not inside
+        let ringed = matches!(
+            part,
+            Part::PushButton
+                | Part::CheckBox
+                | Part::RadioButton
+                | Part::FieldFrame
+                | Part::Common(
+                    Common::Button(_)
+                        | Common::IconButton(_)
+                        | Common::Fab
+                        | Common::Switch { .. }
+                        | Common::SliderThumb
+                        | Common::Field { .. }
+                        | Common::Chip
+                        | Common::Card(_)
+                        | Common::NavButton
+                        | Common::Breadcrumb
+                )
+        );
+        shadow.max(if ringed { measures::FOCUS_RING } else { 0 })
+    }
+
     fn focus_on_label(&self) -> bool {
         false
+    }
+
+    fn side_icon(&self, state: State) -> Option<Rgb> {
+        Some(self.color(if state.has(State::DISABLED) {
+            ColorRole::TextDisabled
+        } else if state.has(State::ACTIVE) {
+            ColorRole::Accent
+        } else {
+            ColorRole::TextDim
+        }))
+    }
+
+    fn side_text(&self, state: State) -> TextRole {
+        if state.has(State::SELECTED) { TextRole::Strong } else { TextRole::Body }
     }
 
     fn own_side_bar(&self) -> bool {

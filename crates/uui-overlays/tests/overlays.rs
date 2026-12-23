@@ -2,10 +2,14 @@
 
 //! Behaviour of the overlays through `Ui`, with the plain theme.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use uui_controls::Icon;
 use uui_core::*;
 use uui_overlays::*;
-use uui_testkit::{Plain, Shot, assert_partial_repaint, check, click, press, shot_ui, ui};
+use uui_testkit::marks::SCALES;
+use uui_testkit::{Plain, Recorder, Shot, assert_partial_repaint, check, click, press, shot_ui, ui};
 
 fn entries() -> Vec<MenuEntry> {
     vec![
@@ -19,7 +23,7 @@ fn entries() -> Vec<MenuEntry> {
 }
 
 fn tree(root: impl Widget, size: (i32, i32)) -> Ui {
-    ui(Box::new(Plain), Box::new(Plain), size, root)
+    ui(Box::new(Plain::default()), Box::new(Plain::default()), size, root)
 }
 
 /// A root that paints the window colour, for the sheet.
@@ -273,7 +277,82 @@ fn a_passive_list_leaves_the_focus_with_its_owner() {
     let at = item(&mut ui, "Charlie");
     press_at(&mut ui, at);
     assert_eq!(ui.focus(), Some(id));
-    assert_eq!(ui.get::<Owner>(id).unwrap().got, [Action::Select(3)]);
+    assert_eq!(ui.get::<Owner>(id).unwrap().got, [Action::Value(3), Action::Select(3)]);
+}
+
+#[test]
+fn a_list_closed_by_enter_without_a_choice_says_so() {
+    let (mut ui, id) = owner(false);
+    press(&mut ui, Key::Down);
+    let list = ui.focus().unwrap();
+    // nothing is highlighted
+    *ui.get_mut::<PopupList>(list).unwrap() = PopupList::new(["One", "Two"]);
+    press(&mut ui, Key::Enter);
+    assert_eq!((ui.layer_count(), ui.get::<Owner>(id).unwrap().got.last()), (0, Some(&Action::Dismiss)));
+}
+
+#[test]
+fn the_buttons_of_a_dialog_fit_in_any_window() {
+    let shapes = [DialogShape::Windows, DialogShape::WindowsClassic, DialogShape::Macos, DialogShape::Gnome, DialogShape::Kde, DialogShape::Ios];
+    for shape in shapes {
+        for scale in [Scale::ONE, Scale::ratio(3, 2)] {
+            for width in (200..800).step_by(20) {
+                let mut ui = tree(Spacer(0), (width, 500));
+                ui.set_scale(scale);
+                let nodes = Dialog::new("Save", "Save the changes?")
+                    .shape(shape)
+                    .button(1, "Save changes", ButtonRole::Affirmative)
+                    .button(2, "Do not save", ButtonRole::Other)
+                    .button(3, "Cancel", ButtonRole::Cancel)
+                    .show(&mut ui);
+                let field = ui.add(nodes.body, Flex::column().height(30));
+                ui.layout();
+                let d = ui.rect(nodes.dialog);
+                let inside = |r: Rect| r[0] >= d[0] && r[1] >= d[1] && r[2] <= d[2] && r[3] <= d[3];
+                assert!(d[0] >= 0 && d[2] <= width, "{d:?}");
+                let rects: Vec<Rect> = nodes.buttons.iter().map(|b| ui.rect(*b)).collect();
+                for (i, r) in rects.iter().enumerate() {
+                    assert!(inside(*r), "{shape:?} in {width}: {r:?} outside of {d:?}");
+                    assert!(r[1] >= ui.rect(field)[3], "{shape:?} in {width}: {r:?} over the body");
+                    assert!(rects[..i].iter().all(|o| shape::is_empty(shape::intersect(*o, *r))), "{shape:?} in {width}: {rects:?}");
+                }
+                if rects.windows(2).any(|w| w[0][1] != w[1][1]) {
+                    let commands = [1, 2, 3].map(|c| dialog_row(&ui, &nodes, c));
+                    assert!(commands.is_sorted(), "the main action is on top: {commands:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Top of the button with this command.
+fn dialog_row(ui: &Ui, nodes: &DialogNodes, command: u32) -> i32 {
+    let names = ["Save changes", "Do not save", "Cancel"];
+    let id = *nodes.buttons.iter().find(|b| ui.get::<DialogButton>(**b).unwrap().label == names[command as usize - 1]).unwrap();
+    ui.rect(id)[1]
+}
+
+#[test]
+fn a_popup_does_not_cover_what_opened_it() {
+    for height in (90..400).step_by(7) {
+        for y in (0..height - 30).step_by(11) {
+            let field = [10, y, 130, y + 24];
+            let kinds: [Box<dyn Widget>; 2] = [
+                Box::new(PopupList::new((0..8).map(|i| uui_controls::ListItem::new(&i.to_string())))),
+                Box::new(MenuPopup::new((0..12).map(|i| MenuEntry::new(i, "Entry")).collect())),
+            ];
+            for popup in kinds {
+                let mut ui = tree(Spacer(0), (300, height));
+                let id = ui.open_layer(popup, PopupList::layer(field, false), None);
+                let r = ui.rect(id);
+                let least = 2 * ui.env.size(Size::MenuItem) + 2 * ui.env.size(Size::MenuPad);
+                assert!(r[1] >= 0 && r[3] <= height);
+                if (height - field[3]).max(field[1]) >= least {
+                    assert!(shape::is_empty(shape::intersect(r, field)), "{r:?} over {field:?} in {height}");
+                }
+            }
+        }
+    }
 }
 
 fn dialog(shape: DialogShape, role: ButtonRole) -> Dialog {
@@ -398,7 +477,7 @@ fn partial_repaint() {
     press(&mut ui, Key::Up);
     press(&mut ui, Key::Right);
     assert_partial_repaint(&mut ui, (420, 300));
-    for shape in [DialogShape::WindowsClassic, DialogShape::Windows] {
+    for shape in [DialogShape::WindowsClassic, DialogShape::Windows, DialogShape::Ios] {
         assert_partial_repaint(&mut shown(shape, ButtonRole::Affirmative).0, (440, 240));
     }
     let (mut ui, _) = owner(false);
@@ -488,24 +567,31 @@ fn only_the_main_button_chooses_in_a_menu() {
     }
 }
 
-/// The plain theme with the caption of 3.11: a system box and no close button.
-struct SystemBox;
+/// The plain theme with the caption of 3.11, a system box and no close button,
+/// popups that tell where their border ends, and a list of what was painted.
+#[derive(Default)]
+struct SystemBox(Plain, Rc<RefCell<Vec<(Part, State)>>>);
 
 impl Theme for SystemBox {
     fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
-        Plain.draw(t, part, r, state, colors)
+        self.1.borrow_mut().push((part, state));
+        self.0.draw(t, part, r, state, colors)
     }
     fn content(&self, part: Part, r: Rect, state: State) -> Rect {
-        Plain.content(part, r, state)
+        if matches!(part, Part::MenuPopup | Part::Common(Common::Card(_))) {
+            let line = self.0.tuning().scale.stroke(1);
+            return [r[0] + line, r[1], r[2] - line, r[3]];
+        }
+        self.0.content(part, r, state)
     }
     fn label(&self, part: Part, state: State, colors: &[ColorRef]) -> Label {
-        Plain.label(part, state, colors)
+        self.0.label(part, state, colors)
     }
     fn preferred(&self, part: Part) -> Option<(i32, i32)> {
-        Plain.preferred(part)
+        self.0.preferred(part)
     }
     fn metric(&self, metric: Metric) -> Option<i32> {
-        if metric == Metric::FixedBorder { Some(2) } else { Plain.metric(metric) }
+        if metric == Metric::FixedBorder { Some(2) } else { self.0.metric(metric) }
     }
     fn default_colors(&self) -> &[ColorRef] {
         &[]
@@ -513,20 +599,29 @@ impl Theme for SystemBox {
 }
 
 impl Style for SystemBox {
+    fn tuning(&self) -> &Tuning {
+        self.0.tuning()
+    }
+    fn tuning_mut(&mut self) -> &mut Tuning {
+        self.0.tuning_mut()
+    }
+    fn own_corner(&self, corner: Corner) -> i32 {
+        self.0.own_corner(corner)
+    }
     fn draws(&self, part: Common) -> bool {
-        Plain.draws(part)
+        self.0.draws(part)
     }
     fn name(&self) -> &'static str {
         "system box"
     }
-    fn text(&self, role: TextRole) -> TextStyle {
-        Plain.text(role)
+    fn own_text(&self, role: TextRole) -> TextStyle {
+        self.0.own_text(role)
     }
-    fn size(&self, size: Size) -> i32 {
-        Plain.size(size)
+    fn own_size(&self, size: Size) -> Option<i32> {
+        self.0.own_size(size)
     }
-    fn color(&self, role: ColorRole) -> Rgb {
-        Plain.color(role)
+    fn own_color(&self, role: ColorRole) -> Rgb {
+        self.0.own_color(role)
     }
     fn caption(&self) -> CaptionShape {
         CaptionShape { system_box: true, order: &[CaptionButton::Minimize, CaptionButton::Maximize], ..CaptionShape::BASE }
@@ -534,9 +629,35 @@ impl Style for SystemBox {
 }
 
 #[test]
+fn the_highlighted_row_of_a_popup_is_where_the_keyboard_goes() {
+    for passive in [false, true] {
+        let drawn = Rc::<RefCell<Vec<(Part, State)>>>::default();
+        let theme = SystemBox(Plain::default(), drawn.clone());
+        let mut ui = ui(Box::new(theme), Box::new(Plain::default()), (200, 220), column());
+        let id = ui.add(ui.root(), Owner { passive, got: Vec::new() });
+        ui.layout();
+        ui.focus_on(Some(id));
+        press(&mut ui, Key::Down);
+        let at = item(&mut ui, "Charlie");
+        ui.pointer_move(at.0, at.1);
+        for active in [true, false] {
+            ui.activate(active);
+            drawn.borrow_mut().clear();
+            let _ = shot_ui(&mut ui, (200, 220));
+            let of = |state| drawn.borrow().iter().filter(|d| d.0 == Part::MenuItem && d.1.has(state)).map(|d| d.1).collect::<Vec<State>>();
+            let (hot, chosen) = (of(State::HOT), of(State::CHECKED));
+            assert_eq!([hot.len(), chosen.len()], [1, 1]);
+            assert_eq!(hot[0].has(State::EMPHASIZED), active, "passive {passive}");
+            // the current value is another option
+            assert!(!hot[0].has(State::CHECKED) && !chosen[0].has(State::HOT));
+        }
+    }
+}
+
+#[test]
 fn a_framed_dialog_has_the_border_and_the_buttons_of_the_frame() {
     let shown = || {
-        let mut ui = ui(Box::new(Plain), Box::new(SystemBox), (440, 240), Spacer(0));
+        let mut ui = ui(Box::new(Plain::default()), Box::new(SystemBox::default()), (440, 240), Spacer(0));
         let nodes = dialog(DialogShape::WindowsClassic, ButtonRole::Affirmative).show(&mut ui);
         ui.layout();
         (ui, nodes)
@@ -571,4 +692,301 @@ fn a_child_that_grows_stays_inside_the_drawer() {
     ui.add(scroll, Flex::column().height(900));
     ui.layout();
     assert!(ui.rect(scroll)[3] <= 200, "{:?}", ui.rect(scroll));
+}
+
+/// Total size of what must be painted again.
+fn damage(ui: &mut Ui) -> i32 {
+    ui.take_damage().iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum()
+}
+
+/// The plain theme, telling where the border of its popups ends.
+fn bordered(scale: Scale, tokens: &[(&str, i32)]) -> Ui {
+    let mut ui = ui(Box::new(SystemBox::default()), Box::new(Plain::default()), (900, 900), Page);
+    ui.set_scale(scale);
+    for (name, v) in tokens {
+        assert!(ui.set_token(name, Some(Value::Px(*v))), "{name}");
+    }
+    ui
+}
+
+fn open_both(ui: &mut Ui) -> [NodeId; 2] {
+    let px = |v| ui.env.px(v);
+    let (menu, list) = (MenuPopup::layer_at(px(10), px(10)), Layer { takes_focus: false, ..MenuPopup::layer_at(px(10), px(160)) });
+    let menu = ui.open_layer(Box::new(MenuPopup::new(entries()).active_first()), menu, None);
+    let list = ui.open_layer(Box::new(PopupList::new(["Alpha", "Beta", "Gamma"]).selected(Some(0))), list, None);
+    ui.layout();
+    [menu, list]
+}
+
+const ACCENT: Rgb = 0x3060C0;
+
+#[test]
+fn the_highlight_goes_from_border_to_border_and_the_labels_stay() {
+    for scale in SCALES {
+        let shots = [None, Some(0)].map(|side| {
+            let tokens: Vec<_> = side.map(|v| ("uui.size.menu-pad-x", v)).into_iter().collect();
+            let mut ui = bordered(scale, &tokens);
+            let popups = open_both(&mut ui);
+            let line = ui.env.stroke(1);
+            let rects = popups.map(|id| (ui.rect(id), ui.access().into_iter().find(|n| n.id == id && n.item == Some(0)).unwrap().rect));
+            (shot_ui(&mut ui, (900, 900)), rects, line, ui.env.size(Size::MenuPad))
+        });
+        let [(inset, before, _, pad), (wide, after, line, _)] = &shots;
+        for ((r, old), (r2, row)) in before.iter().zip(after) {
+            assert_eq!(r, r2, "{scale:?}: the popup keeps its size");
+            assert_eq!([old[0], old[2]], [r[0] + pad, r[2] - pad]);
+            assert_eq!([row[0], row[2]], [r[0], r[2]]);
+            let y = row[1] + 1;
+            let lit = |s: &Shot| (r[0]..r[2]).filter(|x| s.at(*x, y) == ACCENT).collect::<Vec<_>>();
+            assert_eq!(lit(wide), (r[0] + line..r[2] - line).collect::<Vec<_>>(), "{scale:?}");
+            assert_eq!(lit(inset), (r[0] + pad..r[2] - pad).collect::<Vec<_>>(), "{scale:?}");
+            // the letters are white over the highlight, at the same places
+            let ink = |s: &Shot| {
+                let points = (row[1]..row[3]).flat_map(|y| (r[0] + pad..r[2] - pad).map(move |x| (x, y)));
+                points.filter(|(x, y)| s.at(*x, *y) == 0xFFFFFF).collect::<Vec<_>>()
+            };
+            assert!(!ink(wide).is_empty());
+            assert_eq!(ink(wide), ink(inset), "{scale:?}");
+        }
+    }
+}
+
+#[test]
+fn a_highlight_stays_inside_the_round_corners() {
+    for scale in SCALES {
+        let tokens = [("uui.size.menu-pad-x", 0), ("uui.size.menu-pad", 2), ("uui.corner.menu", 12), ("uui.corner.button", 12)];
+        let mut ui = bordered(scale, &tokens);
+        let [menu, list] = open_both(&mut ui);
+        let with = shot_ui(&mut ui, (900, 900));
+        let window = ui.env.style.color(ColorRole::Window);
+        for id in [menu, list] {
+            let r = ui.rect(id);
+            let corner = |x, y| with.at(x, y);
+            assert_eq!(corner(r[0] + 1, r[1] + 1), window, "{scale:?}");
+            // on the second line of the first row, outside of the curve
+            let y = r[1] + ui.env.px(2) + 1;
+            assert_eq!([corner(r[0], y), corner(r[2] - 1, y)], [window; 2], "{scale:?}");
+            assert_eq!(corner((r[0] + r[2]) / 2, y), ACCENT);
+        }
+        assert_partial_repaint(&mut ui, (900, 900));
+    }
+}
+
+#[test]
+fn hovering_paints_only_the_two_items_again() {
+    for scale in SCALES {
+        let mut ui = bordered(scale, &[]);
+        for (id, names) in open_both(&mut ui).into_iter().zip([["New", "Open", "Wrap lines"], ["Alpha", "Beta", "Gamma"]]) {
+            let row = ui.access().into_iter().find(|n| n.access.name == names[0]).unwrap().rect;
+            let most = 3 * (row[2] - row[0]) * (row[3] - row[1]);
+            for (i, name) in names.into_iter().enumerate() {
+                let at = item(&mut ui, name);
+                ui.pointer_move(at.0, at.1);
+                let first = damage(&mut ui);
+                assert!(i == 0 || (first > 0 && first < most), "{name}: {first} of {most}");
+                ui.pointer_move(at.0 + 1, at.1);
+                assert_eq!(damage(&mut ui), 0, "the same item");
+            }
+            // by the keyboard too
+            if ui.focus() == Some(id) {
+                press(&mut ui, Key::Up);
+                damage(&mut ui);
+                press(&mut ui, Key::Up);
+                let d = damage(&mut ui);
+                assert!(d > 0 && d < most, "{d} of {most}");
+            }
+        }
+    }
+}
+
+#[test]
+fn all_that_changes_in_a_popup_is_painted_again() {
+    let size = (420, 300);
+    for scale in [Scale::ONE, Scale::ratio(5, 4)] {
+        for tokens in [&[][..], &[("uui.size.menu-pad-x", 0)]] {
+            let mut ui = bordered(scale, tokens);
+            ui.resize(size.0, size.1);
+            let list = Layer { takes_focus: false, ..MenuPopup::layer_at(280, 10) };
+            let names: Vec<String> = (0..12).map(|i| format!("Option {i}")).collect();
+            ui.open_layer(Box::new(PopupList::new(names.iter().map(String::as_str)).selected(Some(9))), list, None);
+            ui.open_layer(Box::new(MenuPopup::new(entries())), MenuPopup::layer_at(10, 10), None);
+            let mut before = shot_ui(&mut ui, size);
+            let mut seed = 7u32;
+            for step in 0..400 {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let (x, y) = ((seed >> 8) as i32 % size.0, (seed >> 17) as i32 % size.1);
+                match step % 8 {
+                    6 => _ = press(&mut ui, [Key::Down, Key::Up, Key::End, Key::Right, Key::Left][(seed >> 5) as usize % 5]),
+                    7 => _ = ui.wheel(x, y, 25),
+                    _ => ui.pointer_move(x, y),
+                }
+                let damage = ui.take_damage();
+                let after = shot_ui(&mut ui, size);
+                for (i, (a, b)) in before.pixels.iter().zip(&after.pixels).enumerate() {
+                    let (x, y) = (i as i32 % size.0, i as i32 / size.0);
+                    assert!(a == b || damage.iter().any(|r| shape::contains(*r, x, y)), "step {step}: {x},{y} changed out of {damage:?}");
+                }
+                before = after;
+            }
+        }
+    }
+}
+
+/// The row under the pointer of a menu and of a list that scroll is lit up to
+/// the edge, under the bar, or up to its margin before the bar when it has one;
+/// what it says ends before the bar.
+#[test]
+fn a_highlight_goes_on_under_the_scroll_bar() {
+    let name = "A very long name of an entry that cannot be shown whole";
+    for scale in SCALES {
+        for tokens in [&[][..], &[("uui.size.menu-pad-x", 0)]] {
+            let kinds: [Box<dyn Widget>; 2] = [
+                Box::new(MenuPopup::new((0..12).map(|i| MenuEntry::new(i, name)).collect())),
+                Box::new(PopupList::new([name; 12])),
+            ];
+            for popup in kinds {
+                let mut ui = bordered(scale, tokens);
+                let px = |v| ui.env.px(v);
+                let size = (px(200), px(150));
+                ui.resize(size.0, size.1);
+                let id = ui.open_layer(popup, MenuPopup::layer_at(0, 0), None);
+                ui.layout();
+                let (r, bar) = (ui.rect(id), ui.env.size(Size::ScrollBar));
+                let row = ui.access().into_iter().find(|n| n.id == id && n.item == Some(1)).unwrap().rect;
+                let edge = ui.env.size(Size::MenuPadX);
+                assert_eq!([row[0], row[2]], [r[0] + edge, r[2] - edge], "{scale:?}");
+                let _ = shot_ui(&mut ui, size);
+                // over the bar no entry is pointed at: the bar alone may change
+                ui.take_damage();
+                ui.pointer_move(r[2] - bar / 2, row[1] + 2);
+                let changed = ui.take_damage();
+                assert!(changed.iter().all(|d| d[0] >= r[2] - bar - scale.px(2)), "{scale:?}: {changed:?} of {r:?}");
+                let rest = shot_ui(&mut ui, size);
+                ui.pointer_move(r[0] + 20, row[1] + 2);
+                let hot = shot_ui(&mut ui, size);
+                let lit: Vec<i32> = (r[0]..r[2] - bar).filter(|x| rest.at(*x, row[1] + 1) != hot.at(*x, row[1] + 1)).collect();
+                assert_eq!(lit.last(), Some(&(r[2] - bar - 1 - edge)), "{scale:?}: no gap but the margin before the bar");
+                let ink = (row[1]..row[3]).flat_map(|y| (r[0] + edge..r[2] - bar - edge).map(move |x| (x, y))).filter(|(x, y)| [0x202020, 0xFFFFFF].contains(&hot.at(*x, *y)));
+                let end = ink.map(|p| p.0).max().unwrap();
+                assert!(end < r[2] - bar - ui.env.size(Size::MenuPad) - ui.env.size(Size::Gap) + 1, "{scale:?}: {end} of {r:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_menu_that_scrolls_is_as_wide_as_its_labels_and_the_bar() {
+    let width = |height| {
+        let mut ui = tree(Spacer(0), (400, height));
+        let id = ui.open_layer(Box::new(MenuPopup::new((0..8).map(|i| MenuEntry::new(i, "A rather long entry")).collect())), MenuPopup::layer_at(0, 0), None);
+        ui.layout();
+        (ui.rect(id)[2] - ui.rect(id)[0], ui.env.size(Size::ScrollBar))
+    };
+    assert_eq!(width(100).0, width(400).0 + width(400).1);
+}
+
+#[test]
+fn the_action_of_a_snackbar_has_its_own_colour() {
+    let mut ui = tree(Page, (400, 200));
+    ui.set_token("uui.color.inverse-link", Some(Value::Color(0x12_34_56)));
+    Snackbar::new("Message archived").action(7, "Undo").show(&mut ui);
+    let action = ui.access().into_iter().find(|n| n.access.name == "Undo").unwrap().rect;
+    let shot = shot_ui(&mut ui, (400, 200));
+    let inside = (0..400).flat_map(|x| (0..200).map(move |y| (x, y))).filter(|(x, y)| shot.at(*x, *y) == 0x12_34_56).collect::<Vec<_>>();
+    assert!(!inside.is_empty() && inside.iter().all(|(x, y)| shape::contains(action, *x, *y)));
+}
+
+fn alert(size: (i32, i32), look: &Recorder, buttons: &[(u32, &str, ButtonRole)]) -> (Ui, DialogNodes) {
+    let mut ui = ui(Box::new(look.clone()), Box::new(Plain::default()), size, Spacer(0));
+    let dialog = Dialog::new("Delete it?", "It is not coming back.").shape(DialogShape::Ios).icon(Icon::File);
+    let nodes = buttons.iter().fold(dialog, |d, (n, label, role)| d.button(*n, label, *role)).show(&mut ui);
+    ui.layout();
+    look.log.borrow_mut().clear();
+    let _ = shot_ui(&mut ui, size);
+    (ui, nodes)
+}
+
+fn seen_order(ui: &mut Ui) -> Vec<String> {
+    ui.access().iter().filter(|n| n.access.role == Role::Button).map(|n| n.access.name.clone()).collect()
+}
+
+/// An iOS alert is 270 wide, and its actions go from edge to edge, at least 45
+/// high, with a line above and between them: two side by side, more below each
+/// other. The strip of the actions is told to the theme.
+#[test]
+fn an_ios_alert_has_its_actions_from_edge_to_edge() {
+    let two: &[_] = &[(1, "OK", ButtonRole::Affirmative), (2, "Cancel", ButtonRole::Cancel)];
+    let three: &[_] = &[(2, "Cancel", ButtonRole::Cancel), (3, "Delete", ButtonRole::Destructive), (1, "Archive", ButtonRole::Other)];
+    let long: &[_] = &[(1, "Remove from every folder", ButtonRole::Affirmative), (2, "Cancel", ButtonRole::Cancel)];
+    let cases = [(two, false, &["Cancel", "OK"][..]), (three, true, &["Delete", "Archive", "Cancel"]), (long, true, &["Remove from every folder", "Cancel"])];
+    for (buttons, stacked, order) in cases {
+        let look = Recorder::default();
+        let (mut ui, nodes) = alert((440, 400), &look, buttons);
+        let d = ui.rect(nodes.dialog);
+        assert_eq!(d[2] - d[0], 270);
+        assert_eq!(seen_order(&mut ui), order);
+        let rects: Vec<Rect> = nodes.buttons.iter().map(|b| ui.rect(*b)).collect();
+        assert!(rects.iter().all(|r| r[3] - r[1] >= 45), "{rects:?}");
+        assert_eq!((rects[0][0], rects[rects.len() - 1][2], rects[rects.len() - 1][3]), (d[0], d[2], d[3]));
+        for pair in rects.windows(2) {
+            // only a line apart
+            if stacked {
+                assert_eq!((pair[0][0], pair[0][2], pair[1][1] - pair[0][3]), (d[0], d[2], 1));
+            } else {
+                assert_eq!((pair[0][1], pair[1][0] - pair[0][2]), (pair[1][1], 1));
+            }
+        }
+        // a line above each row, and one between two side by side
+        let lines: Vec<Rect> = look.painted(|c| c == Common::Divider).iter().map(|l| l.0).collect();
+        assert_eq!(lines.len(), rects.len());
+        assert_eq!(lines[0], [d[0], rects[0][1] - 1, d[2], rects[0][1]]);
+        // the strip begins at the first line
+        let Some((Part::Common(Common::Dialog { foot }), ..)) = look.log.borrow().iter().find(|(p, ..)| matches!(p, Part::Common(Common::Dialog { .. }))).copied() else {
+            panic!("no dialog");
+        };
+        assert_eq!(foot, d[3] - lines[0][1]);
+        // text buttons, and no icon beside the text
+        assert_eq!(look.painted(|c| c == Common::Button(ButtonKind::Text)).len(), rects.len());
+        // Tab goes in the order shown
+        ui.focus_on(Some(nodes.buttons[0]));
+        for next in nodes.buttons.iter().skip(1).chain([&nodes.buttons[0]]) {
+            press(&mut ui, Key::Tab);
+            assert_eq!(ui.focus(), Some(*next));
+        }
+        press(&mut ui, Key::Escape);
+        assert_eq!(actions(&mut ui), [Action::Command(2)]);
+    }
+}
+
+/// The strip of the other shapes grows with buttons one below the other.
+#[test]
+fn a_dialog_tells_where_its_strip_begins() {
+    let foot = |width: i32, shape| {
+        let look = Recorder::default();
+        let mut ui = ui(Box::new(look.clone()), Box::new(Plain::default()), (width, 500), Spacer(0));
+        let nodes = dialog(shape, ButtonRole::Affirmative).show(&mut ui);
+        let _ = shot_ui(&mut ui, (width, 500));
+        let (d, first) = (ui.rect(nodes.dialog), ui.rect(nodes.buttons[0]));
+        let log = look.log.borrow();
+        let foot = log.iter().find_map(|(p, ..)| if let Part::Common(Common::Dialog { foot }) = p { Some(*foot) } else { None }).unwrap();
+        // the same space above the first button as below the last one
+        let last = ui.rect(nodes.buttons[1]);
+        assert_eq!(first[1] - (d[3] - foot), d[3] - last[3]);
+        foot
+    };
+    for shape in [DialogShape::Windows, DialogShape::Macos, DialogShape::Gnome] {
+        assert!(foot(150, shape) > foot(440, shape), "{shape:?}");
+    }
+}
+
+/// The check of a list that drops has the colour the theme gives a check mark.
+#[test]
+fn the_check_of_a_list_has_the_colour_of_a_menu_check() {
+    let green = |style: Box<dyn Style>| {
+        let mut ui = ui(style, Box::new(Plain::default()), (200, 150), Spacer(0));
+        ui.open_layer(Box::new(PopupList::new(["Alpha", "Beta"]).selected(Some(1))), MenuPopup::layer_at(0, 0), None);
+        shot_ui(&mut ui, (200, 150)).pixels.iter().any(|c| (c >> 8 & 255) > (c >> 16 & 255) + 40 && (c >> 8 & 255) > (c & 255) + 40)
+    };
+    assert!(green(Box::<Recorder>::default()));
+    assert!(!green(Box::<Plain>::default()));
 }

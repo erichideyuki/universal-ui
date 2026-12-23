@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The XP-like theme (`docs/tema-xp-like.md`): our own modern look that
-//! recalls the period, with no colour, measure or bitmap of the original.
+//! The XP-like theme (`docs/tema-xp-like.md`): controls with the dimensions of
+//! the original system and a drawing of our own, with no colour, shape or
+//! bitmap of it.
 //!
-//! Every colour comes from [`XP_PALETTE`] and every measure from
-//! [`XP_MEASURES`]; the drawing is in the `paint` submodule.
+//! Every colour comes from [`XP_PALETTE`]; the measures are in
+//! [`Style::own_size`] and in [`XP_MEASURES`], with their sources in
+//! `ORIGEM-xp-like.md`. The drawing is in the `paint` submodule.
 
 use uui_theme::{
     CaptionAlign, CaptionButton, CaptionShape, ColorRef, ColorRole, Common, Drawn, Label, Metric, Part, Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole,
-    TextStyle, Theme, rgb,
+    TextStyle, Theme, Tuning, Corner, Effect, rgb,
 };
+
+use crate::pixel::{accent, shade, system};
 
 mod paint;
 
@@ -79,8 +83,9 @@ pub const XP_PALETTE: XpPalette = XpPalette {
     focus_orange: 0xEF8F2C,
 };
 
-/// The measures of `tema-xp-like.md` §4 and §5, in pixels. The ones the
-/// document does not give are in [`XpLike::size`] and listed in the ORIGEM.
+/// The measures of the frame and of the drawing (`tema-xp-like.md` §4 and
+/// §5), in logical pixels. Those of the components are in
+/// [`Style::own_size`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub struct XpMeasures {
@@ -92,57 +97,47 @@ pub struct XpMeasures {
     pub sizing_border: i32,
     pub fixed_border: i32,
     pub window_radius: i32,
-    pub menu_bar: i32,
     pub scroll_bar: i32,
-    pub button_height: i32,
     pub button_radius: i32,
-    pub check_box: i32,
-    pub check_radius: i32,
     pub mixed_square: i32,
-    pub radio: i32,
     pub radio_dot: i32,
-    pub field_radius: i32,
+    pub tick: i32,
+    pub arrow: i32,
     pub field_inset: i32,
+    pub slider_groove: i32,
     pub progress_radius: i32,
     pub progress_fill_radius: i32,
+    pub tab_rise: i32,
     pub task_header_radius: i32,
-    pub task_toggle: i32,
     pub group_radius: i32,
     pub focus_width: i32,
-    pub menu_item_radius: i32,
-    pub menu_item_margin: i32,
     pub separator_margin: i32,
 }
 
-/// The one table of measures of this theme.
+/// The one table of these measures.
 pub const XP_MEASURES: XpMeasures = XpMeasures {
-    caption_height: 28,
+    caption_height: 26,
     caption_button_width: 22,
     caption_button_height: 20,
     caption_button_gap: 2,
     caption_button_radius: 4,
-    sizing_border: 5,
+    sizing_border: 4,
     fixed_border: 3,
     window_radius: 6,
-    menu_bar: 22,
-    scroll_bar: 16,
-    button_height: 24,
+    scroll_bar: 17,
     button_radius: 3,
-    check_box: 14,
-    check_radius: 2,
     mixed_square: 6,
-    radio: 14,
-    radio_dot: 6,
-    field_radius: 2,
+    radio_dot: 5,
+    tick: 7,
+    arrow: 4,
     field_inset: 2,
+    slider_groove: 4,
     progress_radius: 3,
     progress_fill_radius: 2,
+    tab_rise: 2,
     task_header_radius: 5,
-    task_toggle: 16,
     group_radius: 4,
     focus_width: 2,
-    menu_item_radius: 3,
-    menu_item_margin: 2,
     separator_margin: 4,
 };
 
@@ -178,8 +173,10 @@ const fn bgr(c: Rgb) -> ColorRef {
 
 /// The default colour table of the theme (`COLORREF`, `COLOR_*` order, 0 to
 /// 30), built from the palette.
-pub const XP_COLORS: [ColorRef; 31] = {
-    let p = XP_PALETTE;
+pub const XP_COLORS: [ColorRef; 31] = table(&XP_PALETTE);
+
+/// The colour table of a palette.
+const fn table(p: &XpPalette) -> [ColorRef; 31] {
     [
         bgr(p.cool_100),        // 0 scroll bar
         bgr(p.blue_700),        // 1 desktop
@@ -213,7 +210,7 @@ pub const XP_COLORS: [ColorRef; 31] = {
         bgr(p.blue_100),        // 29 menu highlight
         bgr(p.cool_50),         // 30 menu bar
     ]
-};
+}
 
 /// The two drawing modes (`tema-xp-like.md` §2). Both have the same geometry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -226,8 +223,9 @@ pub enum XpMode {
 }
 
 /// The XP-like theme, for controls and for the window frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct XpLike {
+    tune: Tuning,
     /// Drawing mode.
     pub mode: XpMode,
 }
@@ -235,18 +233,42 @@ pub struct XpLike {
 impl XpLike {
     /// The default look.
     pub const fn modern() -> XpLike {
-        XpLike { mode: XpMode::Modern }
+        XpLike { tune: Tuning::NEW, mode: XpMode::Modern }
     }
 
     /// The look for old hardware.
     pub const fn era() -> XpLike {
-        XpLike { mode: XpMode::Era }
+        XpLike { tune: Tuning::NEW, mode: XpMode::Era }
     }
-}
 
-/// A colour of the consumer's table, or of the default one past its end.
-fn sys(colors: &[ColorRef], i: usize) -> Rgb {
-    rgb(colors.get(i).copied().unwrap_or(XP_COLORS[i]))
+    /// The app changed the accent, and the blues follow it.
+    fn tinted(&self) -> bool {
+        accent(&self.tune).is_some()
+    }
+
+    fn palette(&self) -> XpPalette {
+        let p = XP_PALETTE;
+        let Some(a) = accent(&self.tune) else { return p };
+        XpPalette {
+            blue_900: shade(a, -110),
+            blue_700: shade(a, -40),
+            blue_600: a,
+            blue_500: shade(a, 32),
+            blue_400: shade(a, 80),
+            blue_300: shade(a, 140),
+            blue_200: shade(a, 182),
+            blue_100: shade(a, 215),
+            blue_50: shade(a, 238),
+            inactive_top: shade(a, 128),
+            inactive_bottom: shade(a, 96),
+            ..p
+        }
+    }
+
+    /// Entry `i` of the colour table, for a label.
+    fn sys(&self, p: &XpPalette, colors: &[ColorRef], i: usize) -> Rgb {
+        if self.tinted() { system(&self.tune, &table(p), &XP_COLORS, i) } else { system(&self.tune, colors, &XP_COLORS, i) }
+    }
 }
 
 /// Whether a part of this kind moves its label down while pushed.
@@ -256,38 +278,48 @@ fn sinks(part: Part) -> bool {
 
 impl Theme for XpLike {
     fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
-        paint::draw(self.mode, t, part, r, state, colors)
+        paint::draw(self, t, part, r, state, colors)
     }
 
     fn content(&self, part: Part, r: Rect, state: State) -> Rect {
         match part {
             Part::FieldFrame | Part::Common(Common::Field { .. }) => {
-                let d = XP_MEASURES.field_inset;
+                let d = self.tune.scale.px(XP_MEASURES.field_inset);
                 [r[0] + d, r[1] + d, r[2] - d, r[3] - d]
             }
-            _ if sinks(part) && state.has(State::PUSHED) => [r[0], r[1] + 1, r[2], r[3] + 1],
+            // the ones that are not the current one start lower
+            Part::Common(Common::Tab(_)) if !state.has(State::SELECTED) => [r[0], r[1] + self.tune.scale.px(XP_MEASURES.tab_rise), r[2], r[3]],
+            _ if sinks(part) && state.has(State::PUSHED) => {
+                let d = self.tune.scale.stroke(1);
+                [r[0], r[1] + d, r[2], r[3] + d]
+            }
             _ => r,
         }
     }
 
     fn label(&self, part: Part, state: State, colors: &[ColorRef]) -> Label {
-        let p = XP_PALETTE;
+        let p = self.palette();
+        let sys = |i| self.sys(&p, colors, i);
         let selected = state.has(State::SELECTED);
         let active = state.has(State::ACTIVE);
         let color = match part {
-            Part::Caption | Part::Common(Common::WindowBack { .. }) => sys(colors, if active { index::CAPTION_TEXT } else { index::INACTIVE_CAPTION_TEXT }),
-            Part::CaptionButton(b) | Part::Common(Common::CaptionButton(b, _)) => paint::caption_glyph_color(b, state),
-            _ if state.has(State::DISABLED) => sys(colors, index::GRAY_TEXT),
-            Part::MenuItem | Part::MenuPopup | Part::MenuCheck | Part::MenuArrow | Part::MenuBar => sys(colors, index::MENU_TEXT),
+            Part::Caption | Part::Common(Common::WindowBack { .. }) => sys(if active { index::CAPTION_TEXT } else { index::INACTIVE_CAPTION_TEXT }),
+            Part::CaptionButton(b) | Part::Common(Common::CaptionButton(b, _)) => paint::caption_glyph_color(&p, b, state),
+            _ if state.has(State::DISABLED) => sys(index::GRAY_TEXT),
+            // an option of a drop-down list
+            Part::MenuItem if state.has(State::EMPHASIZED) => sys(index::HIGHLIGHT_TEXT),
+            Part::MenuItem | Part::MenuPopup | Part::MenuCheck | Part::MenuArrow | Part::MenuBar => sys(index::MENU_TEXT),
             Part::GroupBox => p.blue_700,
+            // the arrow of the drop button
+            Part::DropButton | Part::Common(Common::SpinButton { .. }) => p.cool_600,
             Part::Common(Common::ListRow | Common::SideItem | Common::RailItem | Common::NavigationItem | Common::CalendarDay) if selected => {
-                sys(colors, index::HIGHLIGHT_TEXT)
+                sys(index::HIGHLIGHT_TEXT)
             }
-            Part::Common(Common::ListRow) => sys(colors, index::WINDOW_TEXT),
+            Part::Common(Common::ListRow) => sys(index::WINDOW_TEXT),
             Part::Common(Common::Badge) => p.white,
             Part::Common(Common::ExpanderHeader | Common::TaskPaneHeader) => p.blue_900,
-            Part::Common(Common::Tooltip) => sys(colors, index::INFO_TEXT),
-            _ => sys(colors, index::BTN_TEXT),
+            Part::Common(Common::Tooltip) => sys(index::INFO_TEXT),
+            _ => sys(index::BTN_TEXT),
         };
         Label { color: bgr(color), emboss: None }
     }
@@ -295,12 +327,12 @@ impl Theme for XpLike {
     fn preferred(&self, part: Part) -> Option<(i32, i32)> {
         let m = XP_MEASURES;
         match part {
-            Part::CheckBox => Some((m.check_box, m.check_box)),
-            Part::RadioButton => Some((m.radio, m.radio)),
+            Part::CheckBox => Some((self.size(Size::Check), self.size(Size::Check))),
+            Part::RadioButton => Some((self.size(Size::Radio), self.size(Size::Radio))),
             Part::CaptionButton(_) | Part::Common(Common::CaptionButton(..)) => Some((m.caption_button_width, m.caption_button_height)),
-            Part::Scroll { part: ScrollPart::ArrowStart | ScrollPart::ArrowEnd, .. } | Part::SizeGrip => Some((m.scroll_bar, m.scroll_bar)),
+            Part::Scroll { part: ScrollPart::ArrowStart | ScrollPart::ArrowEnd, .. } | Part::SizeGrip => Some((self.size(Size::ScrollBar), self.size(Size::ScrollBar))),
             // inside the field, as wide as a scroll bar
-            Part::DropButton => Some((m.scroll_bar, 20)),
+            Part::DropButton => Some((self.size(Size::ScrollBar), self.size(Size::Select) - 2)),
             _ => None,
         }
     }
@@ -312,8 +344,8 @@ impl Theme for XpLike {
             Metric::CaptionButtonWidth => m.caption_button_width,
             Metric::SizingBorder => m.sizing_border,
             Metric::FixedBorder => m.fixed_border,
-            Metric::MenuHeight => m.menu_bar,
-            Metric::ScrollWidth | Metric::ScrollHeight => m.scroll_bar,
+            Metric::MenuHeight => self.size(Size::MenuBar),
+            Metric::ScrollWidth | Metric::ScrollHeight => self.size(Size::ScrollBar),
             Metric::FieldInset => m.field_inset,
             _ => return None,
         })
@@ -325,11 +357,36 @@ impl Theme for XpLike {
 }
 
 impl Style for XpLike {
+    fn tuning(&self) -> &Tuning {
+        &self.tune
+    }
+
+    fn tuning_mut(&mut self) -> &mut Tuning {
+        &mut self.tune
+    }
+
+    fn own_corner(&self, corner: Corner) -> i32 {
+        match corner {
+            Corner::Check | Corner::Field | Corner::Tooltip => 2,
+            // menus have to open fast, and rows touch each other
+            Corner::Menu | Corner::Row => 0,
+            _ => XP_MEASURES.button_radius,
+        }
+    }
+
+    fn own_effect(&self, effect: Effect) -> i32 {
+        i32::from(effect == Effect::Smooth && self.mode == XpMode::Modern)
+    }
+
+    /// The list of a combo box marks its value with the selection alone.
+    fn list_check(&self) -> bool {
+        false
+    }
+
     /// The switch is drawn as a check box in this period
-    /// (`docs/temas.md` §3.1); a menu title is a menu item, and the drop-down
-    /// list a raised card.
+    /// (`docs/temas.md` §3.1), and a menu title is a menu item.
     fn draws(&self, part: Common) -> bool {
-        !matches!(part, Common::Switch { .. } | Common::MenuTitle | Common::PopupList)
+        !matches!(part, Common::Switch { .. } | Common::MenuTitle | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
     }
 
     fn name(&self) -> &'static str {
@@ -339,57 +396,70 @@ impl Style for XpLike {
         }
     }
 
-    fn text(&self, role: TextRole) -> TextStyle {
-        let (size, weight) = match role {
-            TextRole::Body | TextRole::Button | TextRole::Menu => (12, 400),
-            TextRole::Strong => (12, 700),
-            TextRole::Small => (11, 400),
-            TextRole::Title => (14, 700),
-            TextRole::Headline => (20, 400),
-            TextRole::Caption => (13, 700),
+    fn own_text(&self, role: TextRole) -> TextStyle {
+        let (size, weight, line) = match role {
+            TextRole::Body | TextRole::Button | TextRole::Menu | TextRole::Small | TextRole::Tab | TextRole::Segment | TextRole::Navigation => (11, 400, 13),
+            TextRole::Strong => (11, 700, 13),
+            TextRole::Title => (14, 700, 17),
+            TextRole::Headline => (20, 400, 24),
+            TextRole::Caption => (13, 700, 18),
         };
-        TextStyle { faces: &["Segoe UI", "Tahoma"], size, weight, line: size + 5, smooth: self.mode == XpMode::Modern }
+        let faces: &[&str] = if role == TextRole::Caption { &["Trebuchet MS", "Tahoma", "Segoe UI"] } else { &["Tahoma", "Segoe UI"] };
+        TextStyle { faces, size, weight, line, smooth: self.mode == XpMode::Modern }
     }
 
-    fn size(&self, size: Size) -> i32 {
-        let m = XP_MEASURES;
-        match size {
-            Size::Button | Size::IconButton | Size::Tab | Size::Segment | Size::SideItem => m.button_height,
+    /// No source gives it the weight of a title.
+    fn header_text(&self) -> TextRole {
+        TextRole::Body
+    }
+
+    /// The source of each one is in `ORIGEM-xp-like.md`.
+    fn own_size(&self, size: Size) -> Option<i32> {
+        Some(match size {
+            Size::Button | Size::Field | Size::StatusBar | Size::ToolBar | Size::Segment | Size::SideItem => 23,
             Size::ButtonPad => 10,
-            Size::ButtonMin => 84,
+            Size::ButtonMin => 75,
+            Size::IconButton => 22,
+            Size::IconButtonWidth => 23,
             Size::Icon => 16,
             Size::Fab => 40,
-            Size::Field | Size::StatusBar | Size::MenuItem | Size::Chip => 22,
-            Size::FieldPad => 4,
+            Size::Select | Size::Chip => 21,
+            Size::FieldPad => 3,
             // the switch is a check box here
-            Size::Check | Size::SwitchWidth | Size::SwitchHeight => m.check_box,
+            Size::Check | Size::SwitchWidth | Size::SwitchHeight => 13,
+            Size::CheckRow => 16,
+            Size::ButtonGap => 4,
+            Size::LabelGap => 5,
             Size::SliderThumb => 11,
-            Size::SliderThumbHeight => 20,
-            Size::SliderTrack => 22,
+            Size::SliderThumbHeight => 22,
+            Size::SliderTrack => 24,
             Size::Progress => 16,
-            Size::TabPad => 12,
-            Size::Row => 18,
-            Size::ColumnHeader => 20,
+            Size::Tab => 20,
+            Size::TabPad => 6,
+            Size::Row | Size::ColumnHeader => 17,
+            Size::TreeRow => 16,
+            Size::SideIndent => 19,
+            Size::MenuItem => 22,
             Size::MenuSeparator => 7,
-            // the border of the popup plus the margin around the selected item
-            Size::MenuPad => 1 + m.menu_item_margin,
+            // the border of the popup and 2 around the selected item
+            Size::MenuPad => 3,
             Size::MenuLead => 24,
-            Size::MenuBar => m.menu_bar,
-            Size::ToolBar => 32,
+            Size::MenuBar => 20,
             Size::RailItem | Size::NavigationBar => 48,
             Size::Rail => 68,
             Size::SideBar => 210,
-            Size::ScrollBar => m.scroll_bar,
-            Size::CardPad => 10,
+            Size::ScrollBar => XP_MEASURES.scroll_bar,
+            Size::CardPad => 14,
+            Size::DialogPad | Size::Spacing => 11,
             Size::Gap => 6,
-            Size::Spacing => 12,
-            Size::CalendarDay => 24,
-            _ => m.button_height,
-        }
+            Size::CalendarDay => 15,
+            Size::CalendarDayWidth => 23,
+            _ => return None,
+        })
     }
 
-    fn color(&self, role: ColorRole) -> Rgb {
-        let p = XP_PALETTE;
+    fn own_color(&self, role: ColorRole) -> Rgb {
+        let p = self.palette();
         match role {
             ColorRole::Window => p.cool_50,
             ColorRole::View | ColorRole::OnAccent | ColorRole::OnSelection | ColorRole::OnError => p.white,
@@ -399,6 +469,8 @@ impl Style for XpLike {
             ColorRole::Accent | ColorRole::Selection => p.blue_600,
             ColorRole::Link => p.blue_700,
             ColorRole::Line => p.cool_200,
+            ColorRole::InverseLink => self.color(ColorRole::Text),
+            ColorRole::Backdrop => self.color(ColorRole::Window),
             ColorRole::Error => p.red_bottom,
             ColorRole::SideBar => p.blue_200,
             _ => p.cool_900,
@@ -409,6 +481,7 @@ impl Style for XpLike {
         let m = XP_MEASURES;
         CaptionShape {
             height: m.caption_height,
+            joins: false,
             order: &[CaptionButton::Minimize, CaptionButton::Maximize, CaptionButton::Close],
             width: m.caption_button_width,
             close_width: m.caption_button_width,
