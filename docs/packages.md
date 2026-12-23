@@ -112,29 +112,54 @@ Sources: <https://github.com/mui/material-ui>, <https://github.com/mui/mui-x>, <
 |---|---|
 | PK1 | names of the two document crates (`xlsx`/`pdf` today) |
 | PK2 | the component manifest format and the binding generator |
-| PK3 | when the npm workspace and the first binding start (after the first components exist) |
+| PK3 | when the npm workspace starts. The first binding, `bindings/winforms`, started on 2026-12-23 (§6) |
 | PK4 | if a paid tier ever exists (grid pro, charts, scheduler): split it as MUI X or AG Grid Enterprise do |
 
-## 6. State (2026-12-22)
+## 6. State (2026-12-23)
 
 Second round, with an API still to be reviewed by Eric. Root cargo workspace, no external dependency.
 
 | layer | built | not built |
 |---|---|---|
 | foundation | `uui-scene`, `uui-theme`, `uui-text` | |
-| engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple), `uui-render-soft`, `uui-text-web` | GPU and GDI renderers, native text engines, native window hosts, high contrast |
+| engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple), `uui-render-soft`, `uui-text-web`, `uui-text-gdi` (one glyph for each character, without shaping), `uui-platform-win32` (a tree in a window of a host), `uui-access-win32` (UI Automation and MSAA) | GPU and GDI renderers; text with DirectWrite, on Linux and on macOS, and complex scripts; hosts for X11, Wayland and macOS; accessibility on macOS and Linux, high contrast |
 | themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-winui` (WinUI 3), `uui-theme-ios`, `uui-theme-material` (Material and Material dense, from the published tokens) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
-| components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation` | grid, list virtualizer, time and colour pickers |
-| documents, facade, bindings | | all |
+| components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation`; `uui-view` (boxes styled in the code) | grid, list virtualizer, time and colour pickers |
+| bindings | `uui-capi` (`uui.dll`), `bindings/winforms` | web elements, React, Angular, Vue, Node, Java; the generator |
+| documents, facade | | all |
+| tools | `uui-testkit`, `uui-docs`, `uui-bench` | |
 
 Differences from the plan above, **[P]** until Eric confirms them:
 
 - Layout is a module of `uui-core`, not `uui-layout`. Tooltips and scrolling are also in `uui-core`.
-- `uui-testkit` (tests without a window, reference images) and `uui-docs` (the documentation page) are new.
+- `uui-access-win32` is new: the accessibility of a window on Windows, for any host that has a window handle.
+- `uui-testkit` (tests without a window, reference images) and `uui-docs` (the documentation page) are new. So is
+  `uui-bench`: times, memory and a hash of the pixels of every example in every theme (`tecnica-de-desenho.md` §7.1).
+- `uui-text-gdi` is the text engine of `uui.dll` and `poc/leitor`. What it does and does not do: `tecnica-de-desenho.md` §5.
 - The window frame (`WindowFrame`) is in `uui-navigation`, beside the scaffold.
+- `uui-core` keeps the layout between changes (2026-12-23), and only what changed is measured again. `uui-docs/tests/kept_layout.rs` compares it with a full one
+  after random changes in the examples; `UUI_WALKS=30` takes more of them.
+- A host with a small window gives the layers a room outside it (`Ui::set_layer_room`), and paints each popup in a window of its own.
+- `uui-view` is new (2026-12-23): boxes styled in the code, with the names of Tailwind as GPUI has them. Guide: `styling.md`.
 
-The documentation page is `docs/site`: `node docs/site/build.mjs` compiles the engine to WebAssembly 1.0, the
-`docs-site` entry of `.claude/launch.json` serves it on port 8340, and `node docs/site/test.mjs` tests it in Chrome.
+The documentation page is `docs/site`: `node docs/site/build.mjs` compiles the engine to WebAssembly 1.0 and puts the
+licences of what was ported next to it (`licences.txt`), the `docs-site` entry of `.claude/launch.json` serves it on port
+8340, and `node docs/site/test.mjs` tests it in Chrome.
+
+`poc/leitor` shows the same examples in a real Windows window, to test accessibility; `poc/leitor/test/test.ps1` reads
+it off screen as an assistive technology does. `tools/nvda/nvda.py` runs NVDA over the page and over `poc/leitor`; it
+needs a visible window and a machine nobody is using (P5 in `workflows.md`).
+
+### The Windows host and the first binding (2026-12-23) [P]
+
+- `uui-platform-win32`: a tree in a window that somebody else owns. The host gives it every message of the window. It has input,
+  painting in strips, caret, clipboard, scale, accessibility, and popups in windows of their own. `poc/leitor` and `uui.dll`
+  use it.
+- `uui-capi`: `uui.dll`, the components with a C interface (`include/uui.h`), for x64 and x86. It is built with the profile
+  `dll` of the root `Cargo.toml`, which unwinds, so that a panic does not end the program of somebody else.
+- `bindings/winforms`: the library `UniversalUI.WinForms` for .NET Framework 4.8 and .NET 10, a demo and its tests. Build it with
+  `bindings/winforms/build.ps1`; details in its `README.md`.
+- Written by hand, not generated from a manifest: `uui_kinds` lists the kinds for a generator to come.
 
 ### Known gaps of the theme contract
 

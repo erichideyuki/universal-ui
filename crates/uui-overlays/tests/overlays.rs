@@ -374,7 +374,8 @@ fn dialog_order_follows_the_host() {
     use DialogShape::*;
     for (shape, first) in [(WindowsClassic, "Delete"), (Windows, "Delete"), (Macos, "Cancel"), (Gnome, "Cancel"), (Kde, "Delete")] {
         let (mut ui, nodes) = shown(shape, ButtonRole::Affirmative);
-        let names: Vec<String> = ui.access().iter().filter(|n| n.access.role == Role::Button).map(|n| n.access.name.clone()).collect();
+        // the buttons of the dialog, not that of its frame
+        let names: Vec<String> = ui.access().iter().filter(|n| n.access.role == Role::Button && n.item.is_none()).map(|n| n.access.name.clone()).collect();
         assert_eq!(names[0], first, "{shape:?}");
         let (a, b) = (ui.rect(nodes.buttons[0]), ui.rect(nodes.buttons[1]));
         assert!(a[2] <= b[0], "{shape:?}: {a:?} {b:?}");
@@ -431,7 +432,7 @@ fn dialog_body_mouse_and_close_button() {
 #[test]
 fn snackbar_times_out_and_waits_under_the_pointer() {
     let mut ui = tree(Spacer(0), (400, 200));
-    let id = Snackbar::new("Message archived").action(7, "Undo").show(&mut ui);
+    let id = Snackbar::new("Message archived").show(&mut ui);
     assert_eq!(ui.next_wake(), Some(5000));
     assert_eq!(ui.focus(), None);
     ui.tick(4000);
@@ -447,7 +448,22 @@ fn snackbar_times_out_and_waits_under_the_pointer() {
     assert_eq!(ui.layer_count(), 0);
     assert_eq!(actions(&mut ui), [Action::Dismiss]);
 
-    Snackbar::new("Message archived").action(7, "Undo").timeout(None).show(&mut ui);
+    // a press on it gives it the focus, which holds it; a drag that ends outside
+    // is not the pointer over it
+    let id = Snackbar::new("Message archived").show(&mut ui);
+    let at = centre(ui.rect(id));
+    ui.pointer_down(at.0, at.1, 1, Button::Main, Mods::default());
+    ui.pointer_move(2, 2);
+    ui.pointer_up(2, 2);
+    ui.tick(20_000);
+    assert_eq!(ui.layer_count(), 1);
+    ui.focus_on(None);
+    ui.tick(25_000);
+    assert_eq!((ui.layer_count(), actions(&mut ui)), (0, vec![Action::Dismiss]));
+
+    // with something to do in it, it waits
+    Snackbar::new("Message archived").action(7, "Undo").show(&mut ui);
+    ui.tick(1_000_000);
     let at = item(&mut ui, "Undo");
     press_at(&mut ui, at);
     assert_eq!(actions(&mut ui), [Action::Command(7)]);
@@ -989,4 +1005,94 @@ fn the_check_of_a_list_has_the_colour_of_a_menu_check() {
     };
     assert!(green(Box::<Recorder>::default()));
     assert!(!green(Box::<Plain>::default()));
+}
+
+#[test]
+fn a_snackbar_with_an_action_stays_unless_the_app_gives_a_time() {
+    for (bar, wake) in [
+        (Snackbar::new("Done"), Some(5000)),
+        (Snackbar::new("Done").timeout(None), None),
+        (Snackbar::new("Done").action(7, "Undo"), None),
+        (Snackbar::new("Done").action(7, "Undo").timeout(Some(9000)), Some(9000)),
+        (Snackbar::new("Done").timeout(Some(9000)).action(7, "Undo"), Some(9000)),
+    ] {
+        let mut ui = tree(Spacer(0), (400, 200));
+        bar.show(&mut ui);
+        assert_eq!(ui.next_wake(), wake);
+    }
+}
+
+#[test]
+fn the_keyboard_reaches_a_snackbar_and_holds_it() {
+    let start = |bar: Snackbar| {
+        let mut ui = tree(column(), (400, 200));
+        let button = ui.add(ui.root(), DialogButton::new(0, "Delete", ButtonRole::Other));
+        ui.layout();
+        ui.focus_on(Some(button));
+        let id = bar.show(&mut ui);
+        assert_eq!(ui.focus(), Some(button), "it does not take the focus");
+        press(&mut ui, Key::Tab);
+        assert_eq!(ui.focus(), Some(id));
+        (ui, button)
+    };
+    let current = |ui: &mut Ui| ui.access().into_iter().find(|n| n.focused && n.item.is_some()).unwrap().access.name;
+    let bar = || Snackbar::new("Message deleted").action(7, "Undo").timeout(Some(5000));
+    let (mut ui, button) = start(bar());
+    ui.tick(60_000);
+    assert_eq!((ui.layer_count(), current(&mut ui)), (1, "Undo".into()));
+    // the time starts again when the focus leaves
+    press(&mut ui, Key::Tab);
+    assert_eq!(ui.focus(), Some(button));
+    ui.tick(64_999);
+    assert_eq!(ui.layer_count(), 1);
+    ui.tick(65_000);
+    assert_eq!((ui.layer_count(), actions(&mut ui), ui.focus()), (0, vec![Action::Dismiss], Some(button)));
+
+    for (keys, want) in [
+        (&[Key::Enter][..], Action::Command(7)),
+        (&[Key::Space], Action::Command(7)),
+        (&[Key::Right, Key::Enter], Action::Dismiss),
+        (&[Key::Right, Key::Left, Key::Enter], Action::Command(7)),
+        (&[Key::Escape], Action::Dismiss),
+    ] {
+        let (mut ui, button) = start(bar());
+        keys.iter().for_each(|k| _ = press(&mut ui, *k));
+        assert_eq!((actions(&mut ui), ui.layer_count(), ui.focus()), (vec![want], 0, Some(button)), "{keys:?}");
+    }
+    let (mut ui, _) = start(Snackbar::new("Saved"));
+    assert_eq!(current(&mut ui), "Close");
+    press(&mut ui, Key::Left);
+    assert_eq!(current(&mut ui), "Close");
+    assert_partial_repaint(&mut ui, (400, 200));
+}
+
+#[test]
+fn the_focus_shows_in_a_snackbar() {
+    let mut ui = tree(Page, (400, 200));
+    Snackbar::new("Message deleted").action(7, "Undo").show(&mut ui);
+    let rect = |ui: &mut Ui, name: &str| ui.access().into_iter().find(|n| n.access.name == name).unwrap().rect;
+    let (undo, close) = (rect(&mut ui, "Undo"), rect(&mut ui, "Close"));
+    let mut last = shot_ui(&mut ui, (400, 200));
+    for (key, lit) in [(Key::Tab, vec![undo]), (Key::Right, vec![undo, close])] {
+        press(&mut ui, key);
+        let now = shot_ui(&mut ui, (400, 200));
+        let changed: Vec<_> = (0..400).flat_map(|x| (0..200).map(move |y| (x, y))).filter(|(x, y)| now.at(*x, *y) != last.at(*x, *y)).collect();
+        assert!(lit.iter().all(|r| changed.iter().any(|(x, y)| shape::contains(*r, *x, *y))));
+        assert!(changed.iter().all(|(x, y)| lit.iter().any(|r| shape::contains(*r, *x, *y))));
+        last = now;
+    }
+}
+
+#[test]
+fn escape_closes_a_dialog_without_buttons() {
+    let mut ui = tree(column(), (440, 240));
+    let button = ui.add(ui.root(), DialogButton::new(5, "About", ButtonRole::Other));
+    ui.layout();
+    ui.focus_on(Some(button));
+    let nodes = Dialog::new("About", "Version 1.0").show(&mut ui);
+    assert!(ui.access().iter().any(|n| n.id == nodes.dialog && n.item.is_none() && n.focused));
+    press(&mut ui, Key::Enter);
+    assert_eq!((ui.layer_count(), actions(&mut ui)), (1, vec![]));
+    press(&mut ui, Key::Escape);
+    assert_eq!((ui.layer_count(), actions(&mut ui), ui.focus()), (0, vec![Action::Dismiss], Some(button)));
 }

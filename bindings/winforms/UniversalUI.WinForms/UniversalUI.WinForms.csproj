@@ -1,0 +1,19 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net48;net10.0-windows</TargetFrameworks>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>UniversalUI.WinForms</RootNamespace>
+    <AssemblyName>UniversalUI.WinForms</AssemblyName>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- built by build.ps1; found beside the assembly at run time -->
+    <Content Include="..\native\x64\uui.dll" Link="x64\uui.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\native\x64\uui.dll')" Pack="true" PackagePath="lib\$(TargetFramework)\x64" />
+    <Content Include="..\native\x86\uui.dll" Link="x86\uui.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\native\x86\uui.dll')" Pack="true" PackagePath="lib\$(TargetFramework)\x86" />
+    <!-- the licences of what is in the DLLs go with them; the names do not cover those of a program -->
+    <Content Include="..\..\..\LICENSE" Link="UniversalUI.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="" />
+    <Content Include="..\THIRD-PARTY-NOTICES.txt" Link="UniversalUI.THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="UniversalUI.THIRD-PARTY-NOTICES.txt" />
+  </ItemGroup>
+</Project>

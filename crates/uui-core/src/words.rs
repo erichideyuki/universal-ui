@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! The words the components say by themselves.
+
+use alloc::string::String;
+
+/// Every word that is not given by the app: names of the buttons a component
+/// draws by itself, states told to assistive technology, messages. They start
+/// in English; the app puts its own in [`crate::Env::words`], before building
+/// the screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Words {
+    /// Closes a window, a dialog or a message.
+    pub close: String,
+    /// Opens what did not fit in a bar.
+    pub more: String,
+    /// Window button.
+    pub minimize: String,
+    /// Window button.
+    pub maximize: String,
+    /// Window button.
+    pub restore: String,
+    /// Window button.
+    pub system_menu: String,
+    /// Window button.
+    pub help: String,
+    /// Name of a menu bar the app gave none; the role is told after it.
+    pub menu_bar: String,
+    /// Name of a context menu the app gave none; the role is told after it.
+    pub context_menu: String,
+    /// Order of a column.
+    pub ascending: String,
+    /// Order of a column.
+    pub descending: String,
+    /// Opens and closes the side bar.
+    pub toggle_navigation: String,
+    /// To the previous screen.
+    pub back: String,
+    /// Empties a search field.
+    pub clear: String,
+    /// Takes a chip out of a field; the text of the chip is told after it.
+    pub remove: String,
+    /// What a chip that can be removed tells about its key.
+    pub delete_removes: String,
+    /// The day it is, in a calendar.
+    pub today: String,
+    /// Button of a calendar.
+    pub previous_month: String,
+    /// Button of a calendar.
+    pub next_month: String,
+    /// What was typed is no date.
+    pub not_a_date: String,
+    /// The date typed is not one of those accepted.
+    pub date_out_of_range: String,
+}
+
+impl Default for Words {
+    fn default() -> Words {
+        Words {
+            close: "Close".into(),
+            more: "More".into(),
+            minimize: "Minimize".into(),
+            maximize: "Maximize".into(),
+            restore: "Restore".into(),
+            system_menu: "System menu".into(),
+            help: "Help".into(),
+            menu_bar: "Application".into(),
+            context_menu: "Context".into(),
+            ascending: "ascending".into(),
+            descending: "descending".into(),
+            toggle_navigation: "Toggle navigation".into(),
+            back: "Back".into(),
+            clear: "Clear".into(),
+            remove: "Remove".into(),
+            delete_removes: "Delete removes it".into(),
+            today: "Today".into(),
+            previous_month: "Previous month".into(),
+            next_month: "Next month".into(),
+            not_a_date: "Not a date".into(),
+            date_out_of_range: "Date out of range".into(),
+        }
+    }
+}

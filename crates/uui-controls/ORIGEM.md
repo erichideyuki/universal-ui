@@ -16,6 +16,9 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | RadioGroup: one tab stop, arrows move and choose with wrap, Space | WAI-ARIA APG, "Radio Group" pattern |
 | Switch: Space and Enter | WAI-ARIA APG, "Switch" pattern |
 | Slider: arrows, Home, End, PageUp, PageDown | WAI-ARIA APG, "Slider" pattern |
+| a button that opens something: what, and whether it is open | WAI-ARIA 1.2, `aria-haspopup` and `aria-expanded` (https://www.w3.org/TR/wai-aria-1.2/#aria-haspopup); APG "Menu Button" pattern (https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/) |
+| levels of a heading, 1 to 6 | WAI-ARIA 1.2, `heading` (https://www.w3.org/TR/wai-aria-1.2/#heading) |
+| Badge told by itself when it changes, when the user is idle | WAI-ARIA 1.2, `status` (https://www.w3.org/TR/wai-aria-1.2/#status) |
 | switch drawn as a check box when the theme has none | `docs/temas.md` section 3.1 |
 
 ## Our choices, to be reviewed
@@ -34,6 +37,11 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | gap between icon and label | 3/4 of `Size::Gap` |
 | space between radio items | `Size::Gap / 2` in a column, `2 * Size::Gap` in a row |
 | ToolGroup padding; gap between its buttons by default | `Size::ToolGroupPad`; 0 |
+| RadioGroup: to give the focus to a button is to choose it, as with the arrows, except the current one, which only gets the focus | |
+| `Label::heading` without a level is of level 2 | |
+| a label that names the control beside it (`Label::names_control`) is not told: the control has the name | |
+| `{}` in the name of a badge is its text | |
+| a tool group without a name is not told | |
 | natural length of slider and progress bar | 160 |
 | default PageUp/PageDown of a slider | a tenth of the range |
 | a press on the slider track jumps to that value | |
@@ -50,3 +58,4 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 ## Prior knowledge, to be replaced
 
 None known.
+- `RadioGroup` moves the places it noted when the tree moves the group without arranging it again (2026-12-23, ours).

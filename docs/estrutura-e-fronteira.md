@@ -242,12 +242,14 @@ com quatro ajustes:
 | `uui-theme-material` | Material 3 e Material denso, pelos tokens publicados | apps | existe |
 | `uui-theme-host` | pintor do host: `DrawFrameControl`, `uxtheme`, WinUI 3, GTK, `QStyle`, AppKit | apps; personalidade no visual nativo | depois |
 | `uui-layout` | Measure/Arrange, Grid, StackPanel, Repeater | `uui-core` | depois |
-| `uui-core` | árvore de elementos, estado, foco, entrada, acessibilidade, componentes comuns | apps | depois |
-| `uui-render-soft` | software por faixa, região ou buffer inteiro; 8, 16 e 32 bpp; sempre no binário | apps | depois (o primeiro renderer) |
+| `uui-core` | árvore de elementos, estado, foco, entrada, acessibilidade, componentes comuns | apps | existe, com o layout dentro dele |
+| `uui-render-soft` | software por faixa, região ou buffer inteiro; 8, 16 e 32 bpp; sempre no binário | apps | existe (16 e 32 bpp) |
 | `uui-render-gdi` | primitivas do GDI, com "não fiz" por faixa | apps no Windows | depois, depois da medição |
 | `uui-render-d3d11`, `uui-render-wgpu` | GPU opcional | apps | depois |
-| `uui-text-gdi`, `uui-text-dwrite`, `uui-text-cosmic`, `uui-text-bitmap` | motores de texto | apps, personalidade | depois |
-| `uui-platform-win32`, `-x11`, `-wayland`, `-web` | janela, entrada, ambiente, apresentação | apps | depois (`poc/janela` é o ponto de partida no Win32) |
+| `uui-text-gdi` | motor de texto pelo GDI, um glifo por caractere | apps no Windows | existe |
+| `uui-text-dwrite`, `uui-text-cosmic`, `uui-text-bitmap` | motores de texto | apps, personalidade | depois |
+| `uui-platform-win32` | uma árvore numa janela que o host cria: entrada, pintura, popups, escala, acessibilidade | `uui-capi` (`uui.dll`), `poc/leitor` | existe |
+| `uui-platform-x11`, `-wayland`, `-web` | janela, entrada, ambiente, apresentação | apps | depois; na web, a página de `uui-docs` faz esse papel |
 
 Dependências entre eles, de baixo para cima:
 - `uui-scene` não depende de ninguém;

@@ -5,10 +5,10 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Ref, RefCell};
 
 use uui_core::{
-    Access, AccessItem, Action, Align, Arrange, Checked, ColorRole, Common, Env, Event, EventCx, Extent, Key, Measure, Paint,
+    Access, AccessAction, AccessItem, Action, Align, Arrange, Checked, ColorRole, Common, Env, Event, EventCx, Extent, Key, Measure, Paint,
     Part, Rect, Role, Size, State, TextRole, Widget, mid, shape,
 };
 
@@ -84,13 +84,20 @@ fn paint_label(cx: &mut Paint<'_>, part: Part, r: Rect, mark: Mark, text: &str, 
 #[derive(Clone, Debug)]
 pub struct CheckBox {
     text: String,
+    name: String,
     state: Checked,
 }
 
 impl CheckBox {
     /// An unchecked box.
     pub fn new(text: &str) -> CheckBox {
-        CheckBox { text: text.into(), state: Checked::Off }
+        CheckBox { text: text.into(), name: String::new(), state: Checked::Off }
+    }
+
+    /// What a screen reader says when there is no text, or not enough of it.
+    pub fn name(mut self, name: &str) -> CheckBox {
+        self.name = name.into();
+        self
     }
 
     /// Starts on or off.
@@ -147,7 +154,7 @@ impl Widget for CheckBox {
     }
 
     fn access(&self) -> Access {
-        Access { checked: Some(self.state), ..Access::new(Role::CheckBox, &self.text) }
+        Access { checked: Some(self.state), ..Access::new(Role::CheckBox, if self.name.is_empty() { &self.text } else { &self.name }) }
     }
 }
 
@@ -159,8 +166,8 @@ pub struct RadioGroup {
     selected: Option<usize>,
     horizontal: bool,
     track: Track,
-    /// Where each item was placed.
-    places: RefCell<Vec<Rect>>,
+    /// Where each item was placed, for this corner.
+    places: RefCell<((i32, i32), Vec<Rect>)>,
 }
 
 impl RadioGroup {
@@ -216,8 +223,20 @@ impl RadioGroup {
             .collect()
     }
 
+    /// Where they are in `r`: the tree moves the group without telling.
+    fn spots(&self, r: Rect) -> Ref<'_, Vec<Rect>> {
+        let (x, y) = self.places.borrow().0;
+        let (dx, dy) = (r[0] - x, r[1] - y);
+        if (dx, dy) != (0, 0) {
+            let mut places = self.places.borrow_mut();
+            places.0 = (r[0], r[1]);
+            places.1.iter_mut().for_each(|p| *p = [p[0] + dx, p[1] + dy, p[2] + dx, p[3] + dy]);
+        }
+        Ref::map(self.places.borrow(), |p| &p.1)
+    }
+
     fn choose(&mut self, cx: &mut EventCx<'_>, index: usize) {
-        let Some(&r) = self.places.borrow().get(index) else { return };
+        let Some(&r) = self.spots(cx.rect).get(index) else { return };
         // the mark and the focus leave one item for the other
         self.redraw(cx, self.current());
         if self.selected != Some(index) {
@@ -229,7 +248,7 @@ impl RadioGroup {
     }
 
     fn redraw(&self, cx: &mut EventCx<'_>, index: usize) {
-        if let Some(&r) = self.places.borrow().get(index) {
+        if let Some(&r) = self.spots(cx.rect).get(index) {
             cx.redraw_in(shape::inset(r, -cx.spill()));
         }
     }
@@ -244,13 +263,13 @@ impl Widget for RadioGroup {
     }
 
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
-        *self.places.borrow_mut() = self.layout(cx.env, r);
+        *self.places.borrow_mut() = ((r[0], r[1]), self.layout(cx.env, r));
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let mark = Mark::of(cx.env, Size::Radio);
         let (whole, spill) = (cx.state, cx.env.spill());
-        for (i, &at) in self.places.borrow().iter().enumerate() {
+        for (i, &at) in self.spots(cx.rect).iter().enumerate() {
             if shape::is_empty(shape::intersect(shape::inset(at, -spill), cx.target.clip())) {
                 continue;
             }
@@ -270,9 +289,11 @@ impl Widget for RadioGroup {
             return false;
         }
         let spill = cx.spill();
-        let places = self.places.borrow();
-        let pointer = self.track.follow(cx, event, among(&places), |i| shape::inset(places[i], -spill));
+        let mut track = self.track;
+        let places = self.spots(cx.rect);
+        let pointer = track.follow(cx, event, among(&places), |i| shape::inset(places[i], -spill));
         drop(places);
+        self.track = track;
         if let Some(pointer) = pointer {
             if let Pointer::Activate(i) = pointer {
                 self.choose(cx, i);
@@ -295,6 +316,13 @@ impl Widget for RadioGroup {
                 self.choose(cx, i);
                 true
             }
+            // the choice follows the focus, as with the arrows
+            Event::Access(Some(i), AccessAction::Focus) if i < n => {
+                if i != self.current() {
+                    self.choose(cx, i);
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -304,22 +332,23 @@ impl Widget for RadioGroup {
     }
 
     fn access(&self) -> Access {
-        Access { active_item: (!self.items.is_empty()).then(|| self.current()), ..Access::new(Role::Group, &self.name) }
+        Access { active_item: (!self.items.is_empty()).then(|| self.current()), vertical: Some(!self.horizontal), ..Access::new(Role::Group, &self.name) }
     }
 
     fn repaints_items(&self) -> bool {
         true
     }
 
-    fn access_items(&self, _: &mut Env, _: Rect) -> Vec<AccessItem> {
-        self.places
-            .borrow()
+    fn access_items(&self, _: &mut Env, r: Rect) -> Vec<AccessItem> {
+        let n = self.items.len() as u32;
+        self.spots(r)
             .iter()
             .enumerate()
             .map(|(index, &rect)| AccessItem {
                 index,
+                depth: 0,
                 rect,
-                access: Access { checked: Some((self.selected == Some(index)).into()), ..Access::new(Role::Radio, &self.items[index]) },
+                access: Access { checked: Some((self.selected == Some(index)).into()), position: Some((index as u32 + 1, n)), ..Access::new(Role::Radio, &self.items[index]) },
             })
             .collect()
     }
@@ -334,6 +363,7 @@ const FRAME: u32 = 16;
 #[derive(Clone, Debug)]
 pub struct Switch {
     text: String,
+    name: String,
     on: bool,
     /// Where the thumb was and when it started moving.
     slide: Option<(u16, u32)>,
@@ -342,7 +372,13 @@ pub struct Switch {
 impl Switch {
     /// A switch that is off.
     pub fn new(text: &str) -> Switch {
-        Switch { text: text.into(), on: false, slide: None }
+        Switch { text: text.into(), name: String::new(), on: false, slide: None }
+    }
+
+    /// What a screen reader says when there is no text, or not enough of it.
+    pub fn name(mut self, name: &str) -> Switch {
+        self.name = name.into();
+        self
     }
 
     /// Starts on or off.
@@ -423,6 +459,6 @@ impl Widget for Switch {
     }
 
     fn access(&self) -> Access {
-        Access { checked: Some(self.on.into()), ..Access::new(Role::Switch, &self.text) }
+        Access { checked: Some(self.on.into()), ..Access::new(Role::Switch, if self.name.is_empty() { &self.text } else { &self.name }) }
     }
 }

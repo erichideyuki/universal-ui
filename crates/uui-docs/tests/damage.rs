@@ -6,6 +6,7 @@
 
 use uui_core::{Button, Key, Mods};
 use uui_docs::{Choice, EXAMPLES, Stage, THEMES};
+use uui_render_soft::Bands;
 use uui_testkit::marks::SCALES;
 
 /// A small generator; the seed is in the message of a failure.
@@ -18,6 +19,15 @@ impl Random {
         self.0 ^= self.0 << 5;
         self.0 % n
     }
+}
+
+/// Paints what changed over the image of before.
+fn paint(s: &mut Stage, image: &mut [u32], width: i32) {
+    s.paint(&mut Bands::new(), |r, pixels, stride| {
+        for (y, row) in (r[1]..).zip(pixels.chunks(stride)) {
+            image[(y * width + r[0]) as usize..][..row.len()].copy_from_slice(row);
+        }
+    });
 }
 
 const KEYS: [Key; 10] = [Key::Tab, Key::Enter, Key::Space, Key::Escape, Key::Left, Key::Right, Key::Up, Key::Down, Key::Home, Key::End];
@@ -60,14 +70,15 @@ fn fuzz(seed: u32, style: usize) -> Vec<String> {
         // a busy progress bar moves with the clock, which both images share
         let mut random = Random(seed ^ (i as u32 * 97 + style as u32 * 7919));
         let (mut clock, mut down) = (0, false);
-        s.paint();
+        let mut image = vec![0; (size.0 * size.1) as usize];
+        paint(&mut s, &mut image, size.0);
         for n in 0..40 {
             let what = step(&mut s, &mut random, size, &mut clock, &mut down);
-            s.paint();
-            let partial = s.image().to_vec();
+            paint(&mut s, &mut image, size.0);
+            let partial = image.clone();
             s.ui.relayout();
-            s.paint();
-            let differing: Vec<usize> = (0..partial.len()).filter(|p| partial[*p] != s.image()[*p]).collect();
+            paint(&mut s, &mut image, size.0);
+            let differing: Vec<usize> = (0..partial.len()).filter(|p| partial[*p] != image[*p]).collect();
             if let (Some(first), Some(last)) = (differing.first(), differing.last()) {
                 let at = |p: usize| (p as i32 % size.0, p as i32 / size.0);
                 let (theme, percent) = (THEMES[style].id, (scale.raw() * 100) >> 16);
@@ -98,12 +109,43 @@ fn an_empty_place_is_not_painted_for_the_pointer() {
     for (style, theme) in THEMES.iter().enumerate() {
         let (width, height) = example.size;
         let mut s = Stage::new(example, &Choice { style, frame: style, ..Choice::default() }, width, height);
-        s.paint();
+        s.ui.take_damage();
         // a row of the list, the body of the note, and another place of it
         for (x, y) in [(400, 200), (900, 400), (800, 380)] {
             s.ui.pointer_move(x, y);
-            let area: i32 = s.paint().iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum();
+            let area: i32 = s.ui.take_damage().iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum();
             assert!(area < width * height / 10, "{}: {area} pixels at {x},{y}", theme.id);
         }
     }
+}
+
+/// A host paints again while the tree asks for it, so a press must not leave it
+/// asking with nothing to paint.
+#[test]
+fn a_click_does_not_ask_for_paints_of_nothing() {
+    let mut stuck = Vec::new();
+    for (style, theme) in THEMES.iter().enumerate() {
+        for example in EXAMPLES {
+            let mut s = Stage::new(example, &Choice { style, frame: style, ..Choice::default() }, 500, 400);
+            let mut image = vec![0; 500 * 400];
+            paint(&mut s, &mut image, 500);
+            let mut clock = 0;
+            for (x, y) in (20..400).step_by(75).flat_map(|y| (20..500).step_by(120).map(move |x| (x, y))) {
+                s.ui.pointer_down(x, y, 1, Button::Main, Mods::default());
+                paint(&mut s, &mut image, 500);
+                s.ui.pointer_up(x, y);
+                s.pump();
+                for _ in 0..6 {
+                    clock += 300;
+                    s.ui.tick(clock);
+                    paint(&mut s, &mut image, 500);
+                }
+                if s.ui.needs_paint() && s.ui.take_damage().is_empty() {
+                    stuck.push(format!("{} {} at {x},{y}", theme.id, example.id));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{} never rest: {}", stuck.len(), stuck.join(", "));
 }

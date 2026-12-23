@@ -5,7 +5,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use uui_core::{Access, Action, Button as Pointer, Common, Event, EventCx, Extent, Key, Measure, Paint, Rect, Role, Size, State, Widget, fit, mid, shape};
+use uui_core::{Access, AccessAction, Action, Button as Pointer, Common, Event, EventCx, Extent, Key, Measure, Paint, Rect, Role, Size, State, Widget, fit, mid, shape};
 
 use crate::common::middle;
 
@@ -149,6 +149,9 @@ impl Widget for Slider {
                 Key::End => self.max,
                 _ => return false,
             },
+            Event::Access(None, AccessAction::Increase) => self.snap(value + step),
+            Event::Access(None, AccessAction::Decrease) => self.snap(value - step),
+            Event::Access(None, AccessAction::SetValue(v)) => self.snap(i64::from(v)),
             _ => return false,
         };
         self.value = to;
@@ -172,7 +175,7 @@ impl Widget for Slider {
     }
 
     fn access(&self) -> Access {
-        Access { value: Some(format!("{}", self.value)), range: Some((self.value, self.min, self.max)), ..Access::new(Role::Slider, &self.name) }
+        Access { value: Some(format!("{}", self.value)), range: Some((self.value, self.min, self.max)), vertical: Some(false), ..Access::new(Role::Slider, &self.name) }
     }
 }
 

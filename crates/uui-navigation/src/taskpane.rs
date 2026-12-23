@@ -182,6 +182,18 @@ impl TaskPane {
         self.active = k;
     }
 
+    /// Scrolls to a line. The lines after a header only move when it opens or
+    /// closes.
+    fn show(&mut self, cx: &mut EventCx<'_>, k: usize) {
+        let now = self.places(cx.env, cx.rect);
+        if let Some(l) = now.lines.get(k)
+            && self.bar.show(cx.rect, now.content, l.span.0, l.span.1)
+        {
+            self.places.clear();
+            cx.redraw();
+        }
+    }
+
     fn name_of(&self, l: Line) -> &str {
         let g = &self.groups[l.group];
         l.item.map_or(&g.title, |i| &g.items[i].label)
@@ -310,15 +322,20 @@ impl Widget for TaskPane {
                     _ => return false,
                 };
                 self.go(cx, rects, to.unwrap_or(at));
-                // the lines after a header only move when it opens or closes
-                let now = self.places(cx.env, cx.rect);
-                if let Some(l) = now.lines.get(self.active)
-                    && self.bar.show(cx.rect, now.content, l.span.0, l.span.1)
-                {
-                    self.places.clear();
-                    cx.redraw();
-                }
+                self.show(cx, self.active);
             }
+            Event::Access(Some(k), what) if k < n => match what {
+                AccessAction::Focus => {
+                    self.go(cx, rects, k);
+                    self.show(cx, k);
+                }
+                AccessAction::Expand | AccessAction::Collapse if lines[k].item.is_none() => {
+                    self.go(cx, rects, k);
+                    self.set(cx, lines[k].group, what == AccessAction::Expand);
+                }
+                AccessAction::Reveal => self.show(cx, k),
+                _ => return false,
+            },
             _ => return false,
         }
         true
@@ -333,7 +350,9 @@ impl Widget for TaskPane {
     }
 
     fn access(&self) -> Access {
-        Access { active_item: Some(self.active), ..Access::new(Role::Navigation, &self.name) }
+        // one Tab stop with arrows inside: that is a tool bar
+        let lines: usize = self.groups.iter().map(|g| 1 + if g.open { g.items.len() } else { 0 }).sum();
+        Access { active_item: lines.checked_sub(1).map(|last| self.active.min(last)), vertical: Some(true), ..Access::new(Role::ToolBar, &self.name) }
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
@@ -344,11 +363,13 @@ impl Widget for TaskPane {
             .copied()
             .zip(places.rects.iter().copied())
             .enumerate()
+            // one out of view takes Focus and Reveal by its index
             .filter(|(_, (_, q))| !is_empty(intersect(*q, r)))
             .map(|(index, (l, rect))| {
                 let mut access = Access::new(Role::Button, self.name_of(l));
                 access.expanded = l.item.is_none().then(|| self.groups[l.group].open);
-                AccessItem { index, rect, access }
+                access.position = Some((index as u32 + 1, places.lines.len() as u32));
+                AccessItem { index, rect, depth: 0, access }
             })
             .collect()
     }

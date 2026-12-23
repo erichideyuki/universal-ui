@@ -299,6 +299,10 @@ impl Theme for Classic {
                 let foot = if thick { self.stroke(2) } else { d };
                 [r[0] + d, r[1] + d, r[2] - d, r[3] - foot]
             }
+            Part::Common(Common::TabPanel) => {
+                let d = self.stroke(if self.era == ClassicEra::W9x { 2 } else { 1 });
+                [r[0] + d, r[1] + d, r[2] - d, r[3] - d]
+            }
             // the tabs that are not chosen are 2 lower
             Part::Common(Common::Tab(_)) if !state.has(State::SELECTED) => [r[0], r[1] + self.px(2), r[2], r[3]],
             Part::PushButton

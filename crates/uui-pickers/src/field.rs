@@ -36,7 +36,7 @@ impl DateField {
     pub fn new(label: &str, today: Date) -> DateField {
         let format = DateFormat::default();
         DateField {
-            field: TextField::new(label).drop_down().trailing(Icon::Calendar, "Open calendar").placeholder(&format.pattern()),
+            field: TextField::new(label).drop_down().trailing(Icon::Calendar, "").placeholder(&format.pattern()),
             format,
             value: None,
             today,
@@ -84,6 +84,20 @@ impl DateField {
     /// A line below the field.
     pub fn helper(mut self, text: &str) -> DateField {
         self.field.set_helper(text);
+        self
+    }
+
+    /// What a screen reader says in place of the label: for a field whose
+    /// visible name is elsewhere.
+    pub fn named(mut self, name: &str) -> DateField {
+        self.field = self.field.named(name);
+        self
+    }
+
+    /// It has to be filled. Assistive technology is told; the label says it to
+    /// the others, in the way of the app.
+    pub fn required(mut self) -> DateField {
+        self.field = self.field.required();
         self
     }
 
@@ -142,7 +156,8 @@ impl DateField {
             Some(d) if d >= self.min && d <= self.max => self.take(cx, d),
             found => {
                 self.value = None;
-                self.field.set_error(Some(if found.is_some() { "Date out of range" } else { "Not a date" }));
+                let words = &cx.env.words;
+                self.field.set_error(Some(if found.is_some() { &words.date_out_of_range } else { &words.not_a_date }));
                 cx.relayout();
             }
         }
@@ -158,9 +173,23 @@ impl DateField {
             .names(self.names)
             .popup();
         let anchor = self.field.box_rect(cx.env, cx.rect);
-        cx.open(calendar, Layer { anchor: Anchor::Below { r: anchor, match_width: false }, modal: false, light: true, takes_focus: true });
+        cx.open_with(PickerDialog(self.field.access().name), calendar, Layer { anchor: Anchor::Below { r: anchor, match_width: false }, modal: false, light: true, takes_focus: true });
         self.open = true;
         cx.redraw();
+    }
+}
+
+/// The dialog around the calendar, with the name of the field; the calendar
+/// draws the surface.
+struct PickerDialog(String);
+
+impl Widget for PickerDialog {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        cx.children().first().map_or((0, 0), |c| cx.child(*c, max))
+    }
+
+    fn access(&self) -> Access {
+        Access::new(Role::Dialog, &self.0)
     }
 }
 
@@ -197,6 +226,22 @@ impl Widget for DateField {
                 self.show(cx);
                 true
             }
+            Event::Access(None, AccessAction::Expand) => {
+                if !self.open {
+                    self.show(cx);
+                }
+                true
+            }
+            Event::Access(None, AccessAction::Collapse) => {
+                if self.open {
+                    cx.close_owned();
+                    self.open = false;
+                    cx.redraw();
+                }
+                true
+            }
+            // pressing it is to write in it; the calendar is what it expands to
+            Event::Item(_) => false,
             Event::Key(Key::Enter, _) => {
                 self.commit(cx);
                 false
@@ -225,9 +270,10 @@ impl Widget for DateField {
     }
 
     fn access(&self) -> Access {
-        let mut a = self.field.access();
-        a.role = Role::ComboBox;
-        a.expanded = Some(self.open);
-        a
+        Access { role: Role::ComboBox, expanded: Some(self.open), popup: Some(Popup::Dialog), ..self.field.access() }
+    }
+
+    fn access_text(&self, env: &mut Env, r: Rect) -> Option<AccessText> {
+        self.field.access_text(env, r)
     }
 }

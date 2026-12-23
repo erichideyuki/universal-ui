@@ -15,3 +15,10 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# uui.dll (crates/uui-capi) lives in the process of somebody else: a panic is
+# caught at its border instead of ending the program.
+[profile.dll]
+inherits = "release"
+opt-level = 2
+panic = "unwind"

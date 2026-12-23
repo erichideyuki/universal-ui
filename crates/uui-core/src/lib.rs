@@ -29,13 +29,15 @@ mod env;
 mod event;
 mod layout;
 mod ui;
+mod words;
 
 pub use corners::{corner_clips, corner_cut};
 pub use env::{Align, Env, JoinedCaption};
-pub use event::{Access, AccessItem, AccessNode, Action, Button, Checked, Cursor, Event, Key, Mods, Role, UiEvent};
+pub use event::{Access, AccessAction, AccessItem, AccessLine, AccessNode, AccessText, Action, Button, Checked, Cursor, Event, Key, Live, Mods, Popup, Role, UiEvent};
 pub use layout::{Flex, Flow, Justify, Scroll, ScrollBar, Spacer, Stack};
-pub use ui::{Anchor, Arrange, EventCx, Layer, Measure, NodeId, Paint, Ui, Widget};
-pub use uui_scene::{Rect, Rgb, Scale, Scaled, Target, fit, mid, shape};
+pub use ui::{Anchor, Arrange, EventCx, Inherited, Layer, Measure, NodeId, Paint, PopupLayer, Ui, Widget};
+pub use words::Words;
+pub use uui_scene::{Offset, Rect, Rgb, Scale, Scaled, Target, fit, mid, shape};
 pub use uui_theme::*;
 
 /// A size in display pixels, width and height.

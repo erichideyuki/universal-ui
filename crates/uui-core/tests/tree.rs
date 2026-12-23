@@ -329,8 +329,9 @@ fn tab_leaves_at_the_ends_unless_a_layer_holds_the_focus() {
     assert_eq!((ui.tab(false), ui.focus()), (false, None));
     assert!(ui.tab(true));
     assert_eq!(ui.focus(), Some(ids[1]));
-    // a message is a layer that does not hold the focus
-    ui.open_layer(Box::new(Press), layer(false, false, false), None);
+    // a message is a layer that does not hold the focus: it is the last stop
+    let message = ui.open_layer(Box::new(Press), layer(false, false, false), None);
+    assert!(ui.tab(false) && ui.focus() == Some(message));
     assert_eq!((ui.tab(false), ui.focus()), (false, None));
     let dialog = ui.open_layer(Box::new(Press), layer(true, false, true), None);
     assert!(ui.tab(false) && ui.tab(true));
@@ -405,7 +406,7 @@ impl Widget for Items {
         true
     }
     fn access_items(&self, _: &mut Env, r: Rect) -> Vec<AccessItem> {
-        (0..self.0).map(|index| AccessItem { index, rect: r, access: Access::default() }).collect()
+        (0..self.0).map(|index| AccessItem { index, rect: r, depth: 0, access: Access::default() }).collect()
     }
 }
 
@@ -826,4 +827,128 @@ fn what_stands_on_a_card_is_told() {
     let _ = shot_ui(&mut ui, (200, 100));
     let cards = look.painted(|c| matches!(c, Common::Card(_)));
     assert_eq!(cards.iter().map(|(_, s)| s.has(State::NESTED)).collect::<Vec<_>>(), [false, true]);
+}
+
+/// Paints some pixels out of its rectangle, more after a change.
+struct Spread(i32);
+
+impl Widget for Spread {
+    fn measure(&self, _: &mut Measure<'_>, _: Extent) -> Extent {
+        (40, 20)
+    }
+    fn paint(&self, cx: &mut Paint<'_>) {
+        let r = shape::inset(cx.rect, -self.0);
+        cx.reaches(r);
+        cx.target.fill(r, 0xFF_0000);
+    }
+    fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
+        self.0 = 12;
+        cx.relayout();
+        matches!(event, Event::Text(_))
+    }
+}
+
+#[test]
+fn what_paints_farther_after_a_change_is_not_cut() {
+    for (before, by_event) in [(0, false), (0, true), (8, false), (8, true)] {
+        let theme = || Box::new(Plain { spill: 12, ..Plain::default() });
+        let mut ui = ui(theme(), theme(), (100, 60), Flex::column().pad(20).align(Align::Start));
+        let id = ui.add(ui.root(), Spread(before));
+        let partial = shot(100, 60, 0, |t| {
+            ui.paint(t);
+            ui.take_damage();
+            if by_event {
+                ui.send(id, Event::Text('a'));
+            } else {
+                ui.get_mut::<Spread>(id).unwrap().0 = 12;
+            }
+            for clip in ui.take_damage() {
+                t.set_clip(clip);
+                ui.paint(t);
+            }
+        });
+        assert!(partial == shot(100, 60, 0, |t| ui.paint(t)), "from {before}, in an event: {by_event}");
+    }
+}
+
+/// Uses a press, is painted again for it, and has no part that shows it.
+struct Quiet;
+
+impl Widget for Quiet {
+    fn measure(&self, _: &mut Measure<'_>, _: Extent) -> Extent {
+        (60, 20)
+    }
+    fn repaints_items(&self) -> bool {
+        true
+    }
+    fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
+        let down = matches!(event, Event::Down { .. });
+        if down {
+            cx.redraw();
+        }
+        down
+    }
+}
+
+#[test]
+fn a_press_that_shows_nothing_asks_for_no_more_paints() {
+    let mut ui = tree(Flex::column().align(Align::Start));
+    ui.add(ui.root(), Quiet);
+    let frame = |ui: &mut Ui| {
+        for clip in ui.take_damage() {
+            shot(200, 100, 0, |t| {
+                t.set_clip(clip);
+                ui.paint(t);
+            });
+        }
+    };
+    frame(&mut ui);
+    down(&mut ui, 5, 5);
+    frame(&mut ui);
+    ui.pointer_up(5, 5);
+    frame(&mut ui);
+    assert!(!ui.needs_paint());
+}
+
+#[test]
+fn removing_the_root_of_a_layer_closes_it() {
+    let mut ui = tree(Flex::column().align(Align::Start));
+    let before = ui.add(ui.root(), Press);
+    ui.focus_on(Some(before));
+    let dialog = ui.open_layer(Box::new(Press), layer(true, false, true), None);
+    ui.remove(dialog);
+    assert_eq!((ui.layer_count(), ui.focus()), (0, Some(before)));
+    let after = ui.add(ui.root(), Press);
+    ui.layout();
+    assert_eq!(ui.rect(after), [0, 20, 60, 40]);
+    click(&mut ui, after);
+    assert_eq!(ui.poll(), Some(UiEvent { source: after, action: Action::Click }));
+}
+
+/// Gives a colour to what is under it, and counts how often it was asked.
+struct Tints(std::rc::Rc<std::cell::Cell<u32>>);
+
+impl Widget for Tints {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        Flex::column().measure(cx, max)
+    }
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        Flex::column().arrange(cx, r);
+    }
+    fn tints_children(&self) -> bool {
+        self.0.set(self.0.get() + 1);
+        true
+    }
+}
+
+#[test]
+fn a_parent_is_painted_again_once_for_all_that_moved() {
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut ui = tree(Tints(asked.clone()));
+    let rows: Vec<_> = (0..50).map(|_| ui.add(ui.root(), Press)).collect();
+    ui.layout();
+    ui.set_visible(rows[0], false);
+    asked.set(0);
+    ui.layout();
+    assert_eq!((asked.get(), ui.rect(rows[2])[1]), (1, 20));
 }

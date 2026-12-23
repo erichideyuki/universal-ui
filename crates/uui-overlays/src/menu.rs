@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use uui_controls::items::{Pointer, Track, Typed, step};
 use uui_controls::{Icon, draw_icon};
-use uui_core::shape::centred;
+use uui_core::shape::{centred, intersect, is_empty};
 use uui_core::*;
 
 use crate::corners::{content_pad, lit, row_at, row_clips, seen};
@@ -186,15 +186,49 @@ impl MenuPopup {
     fn mark(&mut self, cx: &mut EventCx<'_>, i: Option<usize>) {
         let before = core::mem::replace(&mut self.active, i);
         if let Some(i) = i {
-            let pad = cx.size(Size::MenuPad);
-            let top: i32 = self.entries[..i].iter().map(|e| Self::height_of(cx.env, e)).sum::<i32>() + pad;
-            let content = self.content(cx.env);
-            if self.bar.show(cx.rect, content, top - pad, top + Self::height_of(cx.env, &self.entries[i]) + pad) {
-                cx.no_ink();
-                cx.redraw();
-            }
+            self.reveal(cx, i);
         }
         self.redraw(cx, [before, i]);
+    }
+
+    /// Scrolls to an entry.
+    fn reveal(&mut self, cx: &mut EventCx<'_>, i: usize) {
+        let pad = cx.size(Size::MenuPad);
+        let top: i32 = self.entries[..i].iter().map(|e| Self::height_of(cx.env, e)).sum::<i32>() + pad;
+        let content = self.content(cx.env);
+        if self.bar.show(cx.rect, content, top - pad, top + Self::height_of(cx.env, &self.entries[i]) + pad) {
+            cx.no_ink();
+            cx.redraw();
+        }
+    }
+
+    /// Closes the open submenu, unless it is that of `keep`.
+    fn close_sub(&mut self, cx: &mut EventCx<'_>, keep: Option<usize>) {
+        if self.open_sub.is_some() && self.open_sub != keep {
+            cx.close_owned();
+            let closed = self.open_sub.take();
+            self.redraw(cx, [closed]);
+        }
+    }
+
+    /// What assistive technology asks of an entry; false when it cannot be done.
+    fn asked(&mut self, cx: &mut EventCx<'_>, i: usize, what: AccessAction) -> bool {
+        let Some(e) = self.entries.get(i).filter(|e| !e.separator) else { return false };
+        let opens = e.enabled && !e.submenu.is_empty();
+        match what {
+            AccessAction::Focus => {
+                self.close_sub(cx, Some(i));
+                self.mark(cx, Some(i));
+            }
+            AccessAction::Expand if opens => {
+                self.mark(cx, Some(i));
+                self.open(cx, i, true);
+            }
+            AccessAction::Collapse if opens => self.close_sub(cx, None),
+            AccessAction::Reveal => self.reveal(cx, i),
+            _ => return false,
+        }
+        true
     }
 
     /// Paints these entries again.
@@ -328,8 +362,10 @@ impl MenuPopup {
         let mut a = Access::new(Role::MenuItem, &e.label);
         a.checked = e.checked.map(Checked::from);
         a.disabled = !e.enabled;
-        a.value = e.shortcut.clone();
-        a.expanded = (!e.submenu.is_empty()).then_some(self.open_sub == Some(i));
+        a.shortcut = e.shortcut.clone().unwrap_or_default();
+        if !e.submenu.is_empty() {
+            (a.popup, a.expanded) = (Some(Popup::Menu), Some(self.open_sub == Some(i)));
+        }
         a
     }
 }
@@ -384,8 +420,9 @@ impl Widget for MenuPopup {
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let content = self.content(cx.env);
         self.bar.follow(cx, cx.rect, content, event);
-        if let Some(used) = self.bar.event(cx.env, cx.rect, content, event)
-            && !matches!(event, Event::Key(..))
+        // a key would scroll it and leave the highlight behind
+        if !matches!(event, Event::Key(..))
+            && let Some(used) = self.bar.event(cx.env, cx.rect, content, event)
         {
             cx.no_ink();
             cx.redraw();
@@ -427,6 +464,7 @@ impl Widget for MenuPopup {
                 self.choose(cx, i, true);
                 true
             }
+            Event::Access(Some(i), what) => self.asked(cx, i, what),
             Event::Key(key, _) => self.key(cx, key),
             Event::Text(c) => {
                 let entries = &self.entries;
@@ -456,7 +494,15 @@ impl Widget for MenuPopup {
 
     fn access(&self) -> Access {
         let mut a = Access::new(Role::Menu, &self.name);
-        a.active_item = self.active;
+        (a.active_item, a.vertical) = (self.active, Some(true));
+        a
+    }
+
+    fn access_in(&self, env: &Env) -> Access {
+        let mut a = self.access();
+        if a.name.is_empty() {
+            a.name = env.words.context_menu.clone();
+        }
         a
     }
 
@@ -471,8 +517,10 @@ impl Widget for MenuPopup {
                 n += 1;
                 let mut access = self.accessible(index);
                 access.position = Some((n, total));
-                AccessItem { index, rect, access }
+                AccessItem { index, rect, depth: 0, access }
             })
+            // one out of view takes Focus and Reveal by its index
+            .filter(|i| !is_empty(intersect(i.rect, r)))
             .collect()
     }
 }
@@ -597,6 +645,18 @@ impl Widget for MenuButton {
                 self.show(cx, Some(true));
                 true
             }
+            Event::Access(None, what @ (AccessAction::Expand | AccessAction::Collapse)) => {
+                match (what, self.open) {
+                    (AccessAction::Expand, false) => self.show(cx, Some(true)),
+                    (AccessAction::Collapse, true) => {
+                        cx.close_owned();
+                        self.open = false;
+                        cx.redraw();
+                    }
+                    _ => {}
+                }
+                true
+            }
             Event::Layer(action) => {
                 self.open = false;
                 if let Action::Command(n) = action {
@@ -615,7 +675,7 @@ impl Widget for MenuButton {
 
     fn access(&self) -> Access {
         let mut a = Access::new(Role::Button, &self.label);
-        a.expanded = Some(self.open);
+        (a.popup, a.expanded) = (Some(Popup::Menu), Some(self.open));
         a
     }
 }

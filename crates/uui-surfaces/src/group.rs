@@ -111,6 +111,7 @@ impl Widget for GroupBox {
     }
 
     fn access(&self) -> Access {
-        Access::new(Role::Group, &self.title)
+        // without a title there is nothing to say of it
+        Access::new(if self.title.is_empty() { Role::None } else { Role::Group }, &self.title)
     }
 }

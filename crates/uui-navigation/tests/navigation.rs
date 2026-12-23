@@ -445,17 +445,19 @@ fn side_bar_moves_without_choosing_and_skips_sections() {
     assert_eq!(actions(&mut ui), [Action::Select(3)]);
     press_item(&mut ui, "Starred");
     assert!(actions(&mut ui).is_empty());
-    assert_eq!(ui.access().iter().filter(|n| n.access.role == Role::ListItem).count(), 3);
+    let current: Vec<bool> = ui.access().iter().filter(|n| n.access.role == Role::Link).map(|n| n.access.current).collect();
+    assert_eq!(current, [false, false, true]);
     assert_partial_repaint(&mut ui, (300, 200));
 }
 
 #[test]
 fn a_short_rail_scrolls_to_the_keyboard_item() {
     let (mut ui, id) = one(SideBar::new("Folders", places()).rail(), (300, 90));
-    assert!(!ui.access().iter().any(|n| n.access.name == "Trash"));
+    let seen = |ui: &mut Ui| ui.access().iter().find(|n| n.access.name == "Trash").is_some_and(|n| n.rect[1] < n.rect[3]);
+    assert!(!seen(&mut ui));
     ui.focus_on(Some(id));
     press(&mut ui, Key::End);
-    assert!(ui.access().iter().any(|n| n.access.name == "Trash"));
+    assert!(seen(&mut ui));
     assert_partial_repaint(&mut ui, (300, 90));
 }
 
@@ -479,12 +481,12 @@ fn navigation_bar_and_breadcrumb() {
     ui.resize(150, 80);
     ui.layout();
     assert!(!ui.access().iter().any(|n| n.access.name == "Home"));
-    press_item(&mut ui, "…");
+    press_item(&mut ui, "More");
     assert_eq!(ui.layer_count(), 1);
     press(&mut ui, Key::Enter);
     assert_eq!(actions(&mut ui), [Action::Select(0)]);
     // another level closes the menu
-    press_item(&mut ui, "…");
+    press_item(&mut ui, "More");
     press_item(&mut ui, "universal");
     assert_eq!((actions(&mut ui), ui.layer_count()), (vec![Action::Select(2)], 0));
 }
@@ -715,12 +717,14 @@ fn folders_and_sections_fold_by_keyboard() {
     assert_eq!(shown(&mut ui), ["Cloud", "All notes", "Work", "Trash", "Tags", "Ideas"]);
     let access = ui.access();
     let work = access.iter().find(|n| n.access.name == "Work").unwrap();
-    assert_eq!((work.access.position, work.access.value.as_deref()), (Some((2, 3)), Some("9")));
+    assert_eq!((work.access.position, &*work.access.description, work.access.level), (Some((2, 3)), "9", Some(2)));
     assert_partial_repaint(&mut ui, (300, 400));
-    // assistive technology folds the chosen one
+    // assistive technology chooses an item, and folds a section
     ui.activate_item(id, 2);
     ui.activate_item(id, 2);
-    assert_eq!(actions(&mut ui), [Action::Select(2), Action::Open(true)]);
+    assert_eq!(actions(&mut ui), [Action::Select(2), Action::Select(2)]);
+    ui.activate_item(id, 0);
+    assert_eq!(actions(&mut ui), [Action::Open(false)]);
 }
 
 #[test]
@@ -742,7 +746,7 @@ fn a_rail_shows_the_first_level_whatever_is_folded() {
     let mut side = folders().rail();
     side.items_mut()[0].expanded = Some(false);
     let (mut ui, id) = one(side, (300, 400));
-    let names: Vec<String> = ui.access().into_iter().filter(|n| n.access.role == Role::ListItem).map(|n| n.access.name).collect();
+    let names: Vec<String> = ui.access().into_iter().filter(|n| n.access.role == Role::Link).map(|n| n.access.name).collect();
     assert_eq!(names, ["All notes", "Work", "Trash", "Ideas"]);
     ui.focus_on(Some(id));
     assert!(!press(&mut ui, Key::Right));

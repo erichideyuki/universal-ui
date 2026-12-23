@@ -81,6 +81,20 @@ impl Select {
         self
     }
 
+    /// What a screen reader says in place of the label: for a field whose
+    /// visible name is elsewhere.
+    pub fn named(mut self, name: &str) -> Select {
+        self.frame.name = name.into();
+        self
+    }
+
+    /// It has to be filled. Assistive technology is told; the label says it to
+    /// the others, in the way of the app.
+    pub fn required(mut self) -> Select {
+        self.frame.required = true;
+        self
+    }
+
     /// The look of the box.
     pub fn kind(mut self, kind: FieldKind) -> Select {
         self.frame.kind = kind;
@@ -128,7 +142,7 @@ impl Select {
             return;
         }
         let first = self.items.iter().position(|i| i.enabled);
-        let list = PopupList::new(self.items.clone()).selected(self.selected).active(self.selected.or(first)).named(&self.frame.label);
+        let list = PopupList::new(self.items.clone()).selected(self.selected).active(self.selected.or(first)).named(self.frame.name());
         cx.open(list, PopupList::layer(self.box_rect(cx.env, cx.rect), false));
         self.open = true;
         cx.redraw();
@@ -200,6 +214,16 @@ impl Widget for Select {
                 self.show(cx);
                 true
             }
+            Event::Access(None, action @ (AccessAction::Expand | AccessAction::Collapse)) => {
+                if action == AccessAction::Collapse && self.open {
+                    cx.close_owned();
+                    self.open = false;
+                    cx.redraw();
+                } else if action == AccessAction::Expand && !self.open {
+                    self.show(cx);
+                }
+                self.open == (action == AccessAction::Expand)
+            }
             // Space opened the list; the character is not a prefix
             Event::Text(' ') => true,
             Event::Text(c) => {
@@ -223,9 +247,11 @@ impl Widget for Select {
     }
 
     fn access(&self) -> Access {
-        let mut a = Access::new(Role::ComboBox, &self.frame.name());
+        let mut a = self.frame.access(Role::ComboBox);
         a.value = self.selected.map(|i| self.items[i].label.clone());
+        a.placeholder = self.placeholder.clone();
         a.expanded = Some(self.open);
+        a.popup = Some(Popup::List);
         a
     }
 }
@@ -276,6 +302,20 @@ impl ComboBox {
     /// Text shown while it is empty.
     pub fn placeholder(mut self, text: &str) -> ComboBox {
         self.field = self.field.placeholder(text);
+        self
+    }
+
+    /// What a screen reader says in place of the label: for a field whose
+    /// visible name is elsewhere.
+    pub fn named(mut self, name: &str) -> ComboBox {
+        self.field.frame.name = name.into();
+        self
+    }
+
+    /// It has to be filled. Assistive technology is told; the label says it to
+    /// the others, in the way of the app.
+    pub fn required(mut self) -> ComboBox {
+        self.field.frame.required = true;
         self
     }
 
@@ -334,7 +374,7 @@ impl ComboBox {
         if self.open {
             let items: Vec<ListItem> = self.shown.iter().map(|i| self.items[*i].clone()).collect();
             let at = self.selected.and_then(|s| self.shown.iter().position(|i| *i == s));
-            let list = PopupList::new(items).selected(at).active(self.active).passive().named(&self.field.frame.label);
+            let list = PopupList::new(items).selected(at).active(self.active).passive().named(self.field.frame.name());
             cx.open(list, PopupList::layer(self.field.box_rect(cx.env, cx.rect), true));
         }
         cx.redraw();
@@ -469,6 +509,16 @@ impl Widget for ComboBox {
                 }
                 true
             }
+            Event::Access(None, AccessAction::Expand) => {
+                if !self.open {
+                    self.open_all(cx, true);
+                }
+                self.open
+            }
+            Event::Access(None, AccessAction::Collapse) => {
+                self.close(cx);
+                true
+            }
             _ => {
                 let before: String = self.field.value().into();
                 let used = self.field.event(cx, event);
@@ -489,9 +539,10 @@ impl Widget for ComboBox {
     }
 
     fn access(&self) -> Access {
-        let mut a = self.field.access();
-        a.role = Role::ComboBox;
-        a.expanded = Some(self.open);
-        a
+        Access { role: Role::ComboBox, expanded: Some(self.open), popup: Some(Popup::List), ..self.field.access() }
+    }
+
+    fn access_text(&self, env: &mut Env, r: Rect) -> Option<AccessText> {
+        self.field.access_text(env, r)
     }
 }

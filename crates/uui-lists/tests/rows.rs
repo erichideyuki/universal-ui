@@ -196,7 +196,7 @@ impl Screen {
     }
 
     fn rows(&mut self) -> Vec<Rect> {
-        let is = |n: &&AccessNode| n.item.is_some() && matches!(n.access.role, Role::ListItem | Role::TreeItem);
+        let is = |n: &&AccessNode| n.access.position.is_some() && matches!(n.access.role, Role::ListItem | Role::TreeItem | Role::Row);
         self.ui.access().iter().filter(is).map(|n| n.rect).collect()
     }
 

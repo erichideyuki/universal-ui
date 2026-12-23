@@ -230,6 +230,10 @@ fn in_corners(t: &mut dyn Target, r: Rect, corners: Corners, paint: &mut dyn FnM
 }
 
 impl Dialog {
+    /// Items told to assistive technology.
+    const TEXT: usize = 0;
+    const CLOSE: usize = 1;
+
     /// A dialog with a title and a text.
     pub fn new(title: &str, text: &str) -> Dialog {
         Dialog { title: title.into(), text: text.into(), icon: None, shape: DialogShape::default(), buttons: Vec::new(), pressed: None, stacked: Cell::new(false) }
@@ -361,6 +365,21 @@ impl Dialog {
             out.push((CaptionButton::Close, at(x, c.close_width)));
         }
         out
+    }
+
+    /// The title button to tell assistive technology of.
+    fn closing(&self, env: &Env, r: Rect) -> Option<(CaptionButton, Rect)> {
+        if self.shape.framed() { Dialog::title_buttons(env, r).pop() } else { None }
+    }
+
+    /// Where the message is.
+    fn text_rect(&self, env: &mut Env, r: Rect) -> Rect {
+        let p = self.places(env, r);
+        let icon = if self.shown_icon().is_some() { 2 * env.size(Size::Icon) + 2 * env.size(Size::Gap) } else { 0 };
+        let (left, right) = (p.inner[0] + p.pad + icon, p.inner[2] - p.pad);
+        let top = p.inner[1] + p.pad + self.heading(env);
+        let lines = env.wrap(self.message(), &self.text, (right - left).max(1)).len() as i32;
+        [left, top, right, (top + lines * env.line(self.message())).min(p.inner[3] - p.foot)]
     }
 
     fn title_button_at(cx: &EventCx<'_>, x: i32, y: i32) -> Option<CaptionButton> {
@@ -607,13 +626,36 @@ impl Widget for Dialog {
                 true
             }
             Event::Down { .. } => true,
+            Event::Item(Dialog::CLOSE) if self.closing(cx.env, cx.rect).is_some() => {
+                self.cancel(cx);
+                true
+            }
             _ => false,
         }
     }
 
     fn access(&self) -> Access {
         let mut a = Access::new(Role::Dialog, &self.title);
-        a.value = Some(self.text.clone());
+        if self.title.is_empty() {
+            a.name = self.text.clone();
+        } else {
+            a.description = self.text.clone();
+        }
+        a.modal = true;
         a
+    }
+
+    /// The message, to be read again piece by piece, and the button of the frame.
+    fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
+        let mut out = Vec::new();
+        let rect = self.text_rect(env, r);
+        if !self.text.is_empty() && !is_empty(rect) {
+            out.push(AccessItem { index: Dialog::TEXT, rect, depth: 0, access: Access::new(Role::Text, &self.text) });
+        }
+        // the system box closes too: one of them is enough
+        if let Some((_, rect)) = self.closing(env, r) {
+            out.push(AccessItem { index: Dialog::CLOSE, rect, depth: 0, access: Access::new(Role::Button, &env.words.close) });
+        }
+        out
     }
 }

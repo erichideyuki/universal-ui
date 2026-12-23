@@ -133,6 +133,35 @@ pub trait Target {
 
     /// Fills `r` with a linear gradient from `from` to `to` along `axis`.
     fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis);
+
+    /// Paints `color` over `r` with the opacity `alpha`: the mask of a
+    /// rectangle with the same coverage everywhere, and the same pixels.
+    fn veil(&mut self, r: Rect, color: Rgb, alpha: u8) {
+        const RUN: i32 = 128;
+        let (r, row) = (shape::intersect(r, self.clip()), [alpha; RUN as usize]);
+        for y in r[1]..r[3] {
+            for x in (r[0]..r[2]).step_by(RUN as usize) {
+                let width = (r[2] - x).min(RUN);
+                self.mask(x, y, &Mask { width, height: 1, stride: width as usize, depth: MaskDepth::A8, bits: &row[..width as usize] }, color);
+            }
+        }
+    }
+
+    /// Takes a whole shape of [`shape`], and answers true. A target that does
+    /// not know shapes answers false, as here, and gets the operations above
+    /// instead; one that changes what is drawn on the way to another target
+    /// must not pass them on as they are. It pays in a target that keeps what
+    /// is drawn: a shape is one thing to keep, not two for each of its rows.
+    fn shape(&mut self, shape: &shape::Shape) -> bool {
+        _ = shape;
+        false
+    }
+
+    /// The same for [`shape::polygon16`].
+    fn polygon(&mut self, points: &[(i32, i32)], color: Rgb, smoothing: shape::Smoothing) -> bool {
+        _ = (points, color, smoothing);
+        false
+    }
 }
 
 /// A target that tells the scale of what is drawn on it.
@@ -182,6 +211,98 @@ impl Target for Scaled<'_> {
 
     fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis) {
         self.target.gradient(r, from, to, axis);
+    }
+
+    fn veil(&mut self, r: Rect, color: Rgb, alpha: u8) {
+        self.target.veil(r, color, alpha);
+    }
+
+    fn shape(&mut self, shape: &shape::Shape) -> bool {
+        self.target.shape(shape)
+    }
+
+    fn polygon(&mut self, points: &[(i32, i32)], color: Rgb, smoothing: shape::Smoothing) -> bool {
+        self.target.polygon(points, color, smoothing)
+    }
+}
+
+/// A target moved: the point `(x, y)` of what is drawn goes to its `(0, 0)`.
+/// A popup is painted in the coordinates of the window it opened from, on a
+/// surface that is only as large as the popup. Its bounds start at `(x, y)`.
+pub struct Offset<'a> {
+    /// Where the drawing goes.
+    pub target: &'a mut dyn Target,
+    /// Horizontal position, in what is drawn, of the left edge of the target.
+    pub x: i32,
+    /// Vertical position, in what is drawn, of the top edge of the target.
+    pub y: i32,
+}
+
+impl Offset<'_> {
+    fn inside(&self, r: Rect) -> Rect {
+        [r[0] - self.x, r[1] - self.y, r[2] - self.x, r[3] - self.y]
+    }
+
+    fn outside(&self, r: Rect) -> Rect {
+        [r[0] + self.x, r[1] + self.y, r[2] + self.x, r[3] + self.y]
+    }
+}
+
+impl Target for Offset<'_> {
+    fn bounds(&self) -> Rect {
+        self.outside(self.target.bounds())
+    }
+
+    fn scale(&self) -> Scale {
+        self.target.scale()
+    }
+
+    fn clip(&self) -> Rect {
+        self.outside(self.target.clip())
+    }
+
+    fn set_clip(&mut self, clip: Rect) {
+        self.target.set_clip(self.inside(clip));
+    }
+
+    fn fill(&mut self, r: Rect, color: Rgb) {
+        self.target.fill(self.inside(r), color);
+    }
+
+    fn pattern(&mut self, r: Rect, pattern: &Pattern8, origin: (i32, i32), fg: Rgb, bg: Option<Rgb>) {
+        self.target.pattern(self.inside(r), pattern, (origin.0 - self.x, origin.1 - self.y), fg, bg);
+    }
+
+    fn invert(&mut self, r: Rect) {
+        self.target.invert(self.inside(r));
+    }
+
+    fn mask(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
+        self.target.mask(x - self.x, y - self.y, mask, color);
+    }
+
+    fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
+        self.target.image(x - self.x, y - self.y, image);
+    }
+
+    fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis) {
+        self.target.gradient(self.inside(r), from, to, axis);
+    }
+
+    fn veil(&mut self, r: Rect, color: Rgb, alpha: u8) {
+        self.target.veil(self.inside(r), color, alpha);
+    }
+
+    fn shape(&mut self, shape: &shape::Shape) -> bool {
+        self.target.shape(&shape.moved(-self.x, -self.y))
+    }
+
+    fn polygon(&mut self, points: &[(i32, i32)], color: Rgb, smoothing: shape::Smoothing) -> bool {
+        let mut moved = [(0, 0); shape::SIDES];
+        for (to, from) in moved.iter_mut().zip(points) {
+            *to = (from.0 - self.x * 16, from.1 - self.y * 16);
+        }
+        self.target.polygon(&moved[..points.len().min(shape::SIDES)], color, smoothing)
     }
 }
 

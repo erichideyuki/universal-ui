@@ -25,6 +25,7 @@ reasons: [`../../docs/estrutura-e-fronteira.md`](../../docs/estrutura-e-fronteir
 Rounded rectangles, rings, lines, polygons, translucent fills and shadows composed from the tier-0 operations. Derived from our `poc/janela/src/vector.rs` (16 samples per border pixel, quick test by the pixel centre). Ours: the quadratic fall-off of the shadow, the brushes. Compiled and tested (`uui-core/tests/tree.rs`).
 
 A veil of one colour over a rounded rectangle goes in rows of constant coverage, and only the pixels of the border are sampled.
+`blend_stroke` is the border with an opacity, for `uui-view`.
 
 ## 2026-12-22: `scale`
 
@@ -34,3 +35,11 @@ A veil of one colour over a rounded rectangle goes in rows of constant coverage,
 
 Ours: a drawing whose detail depends on the scale (the strokes of an icon) asks the target; the tree wraps the target of the
 host once, so renderers do not need to know it.
+- `Offset`, a target moved, for a popup with a surface of its own (2026-12-23, ours).
+
+## 2026-12-23: `Shape`, `Target::veil`, `Target::shape` and `Target::polygon`
+
+Ours: operations with a default, so that a target may keep a whole shape or paint a translucent rectangle by rows; a target
+that does not know them gets the tier-0 operations. The shapes no longer test 16 samples for each pixel: on each line of
+samples they find where the border is (the half chord of a circle, a few steps from the line before; an integer square root
+for the first) and count. The coverage is the same, and `tests/shapes.rs` compares it with the definition.

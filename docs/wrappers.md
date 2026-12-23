@@ -222,3 +222,33 @@ O problema aparece em quase toda plataforma.
 - **Web:** `<slot>`, top layer, foco e acessibilidade saem quase de graça.
 - **Escalonamento:** o primeiro wrapper pode sair sem slots, só com células nossas. O que vale agora é o núcleo não
   fechar a porta: mais de uma superfície e retângulos reservados.
+
+## 5. What exists (2026-12-23) [P]
+
+The first wrapper is WinForms, in `bindings/winforms`, over a C interface meant for the ones to come. The interface is still to be
+reviewed by Eric.
+
+**Embedding interface** (`crates/uui-capi/include/uui.h`), against the five parts of section 3:
+
+| part | state |
+|---|---|
+| surface | a window of the host (HWND) that gives us its messages. A buffer, for WPF, Qt or Flutter, does not exist yet |
+| input | comes with the messages; calls of its own only for Tab |
+| environment | theme, dark, accent, tokens, scale, background, margin, active window |
+| accessibility | UI Automation and MSAA, by the messages of the window. A neutral tree for other systems does not exist yet |
+| IME | the composition window goes to the caret; the text being composed is not drawn in the field |
+
+- A component is a kind plus properties, each one a text or a whole number, and lists are texts with two separators. A new
+  component is one block in `src/kinds.rs`, a number in the header and a class in each wrapper.
+- Events wait to be asked for, or go to one callback. WinForms asks, so a handler may throw or close the form.
+
+**WinForms:** 36 controls, with the names and events of WinForms, focus and Tab of the form, mnemonics, `AcceptButton`, scale of each
+monitor and one theme for a form, the program or a control. A click brings the focus and fields are validated as with
+the native controls; the origin of each choice is in `bindings/winforms/ORIGEM.md`.
+
+**Host content (section 4):** the card, the group box, the expander and the tabs take ordinary controls in `DisplayRectangle`. It
+is the reserved rectangle of section 4, as the kind `SLOT`; the content is over the component and takes its colours. A list or a
+table still has only cells of ours.
+
+**What a small window needed:** lists, menus, calendars and tooltips open in windows of their own, which never take the keyboard,
+inside the work area of the monitor.

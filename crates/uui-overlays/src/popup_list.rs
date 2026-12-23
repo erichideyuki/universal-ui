@@ -276,6 +276,16 @@ impl Widget for PopupList {
                 self.choose(cx, i);
                 true
             }
+            Event::Access(Some(i), what @ (AccessAction::Focus | AccessAction::Reveal)) if i < self.items.len() && (self.items[i].enabled || what == AccessAction::Reveal) => {
+                if what == AccessAction::Focus {
+                    self.mark(cx, Some(i));
+                } else {
+                    rows.reveal(&mut self.bar, i);
+                    cx.no_ink();
+                    cx.redraw();
+                }
+                true
+            }
             Event::Key(key, _) => {
                 let page = self.max_rows.saturating_sub(1).max(1);
                 let next = match key {
@@ -318,20 +328,24 @@ impl Widget for PopupList {
 
     fn access(&self) -> Access {
         let mut a = Access::new(Role::List, &self.name);
-        a.active_item = self.active;
+        (a.active_item, a.vertical) = (self.active, Some(true));
         a
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
         let n = self.items.len() as u32;
         let (rows, side) = (self.rows(env, r).0, env.size(Size::MenuPadX));
+        // one out of view takes Focus and Reveal by its index
         rows.shown()
             .map(|index| {
-                let mut access = Access::new(Role::ListItem, &self.items[index].label);
+                let item = &self.items[index];
+                let mut access = Access::new(Role::ListItem, &item.label);
+                let texts: Vec<&str> = [item.secondary.as_deref(), item.tertiary.as_ref().map(|t| t.1.as_str()), item.trailing.as_deref()].into_iter().flatten().collect();
+                access.description = texts.join(", ");
                 access.selected = Some(self.selected == Some(index));
-                access.disabled = !self.items[index].enabled;
+                access.disabled = !item.enabled;
                 access.position = Some((index as u32 + 1, n));
-                AccessItem { index, rect: Self::row(&rows, side, index), access }
+                AccessItem { index, rect: Self::row(&rows, side, index), depth: 0, access }
             })
             .collect()
     }

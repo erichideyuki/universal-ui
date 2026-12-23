@@ -4,6 +4,7 @@
 //! of [`crate::scaffold_layout`] and paints the backgrounds.
 
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
@@ -44,12 +45,27 @@ enum Slot {
 struct RailToggle {
     menu: IconButton,
     side: IconButton,
+    /// The rail shows, as the scaffold last placed it.
+    open: Rc<Cell<bool>>,
+}
+
+/// A pane with a name.
+struct Region(String);
+
+impl Widget for Region {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        cx.children().into_iter().map(|c| cx.child(c, max)).fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)))
+    }
+
+    fn access(&self) -> Access {
+        Access::new(Role::Group, &self.0)
+    }
 }
 
 impl RailToggle {
-    fn new() -> RailToggle {
-        let button = |icon| IconButton::new(icon, "Toggle navigation").command(Scaffold::TOGGLE);
-        RailToggle { menu: button(Icon::Menu), side: button(Icon::SideBar) }
+    fn new(name: &str, open: Rc<Cell<bool>>) -> RailToggle {
+        let button = |icon| IconButton::new(icon, name).command(Scaffold::TOGGLE);
+        RailToggle { menu: button(Icon::Menu), side: button(Icon::SideBar), open }
     }
 
     fn look(&self, env: &Env) -> &IconButton {
@@ -67,6 +83,9 @@ impl Widget for RailToggle {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
+        if let Event::Access(None, what @ (AccessAction::Expand | AccessAction::Collapse)) = event {
+            return self.open.get() == (what == AccessAction::Expand) || self.menu.event(cx, Event::Item(0));
+        }
         self.menu.event(cx, event)
     }
 
@@ -79,7 +98,7 @@ impl Widget for RailToggle {
     }
 
     fn access(&self) -> Access {
-        self.menu.access()
+        Access { expanded: Some(self.open.get()), ..self.menu.access() }
     }
 }
 
@@ -106,6 +125,8 @@ pub struct Scaffold {
     /// What the window frame around it did, as of the last layout.
     joined: Cell<Option<JoinedCaption>>,
     kept: Kept<Layout>,
+    /// The rail shows; its toggle tells it.
+    rail_open: Rc<Cell<bool>>,
 }
 
 /// Where the body of a card would be over its round corners: strips of rows, on
@@ -234,6 +255,13 @@ impl Scaffold {
         Scaffold::attach(ui, scaffold, Slot::Pane(pane), widget)
     }
 
+    /// Adds content to the body of a pane that has a name, such as "Messages":
+    /// a screen reader tells it when it gets there.
+    pub fn set_named_pane(ui: &mut Ui, scaffold: NodeId, pane: usize, name: &str, widget: impl Widget) -> NodeId {
+        let region = Scaffold::attach(ui, scaffold, Slot::Pane(pane), Region(name.into()));
+        ui.add(region, widget)
+    }
+
     /// Adds content to a part of an appbar.
     pub fn set_bar(ui: &mut Ui, scaffold: NodeId, bar: usize, part: BarPart, widget: impl Widget) -> NodeId {
         Scaffold::attach(ui, scaffold, Slot::Bar(bar, part), widget)
@@ -250,7 +278,9 @@ impl Scaffold {
         if let Some(s) = ui.get_mut::<SideBar>(id) {
             s.set_bare(); // the scaffold paints it, up behind the appbar row
         }
-        Scaffold::attach(ui, scaffold, Slot::Toggle, RailToggle::new());
+        let open = ui.get::<Scaffold>(scaffold).map(|s| s.rail_open.clone()).unwrap_or_default();
+        let toggle = RailToggle::new(&ui.env.words.toggle_navigation, open);
+        Scaffold::attach(ui, scaffold, Slot::Toggle, toggle);
         id
     }
 
@@ -258,7 +288,8 @@ impl Scaffold {
     /// toggle would be when a small window has another one (C10), and emits
     /// `Command(Scaffold::BACK)`: answer it with [`Scaffold::set_active`].
     pub fn set_back(ui: &mut Ui, scaffold: NodeId) -> NodeId {
-        let id = Scaffold::attach(ui, scaffold, Slot::Back, IconButton::new(Icon::Back, "Back").command(Scaffold::BACK));
+        let button = IconButton::new(Icon::Back, &ui.env.words.back).command(Scaffold::BACK);
+        let id = Scaffold::attach(ui, scaffold, Slot::Back, button);
         if let Some(s) = ui.get_mut::<Scaffold>(scaffold) {
             s.back = true;
         }
@@ -486,6 +517,7 @@ impl Widget for Scaffold {
         self.joined.set(frame);
         cx.env.joined_caption = frame.map(|f| JoinedCaption { joined: false, ..f });
         let l = self.placed(cx.env, r);
+        self.rail_open.set(!is_empty(l.rail_rect));
         let children = cx.children();
         let slot = |id: NodeId| self.slots.iter().find(|s| s.0 == id).map(|s| s.1);
         // the rail starts below the first appbar row and below its own toggle

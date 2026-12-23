@@ -5,7 +5,6 @@
 const $ = (id) => document.getElementById(id);
 const KEYS = ['Enter', ' ', 'Escape', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Backspace', 'Delete'];
 const CURSORS = ['default', 'pointer', 'text', 'ew-resize', 'ns-resize', 'nwse-resize', 'nesw-resize'];
-const FIELDS = ['textbox', 'searchbox', 'combobox'];
 const still = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 // Pages about a theme: `show` lists [example, theme, options].
@@ -47,13 +46,15 @@ const fonts = [];
 const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
 const GENERIC = ['serif', 'sans-serif', 'monospace', 'system-ui', 'cursive'];
 
+// The faces of a theme as CSS has them.
+const family = (faces) => faces.split(',').map((f) => f.trim()).filter(Boolean).map((f) => (GENERIC.includes(f) ? f : '"' + f + '"')).concat('sans-serif').join(',');
+const cssFont = (size64, weight, faces) => weight + ' ' + size64 / 64 + 'px ' + family(faces);
+
 const text = {
   // Sizes and advances are in 1/64 of a pixel.
   font_open(ptr, len, size64, weight) {
-    const size = size64 / 64;
-    const faces = read(ptr, len).split(',').map((f) => f.trim()).filter(Boolean).map((f) => (GENERIC.includes(f) ? f : '"' + f + '"'));
-    const face = faces.concat('sans-serif').join(',');
-    const css = weight + ' ' + size + 'px ' + face;
+    const size = size64 / 64, face = family(read(ptr, len));
+    const css = cssFont(size64, weight, read(ptr, len));
     let id = fonts.findIndex((f) => f.css === css);
     if (id < 0) {
       pen.font = css;
@@ -101,6 +102,106 @@ const text = {
   },
 };
 
+// ----- pixels: the module "page" -----
+
+let shown = null; // the canvas that is painting
+const strips = {
+  // The engine paints a strip at a time in one small buffer, the same for every example: only the canvas has the image.
+  put(at, x, y, width, height) {
+    shown.putImageData(new ImageData(new Uint8ClampedArray(ex.memory.buffer, at, width * height * 4), width, height), x, y);
+  },
+};
+
+// ----- the mirror: the accessibility tree as elements -----
+
+// Roles whose current item is told with aria-activedescendant: their items come and go as they scroll. In the others
+// the DOM focus goes to the item, which every screen reader follows, on touch screens too.
+const KEEPS_FOCUS = /^(listbox|tree|grid|table|textbox|searchbox|spinbutton|combobox)$/;
+const FIELD = /^(textbox|searchbox)$/;
+// Can have the focus when it is not one of the stops of Tab: a screen reader puts it on the item it reads.
+const INTERACTIVE = /^(button|link|checkbox|radio|switch|slider|tab|menuitem|menuitemcheckbox|combobox|textbox|searchbox|spinbutton)$/;
+// What WAI-ARIA lets each of these have inside. The engine also has the buttons of a calendar and the page of a tab
+// there: they go next to it.
+const OWNS = { listbox: /^option$/, list: /^listitem$/, tree: /^treeitem$/, tablist: /^tab$/, grid: /^row$/, table: /^row$/, menu: /^menuitem/, menubar: /^menuitem/ };
+// The name is the text inside; the others have aria-label.
+const TEXT = /^(|heading|status|alert|tooltip|cell|gridcell|columnheader)$/;
+// Where WAI-ARIA 1.2 allows a property that is not for every role.
+const ALLOWED = {
+  'aria-expanded': /^(button|checkbox|combobox|gridcell|link|listbox|menuitem|menuitemcheckbox|row|columnheader|switch|tab|treeitem)$/,
+  'aria-selected': /^(gridcell|option|row|tab|columnheader|treeitem)$/,
+  'aria-checked': /^(checkbox|menuitemcheckbox|option|radio|switch|treeitem)$/,
+  'aria-level': /^(heading|row|treeitem)$/,
+  'aria-posinset': /^(listitem|menuitem|menuitemcheckbox|option|radio|row|tab|treeitem)$/,
+  'aria-invalid': /^(checkbox|combobox|gridcell|listbox|radiogroup|slider|spinbutton|textbox|tree|searchbox|switch)$/,
+  'aria-required': /^(checkbox|combobox|gridcell|listbox|radiogroup|spinbutton|textbox|tree|searchbox|switch)$/,
+  'aria-readonly': /^(checkbox|combobox|grid|gridcell|listbox|radiogroup|slider|spinbutton|textbox|searchbox|switch|columnheader)$/,
+  'aria-orientation': /^(listbox|menu|menubar|radiogroup|tree|slider|tablist|toolbar|separator)$/,
+  'aria-multiselectable': /^(grid|listbox|tablist|tree)$/,
+  'aria-haspopup': /^(button|combobox|gridcell|columnheader|link|menuitem|menuitemcheckbox|slider|tab|textbox|searchbox|treeitem)$/,
+  'aria-valuenow': /^(progressbar|slider|spinbutton|separator)$/,
+  'aria-rowcount': /^(grid|table)$/,
+  'aria-rowindex': /^(row|cell|gridcell|columnheader)$/,
+  'aria-colindex': /^(row|cell|gridcell|columnheader)$/,
+};
+ALLOWED['aria-setsize'] = ALLOWED['aria-posinset'];
+ALLOWED['aria-colcount'] = ALLOWED['aria-rowcount'];
+ALLOWED['aria-valuemin'] = ALLOWED['aria-valuemax'] = ALLOWED['aria-valuetext'] = ALLOWED['aria-valuenow'];
+
+// The names of keys that aria-keyshortcuts takes; "Ctrl+Shift+S" is what the engine shows.
+const SHORT = { ctrl: 'Control', cmd: 'Meta', win: 'Meta', '⌘': 'Meta', '⌃': 'Control', '⌥': 'Alt', '⇧': 'Shift', option: 'Alt', alt: 'Alt', shift: 'Shift', del: 'Delete', ins: 'Insert', esc: 'Escape', space: 'Space', plus: 'Plus', left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown', pgup: 'PageUp', pgdn: 'PageDown' };
+const shortcut = (shown) => (/[⌘⌃⌥⇧]/.test(shown) ? shown.replace(/[⌘⌃⌥⇧]/g, '$&+') : shown).split('+').map((k) => SHORT[k.trim().toLowerCase()] || k.trim()).filter(Boolean).join('+');
+
+// What the element of a line is. Fields and sliders are the browser's own, so that input methods, virtual keyboards,
+// magnifiers and the gestures of a touch screen reader work in them.
+function kindOf(n) {
+  if (n.text || FIELD.test(n.role)) return n.multiline ? 'textarea' : n.password ? 'password' : 'text';
+  return n.role === 'slider' && n.range ? 'range' : 'div';
+}
+
+// The role by what is around it: the engine has one for the items of any component.
+function roleOf(n, parent, next) {
+  const inside = parent ? parent.role : '';
+  switch (n.role || '') {
+    case 'group': return next && next.depth > n.depth && next.item !== undefined && next.role === 'radio' ? 'radiogroup' : 'group';
+    case 'menuitem': return n.checked ? 'menuitemcheckbox' : 'menuitem';
+    case 'cell': return parent && parent.parent && parent.parent.role === 'grid' ? 'gridcell' : 'cell';
+    // a list of places to go to is links; a list box chooses a value
+    case 'option': return inside === 'navigation' ? 'link' : parent && parent.kind !== 'div' ? 'listitem' : 'option';
+    case 'img': return n.name ? 'img' : '';
+    default: return n.role || '';
+  }
+}
+
+// What changed from one text to another: [from, to, new text], in UTF-16 units. `caret` is where the second one has
+// its caret, which says which of two equal letters is the new one.
+function change(before, now, caret) {
+  const low = (s, i) => i > 0 && i < s.length && (s.charCodeAt(i) & 0xfc00) === 0xdc00;
+  let end = 0, start = 0;
+  const after = Math.min(before.length, now.length - caret);
+  while (end < after && before[before.length - 1 - end] === now[now.length - 1 - end]) end++;
+  while (end && low(now, now.length - end)) end--;
+  const room = Math.min(before.length, now.length) - end;
+  while (start < room && before[start] === now[start]) start++;
+  while (start && (low(before, start) || low(now, start))) start--;
+  return [start, before.length - end, now.slice(start, now.length - end)];
+}
+
+// Anchor and caret of a field of the browser.
+const selection = (el) => (el.selectionDirection === 'backward' ? [el.selectionEnd, el.selectionStart] : [el.selectionStart, el.selectionEnd]);
+
+// Messages that appeared: the regions are in the page from the start, because a screen reader only follows the ones it
+// already knew. role=alert needs none.
+function announce(text, how) {
+  const line = $(how).appendChild(document.createElement('div'));
+  line.textContent = text;
+  setTimeout(() => line.remove(), 10000);
+}
+
+const DO = { focus: 0, activate: 1, increase: 2, decrease: 3, set: 4, expand: 5, collapse: 6 };
+// For the elements that are not lines of the engine.
+const attribute = (el, name, value) => { if (el.getAttribute(name) !== value) value === null ? el.removeAttribute(name) : el.setAttribute(name, value); };
+let stages = 0; // how many there were, for the ids of the elements
+
 // ----- a running example -----
 
 class Stage {
@@ -108,25 +209,31 @@ class Stage {
     this.example = example;
     this.pinned = pinned;
     this.id = -1;
+    this.uid = 's' + ++stages + '-';
     this.seen = false;
+    this.old = false; // it has not the look of the page yet
     this.lines = '';
     this.told = -100; // when the mirror was written
     this.telling = 0; // the timer of the next time
-    this.nodes = []; // the lines of the mirror and their elements
+    this.nodes = new Map(); // the lines of the mirror, by component and item
     this.given = '{}'; // tokens the engine has
+    this.inside = false; // the DOM focus is here
     this.away = false; // the browser window lost the focus, not this example
+    this.busy = false; // the page is changing the elements, not the user
+    this.composing = false; // an input method is at work in a field
+    this.pressed = false; // the pointer pressed the drawing, so the click that comes is not from a screen reader
     this.el = document.createElement('div');
     this.el.className = 'stage';
+    this.el.setAttribute('role', 'group');
+    this.el.setAttribute('aria-label', example.title + ' example');
+    this.el.tabIndex = 0; // until it is made, it is where Tab enters
     this.canvas = this.el.appendChild(document.createElement('canvas'));
     this.canvas.setAttribute('aria-hidden', 'true');
-    // Typing goes to a real text area: dead keys and input methods need one.
-    this.input = this.el.appendChild(document.createElement('textarea'));
-    this.input.setAttribute('role', 'application');
-    this.input.setAttribute('aria-label', example.title + ' example');
-    this.input.setAttribute('autocapitalize', 'off');
-    this.input.setAttribute('spellcheck', 'false');
     this.mirror = this.el.appendChild(document.createElement('div'));
     this.mirror.className = 'mirror';
+    this.root = { el: this.mirror, rect: [0, 0], role: '' };
+    this.notes = this.el.appendChild(document.createElement('div'));
+    this.notes.hidden = true; // descriptions of items, only pointed at
     this.last = document.createElement('p');
     this.last.className = 'last';
     this.listen();
@@ -142,6 +249,7 @@ class Stage {
   }
 
   fit() {
+    this.old = false;
     let [w, h] = this.size();
     choose(this.pinned, this.scale);
     if (this.id < 0) this.id = ex.uui_open(this.example.index, w, h);
@@ -156,6 +264,10 @@ class Stage {
     this.canvas.style.height = h / this.dpr + 'px';
     this.mirror.style.transform = 'scale(' + 1 / this.dpr + ')';
     this.mirror.style.transformOrigin = '0 0';
+    const [size, weight, faces] = out(ex.uui_font(this.id)).split('\t');
+    this.mirror.style.font = cssFont(size, weight, faces);
+    for (const node of this.nodes.values()) node.home = null;
+    this.lines = '';
     this.wake();
   }
 
@@ -182,8 +294,13 @@ class Stage {
     if (this.id >= 0) ex.uui_close(this.id);
     this.id = -1;
     this.given = '{}';
-    this.keep(0);
+    this.busy = true;
+    for (const node of this.nodes.values()) this.drop(node);
+    this.busy = false;
+    this.nodes.clear();
     this.lines = '';
+    this.inside = false;
+    this.el.tabIndex = 0;
   }
 
   wake() {
@@ -195,15 +312,8 @@ class Stage {
     clearTimeout(this.timer);
     if (this.id < 0) return;
     if (ex.uui_tick(this.id, performance.now() | 0, !still.matches)) {
-      const count = ex.uui_paint(this.id);
-      const { width, height } = this.canvas;
-      const image = new ImageData(new Uint8ClampedArray(ex.memory.buffer, ex.uui_image(this.id), width * height * 4), width, height);
-      const changed = new Int32Array(ex.memory.buffer, ex.uui_changed(), count * 4);
-      const pen = this.canvas.getContext('2d');
-      for (let i = 0; i < changed.length; i += 4) {
-        const [x0, y0, x1, y1] = changed.subarray(i, i + 4);
-        pen.putImageData(image, 0, 0, x0, y0, x1 - x0, y1 - y0);
-      }
+      shown = this.canvas.getContext('2d');
+      ex.uui_paint(this.id);
       this.tell();
     }
     const last = out(ex.uui_last(this.id));
@@ -216,88 +326,452 @@ class Stage {
   // Describes at once, but not again within 100 ms: a scroll or a drag changes the tree at every frame.
   tell() {
     if (this.telling) return;
-    const now = () => { this.telling = 0; this.told = performance.now(); this.describe(); };
+    const now = () => { this.telling = 0; this.describe(); };
     const wait = this.told + 100 - performance.now();
     if (wait > 0) this.telling = setTimeout(now, wait);
     else now();
   }
 
-  // The accessibility tree, as invisible elements over the canvas. Typing, scrolling and dragging change a few
-  // values of it: the elements stay, and only what is different is written.
+  // Makes the elements and the DOM focus what the engine says. After a key it is done before the next event: a screen
+  // reader reads the character at the caret as soon as the key is up.
   describe() {
+    if (this.id < 0) return;
+    this.told = performance.now();
     const json = out(ex.uui_access(this.id));
-    if (json === this.lines) return;
-    this.lines = json;
-    const lines = JSON.parse(json);
-    const path = [];
-    let active = '';
-    lines.forEach((n, line) => {
-      const old = this.nodes[line];
-      if (old && (old.depth !== n.depth || old.role !== n.role)) this.keep(line);
-      const parent = path[n.depth - 1];
-      const node = this.nodes[line] || (this.nodes[line] = this.element(n, line, parent));
-      Object.assign(node, { focused: n.focused, active: n.active, rect: n.rect });
-      this.write(node, n, parent ? parent.rect : [0, 0]);
-      if (n.focused) active = node.el.id;
-      if (n.item !== undefined && parent && parent.focused && parent.active === n.item) active = node.el.id;
-      path.length = n.depth;
-      path[n.depth] = node;
-    });
-    this.keep(lines.length);
-    if (active === (this.input.getAttribute('aria-activedescendant') || '')) return;
-    if (active) this.input.setAttribute('aria-activedescendant', active);
-    else this.input.removeAttribute('aria-activedescendant');
+    this.busy = true;
+    if (json !== this.lines) {
+      const first = !this.lines;
+      this.lines = json;
+      this.mirrorLines(JSON.parse(json), first);
+    }
+    this.focus();
+    this.cover(); // after the focus: the browser does not hide the element that has it
+    this.entrances();
+    this.busy = false;
   }
 
-  // Takes out the lines from `count` on. A parent comes before its children, so what is left is whole.
-  keep(count) {
-    for (const node of this.nodes.splice(count)) node.el.remove();
+  // Hides what is behind a modal dialog, with what is next to it. There is no aria-modal: the page around the example
+  // stays in use, and a screen reader that honours it would lose it.
+  cover() {
+    for (const node of this.nodes.values()) if (!node.parent) {
+      const hidden = node.behind ? 'true' : null;
+      this.set(node, 'aria-hidden', hidden);
+      for (const more of [node.box, node.arrow, node.note]) if (more && more.parentNode === this.mirror) attribute(more, 'aria-hidden', hidden);
+    }
+  }
+
+  // The elements stay while their component or item does, wherever it goes: only what is different is written.
+  mirrorLines(lines, first) {
+    const key = (n) => n.node + (n.item === undefined ? '' : '-' + n.item);
+    const kept = new Map(), path = [];
+    this.stops = [];
+    this.focused = null;
+    const order = lines.map((n, line) => {
+      let parent = path[n.depth - 1] || null;
+      const role = roleOf(n, parent, lines[line + 1]), kind = kindOf(n), beside = parent && OWNS[parent.role] && !OWNS[parent.role].test(role) ? parent : null;
+      if (beside) parent = beside.parent;
+      const old = this.nodes.get(key(n));
+      // Another day in the same place of a calendar is another cell: with the same element nobody hears that it changed.
+      const same = old && old.kind === kind && old.role === role && old.parent === parent && (role !== 'gridcell' || old.n.name === n.name);
+      const node = same ? old : this.element(kind, role, key(n), parent);
+      Object.assign(node, { n, line, beside, rect: n.rect, behind: false, panel: null, last: null, next: lines[line + 1] });
+      kept.set(key(n), node);
+      path.length = n.depth;
+      path[n.depth] = node;
+      if (n.stop) this.stops.push(node);
+      if (n.focused && n.item === undefined) this.focused = node;
+      return node;
+    });
+    // What was put next to its component keeps the order it is read in: its items before it, its children after it.
+    for (const node of order.slice()) if (node.beside && node.n.item !== undefined) {
+      order.splice(order.indexOf(node), 1);
+      order.splice(order.indexOf(node.beside), 0, node);
+    }
+    for (const [k, node] of this.nodes) if (kept.get(k) !== node) this.drop(node);
+    this.nodes = kept;
+    this.root.last = null;
+    const owners = new Set(order.map((node) => node.parent));
+    for (const node of order) if (node.box && !owners.has(node)) { node.box.remove(); node.box = null; }
+    // the page of a tab is next to the tabs
+    for (const node of order) if (node.role === 'tabpanel' && node.beside) {
+      node.tab = this.nodes.get(node.beside.key + '-' + node.beside.n.active);
+      if (node.tab) node.tab.panel = node;
+    }
+    const modal = order.filter((node) => node.n.modal && !node.parent).pop();
+    for (const node of order) {
+      node.behind = Boolean(modal) && node.line < modal.line;
+      this.place(node);
+      this.write(node, first);
+    }
+  }
+
+  // A new element in the place of the last one would lose the focus: only what is out of order moves.
+  place(node) {
+    const owner = node.parent || this.root;
+    // Items of a field, such as its chips, cannot be inside an input: they have a box next to it.
+    if (owner !== this.root && owner.kind !== 'div' && !owner.box) this.boxOf(owner, node.role === 'listitem');
+    const box = owner.box || owner.el;
+    const put = (el) => {
+      const at = owner.last ? owner.last.nextSibling : owner.first ? owner.first.nextSibling : box.firstChild;
+      if (at !== el) box.insertBefore(el, at);
+      owner.last = el;
+    };
+    put(node.el);
+    if (node.box) put(node.box);
+    if (node.arrow) put(node.arrow);
+    if (node.note && node.note.parentNode === box) put(node.note);
+  }
+
+  drop(node) {
+    node.el.remove();
+    for (const more of [node.box, node.arrow, node.note]) if (more) more.remove();
   }
 
   // What does not change while a line keeps its role.
-  element(n, line, parent) {
-    const el = document.createElement('div');
-    el.id = 's' + this.id + '-' + line;
-    if (n.role) el.setAttribute('role', n.role);
-    if (n.role === 'heading') el.setAttribute('aria-level', '3');
-    // Chrome gives the text of a combo box as its value only when it can have the focus.
-    if (n.role === 'combobox') { el.tabIndex = -1; el.onfocus = () => this.take(); }
-    el.onclick = (e) => { e.stopPropagation(); this.take(); send(this, 'uui_activate', line); this.after(); };
-    const text = el.appendChild(document.createTextNode(''));
-    (parent ? parent.el : this.mirror).appendChild(el);
-    return { el, text, depth: n.depth, role: n.role, had: {} };
+  element(kind, role, key, parent) {
+    const own = kind !== 'div';
+    const el = document.createElement(own ? (kind === 'textarea' ? kind : 'input') : 'div');
+    const node = { el, kind, role, key, parent, had: {}, text: null, home: null };
+    el.id = this.uid + key;
+    el.line = node;
+    if (own) {
+      if (kind !== 'textarea') el.type = kind;
+      // the element has the roles of the first two by itself
+      if (role !== 'textbox' && role !== 'slider') el.setAttribute('role', role);
+      if (role === 'combobox') {
+        // The button that opens it, for who cannot press Alt+Down: pressing the field is to write in it.
+        const arrow = node.arrow = document.createElement('div');
+        arrow.field = node;
+        arrow.tabIndex = -1;
+        arrow.setAttribute('role', 'button');
+      }
+      if (kind !== 'range') for (const [k, v] of [['autocomplete', kind === 'password' ? 'new-password' : 'off'], ['autocapitalize', 'off'], ['spellcheck', 'false']]) el.setAttribute(k, v);
+    } else {
+      if (role) el.setAttribute('role', role);
+      node.first = node.text = el.appendChild(document.createTextNode(''));
+    }
+    return node;
   }
 
-  write(node, n, from) {
-    const now = {};
-    const labelled = n.role && n.role !== 'heading';
-    if (labelled) now['aria-label'] = n.name;
-    // The value of a field is its text; aria-valuetext is for components with a range.
-    const field = FIELDS.includes(n.role);
-    if (!field && n.value !== undefined) now['aria-valuetext'] = n.value;
-    if (n.range) ['now', 'min', 'max'].forEach((key, i) => { now['aria-value' + key] = n.range[i]; });
-    for (const key of ['checked', 'selected', 'expanded', 'disabled']) if (n[key] !== undefined) now['aria-' + key] = n[key];
-    if (n.position) [now['aria-posinset'], now['aria-setsize']] = n.position;
-    now.style = 'left:' + (n.rect[0] - from[0]) + 'px;top:' + (n.rect[1] - from[1]) + 'px;width:' + (n.rect[2] - n.rect[0]) + 'px;height:' + (n.rect[3] - n.rect[1]) + 'px';
-    for (const key in now) if (now[key] !== node.had[key]) node.el.setAttribute(key, now[key]);
-    for (const key in node.had) if (!(key in now)) node.el.removeAttribute(key);
-    node.had = now;
-    const text = field ? n.value || '' : labelled ? '' : n.name;
-    if (node.text.data !== text) node.text.data = text;
+  set(node, name, value) {
+    if (value === undefined || value === false || value === '') value = null;
+    if ((node.had[name] === undefined ? null : node.had[name]) === value) return;
+    node.had[name] = value;
+    if (value === null) node.el.removeAttribute(name);
+    else node.el.setAttribute(name, value);
+  }
+
+  write(node, first) {
+    const { n, role, el, kind, parent } = node, from = (parent || this.root).rect;
+    const set = (name, value) => this.set(node, name, value !== undefined && value !== null && (!ALLOWED[name] || ALLOWED[name].test(role)) ? String(value) : null);
+    const flag = (name, on) => set(name, on ? 'true' : null);
+    const field = kind !== 'div' && kind !== 'range', select = role === 'combobox' && !field;
+    // The value of a list item, a button or a tab is a part of what it says.
+    const spoken = (n.name || '') + (n.value !== undefined && n.value !== '' && !n.range && !field && !select && role !== 'dialog' ? (n.name ? ', ' : '') + n.value : '');
+    const texts = TEXT.test(role);
+    if (!texts) set('aria-label', spoken || n.placeholder || (n.stop ? n.description : null));
+    if (node.text) {
+      const text = texts ? spoken : select ? n.value || '' : '';
+      if (node.text.data !== text) node.text.data = text;
+    }
+
+    const said = node.said, says = [spoken, n.description].filter(Boolean).join('. ');
+    node.said = says;
+    // The region tells it; the element would tell it again.
+    if (role === 'status') set('aria-live', 'off');
+    if (role === 'alert') { if (n.live === 'polite') set('aria-live', 'polite'); }
+    else if (n.live && !first && says && says !== said) announce(says, n.live);
+
+    if (role === 'button') set('aria-pressed', n.checked);
+    else set('aria-checked', n.checked);
+    for (const key of ['selected', 'expanded']) set('aria-' + key, n[key]);
+    set('aria-current', role === 'link' && (n.current || n.selected) ? 'page' : n.current ? 'true' : null);
+    // A native field that is disabled is also out of the reach of the focus, as it is in the engine.
+    if (kind !== 'div') el.disabled = Boolean(n.disabled);
+    else flag('aria-disabled', n.disabled);
+    flag('aria-invalid', n.invalid);
+    flag('aria-required', n.required);
+    if (field) { if (el.readOnly !== Boolean(n.readonly)) el.readOnly = Boolean(n.readonly); }
+    else flag('aria-readonly', n.readonly);
+    flag('aria-multiselectable', n.multiselect);
+    set('aria-orientation', n.vertical === undefined ? null : n.vertical ? 'vertical' : 'horizontal');
+    set('aria-haspopup', n.popup || (role === 'combobox' ? 'listbox' : null));
+    set('aria-keyshortcuts', n.shortcut ? shortcut(n.shortcut) : null);
+    if (role === 'heading') set('aria-level', Math.min(6, (n.level || 1) + 2)); // under the two of the page
+    else set('aria-level', n.level);
+    if (n.position) { set('aria-posinset', n.position[0]); set('aria-setsize', n.position[1]); }
+    if (role === 'columnheader') set('aria-sort', n.sorted === undefined ? null : n.sorted ? 'ascending' : 'descending');
+    this.cells(node, set);
+
+    if (kind === 'range') {
+      for (const [key, i] of [['min', 1], ['max', 2]]) if (el[key] !== String(n.range[i])) el[key] = n.range[i];
+      if (el.value !== String(n.range[0])) el.value = n.range[0];
+    } else if (n.range) ['now', 'min', 'max'].forEach((key, i) => set('aria-value' + key, n.range[i]));
+    // Chrome tells a change of the text, and not one of the number made by a script (measured with NVDA).
+    const number = n.range && String(n.range[0]), words = n.range && n.value !== undefined ? n.value : number;
+    set('aria-valuetext', kind === 'range' || words !== number ? words : null);
+
+    // What a component opened, and what is chosen in it while the focus stays here.
+    const popup = n.opens === undefined ? null : this.nodes.get(String(n.opens));
+    const list = node.box && node.box.hasAttribute('role') ? node.box : null; // chips
+    set('aria-controls', popup && !OWNS[role] ? popup.el.id : list ? list.id : node.panel ? node.panel.el.id : null);
+    if (role === 'tabpanel') set('aria-labelledby', node.tab ? node.tab.el.id : null);
+    if (node.arrow) this.arrow(node, popup);
+    if (field && role === 'combobox') set('aria-autocomplete', n.popup === 'dialog' ? 'none' : 'list');
+    if (field) set('placeholder', n.placeholder);
+    if (parent && kind === 'div' && !parent.isBox) { parent.isBox = true; parent.el.classList.add('box'); }
+
+    this.describeBy(node, role === 'dialog' ? n.value || n.description : n.description, set);
+    set('style', 'left:' + (n.rect[0] - from[0]) + 'px;top:' + (n.rect[1] - from[1]) + 'px;width:' + (n.rect[2] - n.rect[0]) + 'px;height:' + (n.rect[3] - n.rect[1]) + 'px' + (field ? this.inset(node) : ''));
+    for (const more of [node.box, role !== 'dialog' && node.note]) if (more) [more.style.left, more.style.top] = [el.style.left, el.style.top];
+    if (field) this.value(node);
+  }
+
+  cells(node, set) {
+    const { n, role } = node;
+    if (role === 'grid' || role === 'table') {
+      // The header is a row too, the first one.
+      if (n.cell) { set('aria-rowcount', n.cell[0] + 1); set('aria-colcount', n.cell[1]); }
+    } else if (role === 'row') {
+      set('aria-rowindex', node.next && node.next.cell ? node.next.cell[0] + 1 : n.position ? n.position[0] + 1 : null);
+    } else if (n.cell) {
+      set('aria-colindex', n.cell[1]);
+    }
+  }
+
+  // At the end of the box of the field, a square of its height.
+  arrow(node, popup) {
+    const { arrow, n, el } = node, t = n.text || [0, n.rect[1], n.rect[3] - n.rect[1]], side = t[2];
+    const from = (node.parent || this.root).rect;
+    for (const [name, value] of [
+      ['aria-label', el.getAttribute('aria-label')], ['aria-haspopup', el.getAttribute('aria-haspopup')], ['aria-expanded', String(Boolean(n.expanded))],
+      ['aria-controls', popup ? popup.el.id : null], ['aria-disabled', n.disabled ? 'true' : null],
+      ['style', 'left:' + (n.rect[2] - from[0] - side) + 'px;top:' + (t[1] - from[1]) + 'px;width:' + side + 'px;height:' + side + 'px'],
+    ]) attribute(arrow, name, value);
+  }
+
+  // A list when it has the items of one; the button of a field is only next to it.
+  boxOf(node, list) {
+    const box = node.box = document.createElement('div');
+    box.id = node.el.id + '-items';
+    box.className = 'box';
+    if (list) {
+      box.setAttribute('role', 'list');
+      box.setAttribute('aria-label', node.n.name || '');
+      this.set(node, 'aria-controls', box.id);
+    }
+    [box.style.left, box.style.top] = [node.el.style.left, node.el.style.top];
+    this.beside(node, box);
+  }
+
+  // Puts something new after an element, where the next one of the same owner goes after it.
+  beside(node, more) {
+    const owner = node.parent || this.root;
+    node.el.parentNode.insertBefore(more, node.el.nextSibling);
+    if (owner.last === node.el) owner.last = more;
+  }
+
+  // A description is text next to its component, to be read in passing too; of an item, only pointed at.
+  describeBy(node, text, set) {
+    // a dialog may have it as a text of its own
+    if (node.role === 'dialog') for (const other of this.nodes.values()) if (text && other.parent === node && !other.role && other.n.name === text) {
+      if (node.note) node.note.remove();
+      node.note = null;
+      node.first = node.text;
+      return set('aria-describedby', other.el.id);
+    }
+    if (text && !node.note) {
+      node.note = document.createElement(node.role === 'dialog' ? 'p' : 'span');
+      node.note.id = node.el.id + '-note';
+      if (node.role === 'dialog') {
+        node.el.insertBefore(node.note, node.text.nextSibling);
+        node.first = node.note;
+      } else if (node.n.item !== undefined || (node.parent && node.parent.role !== 'dialog' && node.parent.role !== 'group')) this.notes.appendChild(node.note);
+      else this.beside(node, node.note);
+    }
+    if (node.note && node.note.textContent !== (text || '')) node.note.textContent = text || '';
+    set('aria-describedby', text ? node.note.id : null);
+  }
+
+  // Puts the text of a field under the one the engine draws. How far it scrolled comes from where the first line
+  // went from where it is when nothing is scrolled.
+  inset(node) {
+    const { n } = node, t = n.text;
+    if (!t) return '';
+    const x = t[0] - n.rect[0], y = t[1] - n.rect[1], width = n.rect[2] - n.rect[0];
+    const home = node.home || (node.home = [x, y]);
+    if (!n.focused || x > home[0]) home[0] = x;
+    if (!n.focused || y > home[1]) home[1] = y;
+    node.scroll = [home[0] - x, home[1] - y];
+    const wrap = this.wrap(n.value || '', t.slice(3));
+    const right = wrap ? Math.max(0, width - home[0] - wrap) : home[0];
+    const bottom = n.multiline ? 0 : Math.max(0, n.rect[3] - n.rect[1] - home[1] - t[2]);
+    return ';padding:' + home[1] + 'px ' + right + 'px ' + bottom + 'px ' + home[0] + 'px;line-height:' + t[2] + 'px';
+  }
+
+  // A width at which the browser breaks a text where the engine did: a screen reader reads the lines of the browser.
+  // It is between its longest line and the first one with room for the next word. The two do not measure the same:
+  // the fonts of the old systems advance by whole pixels.
+  wrap(value, starts) {
+    if (!starts.length) return 0;
+    pen.font = this.mirror.style.font;
+    const wide = (text) => pen.measureText(text).width;
+    let least = 0, most = Infinity;
+    [0].concat(starts).forEach((from, i) => {
+      const line = value.slice(from, starts[i]);
+      least = Math.max(least, wide(line.replace(/\s+$/, '')));
+      if (i < starts.length && !line.endsWith('\n')) most = Math.min(most, wide(line + /^\S*/.exec(value.slice(starts[i]))[0]));
+    });
+    return most === Infinity ? 0 : Math.max(least + 0.5, (least + most) / 2);
+  }
+
+  // The text the engine has, put in the element. Its history of undo stays when the change is done as an edit, which
+  // only works in the element with the focus.
+  value(node) {
+    const { el, n } = node, want = n.value || '';
+    if (this.composing || el.value === want) return;
+    if (document.activeElement === el && !el.readOnly) {
+      const [from, to, text] = change(el.value, want, want.length);
+      el.setSelectionRange(from, to);
+      document.execCommand(text ? 'insertText' : 'delete', false, text);
+    }
+    if (el.value !== want) el.value = want;
+  }
+
+  // Caret and selection of the field with the focus.
+  caret(node) {
+    if (this.composing || node.kind === 'div' || node.kind === 'range' || document.activeElement !== node.el) return;
+    this.value(node);
+    const at = ex.uui_caret(this.id, node.line); // before the buffer: a call may make the memory grow, which leaves the old one empty
+    const [anchor, caret] = new Int32Array(ex.memory.buffer, at, 2);
+    if (anchor < 0) return;
+    node.at = [anchor, caret];
+    const now = selection(node.el);
+    if (now[0] !== anchor || now[1] !== caret) node.el.setSelectionRange(Math.min(anchor, caret), Math.max(anchor, caret), caret < anchor ? 'backward' : 'forward');
+    if (node.scroll) [node.el.scrollLeft, node.el.scrollTop] = node.scroll;
+  }
+
+  // The line that has the DOM focus, by the focus of the engine; and in `active` the one it points at.
+  target() {
+    let node = this.focused, list = node;
+    if (!node) return null;
+    // The list of a combo box may have the focus in the engine; it is still the combo box for a screen reader.
+    for (const n of this.nodes.values()) {
+      if (n.role !== 'combobox' || n.n.opens === undefined) continue;
+      const popup = this.nodes.get(String(n.n.opens));
+      if (popup && popup.role === 'listbox' && (n === node || popup === node)) { node = n; list = popup; }
+    }
+    const item = list.n.active === undefined ? null : this.nodes.get(list.key + '-' + list.n.active) || null;
+    if (item && (item.beside || !KEEPS_FOCUS.test(node.role))) return { node: item, active: null };
+    return { node, active: item };
+  }
+
+  focus() {
+    const target = this.target(), pointing = target && target.active ? target.node : null;
+    if (this.pointing && this.pointing !== pointing) this.set(this.pointing, 'aria-activedescendant', null);
+    this.pointing = pointing;
+    if (pointing) this.set(pointing, 'aria-activedescendant', target.active.el.id);
+    if (!this.inside || this.away) return;
+    // With nothing focused in the engine the keys still go to it, from the whole example.
+    const el = target ? target.node.el : this.el;
+    // Firefox tells of a new menu after a focus given in it at once, and NVDA then keeps the next Escape for itself.
+    const menu = target && target.node.parent;
+    if (menu && menu.role === 'menu' && !menu.told) {
+      menu.told = true;
+      // The menu that was here before took the focus with it: what opened this one has it meanwhile.
+      const opener = this.el.contains(document.activeElement) ? null : Array.from(this.nodes.values()).filter((n) => n.n.expanded && n.n.popup && n.kind === 'div').pop();
+      if (opener) {
+        if (!opener.el.hasAttribute('tabindex')) opener.el.tabIndex = -1;
+        opener.el.focus({ preventScroll: true });
+      }
+      setTimeout(() => { if (this.id >= 0) this.focus(); }, 50);
+      return;
+    }
+    if (document.activeElement !== el) {
+      if (!el.hasAttribute('tabindex')) el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+      if (this.follow) this.show(el);
+    }
+    if (target) this.caret(target.node);
+    const current = target && (target.active || target.node);
+    if (this.follow && current !== this.current) this.show(current ? current.el : el);
+    this.current = current;
+    this.follow = false;
+  }
+
+  // The page scrolls to what the keyboard went to.
+  show(el) {
+    const r = el.getBoundingClientRect(), top = $('top').offsetHeight + 8;
+    if (r.top < top) window.scrollBy(0, r.top - top);
+    else if (r.bottom > window.innerHeight) window.scrollBy(0, Math.min(r.bottom - window.innerHeight + 8, r.top - top));
+  }
+
+  // Tab stops only at the ends while the focus is out, and only at the one with the focus while it is in: from there on
+  // the engine says where it goes, until it lets it out.
+  entrances() {
+    const stops = this.stops.filter((node) => !node.behind);
+    const ends = [stops[0], stops[stops.length - 1]].filter(Boolean).map((node) => {
+      const item = node.n.active !== undefined && !KEEPS_FOCUS.test(node.role) && this.nodes.get(node.key + '-' + node.n.active);
+      return item || node;
+    });
+    for (const node of this.nodes.values()) {
+      const open = !node.behind && (this.inside ? document.activeElement === node.el : ends.includes(node));
+      const can = (node.n.stop && (node.n.active === undefined || KEEPS_FOCUS.test(node.role))) || INTERACTIVE.test(node.role) || node === this.focused || document.activeElement === node.el;
+      this.set(node, 'tabindex', open ? '0' : can && !node.n.disabled ? '-1' : null);
+    }
+    this.el.tabIndex = -1;
   }
 
   after() {
     const copied = ex.uui_copied(this.id);
     if (copied >= 0 && navigator.clipboard) navigator.clipboard.writeText(out(copied)).catch(() => {});
-    this.canvas.style.cursor = CURSORS[ex.uui_cursor(this.id)];
+    this.el.style.cursor = CURSORS[ex.uui_cursor(this.id)];
     this.wake();
   }
 
-  // Gives the keyboard to the example, without entering it as Tab does.
+  // After an input: the drawing at the next frame, the elements now.
+  answer() {
+    this.after();
+    this.describe();
+  }
+
+  // Gives the keyboard to the example.
   take() {
-    this.quiet = true;
-    this.input.focus({ preventScroll: true });
-    this.quiet = false;
+    this.inside = true;
+    this.away = false;
+  }
+
+  // The line an element is of.
+  lineOf(el) {
+    while (el && el !== this.el && !el.line) el = el.parentNode;
+    return (el && el.line) || null;
+  }
+
+  // The browser changed the text of a field: typing, an input method, a correction, a paste, a drag, undo.
+  typed(node) {
+    const { el } = node, before = node.n.value || '', now = el.value;
+    if (now === before) return;
+    const at = selection(el);
+    const [from, to, text] = change(before, now, el.selectionEnd);
+    give(text);
+    send(this, 'uui_edit', node.line, from, to);
+    this.answer();
+    // where the browser left the caret, when the text is the same in both
+    if (this.composing || el.value !== now || !this.nodes.has(node.key)) return;
+    this.select(node, at);
+  }
+
+  select(node, [anchor, caret]) {
+    if (node.at && node.at[0] === anchor && node.at[1] === caret) return;
+    send(this, 'uui_select', node.line, anchor, caret);
+    this.answer();
+  }
+
+  // The selection of the browser changed: by a screen reader or a finger, or by this page, which is no news.
+  selected() {
+    const el = document.activeElement, node = this.inside && !this.busy && !this.composing && this.lineOf(el);
+    if (!node || node.kind === 'div' || node.kind === 'range' || el.value !== (node.n.value || '')) return;
+    this.select(node, selection(el));
   }
 
   at(e) {
@@ -306,19 +780,28 @@ class Stage {
   }
 
   listen() {
-    const { canvas, input } = this;
+    const { canvas, el } = this;
     const mods = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+    // The elements are over the drawing so that a screen reader finds them by the place on the screen; what the
+    // pointer does goes to the engine by its position all the same.
     const pointer = (kind, e, count) => {
+      if (this.id < 0) return;
       const [x, y] = this.at(e);
       send(this, 'uui_pointer', kind, x, y, count, mods(e));
       this.after();
     };
-    let clicks = 0, when = 0, where = [0, 0];
-    canvas.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 && e.button !== 2) return;
-      e.preventDefault();
+    const touched = (e) => { const node = e.pointerType === 'touch' && this.lineOf(e.target); return node && node.kind !== 'div' && node.kind !== 'range'; };
+    let clicks = 0, when = 0, where = [0, 0], finger = false;
+    el.addEventListener('pointerdown', (e) => {
+      if ((e.button !== 0 && e.button !== 2) || this.id < 0) return;
+      this.pressed = true;
+      // A finger in a field goes on to the browser, which opens the virtual keyboard and the selection handles.
+      finger = touched(e);
+      if (!finger) {
+        e.preventDefault();
+        canvas.setPointerCapture(e.pointerId);
+      }
       this.take();
-      canvas.setPointerCapture(e.pointerId);
       const p = this.at(e);
       const near = Math.abs(p[0] - where[0]) < 4 * this.dpr && Math.abs(p[1] - where[1]) < 4 * this.dpr;
       clicks = near && e.timeStamp - when < 500 ? clicks + 1 : 1;
@@ -326,66 +809,126 @@ class Stage {
       where = p;
       pointer(0, e, 0);
       pointer(e.button ? 4 : 1, e, clicks);
+      this.describe();
     });
-    canvas.addEventListener('pointermove', (e) => pointer(0, e, 0));
-    canvas.addEventListener('pointerup', (e) => pointer(2, e, 0));
-    canvas.addEventListener('pointercancel', (e) => { pointer(3, e, 0); pointer(2, e, 0); });
-    canvas.addEventListener('pointerleave', (e) => pointer(3, e, 0));
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    canvas.addEventListener('wheel', (e) => {
-      if (e.ctrlKey) return;
+    // The focus and the selection of the browser are not for the mouse to change.
+    el.addEventListener('mousedown', (e) => { if (!finger) e.preventDefault(); });
+    el.addEventListener('pointermove', (e) => pointer(0, e, 0));
+    el.addEventListener('pointerup', (e) => { pointer(2, e, 0); if (this.id >= 0) this.describe(); });
+    el.addEventListener('pointercancel', (e) => { pointer(3, e, 0); pointer(2, e, 0); });
+    el.addEventListener('pointerleave', (e) => pointer(3, e, 0));
+    el.addEventListener('contextmenu', (e) => { if (!finger) e.preventDefault(); });
+    el.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || this.id < 0) return;
       const [x, y] = this.at(e);
       const dy = Math.round((e.deltaY * (e.deltaMode === 1 ? 20 : 1)) * this.dpr);
       // The page scrolls when nothing in the example does.
       if (send(this, 'uui_wheel', x, y, dy)) e.preventDefault();
       this.after();
     }, { passive: false });
+    // The click of a screen reader has no press before it.
+    el.addEventListener('click', (e) => {
+      const real = this.pressed && e.detail > 0, node = e.target.field || this.lineOf(e.target);
+      this.pressed = false;
+      if (real || !node || !node.role || this.id < 0) return;
+      this.take();
+      const action = e.target.field ? (node.n.expanded ? DO.collapse : DO.expand) : node.kind === 'div' ? DO.activate : DO.focus;
+      send(this, 'uui_do', node.line, action, 0);
+      this.answer();
+    });
 
-    input.addEventListener('keydown', (e) => {
-      if (e.isComposing) return;
+    el.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229 || this.id < 0) return;
+      const node = this.lineOf(e.target), own = Boolean(node) && node.kind !== 'div', field = own && node.kind !== 'range';
       const known = KEYS.indexOf(e.key);
       const fn = /^F(\d+)$/.exec(e.key);
       const chord = e.ctrlKey || e.metaKey || e.altKey;
       // AltGr comes as Ctrl+Alt and types characters.
       const letter = chord && !(e.ctrlKey && e.altKey) && e.key.length === 1;
       const code = known >= 0 ? known : fn ? 100 + Number(fn[1]) : letter ? 1000 + e.key.toLowerCase().codePointAt(0) : -1;
-      if (code < 0) return;
+      if (code < 0) {
+        // Outside of a field nothing else types.
+        if (!field && !chord && Array.from(e.key).length === 1) {
+          if (send(this, 'uui_char', e.key.codePointAt(0))) e.preventDefault();
+          this.follow = true;
+          this.answer();
+        }
+        return;
+      }
       const used = send(this, 'uui_key', code, mods(e));
-      // The paste event brings the text of Ctrl+V.
-      if (used && !ex.uui_wants_paste(this.id)) e.preventDefault();
+      // A space goes as text after its key: a field types it by itself.
+      if (used === 2 && field) return this.after();
+      if (used === 2) send(this, 'uui_char', 32);
+      // The paste event brings the text of Ctrl+V. What the engine does nothing with is not for the element to do.
+      const moves = own && known >= 4 && known <= (field ? 9 : 11) && !e.altKey && !e.metaKey;
+      if ((used && !ex.uui_wants_paste(this.id)) || moves) e.preventDefault();
       this.after();
+      if (!used && e.key === 'Tab') return; // the browser goes on from this element
+      this.follow = true;
+      this.describe();
     });
-    const typed = () => {
-      for (const c of input.value) if (c !== '\n') send(this, 'uui_char', c.codePointAt(0));
-      input.value = '';
-      this.after();
-    };
-    input.addEventListener('input', (e) => { if (!e.isComposing) typed(); });
-    input.addEventListener('compositionend', typed);
-    input.addEventListener('paste', (e) => {
+    const field = (e) => { const node = !this.busy && this.id >= 0 && this.lineOf(e.target); return node && node.kind !== 'div' ? node : null; };
+    el.addEventListener('input', (e) => {
+      const node = field(e);
+      if (!node) return;
+      if (node.kind !== 'range') return this.typed(node);
+      // A gesture of a touch screen reader. The number may not be one the component takes: its step may be larger than
+      // the one of the element, and then it goes one of its own.
+      const before = node.n.range[0], wanted = Number(node.el.value);
+      const act = (action) => { send(this, 'uui_do', node.line, action, wanted); this.lines = ''; this.answer(); };
+      act(DO.set);
+      if (wanted !== before && this.nodes.get(node.key) === node && node.n.range[0] === before) act(wanted > before ? DO.increase : DO.decrease);
+    });
+    // The engine shows what is being composed as text; the element is left to the input method until it ends.
+    el.addEventListener('compositionstart', () => { this.composing = true; });
+    el.addEventListener('compositionend', (e) => {
+      const node = field(e);
+      if (node) this.typed(node);
+      this.composing = false;
+      this.answer();
+    });
+    el.addEventListener('paste', (e) => {
+      if (this.id < 0) return;
       e.preventDefault();
       give(e.clipboardData.getData('text/plain'));
       send(this, 'uui_paste');
-      this.after();
+      this.answer();
     });
-    input.addEventListener('focus', () => {
-      this.el.classList.toggle('in', !this.quiet);
-      if (this.id < 0) this.fit();
-      // Back from another window, the example still has its focus.
-      if (this.away) send(this, 'uui_active', 1);
-      else if (!this.quiet) send(this, 'uui_key', 3, back ? 1 : 0);
+    el.addEventListener('select', () => this.selected());
+
+    el.addEventListener('focusin', (e) => {
+      // The arrow of a field gives the focus to it; not when it is open, which would close it before the click.
+      const field = e.target.field;
+      if (this.busy || (field && field.n.expanded)) return;
+      const enters = !this.inside, node = field || this.lineOf(e.target);
+      this.inside = true;
+      if (this.id < 0 || this.old) { this.fit(); this.describe(); }
+      if (this.away) send(this, 'uui_active', 1); // back from another window, the example still has its focus
+      else {
+        const target = this.target();
+        const there = node && ((target && target.node === node) || send(this, 'uui_do', node.line, DO.focus, 0));
+        if (!there && enters) send(this, 'uui_key', 3, back ? 1 : 0);
+        el.classList.toggle('in', enters || el.classList.contains('in'));
+        this.follow = enters;
+      }
       this.away = false;
-      this.after();
+      this.answer();
     });
-    input.addEventListener('blur', () => {
-      this.el.classList.remove('in');
-      this.away = document.activeElement === input;
+    el.addEventListener('focusout', (e) => {
+      if (this.busy || !this.inside || (e.relatedTarget && el.contains(e.relatedTarget))) return;
+      el.classList.remove('in');
+      this.away = document.activeElement === e.target;
       if (this.away) send(this, 'uui_active', 0);
-      else send(this, 'uui_blur');
-      this.after();
+      else {
+        this.inside = false;
+        send(this, 'uui_blur');
+      }
+      this.answer();
     });
   }
 }
+
+document.addEventListener('selectionchange', () => { for (const s of open) if (s.inside) s.selected(); });
 
 // Which way Tab goes, to enter an example by the right end.
 let back = false;
@@ -562,20 +1105,40 @@ const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const paint = (code) => escape(code).replace(/(\/\/.*)|("(?:[^"\\]|\\.)*")|\b(use|pub|fn|let|mut|match|if|else|move|impl|for|in|as|true|false|const|static|struct|return)\b/g,
   (all, comment, string) => (comment ? '<u>' + all + '</u>' : string ? '<i>' + all + '</i>' : '<b>' + all + '</b>'));
 
+// Makes the examples away from the screen, after the others are painted: a screen reader looks for the next button or
+// field without scrolling. One at a time, so that the page answers between them; they are not painted.
+let rest = null; // the work under way; null when there is none
+function makeRest() {
+  if (rest) return;
+  const work = rest = {};
+  const next = () => {
+    if (rest !== work) return; // another page
+    const stage = open.find((s) => s.id < 0 || s.old);
+    if (!stage) { rest = null; return; }
+    stage.fit();
+    stage.describe();
+    setTimeout(next);
+  };
+  // after the frame that paints the ones on the screen
+  requestAnimationFrame(() => setTimeout(next, 50));
+}
+
 const watcher = new IntersectionObserver((entries) => {
   for (const e of entries) {
     const stage = open.find((s) => s.el === e.target);
     if (!stage) continue;
     stage.seen = e.isIntersecting;
-    if (stage.seen && stage.id < 0) stage.fit();
+    if (stage.seen && (stage.id < 0 || stage.old)) stage.fit();
     stage.wake();
   }
+  makeRest();
 }, { rootMargin: '200px' });
 
 function addExample(main, example, pinned, heading) {
   const section = document.createElement('section');
   section.id = example.id + (pinned ? '-' + open.length : '');
-  section.innerHTML = '<h2></h2><p></p>';
+  const level = main.id === 'main' ? 'h2' : 'h3';
+  section.innerHTML = '<' + level + '></' + level + '><p></p>';
   section.firstChild.textContent = heading || example.title;
   if (pinned) section.lastChild.remove();
   else section.lastChild.textContent = example.note;
@@ -585,7 +1148,7 @@ function addExample(main, example, pinned, heading) {
   stage.canvas.style.height = example.height + 'px';
   section.append(stage.el, stage.last);
   const details = document.createElement('details');
-  details.innerHTML = '<summary>Code</summary><pre><code>' + paint(example.code) + '</code></pre>';
+  details.innerHTML = '<summary>Code<span class="unseen">&nbsp;of ' + escape(section.firstChild.textContent) + '</span></summary><pre tabindex="0" role="group" aria-label="Code"><code>' + paint(example.code) + '</code></pre>';
   section.append(details);
   main.append(section);
   open.push(stage);
@@ -600,8 +1163,9 @@ function show() {
   const main = $('main');
   for (const s of open) { watcher.unobserve(s.el); s.close(); }
   open = [];
+  rest = null;
   panel = null;
-  main.innerHTML = '<h1></h1>';
+  main.innerHTML = '<h1 id="title"></h1>';
   const about = (title, lines) => {
     main.firstChild.textContent = title;
     document.title = title + ' · Universal UI';
@@ -632,27 +1196,37 @@ function show() {
   } else if (area) {
     about(area, []);
     for (const e of catalogue.examples) if (e.area === area) addExample(main, e);
+  } else if (find(id)) {
+    about(find(id).area, []);
+    addExample(main, find(id));
   } else {
     about('Overview', [
       'Every example here runs in the Rust engine, compiled to WebAssembly, and is painted on a canvas. The pickers above change the theme of the controls and the theme of the window frame, separately.',
       'The API is a first version, open to review.',
     ]);
     addExample(main, find('window'));
-    const h = main.appendChild(document.createElement('h1'));
+    const h = main.appendChild(document.createElement('h2'));
     h.textContent = 'The same window in each theme';
-    h.style.marginTop = '48px';
+    h.className = 'part';
     const pair = main.appendChild(document.createElement('div'));
     pair.className = 'pair';
     for (const t of catalogue.themes) addExample(pair, find('window'), { theme: t.id }, t.name);
   }
   const link = (to, name) => '<a href="#' + to + '"' + (to === id ? ' aria-current="page"' : '') + '>' + escape(name) + '</a>';
-  $('nav').innerHTML = link('overview', 'Overview') + '<h2>Themes</h2>' + THEME_PAGES.map((t) => link(t.id, t.title)).join('') +
-    '<h2>Components</h2>' + link('tokens', 'Tokens') + areas.filter((a) => a !== 'Tokens').map((a) => link(slug(a), a)).join('');
+  const list = (links, title) => '<ul' + (title ? ' aria-label="' + title + '"' : '') + '><li>' + links.join('</li><li>') + '</li></ul>';
+  $('nav').innerHTML = list([link('overview', 'Overview')]) + '<h2>Themes</h2>' + list(THEME_PAGES.map((t) => link(t.id, t.title)), 'Themes') +
+    '<h2>Components</h2>' + list([link('tokens', 'Tokens')].concat(areas.filter((a) => a !== 'Tokens').map((a) => link(slug(a), a))), 'Components') +
+    '<h2>About</h2>' + list(['<a href="licences.txt">Licences</a>'], 'About');
   window.scrollTo(0, 0);
 }
 
 function refit() {
-  for (const s of open) if (s.id >= 0) s.fit();
+  // what is not on the screen can wait
+  for (const s of open) {
+    if (s.seen || (panel && s === open[0])) s.fit(); // the list of tokens is of the first one
+    else s.old = true;
+  }
+  makeRest();
   if (panel) panel.update();
 }
 
@@ -681,6 +1255,8 @@ function start() {
   });
   // A style sheet may give other tokens to a dark page.
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refit);
+  // The address says which page it is, so this link cannot be left to the browser.
+  $('skip').addEventListener('click', (e) => { e.preventDefault(); $('main').focus(); });
   window.addEventListener('hashchange', () => { show(); $('main').focus({ preventScroll: true }); });
   showLook();
   show();
@@ -688,6 +1264,6 @@ function start() {
 
 fetch('uui_docs.wasm')
   .then((r) => { if (!r.ok) throw new Error('uui_docs.wasm: ' + r.status); return r.arrayBuffer(); })
-  .then((bytes) => WebAssembly.instantiate(bytes, { text }))
+  .then((bytes) => WebAssembly.instantiate(bytes, { text, page: strips }))
   .then((result) => { ex = result.instance.exports; start(); })
   .catch((e) => { $('main').textContent = 'The engine did not load (' + e.message + '). Build it with: node docs/site/build.mjs'; throw e; });

@@ -33,7 +33,8 @@ fn actions(ui: &mut Ui) -> Vec<Action> {
 }
 
 fn centre(ui: &mut Ui, name: &str) -> (i32, i32) {
-    let r = ui.access().iter().find(|n| n.access.name.starts_with(name)).unwrap_or_else(|| panic!("no item {name}")).rect;
+    // the row of the headers has their names joined
+    let r = ui.access().iter().find(|n| n.access.name == name || n.access.role != Role::Row && n.access.name.starts_with(name)).unwrap_or_else(|| panic!("no item {name}")).rect;
     ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)
 }
 
@@ -179,7 +180,7 @@ fn table_sorts_from_the_header() {
     press_at(&mut ui, at, 1, Mods::default());
     assert!(actions(&mut ui).is_empty());
     let size = ui.access().into_iter().find(|n| n.access.name == "Size").unwrap();
-    assert_eq!(size.access.value.as_deref(), Some("ascending"));
+    assert_eq!((size.access.role, size.access.sorted), (Role::ColumnHeader, Some(true)));
 }
 
 #[test]
@@ -213,9 +214,9 @@ fn table_column_drag_and_sideways_scroll() {
     assert_eq!(ui.get::<Table>(id).unwrap().columns()[0].width, 120);
     assert_eq!(order(&ui, id), [0, 1, 2], "a drag does not sort");
     // the columns no longer fit: arrows move sideways
-    let before = ui.access().into_iter().find(|n| n.access.name == "Name").unwrap().rect[0];
+    let before = ui.access().into_iter().find(|n| n.access.name == "Name").unwrap().rect[2];
     press(&mut ui, Key::Right);
-    let after = ui.access().into_iter().find(|n| n.access.name == "Name").unwrap().rect[0];
+    let after = ui.access().into_iter().find(|n| n.access.name == "Name").unwrap().rect[2];
     assert!(after < before);
 }
 

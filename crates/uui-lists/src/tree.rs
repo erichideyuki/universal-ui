@@ -80,6 +80,13 @@ struct Lines {
     active: Option<usize>,
 }
 
+impl Lines {
+    /// The line with the focus: the first one when nothing is selected.
+    fn current(&self) -> Option<usize> {
+        self.active.or((!self.all.is_empty()).then_some(0))
+    }
+}
+
 /// A tree. Emits `Select(id)` when another node is chosen, `Open(bool)` when
 /// one is expanded or collapsed (see [`Tree::toggled`]) and `Click` when a
 /// node is activated by Enter or a double click.
@@ -209,6 +216,19 @@ impl Tree {
         [x, q[1], x + column, q[3]]
     }
 
+    /// Scrolls to a line, without choosing it.
+    fn show(&mut self, cx: &mut EventCx<'_>, line: usize) {
+        let before = self.rows(cx.env, cx.rect);
+        before.reveal(&mut self.bar, line);
+        let now = self.rows(cx.env, cx.rect);
+        cx.reveal(now.rect(line));
+        if !before.same_place(&now) {
+            self.hot = None;
+            cx.no_ink();
+            cx.redraw();
+        }
+    }
+
     fn choose(&mut self, cx: &mut EventCx<'_>, position: usize) {
         let Some(id) = self.node(position).map(|n| n.id) else { return };
         let before = self.rows(cx.env, cx.rect);
@@ -257,7 +277,7 @@ impl Tree {
         let (active, n) = (self.lines().active, self.lines().all.len());
         match key {
             Key::Right | Key::Left => {
-                let Some(a) = active else { return true };
+                let Some(a) = self.lines().current() else { return true };
                 let Some(node) = self.node(a) else { return true };
                 let (id, open, has, parent) = (node.id, node.expanded, !node.children.is_empty(), self.lines().all[a].parent);
                 match (key, has, open) {
@@ -273,10 +293,14 @@ impl Tree {
                 }
                 true
             }
-            Key::Enter if active.is_some() => {
+            Key::Enter if n > 0 => {
+                let a = active.unwrap_or(0);
+                if active.is_none() {
+                    self.choose(cx, a);
+                }
                 cx.emit(Action::Click);
                 // the theme may draw the press moving
-                active.into_iter().for_each(|a| cx.redraw_in(self.rows(cx.env, cx.rect).rect(a)));
+                cx.redraw_in(self.rows(cx.env, cx.rect).rect(a));
                 true
             }
             _ => {
@@ -395,10 +419,10 @@ impl Widget for Tree {
                 true
             }
             Event::Key(key, _) => self.key(cx, key),
-            // opens every sibling of the selected node
+            // opens every sibling of the current node
             Event::Text('*') => {
                 let lines = self.lines();
-                let ids: Vec<u32> = lines.active.map_or(Vec::new(), |a| self.siblings(&lines, a).1.iter().map(|n| n.id).collect());
+                let ids: Vec<u32> = lines.current().map_or(Vec::new(), |a| self.siblings(&lines, a).1.iter().map(|n| n.id).collect());
                 drop(lines);
                 for id in ids {
                     self.expand(cx, id, true);
@@ -417,14 +441,19 @@ impl Widget for Tree {
                 }
                 true
             }
-            // assistive technology: choose, or open and close the chosen one
             Event::Item(i) => {
+                self.choose(cx, i);
+                self.node(i).is_some()
+            }
+            Event::Access(Some(i), what) => {
                 let Some(node) = self.node(i) else { return false };
-                let (id, open) = (node.id, node.expanded);
-                if self.selected == Some(id) {
-                    self.expand(cx, id, !open);
-                } else {
-                    self.choose(cx, i);
+                let (id, leaf) = (node.id, node.children.is_empty());
+                match what {
+                    // the current node is the chosen one
+                    AccessAction::Focus => self.choose(cx, i),
+                    AccessAction::Expand | AccessAction::Collapse if !leaf => self.expand(cx, id, what == AccessAction::Expand),
+                    AccessAction::Reveal => self.show(cx, i),
+                    _ => return false,
                 }
                 true
             }
@@ -434,7 +463,9 @@ impl Widget for Tree {
 
     fn access(&self) -> Access {
         let mut a = Access::new(Role::Tree, &self.name);
-        a.active_item = self.lines().active;
+        let lines = self.lines();
+        a.active_item = lines.current();
+        a.vertical = Some(true);
         a
     }
 
@@ -447,7 +478,8 @@ impl Widget for Tree {
                 access.selected = Some(self.selected == Some(node.id));
                 access.expanded = (!node.children.is_empty()).then_some(node.expanded);
                 access.position = Some((lines.all[index].at as u32 + 1, siblings.len() as u32));
-                AccessItem { index, rect: rows.rect(index), access }
+                access.level = Some(lines.all[index].depth as u32 + 1);
+                AccessItem { index, rect: rows.rect(index), depth: 0, access }
             })
             .collect()
     }

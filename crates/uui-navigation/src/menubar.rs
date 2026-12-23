@@ -34,6 +34,7 @@ impl Menu {
 #[derive(Clone, Debug, Default)]
 pub struct MenuBar {
     menus: Vec<Menu>,
+    name: String,
     active: usize,
     open: Option<usize>,
     track: Track,
@@ -48,6 +49,12 @@ impl MenuBar {
     /// A bar with these menus.
     pub fn new(menus: Vec<Menu>) -> MenuBar {
         MenuBar { menus, ..MenuBar::default() }
+    }
+
+    /// Accessible name, in place of [`Words::menu_bar`].
+    pub fn named(mut self, name: &str) -> MenuBar {
+        self.name = name.into();
+        self
     }
 
     /// The menus, to change checks and enabled states.
@@ -128,7 +135,7 @@ impl MenuBar {
             Some(m) => (m.entries.clone(), &*m.title),
             None => {
                 let hidden = self.menus.iter().zip(&*rects).filter(|(_, r)| is_empty(**r)).map(|(m, _)| m);
-                (hidden.map(|m| MenuEntry::new(0, &m.title).enabled(!m.entries.is_empty()).submenu(m.entries.clone())).collect(), "More")
+                (hidden.map(|m| MenuEntry::new(0, &m.title).enabled(!m.entries.is_empty()).submenu(m.entries.clone())).collect(), &*cx.env.words.more)
             }
         };
         let popup = MenuPopup::new(entries).named(name).in_menu_bar().marked(mark);
@@ -197,6 +204,24 @@ impl Widget for MenuBar {
                 cx.close_owned();
                 self.set(cx, i, None);
             }
+            Event::Access(Some(i), what) if i < n && can(i) => match what {
+                AccessAction::Focus => {
+                    cx.close_owned();
+                    self.set(cx, i, None);
+                }
+                AccessAction::Expand => {
+                    if self.open != Some(i) {
+                        self.show(cx, i, Some(true));
+                    }
+                }
+                AccessAction::Collapse => {
+                    if self.open == Some(i) {
+                        cx.close_owned();
+                        self.set(cx, i, None);
+                    }
+                }
+                _ => return false,
+            },
             Event::Item(i) if i < n => self.show(cx, i, Some(true)),
             Event::Key(key, m) if !(m.ctrl || m.alt || m.meta) => {
                 match key {
@@ -241,7 +266,16 @@ impl Widget for MenuBar {
     }
 
     fn access(&self) -> Access {
-        Access { active_item: Some(self.places.last().map_or(self.active, |p| self.current(&p))), ..Access::new(Role::MenuBar, "") }
+        let active_item = Some(self.places.last().map_or(self.active, |p| self.current(&p)));
+        Access { active_item, vertical: Some(false), ..Access::new(Role::MenuBar, &self.name) }
+    }
+
+    fn access_in(&self, env: &Env) -> Access {
+        let mut a = self.access();
+        if a.name.is_empty() {
+            a.name = env.words.menu_bar.clone();
+        }
+        a
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
@@ -251,10 +285,10 @@ impl Widget for MenuBar {
             .iter()
             .enumerate()
             .map(|(k, &(index, rect))| {
-                let mut access = Access::new(Role::MenuItem, self.menus.get(index).map_or("More", |m| &m.title));
-                access.expanded = Some(self.open == Some(index));
+                let mut access = Access::new(Role::MenuItem, self.menus.get(index).map_or(&*env.words.more, |m| &m.title));
+                (access.popup, access.expanded) = (Some(Popup::Menu), Some(self.open == Some(index)));
                 access.position = Some((k as u32 + 1, shown.len() as u32));
-                AccessItem { index, rect, access }
+                AccessItem { index, rect, depth: 0, access }
             })
             .collect()
     }

@@ -207,7 +207,7 @@ fn error_and_helper_take_a_line_and_are_told() {
     ui.layout();
     assert!(ui.rect(id)[3] > before[3]);
     let node = ui.access().into_iter().find(|n| n.id == id).unwrap();
-    assert_eq!((node.access.role, node.access.name.as_str()), (Role::TextField, "Name, Required"));
+    assert_eq!((node.access.role, node.access.name.as_str(), node.access.description.as_str()), (Role::TextField, "Name", "Required"));
 }
 
 #[test]
@@ -455,7 +455,8 @@ fn chip_field_adds_and_removes() {
     assert_eq!(chips(&ui), "cat");
     let items: Vec<_> = ui.access().into_iter().filter(|n| n.access.role == Role::ListItem).collect();
     assert_eq!(items.len(), 1);
-    ui.activate_item(id, 0);
+    // after the chips come the marks that remove them
+    ui.activate_item(id, 1);
     assert_eq!(chips(&ui), "");
 }
 

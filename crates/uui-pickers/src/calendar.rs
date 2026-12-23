@@ -85,6 +85,16 @@ impl Grid {
     }
 }
 
+/// Items other than the days, which have their number: the buttons, the title
+/// between them, the row of the weekdays with its seven names, and the weeks.
+mod item {
+    pub const PREVIOUS: usize = 32;
+    pub const TITLE: usize = 33;
+    pub const NEXT: usize = 34;
+    pub const WEEKDAYS: usize = 40;
+    pub const WEEKS: usize = 50;
+}
+
 /// The numbers of the days, so that painting makes no text.
 const NUMBERS: [&str; 31] = [
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27",
@@ -203,7 +213,7 @@ impl Calendar {
     fn grid(&self, env: &Env, r: Rect) -> Grid {
         let (width, height) = (env.size(Size::CalendarDayWidth), env.size(Size::CalendarDay));
         let (head, week) = Self::rows(env);
-        let first = Date::new(self.cursor.year(), self.cursor.month(), 1).unwrap_or(self.cursor);
+        let (first, lead, days) = self.month();
         Grid {
             steps: self.step_rects(env, r),
             min: self.min,
@@ -213,8 +223,8 @@ impl Calendar {
             width,
             height,
             first,
-            lead: ((first.weekday() + 7 - self.first) % 7) as i32,
-            days: Date::length(first.year(), first.month()) as i32,
+            lead,
+            days,
         }
     }
 
@@ -234,6 +244,13 @@ impl Calendar {
             cx.close();
         }
         cx.redraw();
+    }
+
+    /// First day of the month shown, the empty cells before it, and how many
+    /// days it has.
+    fn month(&self) -> (Date, i32, i32) {
+        let first = Date::new(self.cursor.year(), self.cursor.month(), 1).unwrap_or(self.cursor);
+        (first, ((first.weekday() + 7 - self.first) % 7) as i32, Date::length(first.year(), first.month()) as i32)
     }
 
     fn title(&self) -> alloc::string::String {
@@ -342,10 +359,21 @@ impl Widget for Calendar {
                 self.go(cx, to);
                 true
             }
-            // items are numbered by day of the month
-            Event::Item(i) => {
-                if let Some(d) = Date::new(self.cursor.year(), self.cursor.month(), i as u32) {
-                    self.choose(cx, d);
+            Event::Item(item::PREVIOUS) => {
+                self.go(cx, self.cursor.add_months(-1));
+                true
+            }
+            Event::Item(item::NEXT) => {
+                self.go(cx, self.cursor.add_months(1));
+                true
+            }
+            // the days are numbered by day of the month
+            Event::Item(i) | Event::Access(Some(i), AccessAction::Focus) => {
+                let day = Date::new(self.cursor.year(), self.cursor.month(), i as u32).filter(|d| self.allowed(*d));
+                match (day, event) {
+                    (Some(d), Event::Item(_)) => self.choose(cx, d),
+                    (Some(d), _) => self.go(cx, d),
+                    (None, _) => return false,
                 }
                 true
             }
@@ -356,19 +384,47 @@ impl Widget for Calendar {
     fn access(&self) -> Access {
         let mut a = Access::new(Role::Grid, &self.title());
         a.active_item = Some(self.cursor.day() as usize);
+        let (_, lead, days) = self.month();
+        a.cell = Some(((lead + days + 6) as u32 / 7, 7));
         a
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
+        let grid = self.grid(env, r);
+        let (week, words) = (Self::rows(env).1, &env.words);
+        let [previous, next] = grid.steps;
+        let put = |index, depth, rect, access| AccessItem { index, rect, depth, access };
+        // told when the month changes: by a button, the day is not read again
+        let title = Access { live: Some(Live::Polite), ..Access::new(Role::Text, &self.title()) };
+        let mut out = alloc::vec![
+            put(item::PREVIOUS, 0, previous, Access::new(Role::Button, &words.previous_month)),
+            put(item::TITLE, 0, [previous[2], previous[1], next[0], previous[3]], title),
+            put(item::NEXT, 0, next, Access::new(Role::Button, &words.next_month)),
+        ];
+        let row = |y: i32, height: i32| [grid.left, y, grid.left + 7 * grid.width, y + height];
+        out.push(put(item::WEEKDAYS, 0, row(grid.top - week, week), Access::new(Role::Row, "")));
+        for i in 0..7 {
+            let x = grid.left + i * grid.width;
+            let name = self.names.weekdays[((self.first + i as u32) % 7) as usize];
+            let access = Access { cell: Some((0, i as u32 + 1)), ..Access::new(Role::ColumnHeader, name) };
+            out.push(put(item::WEEKDAYS + 1 + i as usize, 1, [x, grid.top - week, x + grid.width, grid.top], access));
+        }
         let month = self.names.months[self.cursor.month() as usize - 1];
-        self.grid(env, r)
-            .days()
-            .map(|(day, rect)| {
-                let mut access = Access::new(Role::Button, &format!("{} {month} {}", day.day(), day.year()));
-                access.selected = Some(self.selected == Some(day));
-                access.disabled = !self.allowed(day);
-                AccessItem { index: day.day() as usize, rect, access }
-            })
-            .collect()
+        for (day, rect) in grid.days() {
+            let slot = grid.lead + day.day() as i32 - 1;
+            let (line, column) = (slot / 7, slot % 7);
+            if day.day() == 1 || column == 0 {
+                out.push(put(item::WEEKS + line as usize, 0, row(grid.top + line * grid.height, grid.height), Access::new(Role::Row, "")));
+            }
+            let mut access = Access::new(Role::Cell, &format!("{} {month} {}", day.day(), day.year()));
+            access.selected = Some(self.selected == Some(day));
+            access.disabled = !self.allowed(day);
+            access.cell = Some((line as u32 + 1, column as u32 + 1));
+            if self.today == Some(day) {
+                access.description = words.today.clone();
+            }
+            out.push(put(day.day() as usize, 1, rect, access));
+        }
+        out
     }
 }

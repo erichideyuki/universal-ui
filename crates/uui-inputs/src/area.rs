@@ -9,7 +9,7 @@ use uui_core::shape::{inset, intersect};
 use uui_core::{Button as Pointer, *};
 
 use crate::edit::{Edited, Editor};
-use crate::field::{Blink, Frame, Line, byte_at, caret_rect, x_of};
+use crate::field::{Blink, Frame, Line, access_line, byte_at, caret_rect, x_of};
 
 /// A multiline text field: lines wrap at spaces and it scrolls vertically.
 ///
@@ -96,9 +96,29 @@ impl TextArea {
         self
     }
 
+    /// What a screen reader says in place of the label: for a field whose
+    /// visible name is elsewhere.
+    pub fn named(mut self, name: &str) -> TextArea {
+        self.frame.name = name.into();
+        self
+    }
+
+    /// It has to be filled. Assistive technology is told; the label says it to
+    /// the others, in the way of the app.
+    pub fn required(mut self) -> TextArea {
+        self.frame.required = true;
+        self
+    }
+
     /// Selects and copies, never changes.
     pub fn read_only(mut self) -> TextArea {
         self.read_only = true;
+        self
+    }
+
+    /// Most characters it takes.
+    pub fn max_length(mut self, chars: usize) -> TextArea {
+        self.editor.max = Some(chars);
         self
     }
 
@@ -135,6 +155,12 @@ impl TextArea {
     /// Byte range of the selection.
     pub fn selection(&self) -> (usize, usize) {
         self.editor.selection()
+    }
+
+    /// Selects a byte range; the caret goes to `to`.
+    pub fn select(&mut self, from: usize, to: usize) {
+        self.editor.select(from, to);
+        self.column = None;
     }
 
     fn box_height(&self, env: &Env) -> i32 {
@@ -392,6 +418,11 @@ impl Widget for TextArea {
                 self.blink.tick(cx, caret);
                 true
             }
+            Event::Access(None, AccessAction::Select(anchor, caret)) => self.edit(cx, |area, _| {
+                area.column = None;
+                area.editor.select(anchor, caret);
+                Some(Edited::Moved)
+            }),
             _ => false,
         }
     }
@@ -401,11 +432,20 @@ impl Widget for TextArea {
     }
 
     fn access(&self) -> Access {
-        let mut a = Access::new(Role::TextField, &self.frame.name());
-        if self.frame.label.is_empty() {
-            a.name = self.placeholder.clone();
+        let a = self.frame.text_access(Role::TextField, self.value(), &self.placeholder);
+        Access { read_only: self.read_only, multiline: true, ..a }
+    }
+
+    fn access_text(&self, env: &mut Env, r: Rect) -> Option<AccessText> {
+        let (look, area, height) = self.look(env, r);
+        let mut lines = Vec::with_capacity(look.lines.len());
+        for (i, &(start, _)) in look.lines.iter().enumerate() {
+            // a line goes up to the next one: the line break is its own
+            let end = look.lines.get(i + 1).map_or(look.text.len(), |n| n.0);
+            let top = area[1] + i as i32 * height - look.offset;
+            lines.push(access_line(env, &look.text, (start, end), area[0], (top, top + height)));
         }
-        a.value = Some(self.value().into());
-        a
+        let (from, to) = look.selection;
+        Some(AccessText { anchor: if look.caret == from { to } else { from }, caret: look.caret, lines })
     }
 }

@@ -84,10 +84,14 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 | `docs\workflows.md` (this repository) | workflow F, this library's own flow: roles and models, sceptics, per-artefact testing, host matrix, performance track and commit gate |
 | `docs\aprendizados.md` (this repository) | what the POCs measured and what remained open; starting point of the spec |
 | `docs\temas.md` (this repository) | host, control theme and frame as separate choices; the common components; each platform's conventions and host mode |
+| `docs\accessibility.md` (this repository) | how accessibility works on the web and on Windows, what NVDA reads, what an app has to do, and the known gaps |
 | `docs\tokens.md` (this repository) | the tokens an app can change: names, values, priority, CSS variables, density and ripple |
+| `docs\styling.md` (this repository) | boxes styled in the code with chained methods (`uui-view`): what there is, states, accessibility, cost and what is left out |
 | `docs\scaffold.md` (this repository) | the scaffold model: panes, `scaffold-spacing`, appbars in rows and columns, title bar and rail toggle; examples and open questions |
 | `docs\site\` (this repository) | documentation page with live examples of every component in every theme; how to build, serve and test it: `docs\packages.md` §6 |
 | `docs\wrappers.md` (this repository) | entry into existing ecosystems: thin wrappers, the embedding API, per-host fitting and host content inside our components |
+| `bindings\winforms\` (this repository) | the library for .NET Framework 4.8 and .NET 10 over `uui.dll` (`crates\uui-capi`, C interface in `include\uui.h`), its demo and tests; `README.md` |
+| `poc\leitor\` (this repository) | the examples of the documentation in a real Windows window, over `uui-platform-win32`, and the accessibility test |
 | `poc\scaffold\` (this repository) | the scaffold engine (`scaffold.js`), the page with the situations in the style of the M3 grid (`index.html`) and the live Mail app in a resizable window (`live.html`) |
 | `poc\temas-desktop\` (this repository) | canvas mockup of the same app in each system theme, with a separate frame and a simulated or detected host; the screen is built by the scaffold engine (page at `/temas-desktop/`, the server serves `poc`) |
 | `poc\material-desktop\` (this repository) | canvas mockup of "Material for desktop" (reference Material 3, Lite and super-dense); the compiled version is `material.exe` in `poc\janela` |
@@ -252,6 +256,14 @@ documentation and code.
     Flutter, React Native and Qt.
 - **Host content:** the host may draw inside our components (its widgets in our slots).
 - Per-host fitting, the embedding API and the open slot questions are a proposal [P], in `docs\wrappers.md`.
+
+## Styling, weak hardware and the first wrapper [D] (2026-12-23)
+
+- **Chained styles:** the library has the Tailwind-like model of GPUI (Apache-2.0, ported with its notice): `uui-view`,
+  `docs\styling.md`. The API is a first version, open to review.
+- **Rendering for weak hardware:** no buffer of the size of the window, and no layout or paint of what did not change. Slint
+  is looked at only through its published documentation. Measures: `docs\tecnica-de-desenho.md` §7.1 and `uui-bench`.
+- **Windows Forms** is the first wrapper: `bindings\winforms`, over the C interface of `crates\uui-capi`.
 
 ## Open
 

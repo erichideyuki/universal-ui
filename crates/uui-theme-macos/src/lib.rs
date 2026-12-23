@@ -20,7 +20,7 @@ mod paint;
 
 pub use measures::{ACCENT_DARK, Palette};
 
-use uui_scene::shape::mix;
+use uui_scene::shape::{inset, mix};
 use uui_theme::{
     CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, FieldLabel, Label, Metric, Part, Rect, Rgb, Size, State, Style,
     TabLayout, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
@@ -139,8 +139,12 @@ impl Theme for Macos {
         paint::draw(self, t, part, r, state, colors)
     }
 
-    fn content(&self, _: Part, r: Rect, _: State) -> Rect {
-        r // nothing shifts when pushed
+    fn content(&self, part: Part, r: Rect, _: State) -> Rect {
+        match part {
+            // inside the round corners too: a square whose corner is on the arc is 0.3 of the radius from each side
+            Part::Common(Common::TabPanel) => inset(r, self.tune.scale.stroke(1) + (self.tune.scale.px(self.corner(Corner::Card)) * 3 + 9) / 10),
+            _ => r, // nothing shifts when pushed
+        }
     }
 
     fn label(&self, part: Part, state: State, colors: &[ColorRef]) -> Label {

@@ -5,7 +5,11 @@
 | tabs: roles, arrows going round, Home/End, automatic activation, one tab stop | W3C WAI-ARIA Authoring Practices (APG), "Tabs" |
 | menu bar: keys, open and move between menus, type to move | APG "Menu and Menubar"; the menus are `uui-overlays` |
 | tool bar: one tab stop, arrows inside | APG "Toolbar" |
-| breadcrumb as a navigation landmark | APG "Breadcrumb" |
+| breadcrumb as a navigation landmark, its levels links, the last one current | https://www.w3.org/WAI/ARIA/apg/patterns/breadcrumb/ (read 2026-12-22) |
+| each panel of the tabs has the name of its tab | https://www.w3.org/WAI/ARIA/apg/patterns/tabs/ (read 2026-12-22) |
+| menu titles: popup, expanded; a menu bar has a name | https://www.w3.org/WAI/ARIA/apg/patterns/menubar/ (read 2026-12-22) |
+| tool bar told as horizontal, task pane as a vertical tool bar | https://www.w3.org/WAI/ARIA/apg/patterns/toolbar/ (read 2026-12-22) |
+| side bar that folds: level, position among siblings, expanded | https://www.w3.org/WAI/ARIA/apg/patterns/treeview/ (read 2026-12-22) |
 | task pane headers | APG "Disclosure (Show/Hide)" |
 | status bar role | WAI-ARIA 1.2 `status` role |
 | scaffold rules (P, C, T, A, R) | `docs/scaffold.md`; P8 to P11, C9, C10, A12, A13 and R4 to R6 are proposals. P8 to P11 come from the arrangement of three macOS apps in screenshots Eric gave: only the arrangement, no measure |
@@ -22,13 +26,25 @@ No third-party code.
 
 ## Our choices, to be reviewed
 
+- Tabs with one area for the content of the app: it goes inside the frame that the theme paints around the panel
+  (`Theme::content` of `Common::TabPanel`), and inside its round corners.
 - Side bar, rail and navigation bar: one tab stop; arrows move without choosing, Enter or Space chooses; side bar and
   rail wrap around; a section title is reachable only when it folds. No published pattern covers a rail.
+- Side bar: to activate an item chooses it, also when it is chosen already; only a section folds so. The others fold with
+  `Expand` and `Collapse`.
 - Side bar: a flat list with levels. The fold mark of an item is before its icon, in a column that exists only when some
   item folds; that of a section is at the end, and a section does not indent what is under it. Collapsing an item that
   hides the selection selects it; a section keeps the hidden selection. The rail shows only the items of the lowest level,
   without counts. A count is dim text, in the colour of the label when selected. `Size::SideInset` is the only inset of
   the items. Icon, 2 px and label of a rail are centred as one block.
+- Side bar, rail and navigation bar without levels are a navigation of links, and the chosen destination is the current one;
+  badge and count are the description. A section title is a heading there; in a tree, where only rows can be, it is a
+  disabled row whose level is above that of what is under it.
+- Task pane: a tool bar for assistive technology, for it is one Tab stop with arrows inside, and it holds commands.
+- Items out of view are not told; they take `AccessAction::Focus` and `Reveal` by their index. `Focus` never chooses, except
+  in tabs, whose focus is on the chosen one.
+- A menu bar without a name is called `Words::menu_bar`. A pane has a name only when `Scaffold::set_named_pane` gives it.
+- The rail toggle tells whether the rail shows. In a small window that says nothing of the app's drawer.
 - Tool bar without a band: a run between separators is a `ToolGroup`; where `Size::ToolGroupGap` is 0, separators stay.
 - Breadcrumb: one tab stop with Left/Right (the APG leaves the links in the Tab order); when it does not fit, the first
   levels go to a "…" menu. It is as tall as a button, and the text at its ends starts at `Size::FieldPad`.
@@ -73,5 +89,6 @@ No third-party code.
 
 ## Prior knowledge, to be replaced
 
+- `Words::menu_bar` is "Application", the name menu bars of Windows applications are commonly told by.
 - Window controls: double click on a title bar toggles maximize (common desktop behaviour, not checked against a
   published reference).

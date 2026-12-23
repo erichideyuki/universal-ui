@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Measures the engine without a window.
+//!
+//!   uui-bench time [WAY...] [THEME...]    times, pixels written and memory of
+//!                                         a dialog
+//!   uui-bench hash FILE [WAY...]          a hash of the pixels of every example,
+//!                                         in every theme, after the same input
+//!
+//! `WAY` is how a window is painted: `whole` (a buffer of the window is kept),
+//! `bands` (strips) or `walk` (strips, with the tree gone through for each);
+//! `32`, `canvas` or `565` is the format of the pixels; `rows=N` and `kb=N` limit
+//! a strip. Without it, `bands 32`. The hashes of every way are the same in a
+//! format, and those of `32` and `canvas` are the same.
+//!
+//! `hash` uses synthetic glyphs, so its file is the same on every machine: two
+//! versions of the engine draw the same when their files are the same.
+//! `time` uses the text of the system on Windows. The cost of a machine with a
+//! slow memory follows the pixels written and copied more than the time shown
+//! here, so both are told.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::Instant;
+
+use uui_controls::{Button, CheckBox, Label, Switch};
+use uui_core::{Button as Pointer, ColorRole, Env, Flex, Key, Mods, NodeId, Rect, Scale, Scroll, Ui};
+use uui_docs::{Choice, EXAMPLES, THEMES, make};
+use uui_inputs::TextField;
+use uui_render_soft::{Bands, Pixel, Rgb565, Rgba};
+use uui_text::TextEngine;
+
+mod host;
+use host::{Host, Way};
+
+/// Counts what is asked of the system.
+struct Counting;
+
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+// SAFETY: every call goes to `System` as it came.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        CALLS.fetch_add(1, Relaxed);
+        let live = LIVE.fetch_add(layout.size(), Relaxed) + layout.size();
+        PEAK.fetch_max(live, Relaxed);
+        // SAFETY: as asked.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Relaxed);
+        // SAFETY: as asked.
+        unsafe { System.dealloc(p, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// How the windows of a run are painted.
+#[derive(Clone, Copy)]
+struct Options {
+    way: Way,
+    strip: (i32, usize),
+}
+
+fn main() {
+    let mut options = Options { way: Way::Bands, strip: (Bands::<u32>::ROWS, Bands::<u32>::BYTES) };
+    let mut format = "32".to_owned();
+    let mut rest = Vec::new();
+    for arg in std::env::args().skip(1) {
+        match (arg.as_str(), arg.split_once('=')) {
+            ("whole", _) => options.way = Way::Whole,
+            ("walk", _) => options.way = Way::Walk,
+            ("bands", _) => options.way = Way::Bands,
+            ("32" | "canvas" | "565", _) => format = arg,
+            (_, Some(("rows", n))) => options.strip.0 = n.parse().expect("a number"),
+            (_, Some(("kb", n))) => options.strip.1 = n.parse::<usize>().expect("a number") * 1024,
+            _ => rest.push(arg),
+        }
+    }
+    match format.as_str() {
+        "32" => run::<u32>(options, &rest),
+        "canvas" => run::<Rgba>(options, &rest),
+        _ => run::<Rgb565>(options, &rest),
+    }
+}
+
+fn run<P: Pixel>(options: Options, args: &[String]) {
+    match args.first().map(String::as_str) {
+        Some("hash") => hash::<P>(options, args.get(1).map_or("hash.txt", String::as_str)),
+        Some("time") => {
+            let all = ["w9x", "xp-like-era", "w10", "material"].map(String::from);
+            time::<P>(options, if args.len() > 1 { &args[1..] } else { &all[..] });
+        }
+        _ => eprintln!("uui-bench time [WAY...] [THEME...] | uui-bench hash FILE [WAY...]"),
+    }
+}
+
+// ----- hash -----
+
+const FRAMES: [u32; 8] = [0, 30, 90, 160, 300, 520, 800, 1400];
+
+/// The pixels after each step of the same input, in one number each.
+fn walk<P: Pixel>(options: Options, example: usize, theme: usize, dark: bool, scale: Scale) -> String {
+    let choice = Choice { style: theme, frame: theme, dark, scale, ..Choice::default() };
+    let (style, frame) = make(&choice);
+    let e = &EXAMPLES[example];
+    let mut ui = Ui::new(Env::new(style, frame, Box::<uui_text_web::WebText>::default()), Flex::column().pad(16).gap(12));
+    let root = ui.root();
+    let mut handler = (e.build)(&mut ui, root);
+    ui.set_scale(scale);
+    let (w, h) = (scale.px(e.size.0.min(720)), scale.px(if e.size.1 == 0 { 420 } else { e.size.1 }));
+    ui.resize(w, h);
+    let mut host = Host::<P>::new(w, h, options.way, options.strip);
+    let mut line = format!("{} {}{} {}", e.id, THEMES[theme].id, if dark { " dark" } else { "" }, scale.px(100));
+    let mut clock = 0;
+    let mut step = |ui: &mut Ui, host: &mut Host<P>| {
+        while let Some(event) = ui.poll() {
+            handler(ui, event);
+        }
+        clock += 16;
+        ui.tick(clock);
+        host.present(ui);
+        _ = write!(line, " {:016x}", fnv(host.screen()));
+    };
+    step(&mut ui, &mut host);
+    // the pointer over a grid, with presses in some places
+    for (i, (x, y)) in (0..7).flat_map(|y| (0..6).map(move |x| (x, y))).enumerate() {
+        let (x, y) = (w * (2 * x + 1) / 12, h * (2 * y + 1) / 14);
+        ui.pointer_move(x, y);
+        if i % 3 == 0 {
+            ui.pointer_down(x, y, 1, Pointer::Main, Mods::default());
+            step(&mut ui, &mut host);
+            ui.pointer_up(x, y);
+        }
+        if i % 2 == 0 {
+            step(&mut ui, &mut host);
+        }
+    }
+    ui.key(Key::Escape, Mods::default());
+    for i in 0..6 {
+        ui.tab(false);
+        ui.key([Key::Down, Key::Space, Key::Right][i % 3], Mods::default());
+        ui.type_char('a');
+        step(&mut ui, &mut host);
+    }
+    ui.wheel(w / 2, h / 2, 60);
+    step(&mut ui, &mut host);
+    for ms in FRAMES {
+        ui.tick(2000 + ms);
+        host.present(&mut ui);
+    }
+    step(&mut ui, &mut host);
+    // the partial paints left the same as painting it all
+    let kept = fnv(host.screen());
+    ui.relayout();
+    host.present(&mut ui);
+    if fnv(host.screen()) != kept {
+        line.push_str(" partial-differs");
+    }
+    line
+}
+
+fn fnv(pixels: impl Iterator<Item = u32>) -> u64 {
+    pixels.fold(0xCBF2_9CE4_8422_2325, |h, p| (h ^ u64::from(p)).wrapping_mul(0x0100_0000_01B3))
+}
+
+fn hash<P: Pixel>(options: Options, file: &str) {
+    let mut jobs = Vec::new();
+    for example in 0..EXAMPLES.len() {
+        for (theme, info) in THEMES.iter().enumerate() {
+            for dark in [false, true] {
+                for scale in [Scale::ONE, Scale::ratio(3, 2)] {
+                    if !dark || info.dark {
+                        jobs.push((example, theme, dark, scale));
+                    }
+                }
+            }
+        }
+    }
+    let next = AtomicUsize::new(0);
+    // half of the machine is left to the others
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).max(1);
+    let mut lines: Vec<(usize, String)> = std::thread::scope(|s| {
+        let work = || {
+            let mut mine = Vec::new();
+            while let Some((e, t, d, scale)) = jobs.get(next.fetch_add(1, Relaxed)).copied() {
+                mine.push(((e * 1000 + t) * 4 + usize::from(d) * 2 + usize::from(scale != Scale::ONE), walk::<P>(options, e, t, d, scale)));
+            }
+            mine
+        };
+        let threads: Vec<_> = (0..workers).map(|_| s.spawn(work)).collect();
+        threads.into_iter().flat_map(|t| t.join().expect("a worker")).collect()
+    });
+    lines.sort();
+    let text: String = lines.iter().map(|(_, l)| format!("{l}\n")).collect();
+    std::fs::write(file, &text).expect("the file");
+    println!("{} lines, {} with a partial paint that differs", lines.len(), text.matches("partial-differs").count());
+}
+
+// ----- time -----
+
+fn text() -> Box<dyn TextEngine> {
+    #[cfg(windows)]
+    return Box::<uui_text_gdi::Gdi>::default();
+    #[cfg(not(windows))]
+    return Box::<uui_text_web::WebText>::default();
+}
+
+struct Dialog {
+    ui: Ui,
+    boxes: Vec<NodeId>,
+    field: NodeId,
+    /// The first row.
+    row: NodeId,
+}
+
+/// A window of 800 × 600 with `n` controls in rows, in a scrolling area.
+fn dialog(theme: usize, n: usize) -> Dialog {
+    let choice = Choice { style: theme, frame: theme, ..Choice::default() };
+    let (style, frame) = make(&choice);
+    let mut ui = Ui::new(Env::new(style, frame, text()), Flex::column());
+    let root = ui.root();
+    let scroll = ui.add(root, Scroll::new());
+    ui.set_grow(scroll, 1);
+    let page = ui.add(scroll, Flex::column().pad(12).gap(8));
+    let (mut boxes, mut field, mut first) = (Vec::new(), None, None);
+    for i in 0..n.div_ceil(5) {
+        let row = ui.add(page, Flex::row().gap(12));
+        first.get_or_insert(row);
+        ui.add(row, Label::new(&format!("Setting {i}")));
+        let f = ui.add(row, TextField::new("Name").text(&format!("Value {i}")).width(180));
+        field.get_or_insert(f);
+        boxes.push(ui.add(row, CheckBox::new("Enabled").checked(i % 2 == 0)));
+        ui.add(row, Switch::new("Always"));
+        ui.add(row, Button::new("Change"));
+    }
+    ui.resize(800, 600);
+    Dialog { ui, boxes, field: field.expect("a field"), row: first.expect("a row") }
+}
+
+struct Sample {
+    micros: Vec<f64>,
+    written: u64,
+    copied: u64,
+    allocs: usize,
+}
+
+/// Runs `act` and paints, `times` times.
+fn measure<P: Pixel>(d: &mut Dialog, host: &mut Host<P>, times: usize, mut act: impl FnMut(&mut Dialog, usize)) -> Sample {
+    let mut s = Sample { micros: Vec::new(), written: 0, copied: 0, allocs: 0 };
+    for i in 0..times {
+        let calls = CALLS.load(Relaxed);
+        let start = Instant::now();
+        act(d, i);
+        host.present(&mut d.ui);
+        s.micros.push(start.elapsed().as_secs_f64() * 1e6);
+        s.allocs += CALLS.load(Relaxed) - calls;
+        s.copied += host.copied();
+    }
+    // the same again, counting pixels
+    for i in 0..times {
+        act(d, i + times);
+        s.written += host.count(&mut d.ui);
+    }
+    s
+}
+
+fn report(theme: &str, n: usize, name: &str, mut s: Sample) {
+    s.micros.sort_by(f64::total_cmp);
+    let k = s.micros.len();
+    println!("{theme:12} {n:4} {name:14} {:9.1} {:9.1} {:9} {:9} {:7}", s.micros[k / 2], s.micros[k * 9 / 10], s.written / k as u64, s.copied / k as u64, s.allocs / k);
+}
+
+fn time<P: Pixel>(options: Options, names: &[String]) {
+    println!("{:12} {:>4} {:14} {:>9} {:>9} {:>9} {:>9} {:>7}", "theme", "n", "operation", "median us", "p90 us", "written", "copied", "allocs");
+    for name in names {
+        let theme = THEMES.iter().position(|t| t.id == name).expect("a theme of the page");
+        for n in [50, 500] {
+            let mut firsts = Sample { micros: Vec::new(), written: 0, copied: 0, allocs: 0 };
+            for _ in 0..10 {
+                let calls = CALLS.load(Relaxed);
+                let start = Instant::now();
+                let mut d = dialog(theme, n);
+                let mut host = Host::<P>::new(800, 600, options.way, options.strip);
+                host.present(&mut d.ui);
+                firsts.micros.push(start.elapsed().as_secs_f64() * 1e6);
+                firsts.allocs += CALLS.load(Relaxed) - calls;
+            }
+            report(name, n, "create", firsts);
+            let base = LIVE.load(Relaxed);
+            let mut d = dialog(theme, n);
+            let mut host = Host::<P>::new(800, 600, options.way, options.strip);
+            host.present(&mut d.ui);
+            let live = LIVE.load(Relaxed) - base - host.screen_bytes();
+            PEAK.store(LIVE.load(Relaxed), Relaxed);
+            for _ in 0..3 {
+                d.ui.relayout();
+                host.present(&mut d.ui);
+            }
+            let peak = PEAK.load(Relaxed) - base - host.screen_bytes();
+            let s = measure(&mut d, &mut host, 40, |d, _| d.ui.relayout());
+            report(name, n, "paint all", s);
+            // the same without the layout
+            let s = measure(&mut d, &mut host, 40, |d, _| d.ui.activate(true));
+            report(name, n, "repaint", s);
+            let s = measure(&mut d, &mut host, 40, |d, _| {
+                // a change of the content, as an app makes it
+                let id = d.boxes[0];
+                d.ui.get_mut::<CheckBox>(id);
+                d.ui.layout();
+            });
+            report(name, n, "change one", s);
+            // everything below it moves
+            let s = measure(&mut d, &mut host, 40, |d, i| d.ui.set_visible(d.row, i % 2 == 1));
+            report(name, n, "hide or show", s);
+            let s = measure(&mut d, &mut host, 60, |d, i| {
+                let r = d.ui.rect(d.boxes[1]);
+                let (x, y) = (r[0] + 4, (r[1] + r[3]) / 2);
+                d.ui.tick(i as u32 * 1000);
+                d.ui.pointer_down(x, y, 1, Pointer::Main, Mods::default());
+                d.ui.pointer_up(x, y);
+                while d.ui.poll().is_some() {}
+            });
+            report(name, n, "toggle", s);
+            let s = measure(&mut d, &mut host, 200, |d, i| {
+                let r = d.ui.rect(d.boxes[(i / 2) % 8]);
+                d.ui.pointer_move(if i % 2 == 0 { r[0] + 4 } else { 2 }, (r[1] + r[3]) / 2);
+            });
+            report(name, n, "hover", s);
+            let field = d.field;
+            d.ui.focus_on(Some(field));
+            let s = measure(&mut d, &mut host, 60, |d, i| {
+                d.ui.type_char((b'a' + (i % 26) as u8) as char);
+                while d.ui.poll().is_some() {}
+            });
+            report(name, n, "type", s);
+            let s = measure(&mut d, &mut host, 60, |d, _| {
+                d.ui.tab(false);
+            });
+            report(name, n, "tab", s);
+            if n > 50 {
+                let s = measure(&mut d, &mut host, 60, |d, i| {
+                    d.ui.wheel(400, 300, if i % 40 < 20 { 48 } else { -48 });
+                });
+                report(name, n, "scroll", s);
+            }
+            // the clock with nothing to do
+            let start = Instant::now();
+            for i in 0..2000u32 {
+                d.ui.tick(1_000_000 + i);
+                std::hint::black_box((d.ui.needs_paint(), d.ui.next_wake()));
+            }
+            let idle = start.elapsed().as_secs_f64() * 1e6 / 2000.0;
+            println!("{name:12} {n:4} idle tick      {idle:9.2}");
+            println!("{name:12} {n:4} memory: tree, text and buffers {} KB, of them buffers {} KB; most while painting {} KB", live / 1024, host.bytes() / 1024, peak / 1024);
+        }
+    }
+}
+
+/// The colour below everything.
+fn back(ui: &Ui) -> u32 {
+    ui.env.style.color(ColorRole::Window)
+}
+
+/// Pixels in some rectangles.
+fn area(rects: &[Rect]) -> u64 {
+    rects.iter().map(|r| (r[2] - r[0]) as u64 * (r[3] - r[1]) as u64).sum()
+}

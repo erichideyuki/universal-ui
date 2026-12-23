@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-access-win32"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Accessibility of a universal-ui window on Windows: UI Automation and MSAA"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }

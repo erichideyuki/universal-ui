@@ -3,6 +3,7 @@
 //
 //   node docs/site/test.mjs [module.wasm]
 //   UUI_SHARD=2/4 node docs/site/test.mjs   one part in four, to run the parts at the same time
+//   UUI_ONLY=caret node docs/site/test.mjs   the tests with this in their names
 //
 // Uses the module next to the page unless another one is given, and Playwright from poc/web-integracao/tests.
 import assert from 'node:assert/strict';
@@ -14,6 +15,8 @@ import { fileURLToPath } from 'node:url';
 
 const site = fileURLToPath(new URL('.', import.meta.url));
 const { chromium } = createRequire(join(site, '../../poc/web-integracao/tests/package.json'))('@playwright/test');
+// The elements that have a role without an attribute for it.
+const NATIVE = { textbox: ['input[type=text]:not([role])', 'input[type=password]', 'textarea'], slider: 'input[type=range]' };
 const wasm = process.argv[2] ?? join(site, 'uui_docs.wasm');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 const server = createServer(async (request, answer) => {
@@ -38,8 +41,9 @@ async function example(area, id, viewport = { width: 1280, height: 900 }, look =
   await page.goto('http://127.0.0.1:' + server.address().port + '/#' + area);
   const stage = page.locator('#' + id + ' .stage').first();
   await stage.scrollIntoViewIfNeeded();
-  const line = (role, name) => stage.locator('.mirror [role=' + role + '][aria-label="' + name + '"]').first();
-  await stage.locator('.mirror [role]').first().waitFor({ state: 'attached' });
+  // what a component says may have its value after its name
+  const line = (role, name) => stage.locator([].concat(NATIVE[role] || '[role=' + role + ']').flatMap((el) => ['="' + name + '"', '^="' + name + ', "'].map((says) => '.mirror ' + el + '[aria-label' + says + ']')).join(', ')).first();
+  await stage.locator('.mirror :is([role], input, textarea)').first().waitFor({ state: 'attached' });
   // enough of them for a change of the page that waits for a frame to reach the engine, and then the mirror
   const frame = () => page.evaluate(async () => { for (let i = 0; i < 4 || open.some((s) => s.telling); i++) await new Promise(requestAnimationFrame); });
   const click = async (role, name, options) => {
@@ -51,12 +55,15 @@ async function example(area, id, viewport = { width: 1280, height: 900 }, look =
     for (const key of keys) await page.keyboard.press(key);
     await frame();
   };
+  // the name of what has the focus, '' when it is the example as a whole, null when it is out of it
   const focused = () => stage.evaluate((el) => {
-    const input = el.querySelector('textarea');
-    const active = document.getElementById(input.getAttribute('aria-activedescendant'));
-    return document.activeElement === input ? (active ? active.getAttribute('aria-label') : '') : null;
+    const at = document.activeElement;
+    if (!el.contains(at)) return null;
+    const item = document.getElementById(at.getAttribute('aria-activedescendant'));
+    return at === el ? '' : (item || at).getAttribute('aria-label') || (item || at).textContent;
   });
-  return { page, stage, line, frame, click, press, focused };
+  const cdp = await context.newCDPSession(page);
+  return { page, stage, line, frame, click, press, focused, cdp };
 }
 
 /** Height of the OK button of an example. Only what is near the screen is painted. */
@@ -196,9 +203,9 @@ const tests = {
     const t = await example('text-and-selection', 'text_fields');
     await t.click('textbox', 'Name');
     const same = (text) => t.stage.evaluate((el, text) => {
-      const now = Array.from(el.querySelectorAll('.mirror div')), before = el.before;
+      const now = Array.from(el.querySelectorAll('.mirror *')), before = el.before;
       el.before = now;
-      return [now.length === before?.length && now.every((e, i) => e === before[i]), el.querySelector('.mirror [aria-label="Name"]').textContent === text];
+      return [now.length === before?.length && now.every((e, i) => e === before[i]), el.querySelector('.mirror [aria-label="Name"]').value === text];
     }, text);
     await same('');
     await t.press('End');
@@ -209,8 +216,8 @@ const tests = {
     const s = await example('text-and-selection', 'selects');
     const lines = () => s.stage.evaluate((el) => {
       const told = JSON.parse(open.find((s) => s.el === el).lines);
-      const shown = Array.from(el.querySelectorAll('.mirror div'));
-      return told.length === shown.length && told.every((n, i) => (n.role || null) === shown[i].getAttribute('role') && (!n.role || n.role === 'heading' || n.name === shown[i].getAttribute('aria-label')));
+      const shown = Array.from(el.querySelectorAll('.mirror *')).filter((e) => e.line).map((e) => e.line.n);
+      return told.length === shown.length && told.every((n, i) => n.node === shown[i].node && n.item === shown[i].item && n.name === shown[i].name);
     });
     for (const key of ['', 'Escape']) {
       if (key) await s.press(key);
@@ -243,7 +250,7 @@ const tests = {
     await t.press('End', 'Space');
     await t.page.keyboard.type('a é b');
     await t.frame();
-    assert.equal(await t.line('textbox', 'Name').textContent(), 'Ana Lima a é b');
+    assert.equal(await t.line('textbox', 'Name').inputValue(), 'Ana Lima a é b');
   },
   async 'a space that opens a dialog does not go on to it'() {
     const t = await example('overlays', 'dialogs');
@@ -255,7 +262,7 @@ const tests = {
     const t = await example('text-and-selection', 'text_fields');
     await t.click('textbox', 'E-mail');
     // what the browser sends when the window changes: the element stays the active one
-    await t.stage.locator('textarea').evaluate((el) => ['blur', 'focus'].forEach((name) => el.dispatchEvent(new FocusEvent(name))));
+    await t.line('textbox', 'E-mail').evaluate((el) => ['focusout', 'focusin'].forEach((name) => el.dispatchEvent(new FocusEvent(name, { bubbles: true }))));
     await t.frame();
     assert.equal(await t.focused(), 'E-mail');
   },
@@ -271,9 +278,14 @@ const tests = {
     const t = await example('overlays', 'snackbars');
     const buttons = await t.stage.locator('.mirror [role=button]').count();
     await t.click('button', 'Delete message');
-    for (let i = 0; i < buttons && (await t.focused()) !== null; i++) await t.press('Tab');
-    assert.equal(await t.focused(), null);
-    assert.equal(await t.stage.locator('.mirror [role=status]').count(), 1);
+    // its own buttons are on the way
+    const names = [];
+    for (let i = 0; i < buttons + 2 && names.at(-1) !== null; i++) {
+      await t.press('Tab');
+      names.push(await t.focused());
+    }
+    assert.ok(names.includes('Undo') && names.at(-1) === null, names.join());
+    assert.equal(await t.stage.locator('.mirror [role=status], .mirror [role=alert]').count(), 1);
   },
   async 'a menu closes when the focus leaves the example'() {
     const t = await example('navigation', 'bars');
@@ -317,7 +329,7 @@ const tests = {
         window.covered.push(n / (now.length / 4));
         if (window.covered.length < 60) requestAnimationFrame(look);
       };
-      canvas.addEventListener('pointerdown', () => requestAnimationFrame(look), { once: true });
+      el.addEventListener('pointerdown', () => requestAnimationFrame(look), { once: true });
     });
     await t.page.mouse.down();
     await t.page.waitForFunction(() => window.covered.length >= 60);
@@ -329,10 +341,24 @@ const tests = {
   },
   async 'the inspector button is not pressed in a narrow window'() {
     const t = await example('windows', 'window_editor', { width: 480, height: 800 });
-    assert.notEqual(await t.line('button', 'Inspector').getAttribute('aria-checked'), 'true');
+    assert.notEqual(await t.line('button', 'Inspector').getAttribute('aria-pressed'), 'true');
     assert.equal(await t.line('textbox', 'Author').count(), 0);
     await t.click('button', 'Inspector');
     assert.equal(await t.line('textbox', 'Author').count(), 1);
+  },
+  async 'a menu is told before the focus goes into it'() {
+    const t = await example('navigation', 'bars');
+    await t.line('menuitem', 'File').focus();
+    // all in one turn of the page, faster than any hand
+    const at = await t.stage.evaluate((stage) => {
+      const now = () => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent;
+      const press = (key) => { document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); return now(); };
+      return [press('ArrowDown'), press('ArrowRight'), stage.contains(document.activeElement)];
+    });
+    assert.deepEqual(at, ['File', 'File', true]);
+    await t.page.waitForFunction(() => document.activeElement.closest('[role=menu]'));
+    await t.press('Escape');
+    assert.equal(await t.focused(), 'Edit');
   },
   async 'the menu of the example fits in it'() {
     for (const theme of ['material', 'w9x']) {
@@ -397,18 +423,577 @@ const tests = {
       assert.ok((await t.page.evaluate(() => document.documentElement.scrollWidth)) <= 390, area);
     }
   },
+  async 'every example is described by the rules of ARIA'() {
+    const wrong = new Set();
+    let seen = 0;
+    const { page, cdp } = await example('overview', 'window');
+    for (const area of await page.evaluate(() => Array.from(new Set(catalogue.examples.map((e) => slug(e.area)))))) {
+      await page.evaluate((area) => { location.hash = area; }, area);
+      await page.waitForFunction((area) => document.querySelector('nav [aria-current]')?.hash === '#' + area, area);
+      for (let i = 0; i < (await page.evaluate(() => open.length)); i++) {
+        const audit = async (when) => {
+          // a busy progress never stops telling
+          await page.evaluate(async () => { for (let i = 0; i < 4 || (i < 20 && open.some((s) => s.telling)); i++) await new Promise(requestAnimationFrame); });
+          const where = await page.evaluate((i) => open[i].example.id, i) + when + ': ';
+          for (const problem of await page.evaluate(audited, i)) wrong.add(where + problem);
+          for (const n of (await cdp.send('Accessibility.getFullAXTree')).nodes) {
+            const has = (name) => n.properties?.find((p) => p.name === name)?.value.value;
+            if (!n.ignored && has('focusable') && n.role?.value !== 'RootWebArea' && !n.name?.value?.trim()) wrong.add(where + 'the browser finds no name in a ' + n.role?.value);
+            if (!n.ignored && /unknown|^none$/i.test(n.role?.value ?? 'unknown')) wrong.add(where + 'the browser finds no role in ' + n.name?.value);
+          }
+          seen++;
+        };
+        await page.evaluate((i) => { open[i].el.scrollIntoView({ block: 'center' }); }, i);
+        await page.waitForFunction((i) => open[i].nodes.size > 0, i);
+        await audit('');
+        // with something typed in every field, which may open a list or bring a button
+        const fields = await page.evaluate((i) => Array.from(open[i].mirror.querySelectorAll('input:not([type=range]), textarea')).filter((e) => !e.disabled && !e.readOnly).map((e) => e.id), i);
+        for (const id of fields) {
+          await page.evaluate((id) => document.getElementById(id).focus(), id);
+          await page.keyboard.type('a1');
+          await audit(', typed in ' + (await page.evaluate((id) => document.getElementById(id)?.getAttribute('aria-label'), id)));
+        }
+        if (fields.length) {
+          await page.evaluate(() => document.activeElement.blur());
+          await audit(', after typing');
+        }
+        // and with everything that opens from it
+        const doors = await page.evaluate((i) => Array.from(open[i].mirror.querySelectorAll('[aria-haspopup]:not(input)')).map((e) => e.id || (e.id = e.field.el.id + '-arrow')).concat(open[i].example.id === 'dialogs' || open[i].example.id === 'snackbars' ? [open[i].mirror.querySelector('[role=button]').id] : []), i);
+        for (const id of doors) {
+          const [name, opened] = await page.evaluate((id) => {
+            const el = document.getElementById(id);
+            if (!el) return [];
+            el.click();
+            return [el.getAttribute('aria-label'), !el.hasAttribute('aria-expanded') || el.ariaDisabled === 'true' || el.ariaExpanded === 'true'];
+          }, id);
+          if (name === undefined) continue;
+          if (!opened) wrong.add(area + ': ' + name + ' does not open');
+          await audit(', ' + name + ' open');
+          await page.keyboard.press('Escape');
+        }
+      }
+    }
+    assert.ok(seen > 45, 'looked at ' + seen);
+    assert.deepEqual(Array.from(wrong), []);
+  },
+  async 'the elements are over what is drawn, and are found there'() {
+    for (const [area, id, zoom] of [['text-and-selection', 'text_fields', 0], ['windows', 'window_files', 0], ['windows', 'settings', 1.5]]) {
+      const t = await example(area, id, undefined, { theme: 'material', zoom }, zoom ? 1.25 : 1);
+      await t.stage.evaluate((el) => el.scrollIntoView());
+      await t.frame();
+      const off = await t.stage.evaluate((el) => {
+        const stage = open.find((s) => s.el === el), at = stage.canvas.getBoundingClientRect(), off = [];
+        for (const { n, el } of stage.nodes.values()) {
+          const r = el.getBoundingClientRect(), wanted = n.rect.map((v, i) => v / devicePixelRatio + (i % 2 ? at.y : at.x));
+          if ([r.left, r.top, r.right, r.bottom].some((v, i) => Math.abs(v - wanted[i]) > 0.6)) off.push(n.name + ' ' + [r.left, r.top, r.right, r.bottom] + ' for ' + wanted);
+          const [x, y] = [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+          if (y < 80 || y > innerHeight || !['button', 'textbox', 'checkbox', 'tab'].includes(n.role)) continue;
+          const found = document.elementFromPoint(x, y);
+          if (found !== el && !el.contains(found) && found.line?.n.role) off.push('at ' + n.name + ' is ' + found.outerHTML.slice(0, 80));
+        }
+        return off;
+      });
+      assert.deepEqual(off, [], id);
+    }
+  },
+  async 'the caret and the selection of the element are those of the engine'() {
+    const t = await example('text-and-selection', 'text_fields');
+    await t.click('textbox', 'Name');
+    const both = () => caretOf(t);
+    for (const [key, wanted] of [
+      ['Home', [0, 0]], ['ArrowRight', [1, 1]], ['ArrowRight', [2, 2]], ['Shift+ArrowRight', [2, 3]], ['Shift+ArrowRight', [2, 4]], ['ArrowLeft', [2, 2]],
+      ['Control+ArrowRight', [4, 4]], ['Shift+End', [4, 8]], ['End', [8, 8]], ['Shift+Home', [8, 0]], ['ArrowRight', [8, 8]], ['Control+Shift+ArrowLeft', [8, 4]], ['ArrowUp', [8, 4]], ['Control+a', [0, 8]], ['End', [8, 8]],
+    ]) {
+      await t.page.keyboard.press(key);
+      // with no frame between: a screen reader looks as soon as the key is up
+      const { element, engine, value } = await both();
+      assert.deepEqual([element, engine, value], [wanted, wanted, 'Ana Lima'], key);
+    }
+    await t.page.keyboard.type(' é😀!');
+    await t.press('ArrowLeft', 'ArrowLeft');
+    assert.deepEqual(await both(), { element: [10, 10], engine: [10, 10], value: 'Ana Lima é😀!', told: 'Ana Lima é😀!' });
+    await t.press('Shift+ArrowRight', 'Backspace');
+    assert.deepEqual(await both(), { element: [10, 10], engine: [10, 10], value: 'Ana Lima é!', told: 'Ana Lima é!' });
+    // the pointer: a drag over the drawing
+    const r = await t.line('textbox', 'Name').boundingBox();
+    await t.page.mouse.move(r.x + r.width / 2, r.y + r.height * 0.7);
+    await t.page.mouse.down();
+    await t.page.mouse.move(r.x + 1, r.y + r.height * 0.7);
+    await t.page.mouse.up();
+    await t.frame();
+    const drag = await both();
+    assert.deepEqual(drag.element, drag.engine);
+    assert.ok(drag.engine[0] > 3 && drag.engine[1] === 0, String(drag.engine));
+  },
+  async 'a selection made in the element goes to the engine'() {
+    const t = await example('text-and-selection', 'text_fields');
+    await t.line('textbox', 'Name').evaluate((el) => { el.focus(); el.setSelectionRange(1, 3, 'backward'); });
+    await t.frame();
+    assert.deepEqual((await caretOf(t)).engine, [3, 1]);
+    await t.page.keyboard.type('X');
+    assert.equal((await caretOf(t)).told, 'AX Lima');
+  },
+  async 'lines of a text area break where they are drawn'() {
+    for (const [look, dpr] of [[{ theme: 'xp-like' }, 1], [{ theme: 'material', zoom: 1.25 }, 1.5], [{ theme: 'w9x' }, 1]]) {
+      const t = await example('text-and-selection', 'text_areas', undefined, look, dpr);
+      await t.click('textbox', 'Notes');
+      await t.press('Control+Home');
+      await t.press('Control+Home', 'ArrowDown');
+      const all = await caretOf(t);
+      assert.deepEqual(all.element, all.engine);
+      for (const key of ['ArrowDown', 'End', 'Shift+ArrowUp', 'ArrowUp', 'Enter']) {
+        await t.page.keyboard.press(key);
+        const now = await caretOf(t);
+        assert.deepEqual([now.element, now.value], [now.engine, now.told], key);
+      }
+      await t.page.keyboard.type('several words that have to go on to the next line of the field, and then some more of them until it has broken more than once, wherever it is that the theme breaks it');
+      await t.frame();
+      // the lines of the browser, from its accessibility tree, and those of the engine
+      const shown = await linesOf(t);
+      assert.ok(shown.engine.length >= 4, String(shown.engine));
+      assert.deepEqual(shown.element, shown.engine, look.theme);
+      await t.page.context().close();
+    }
+  },
+  async 'an input method writes in the field'() {
+    const t = await example('text-and-selection', 'text_fields');
+    await t.click('textbox', 'Name');
+    await t.press('End');
+    const compose = (text) => t.cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    for (const text of ['に', 'にほ', 'にほん', '日本']) {
+      await compose(text);
+      assert.equal((await caretOf(t)).told, 'Ana Lima' + text);
+    }
+    await t.cdp.send('Input.insertText', { text: '日本' });
+    await t.frame();
+    assert.deepEqual(await caretOf(t), { element: [10, 10], engine: [10, 10], value: 'Ana Lima日本', told: 'Ana Lima日本' });
+    // given up
+    await compose('x');
+    await compose('');
+    await t.frame();
+    assert.equal((await caretOf(t)).told, 'Ana Lima日本');
+  },
+  async 'paste, correction and undo'() {
+    const t = await example('text-and-selection', 'text_fields');
+    await t.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await t.click('textbox', 'Name');
+    await t.press('Home', 'Control+Shift+ArrowRight', 'Control+c', 'End', 'Control+v');
+    const text = async () => { const now = await caretOf(t); assert.equal(now.value, now.told); assert.deepEqual(now.element, now.engine); return now.told; };
+    assert.equal(await text(), 'Ana LimaAna ');
+    await t.press('Backspace', 'Backspace');
+    assert.equal(await text(), 'Ana LimaAn');
+    // the browser undoes what the engine did too
+    for (let i = 0; i < 6 && (await text()) !== 'Ana Lima'; i++) await t.press('Control+z');
+    assert.equal(await text(), 'Ana Lima');
+    await t.press('Control+y');
+    assert.notEqual(await text(), 'Ana Lima');
+    for (let i = 0; i < 6 && (await text()) !== 'Ana Lima'; i++) await t.press('Control+z');
+    // a spell checker, dictation or a screen reader changes the middle
+    await t.line('textbox', 'Name').evaluate((el) => { el.setRangeText('Maria', 0, 3, 'end'); el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' })); });
+    await t.frame();
+    assert.equal(await text(), 'Maria Lima');
+    assert.deepEqual((await caretOf(t)).engine, [5, 5]);
+  },
+  async 'a number is deleted and undone by the browser'() {
+    const t = await example('windows', 'settings');
+    const copies = t.stage.locator('.mirror [role=spinbutton][aria-label="Copies"]');
+    await copies.evaluate((el) => { el.focus(); el.setSelectionRange(9, 9); });
+    await t.frame();
+    const before = await copies.inputValue();
+    await t.page.keyboard.type('5');
+    assert.equal(await copies.inputValue(), before + '5');
+    for (let i = 0; i < 3 && (await copies.inputValue()) !== before; i++) await t.press('Control+z');
+    assert.deepEqual([(await caretOf(t)).value, (await caretOf(t)).told], [before, before]);
+    // Backspace of a keyboard on the screen: there is only the input event
+    await copies.evaluate((el) => { el.setRangeText('', el.value.length - 1, el.value.length, 'end'); el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' })); });
+    await t.frame();
+    assert.deepEqual([(await caretOf(t)).value, (await caretOf(t)).told ?? ''], [before.slice(0, -1), before.slice(0, -1)]);
+  },
+  async 'the arrow of a field opens and closes it'() {
+    for (const theme of ['xp-like', 'material', 'macos']) {
+      for (const [area, id, name, inside] of [['text-and-selection', 'dates', 'Due date', 'grid'], ['text-and-selection', 'selects', 'City, with typing', 'listbox']]) {
+        const t = await example(area, id, undefined, { theme });
+        const input = t.stage.locator('.mirror input[aria-label="' + name + '"]'), arrow = t.stage.locator('.mirror [role=button][aria-haspopup][aria-label="' + name + '"]');
+        const state = async () => { await t.frame(); return [await input.getAttribute('aria-expanded'), await arrow.getAttribute('aria-expanded')]; };
+        assert.equal(await arrow.getAttribute('tabindex'), '-1');
+        // pressing the field is to write in it
+        await input.evaluate((el) => el.click());
+        assert.deepEqual(await state(), ['false', 'false'], name);
+        assert.ok(await input.evaluate((el) => el === document.activeElement));
+        // a screen reader may give it the focus before it activates it
+        for (const wanted of ['true', 'false', 'true']) {
+          await arrow.evaluate((el) => { el.focus(); el.click(); });
+          assert.deepEqual(await state(), [wanted, wanted], theme + ' ' + name);
+        }
+        const opened = await input.evaluate((el) => { const popup = document.getElementById(el.getAttribute('aria-controls')); return [popup.getAttribute('role'), popup.matches('[role=grid], [role=listbox]') || Boolean(popup.querySelector('[role=grid]'))]; });
+        assert.deepEqual(opened, [await input.getAttribute('aria-haspopup'), true]);
+        assert.equal(await t.page.evaluate(() => document.activeElement.getAttribute('role')), inside === 'grid' ? 'grid' : 'combobox');
+        await t.press('Escape');
+        assert.deepEqual(await state(), ['false', 'false']);
+        assert.ok(await input.evaluate((el) => el === document.activeElement));
+        // it is where it is drawn: a tap at its middle does the same
+        const r = await arrow.boundingBox();
+        await t.page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+        assert.deepEqual(await state(), ['true', 'true'], theme + ' ' + name + ' by the pointer');
+        await t.page.context().close();
+      }
+    }
+  },
+  async 'the calendar of a date field is in a dialog'() {
+    const t = await example('text-and-selection', 'dates');
+    await t.line('combobox', 'Due date').focus();
+    await t.press('Alt+ArrowDown');
+    const dialog = t.stage.locator('.mirror [role=dialog]');
+    assert.ok(await dialog.getAttribute('aria-label'));
+    assert.deepEqual([await dialog.locator('[role=grid]').count(), await dialog.locator('[role=button]').count()], [1, 2]);
+    assert.ok(await dialog.evaluate((el) => el.contains(document.activeElement)));
+    // the same place in another month is another element, or a screen reader is not told of the change
+    const first = () => dialog.locator('[role=grid]').getAttribute('aria-activedescendant').then((id) => t.page.locator('#' + id).elementHandle());
+    const before = await first();
+    await t.press('PageDown');
+    const now = await first();
+    assert.ok(await before.evaluate((a, b) => a !== b && !a.isConnected, now));
+    await t.press('PageUp');
+    await t.press('ArrowRight', 'Enter');
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await t.focused(), 'Due date');
+    assert.match(await t.line('combobox', 'Due date').inputValue(), /25/);
+  },
+  async 'the button of a search field is not in a list'() {
+    const t = await example('text-and-selection', 'text_fields');
+    const search = t.stage.locator('.mirror [role=searchbox]').first();
+    await search.focus();
+    await t.page.keyboard.type('a');
+    await t.frame();
+    const box = search.locator('xpath=following-sibling::*[1]');
+    assert.deepEqual([await box.getAttribute('role'), await box.locator('[role=button]').count(), await search.getAttribute('aria-controls')], [null, 1, null]);
+    await box.locator('[role=button]').evaluate((el) => el.click());
+    await t.frame();
+    assert.equal(await search.inputValue(), '');
+  },
+  async 'a password stays secret'() {
+    const t = await example('text-and-selection', 'text_fields');
+    await t.click('textbox', 'Password');
+    await t.press('End');
+    await t.page.keyboard.type('Z1');
+    await t.press('ArrowLeft', 'Backspace');
+    const now = await caretOf(t);
+    assert.deepEqual([now.value, now.element, now.engine], ['•'.repeat(7), [6, 6], [6, 6]]);
+    assert.ok(!(await t.stage.innerHTML()).includes('secret'));
+    const node = (await t.cdp.send('Accessibility.getFullAXTree')).nodes.find((n) => n.name?.value === 'Password' && n.role.value === 'textbox');
+    assert.match(node.value.value, /^•+$/);
+  },
+  async 'a combo box says what is chosen in its list'() {
+    const t = await example('text-and-selection', 'selects');
+    await t.click('combobox', 'City, with typing');
+    await t.page.keyboard.type('sa');
+    await t.press('ArrowDown');
+    const input = t.stage.locator('.mirror input[role=combobox]');
+    const said = () => input.evaluate((el) => {
+      const list = document.getElementById(el.getAttribute('aria-controls')), option = document.getElementById(el.getAttribute('aria-activedescendant'));
+      return [el === document.activeElement, el.getAttribute('aria-expanded'), list?.getAttribute('role'), option?.getAttribute('aria-label'), list?.contains(option)];
+    });
+    assert.deepEqual(await said(), [true, 'true', 'listbox', 'Salvador', true]);
+    await t.press('Enter');
+    assert.equal(await input.inputValue(), 'Salvador');
+    assert.deepEqual(await said(), [true, 'false', undefined, undefined, undefined]);
+    // the one without typing: the focus stays on it too
+    await t.click('combobox', 'City');
+    await t.press('ArrowDown');
+    assert.equal(await t.page.evaluate(() => document.activeElement.getAttribute('role')), 'combobox');
+    assert.equal(await t.focused(), 'Fortaleza');
+  },
+  async 'a table has rows, cells and an order'() {
+    const t = await example('lists', 'tables');
+    const tree = async () => {
+      const nodes = (await t.cdp.send('Accessibility.getFullAXTree')).nodes, by = new Map(nodes.map((n) => [n.nodeId, n]));
+      const under = (n, role) => n.childIds.map((id) => by.get(id)).flatMap((c) => (c.role?.value === role ? [c] : under(c, role)));
+      const grid = nodes.find((n) => n.role?.value === 'grid' && n.name.value === 'Files');
+      return under(grid, 'row').map((r) => under(r, 'columnheader').concat(under(r, 'gridcell')).map((c) => c.name.value));
+    };
+    const before = await tree();
+    assert.deepEqual([before.length, before[0], before[1]], [6, ['Name', 'Type', 'Size'], ['Budget', 'Spreadsheet', '48 KB']]);
+    const header = t.stage.locator('.mirror [role=columnheader]', { hasText: 'Name' });
+    for (const [order, first] of [['ascending', 'Budget'], ['descending', 'Report']]) {
+      await header.evaluate((el) => el.click());
+      await t.frame();
+      assert.equal(await header.getAttribute('aria-sort'), order);
+      assert.equal((await tree())[1][0], first);
+    }
+    await t.click('row', 'Notes');
+    await t.press('ArrowDown');
+    assert.match(await t.focused(), /^Holiday/);
+    assert.equal(await t.page.evaluate(() => document.activeElement.getAttribute('role')), 'grid');
+  },
+  async 'a dialog keeps the rest away and gives the focus back'() {
+    const t = await example('overlays', 'dialogs');
+    await t.line('button', 'KDE').focus();
+    await t.press('Enter');
+    const dialog = t.stage.locator('.mirror [role=dialog]');
+    // the page around the example stays in use
+    assert.equal(await dialog.getAttribute('aria-modal'), null);
+    assert.equal(await dialog.evaluate((el) => document.getElementById(el.getAttribute('aria-describedby')).textContent), 'The document was changed since it was last saved.');
+    assert.ok(await dialog.evaluate((el) => el.contains(document.activeElement)));
+    assert.equal(await t.stage.locator('.mirror > :not([role=dialog]):not([aria-hidden=true])').count(), 0);
+    await t.press('Escape');
+    assert.equal(await t.focused(), 'KDE');
+    assert.equal(await t.stage.locator('.mirror [aria-hidden]').count(), 0);
+  },
+  async 'what is next to a field is hidden with it behind a dialog'() {
+    const t = await example('text-and-selection', 'text_fields');
+    // no example has a dialog over such fields: one is told here as the engine tells it
+    const seen = (lines) => t.stage.evaluate((el, lines) => {
+      const stage = open.find((s) => s.el === el);
+      stage.mirrorLines(lines.concat(JSON.parse(stage.lines)).concat(lines.length ? [{ node: 9999, depth: 0, rect: [0, 0, 9, 9], role: 'dialog', name: 'Sure?', modal: true }] : []));
+      stage.cover();
+      const all = Array.from(stage.mirror.children);
+      return [all.filter((e) => e.localName === 'span').length, all.filter((e) => /-items$/.test(e.id)).length, all.filter((e) => e.field).length, all.filter((e) => !e.ariaHidden).length, all.length];
+    }, lines);
+    const [r, field] = [[0, 0, 90, 20], { depth: 0, rect: [0, 0, 90, 20], text: [2, 2, 14] }];
+    const more = [
+      { ...field, node: 9001, role: 'textbox', name: 'Tags', value: '' }, { node: 9001, item: 0, depth: 1, rect: r, role: 'option', name: 'One' },
+      { ...field, node: 9002, role: 'combobox', name: 'Day', value: '', expanded: false, popup: 'dialog' },
+    ];
+    const [notes, boxes, arrows, shown] = await seen(more);
+    assert.ok(notes > 0 && boxes === 1 && arrows === 1, [notes, boxes, arrows].join());
+    assert.equal(shown, 1);
+    const [, , , left, all] = await seen([]);
+    assert.equal(left, all);
+  },
+  async 'Tab enters an open dialog at its ends'() {
+    const t = await example('overlays', 'dialogs');
+    await t.line('button', 'KDE').focus();
+    await t.press('Enter');
+    const stops = await t.stage.evaluate((el) => open.find((s) => s.el === el).stops.filter((n) => !n.behind).map((n) => n.n.name));
+    assert.ok(stops.length > 1);
+    await t.page.evaluate(() => document.activeElement.blur());
+    const before = t.stage.locator('xpath=ancestor::section');
+    await before.evaluate((el) => { el.tabIndex = -1; el.focus(); });
+    await t.press('Tab');
+    assert.equal(await t.focused(), stops[0]);
+    await t.stage.locator('xpath=following-sibling::details/summary').focus();
+    await t.press('Shift+Tab');
+    assert.equal(await t.focused(), stops.at(-1));
+  },
+  async 'the page of a tab is of its tab'() {
+    const t = await example('navigation', 'tabs');
+    const panels = await t.stage.locator('.mirror [role=tabpanel]').evaluateAll((all) => all.map((e) => {
+      const tab = document.getElementById(e.getAttribute('aria-labelledby'));
+      return [tab?.getAttribute('role'), tab?.ariaSelected, tab?.getAttribute('aria-controls') === e.id];
+    }));
+    assert.ok(panels.length > 0);
+    for (const panel of panels) assert.deepEqual(panel, ['tab', 'true', true]);
+  },
+  async 'examples away from the screen are described too'() {
+    const t = await example('overview', 'window');
+    await t.page.waitForFunction(() => open.every((s) => s.nodes.size > 0 && !s.old));
+    assert.ok(await t.page.evaluate(() => open.some((s) => !s.seen)));
+    // and take a new look
+    const last = () => t.page.evaluate(() => { const s = open.at(-1); return [s.seen, JSON.parse(s.lines).find((n) => n.role === 'button').rect[2]]; });
+    const [, before] = await last();
+    await t.page.selectOption('#zoom', '1.5');
+    await t.page.waitForFunction(() => open.every((s) => !s.old));
+    const [seen, now] = await last();
+    assert.ok(!seen && now > before * 1.3, before + ' to ' + now);
+  },
+  async 'a message is told once'() {
+    const t = await example('overlays', 'snackbars');
+    await t.page.evaluate(() => {
+      window.told = [];
+      const watch = (el) => new MutationObserver((all) => all.forEach((m) => m.addedNodes.forEach((n) => window.told.push(n.textContent)))).observe(el, { childList: true });
+      ['polite', 'assertive'].forEach((id) => watch(document.getElementById(id)));
+    });
+    assert.deepEqual(await t.page.evaluate(() => window.told), []);
+    await t.click('button', 'Delete message');
+    await t.press('Tab');
+    const told = await t.page.evaluate(() => window.told), alerts = await t.stage.locator('.mirror [role=alert]').count();
+    assert.equal(told.length + alerts, 1, String(told));
+  },
+  async 'a screen reader changes a slider'() {
+    const t = await example('choices', 'sliders');
+    const slider = t.line('slider', 'Volume');
+    await slider.evaluate((el) => { el.value = 55; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await t.frame();
+    assert.equal(await t.stage.evaluate((el) => JSON.parse(open.find((s) => s.el === el).lines).find((n) => n.role === 'slider').range[0]), 55);
+    await slider.focus();
+    await t.press('ArrowRight');
+    assert.equal(await slider.inputValue(), '56');
+  },
+  async 'one step of the element moves a slider with a larger step'() {
+    const t = await example('choices', 'sliders');
+    const slider = t.line('slider', 'Volume');
+    // no example has one: the engine takes only the tens here, and its own step goes on being one
+    await t.page.evaluate(() => { const real = ex; ex = { ...real, uui_do: (id, line, action, value) => real.uui_do(id, line, action, action === 4 ? Math.round(value / 10) * 10 : value) }; });
+    for (const [by, wanted] of [[1, '41'], [-1, '40'], [20, '60'], [-1, '59']]) {
+      await slider.evaluate((el, by) => { el.value = Number(el.value) + by; el.dispatchEvent(new Event('input', { bubbles: true })); }, by);
+      await t.frame();
+      assert.equal(await slider.inputValue(), wanted);
+    }
+  },
+  async 'Tab goes in and out at both ends'() {
+    const t = await example('choices', 'check_boxes');
+    const boxes = await t.stage.locator('.mirror [role=checkbox]').count();
+    await t.stage.locator('xpath=following-sibling::details/summary').focus();
+    for (let i = boxes; i > 0; i--) {
+      await t.press('Shift+Tab');
+      assert.equal(await t.focused(), await t.stage.locator('.mirror [role=checkbox]').nth(i - 1).getAttribute('aria-label'));
+    }
+    await t.press('Shift+Tab');
+    assert.equal(await t.focused(), null);
+    await t.press('Tab');
+    assert.equal(await t.focused(), 'All folders');
+    for (let i = 0; i < boxes; i++) await t.press('Tab');
+    assert.equal(await t.focused(), null);
+    assert.equal(await t.page.evaluate(() => document.activeElement.tagName), 'SUMMARY');
+  },
+  async 'a screen reader puts the focus where it reads'() {
+    const t = await example('navigation', 'bars');
+    await t.line('button', 'Save').focus();
+    await t.frame();
+    assert.equal(await t.focused(), 'Save');
+    await t.press('ArrowRight');
+    assert.equal(await t.focused(), 'Undo');
+    await t.line('menuitem', 'Edit').evaluate((el) => el.click());
+    await t.frame();
+    assert.equal(await t.line('menuitem', 'Edit').getAttribute('aria-expanded'), 'true');
+    assert.ok(await t.page.evaluate(() => document.activeElement.closest('[role=menu]')));
+  },
+  async 'a finger in a field leaves the keyboard to the browser'() {
+    const context = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+    const page = await context.newPage();
+    await page.goto('http://127.0.0.1:' + server.address().port + '/#text-and-selection');
+    const input = page.locator('.mirror input[aria-label="E-mail"]').first();
+    await input.waitFor({ state: 'attached' });
+    await input.scrollIntoViewIfNeeded();
+    const r = await input.boundingBox();
+    await page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2);
+    await page.keyboard.type('a@b');
+    assert.equal(await input.inputValue(), 'a@b');
+    assert.ok(await input.evaluate((el) => document.activeElement === el && el.line.n.focused));
+    const box = page.locator('.mirror input[aria-label="Name"]').first();
+    await box.focus();
+    assert.ok(await box.evaluate((el) => el.line.n.focused));
+    await context.close();
+  },
 };
 
+/** The caret of the field with the focus: [anchor, caret] in the element and in the engine, and the text in both. */
+const caretOf = (t) => t.stage.evaluate((el) => {
+  const stage = open.find((s) => s.el === el), at = document.activeElement, back = at.selectionDirection === 'backward';
+  const told = JSON.parse(out(ex.uui_access(stage.id)));
+  const line = told.findIndex((n) => n.focused);
+  const caret = ex.uui_caret(stage.id, line); // before the buffer: the memory may grow
+  return {
+    element: back ? [at.selectionEnd, at.selectionStart] : [at.selectionStart, at.selectionEnd],
+    engine: Array.from(new Int32Array(ex.memory.buffer, caret, 2)),
+    value: at.value,
+    told: told[line].value,
+  };
+});
+
+/** The lines of the text area: those of the browser, by the place of each letter in a copy of it, and those of the engine, by the End key. */
+async function linesOf(t) {
+  const element = await t.stage.locator('textarea').evaluate((el) => {
+    const copy = document.createElement('div'), style = getComputedStyle(el);
+    for (const p of ['font', 'letterSpacing', 'lineHeight', 'whiteSpace', 'overflowWrap', 'boxSizing', 'width', 'padding']) copy.style[p] = style[p];
+    copy.textContent = el.value;
+    el.parentNode.appendChild(copy);
+    const lines = [], range = document.createRange();
+    let top = null;
+    for (let i = 0; i < el.value.length; i++) {
+      range.setStart(copy.firstChild, i);
+      range.setEnd(copy.firstChild, i + 1);
+      const r = range.getClientRects()[0];
+      if (el.value[i] === '\n' || el.value[i] === ' ' || !r) continue;
+      if (top === null || Math.abs(r.top - top) > 2) lines.push(i);
+      top = r.top;
+    }
+    copy.remove();
+    return lines;
+  });
+  const engine = [];
+  await t.press('Control+a', 'ArrowLeft', 'Home');
+  for (let i = 0; i < 40; i++) {
+    const { engine: [, at], told } = await caretOf(t);
+    if (engine.at(-1) === at) break;
+    if (at < told.length && told[at] !== '\n') engine.push(at);
+    const before = at;
+    await t.page.keyboard.press('ArrowDown');
+    await t.page.keyboard.press('Home');
+    if ((await caretOf(t)).engine[1] === before) break;
+  }
+  return { element, engine };
+}
+
+/** What is against WAI-ARIA 1.2 in the elements of an example. Runs in the page; the tables are from the specification. */
+function audited(index) {
+  const GLOBAL = 'atomic busy controls current describedby details disabled dropeffect flowto grabbed hidden keyshortcuts label labelledby live owns relevant roledescription'.split(' ');
+  const field = 'activedescendant autocomplete errormessage haspopup invalid placeholder readonly required';
+  const of = (text) => text.split(' ').filter(Boolean);
+  const ROLES = {
+    alert: '', button: 'expanded haspopup pressed', cell: 'colindex colspan rowindex rowspan', checkbox: 'checked errormessage expanded invalid readonly required',
+    columnheader: 'colindex colspan errormessage expanded haspopup invalid readonly required rowindex rowspan selected sort',
+    combobox: 'activedescendant autocomplete errormessage expanded haspopup invalid placeholder readonly required', dialog: 'modal',
+    grid: 'activedescendant colcount multiselectable readonly rowcount', gridcell: 'colindex colspan errormessage expanded haspopup invalid readonly required rowindex rowspan selected',
+    group: 'activedescendant', heading: 'level', img: '', link: 'expanded haspopup', list: '', listbox: 'activedescendant errormessage expanded invalid multiselectable orientation readonly required',
+    listitem: 'level posinset setsize', menu: 'activedescendant orientation', menubar: 'activedescendant orientation', menuitem: 'expanded haspopup posinset setsize',
+    menuitemcheckbox: 'checked expanded haspopup posinset setsize', navigation: '', option: 'checked posinset selected setsize', progressbar: 'valuemax valuemin valuenow valuetext',
+    radio: 'checked posinset setsize', radiogroup: 'activedescendant errormessage invalid orientation readonly required', row: 'activedescendant colindex expanded level posinset rowindex selected setsize',
+    searchbox: field + ' multiline', separator: 'orientation valuemax valuemin valuenow valuetext', slider: 'errormessage haspopup invalid orientation readonly valuemax valuemin valuenow valuetext',
+    spinbutton: 'activedescendant errormessage invalid readonly required valuemax valuemin valuenow valuetext', status: '', switch: 'checked errormessage expanded invalid readonly required',
+    tab: 'expanded haspopup posinset selected setsize', table: 'colcount rowcount', tablist: 'activedescendant multiselectable orientation', tabpanel: '', textbox: field + ' multiline',
+    toolbar: 'activedescendant orientation', tooltip: '', tree: 'activedescendant errormessage invalid multiselectable orientation required', treeitem: 'checked expanded haspopup level posinset selected setsize',
+  };
+  const NEEDS = { checkbox: 'checked', combobox: 'expanded', heading: 'level', menuitemcheckbox: 'checked', option: '', radio: 'checked', switch: 'checked' };
+  const INSIDE = {
+    option: 'listbox', listitem: 'list', treeitem: 'tree', tab: 'tablist', row: 'grid table', gridcell: 'row', cell: 'row', columnheader: 'row', menuitem: 'menu menubar', menuitemcheckbox: 'menu menubar',
+  };
+  const OWNED = { listbox: 'option', list: 'listitem', tree: 'treeitem', tablist: 'tab', grid: 'row', table: 'row', row: 'gridcell cell columnheader', menu: 'menuitem menuitemcheckbox', menubar: 'menuitem menuitemcheckbox' };
+  const SINGLE = 'button checkbox img menuitemcheckbox option progressbar radio separator slider switch tab'.split(' ');
+  const NATIVE = { INPUT: (e) => (e.type === 'range' ? 'slider' : 'textbox'), TEXTAREA: () => 'textbox' };
+  const roleOf = (e) => e.getAttribute('role') || (NATIVE[e.tagName] ? NATIVE[e.tagName](e) : '');
+  const out = [], stage = open[index].el, ids = new Set();
+  for (const e of stage.querySelectorAll('*')) {
+    if (e.id && ids.size === ids.add(e.id).size) out.push('the id ' + e.id + ' twice');
+  }
+  for (const e of [stage].concat(Array.from(open[index].mirror.querySelectorAll('*')))) {
+    const role = roleOf(e), name = e.getAttribute('aria-label') || e.textContent, what = role + ' "' + name + '" ';
+    if (role && !(role in ROLES)) { out.push(what + 'has an unknown role'); continue; }
+    for (const a of e.getAttributeNames()) {
+      if (a.slice(0, 5) !== 'aria-') continue;
+      const key = a.slice(5), value = e.getAttribute(a);
+      if (role ? !GLOBAL.includes(key) && !of(ROLES[role]).includes(key) : !['hidden', 'describedby'].includes(key)) out.push(what + 'cannot have ' + a);
+      if (!value.trim() || value === 'undefined' || value === 'null') out.push(what + 'has an empty ' + a);
+      if (['describedby', 'controls', 'activedescendant', 'labelledby'].includes(key)) for (const id of of(value)) if (!document.getElementById(id)) out.push(what + a + ' to nothing');
+    }
+    for (const key of of(NEEDS[role] || '')) if (!e.hasAttribute('aria-' + key)) out.push(what + 'needs aria-' + key);
+    const inside = e.parentElement.closest('[role]');
+    if (INSIDE[role] && !of(INSIDE[role]).includes(inside && inside.getAttribute('role'))) out.push(what + 'is in a ' + (inside && inside.getAttribute('role')));
+    if (OWNED[role]) for (const c of e.children) if (!of(OWNED[role]).includes(roleOf(c))) out.push(what + 'has inside a ' + roleOf(c));
+    if (SINGLE.includes(role) && e.querySelector('[role], [tabindex], input, textarea')) out.push(what + 'has other components inside');
+    if (e.hasAttribute('tabindex') && (!role || !name.trim())) out.push(what + 'takes the focus without a role or a name');
+    const active = document.getElementById(e.getAttribute('aria-activedescendant'));
+    const list = document.getElementById(e.getAttribute('aria-controls'));
+    // WAI-ARIA 1.2, combobox: what it says it opens is what it opened
+    if (role === 'combobox' && list && e.getAttribute('aria-haspopup') !== roleOf(list)) out.push(what + 'opened a ' + roleOf(list) + ' and says ' + e.getAttribute('aria-haspopup'));
+    if (active && !e.contains(active) && !(list && list.contains(active))) out.push(what + 'points at what is not its own');
+  }
+  return out;
+}
+
 let failed = 0;
+const only = process.env.UUI_ONLY; // a part of the names of the tests to run
 const [shard, shards] = (process.env.UUI_SHARD ?? '1/1').split('/').map(Number);
 assert.ok(shard >= 1 && shard <= shards, 'UUI_SHARD is part/parts');
-for (const [name, run] of Object.entries(tests).filter((_, i) => i % shards === shard - 1)) {
+// The clipboard is one for the whole machine: its tests stay in the first part, one after the other.
+const part = (run, i) => (run.toString().includes('clipboard') ? 0 : i % shards);
+for (const [name, run] of Object.entries(tests).filter(([name, run], i) => part(run, i) === shard - 1 && (!only || name.includes(only)))) {
   try {
     await run();
     console.log('ok   ' + name);
   } catch (e) {
     failed++;
-    console.log('FAIL ' + name + '\n     ' + String(e.message).split('\n').slice(0, 8).join('\n     '));
+    console.log('FAIL ' + name + '\n     ' + String(e.message).split('\n').slice(0, 60).join('\n     '));
   }
 }
 await browser.close();

@@ -11,8 +11,8 @@
 //! control templates of WinUI 3, by the file named in `measures`.
 
 use uui_scene::shape::{
-    Brush, Corners, Smoothing, arc16, centred, disc16, fill_round, inset, intersect, is_empty, isqrt, line16, mix, polygon16, ring16, shadow, square,
-    stroke_round,
+    self, Brush, Corners, Smoothing, arc16, centred, disc16, fill_round, inset, intersect, is_empty, isqrt, line16, mix, polygon16, ring16, shadow,
+    square, stroke_round,
 };
 use uui_scene::{Axis, Image, Mask, MaskDepth, Pattern8, Scale, fit, mid};
 use uui_theme::{
@@ -52,15 +52,13 @@ impl Target for Veil<'_> {
     }
 
     fn fill(&mut self, r: Rect, color: Rgb) {
-        let r = intersect(r, self.t.clip());
-        let row = [self.alpha; RUN];
-        let mut x = r[0];
-        while x < r[2] {
-            let width = (r[2] - x).min(RUN as i32);
-            for y in r[1]..r[3] {
-                self.t.mask(x, y, &Mask { width, height: 1, stride: RUN, depth: MaskDepth::A8, bits: &row }, color);
-            }
-            x += width;
+        self.t.veil(r, color, self.alpha);
+    }
+
+    fn shape(&mut self, shape: &shape::Shape) -> bool {
+        match *shape {
+            shape::Shape::Fill(r, corners, shape::Brush::Solid(color), s) => self.t.shape(&shape::Shape::Blend(r, corners, color, self.alpha, s)),
+            _ => false,
         }
     }
 

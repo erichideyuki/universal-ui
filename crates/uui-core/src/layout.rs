@@ -98,33 +98,59 @@ impl Flex {
     }
 
     /// Main and cross size of each child in `room`.
-    fn sizes(self, cx: &mut Measure<'_>, room: Extent) -> Vec<Extent> {
-        let kids = cx.children();
+    fn sizes(self, cx: &mut Measure<'_>, room: Extent) -> Sizes {
         let (main, cross) = self.turn(room);
-        let gaps = self.gap * (kids.len() as i32 - 1).max(0);
-        let mut sizes = alloc::vec![(0, 0); kids.len()];
+        let mut sizes = Sizes::new(cx.kids().count());
+        let gaps = self.gap * (sizes.len() as i32 - 1).max(0);
         let (mut used, mut shares) = (gaps, 0);
-        for (i, k) in kids.iter().enumerate() {
-            let grow = cx.grow(*k);
+        for (i, k) in cx.kids().enumerate() {
+            let grow = cx.grow(k);
             if grow > 0 && main < UNBOUNDED {
                 shares += grow;
                 continue;
             }
             let left = if main >= UNBOUNDED { UNBOUNDED } else { (main - used).max(0) };
-            sizes[i] = self.turn(cx.child(*k, self.turn((left, cross))));
+            sizes[i] = self.turn(cx.child(k, self.turn((left, cross))));
             used += sizes[i].0;
         }
         let mut free = (main - used).max(0);
-        for (i, k) in kids.iter().enumerate() {
-            let grow = cx.grow(*k);
+        for (i, k) in cx.kids().enumerate() {
+            let grow = cx.grow(k);
             if grow > 0 && main < UNBOUNDED {
                 let share = free * grow / shares;
                 free -= share;
                 shares -= grow;
-                sizes[i] = (share, self.turn(cx.child(*k, self.turn((share, cross)))).1);
+                sizes[i] = (share, self.turn(cx.child(k, self.turn((share, cross)))).1);
             }
         }
         sizes
+    }
+}
+
+/// One size per child. Most rows are short: those ask no memory.
+struct Sizes {
+    few: [Extent; 8],
+    many: Vec<Extent>,
+    count: usize,
+}
+
+impl Sizes {
+    fn new(count: usize) -> Sizes {
+        let few = [(0, 0); 8];
+        Sizes { few, many: if count > few.len() { alloc::vec![(0, 0); count] } else { Vec::new() }, count }
+    }
+}
+
+impl core::ops::Deref for Sizes {
+    type Target = [Extent];
+    fn deref(&self) -> &[Extent] {
+        if self.many.is_empty() { &self.few[..self.count] } else { &self.many }
+    }
+}
+
+impl core::ops::DerefMut for Sizes {
+    fn deref_mut(&mut self) -> &mut [Extent] {
+        if self.many.is_empty() { &mut self.few[..self.count] } else { &mut self.many }
     }
 }
 
@@ -143,7 +169,6 @@ impl Widget for Flex {
         let this = self.scaled(cx.env);
         let r = [r[0] + this.pad[0], r[1] + this.pad[1], r[2] - this.pad[2], r[3] - this.pad[3]];
         let room = (r[2] - r[0], r[3] - r[1]);
-        let kids = cx.children();
         let sizes = this.sizes(cx, room);
         let (main, cross) = this.turn(room);
         let used = sizes.iter().map(|s| s.0).sum::<i32>() + this.gap * (sizes.len() as i32 - 1).max(0);
@@ -154,7 +179,7 @@ impl Widget for Flex {
             Justify::End => (free, 0),
             Justify::SpaceBetween => (0, free / (sizes.len() as i32 - 1).max(1)),
         };
-        for (k, (m, c)) in kids.into_iter().zip(sizes) {
+        for (k, (m, c)) in cx.kids().zip(sizes.iter().copied()) {
             let c = if self.align == Align::Stretch { cross } else { c.min(cross) };
             let off = match self.align {
                 Align::Start | Align::Stretch => 0,
@@ -181,7 +206,7 @@ impl Flow {
         let gap = cx.px(self.gap);
         let (mut x, mut y, mut line, mut widest) = (0, 0, 0, 0);
         let mut rects = Vec::new();
-        for k in cx.children() {
+        for k in cx.kids() {
             let (w, h) = cx.child(k, (width, UNBOUNDED));
             if x > 0 && x + w > width {
                 (x, y, line) = (0, y + line + gap, 0);
@@ -202,7 +227,7 @@ impl Widget for Flow {
 
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
         let rects = self.lines(cx, r[2] - r[0]).0;
-        for (k, c) in cx.children().into_iter().zip(rects) {
+        for (k, c) in cx.kids().zip(rects) {
             cx.place(k, [r[0] + c[0], r[1] + c[1], r[0] + c[2], r[1] + c[3]]);
         }
     }
@@ -214,7 +239,7 @@ pub struct Stack;
 
 impl Widget for Stack {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        cx.children().into_iter().fold((0, 0), |(w, h), k| {
+        cx.kids().fold((0, 0), |(w, h), k| {
             let (cw, ch) = cx.child(k, max);
             (w.max(cw), h.max(ch))
         })
@@ -426,7 +451,7 @@ impl Widget for Scroll {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let thick = cx.size(Size::ScrollBar);
         let (mut w, mut h) = (0, 0);
-        for k in cx.children() {
+        for k in cx.kids() {
             let c = cx.child(k, ((max.0 - thick).max(0), UNBOUNDED));
             (w, h) = (w.max(c.0 + thick), h.max(c.1));
         }
@@ -435,7 +460,7 @@ impl Widget for Scroll {
 
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
         let thick = cx.size(Size::ScrollBar);
-        for k in cx.children() {
+        for k in cx.kids() {
             let mut width = r[2] - r[0];
             let mut h = cx.child(k, (width, UNBOUNDED)).1;
             if h > r[3] - r[1] {

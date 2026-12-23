@@ -96,7 +96,9 @@ fn check(example: usize, style: usize, scale: Scale, failures: &mut Vec<String>)
         parents.push(path.last().copied());
         path.push(i);
         for j in (0..i).filter(|j| parents[*j] == parents[i]) {
-            if !is_empty(intersect(nodes[j].rect, n.rect)) {
+            // what is inside a button is told after it, not below it
+            let inside = nodes[j].access.role == Role::Button && holds(nodes[j].rect, n.rect);
+            if !inside && !is_empty(intersect(nodes[j].rect, n.rect)) {
                 fail(format!("{:?} {:?} covers {:?} {:?}", n.access.name, n.rect, nodes[j].access.name, nodes[j].rect));
             }
         }

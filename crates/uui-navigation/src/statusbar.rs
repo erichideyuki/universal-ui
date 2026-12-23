@@ -115,6 +115,6 @@ impl Widget for StatusBar {
             }
             text.push_str(&f.text);
         }
-        Access::new(Role::Status, &text)
+        Access { live: Some(Live::Polite), ..Access::new(Role::Status, &text) }
     }
 }

@@ -10,7 +10,7 @@ use core::cell::Cell;
 use uui_text::{FontId, FontMetrics, FontSpec, Smoothing, Text, TextEngine};
 
 use crate::shape::{contains, inset, intersect, is_empty};
-use crate::{CaptionShape, ColorRef, Drawn, Ink, InkStep, Part, Rect, Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Value, mid, nearest, rgb};
+use crate::{CaptionShape, ColorRef, Drawn, Ink, InkStep, Part, Rect, Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Value, Words, mid, nearest, rgb};
 
 /// Horizontal alignment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,6 +67,8 @@ pub struct Env {
     /// Rectangle of the node being painted, and how far its parts went.
     watched: Cell<(Rect, Reach)>,
     text: Box<dyn TextEngine>,
+    /// Lists used again, so that drawing a text asks no memory.
+    spare: (Vec<i32>, String),
     /// Those of the controls, and then those of the frame.
     fonts: [Option<FontId>; 2 * TextRole::ALL.len()],
     /// Milliseconds, for animations.
@@ -76,8 +78,13 @@ pub struct Env {
     /// The window is the active one.
     pub active: bool,
     /// While a window frame places its content: what it did with its buttons.
-    /// `None` outside a frame.
+    /// `None` outside a frame. It is for [`crate::Widget::arrange`]: the tree
+    /// does not know that a measure depends on it.
     pub joined_caption: Option<JoinedCaption>,
+    /// What the components say by themselves, in the language of the app.
+    pub words: Words,
+    /// Size of the window, in display pixels, for what is arranged by it.
+    pub window: (i32, i32),
 }
 
 /// What a window frame tells the content it places.
@@ -97,7 +104,7 @@ pub struct JoinedCaption {
 impl Env {
     /// The controls and the frame may use different themes.
     pub fn new(style: Box<dyn Style>, frame: Box<dyn Style>, text: Box<dyn TextEngine>) -> Env {
-        Env { style, frame, scale: Scale::ONE, ink: Cell::new(None), watched: Cell::default(), text, fonts: [None; 2 * TextRole::ALL.len()], clock: 0, motion: true, active: true, joined_caption: None }
+        Env { style, frame, scale: Scale::ONE, ink: Cell::new(None), watched: Cell::default(), text, spare: Default::default(), fonts: [None; 2 * TextRole::ALL.len()], clock: 0, motion: true, active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
     }
 
     /// Replaces both themes; fonts are opened again when used.
@@ -212,6 +219,17 @@ impl Env {
         }
     }
 
+    /// A component paints by itself, with no part of the theme, up to the edges
+    /// of `r`.
+    pub(crate) fn note_extent(&self, r: Rect, clip: Rect) {
+        let a = intersect(r, clip);
+        if !is_empty(a) {
+            let (node, seen) = self.watched.get();
+            let out = (node[0] - a[0]).max(node[1] - a[1]).max(a[2] - node[2]).max(a[3] - node[3]).max(0);
+            self.watched.set((node, seen.join(Reach { out, item: 0 })));
+        }
+    }
+
     /// Measures of the font of a role.
     pub fn metrics(&mut self, role: TextRole) -> FontMetrics {
         let font = self.font(role, false);
@@ -219,10 +237,13 @@ impl Env {
     }
 
     /// Advance of each byte of `text`, in 1/64 of a pixel; bytes inside a
-    /// character get 0.
+    /// character get 0. The list goes back to `spare` when it is only for a
+    /// moment.
     fn advances(&mut self, role: TextRole, text: &str, frame: bool) -> Vec<i32> {
         let font = self.font(role, frame);
-        let mut out = alloc::vec![0; text.len()];
+        let mut out = core::mem::take(&mut self.spare.0);
+        out.clear();
+        out.resize(text.len(), 0);
         self.text.advances(font, Text::Utf8(text), &mut out);
         out
     }
@@ -232,24 +253,32 @@ impl Env {
     /// puts them, so a caret or a selection drawn from it fits the letters.
     pub fn edges(&mut self, role: TextRole, text: &str) -> Vec<i32> {
         let mut at = 0;
-        let mut out = self.advances(role, text, false);
-        for x in &mut out {
-            let next = at + *x;
-            *x = nearest64(at);
-            at = next;
+        let mut out = Vec::with_capacity(text.len() + 1);
+        let advances = self.advances(role, text, false);
+        for x in &advances {
+            out.push(nearest64(at));
+            at += *x;
         }
         out.push(nearest64(at));
+        self.spare.0 = advances;
         out
     }
 
     /// Width of a line of text, rounded up.
     pub fn width(&mut self, role: TextRole, text: &str) -> i32 {
-        width64(&self.advances(role, text, false))
+        self.width_in(role, text, false)
     }
 
     /// Width in the fonts of the frame theme.
     pub fn frame_width(&mut self, role: TextRole, text: &str) -> i32 {
-        width64(&self.advances(role, text, true))
+        self.width_in(role, text, true)
+    }
+
+    fn width_in(&mut self, role: TextRole, text: &str, frame: bool) -> i32 {
+        let advances = self.advances(role, text, frame);
+        let width = width64(&advances);
+        self.spare.0 = advances;
+        width
     }
 
     /// Where the baseline of one line in `r` goes: the capitals are in the
@@ -315,6 +344,7 @@ impl Env {
             }
         }
         lines.push((start, text.len()));
+        self.spare.0 = advances;
         lines
     }
 
@@ -343,10 +373,12 @@ impl Env {
         let room = r[2] - r[0];
         let adv = self.advances(role, text, frame);
         let mut width = width64(&adv);
-        let mut cut = String::new();
+        let mut cut = core::mem::take(&mut self.spare.1);
+        cut.clear();
         if width > room {
-            let dots = self.advances(role, "…", frame).iter().sum::<i32>();
-            let mut used = dots;
+            let mut dots = [0; "…".len()];
+            self.text.advances(font, Text::Utf8("…"), &mut dots);
+            let mut used = dots.iter().sum::<i32>();
             for (i, c) in text.char_indices() {
                 if used + adv[i] > room * 64 {
                     break;
@@ -366,6 +398,7 @@ impl Env {
         t.set_clip(clip);
         self.text.draw(t, font, x, baseline, Text::Utf8(shown), None, color);
         t.set_clip(old);
+        self.spare = (adv, cut);
     }
 
     /// Paints a part of the control theme, or the nearest one it has.

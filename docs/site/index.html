@@ -9,7 +9,8 @@
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
-<header>
+<a class="skip" id="skip" href="#main">Skip to the content</a>
+<header id="top">
   <a class="brand" href="#overview">Universal UI</a>
   <div class="tools" role="group" aria-label="Look of the examples">
     <label>Theme <select id="theme"></select></label>
@@ -21,7 +22,9 @@
   </div>
 </header>
 <nav id="nav" aria-label="Pages"></nav>
-<main id="main" tabindex="-1"><p>Loading the engine…</p></main>
+<main id="main" tabindex="-1" aria-labelledby="title"><h1 id="title">Universal UI</h1><p>Loading the engine…</p></main>
+<div id="polite" class="unseen" aria-live="polite"></div>
+<div id="assertive" class="unseen" aria-live="assertive"></div>
 <script src="site.js"></script>
 </body>
 </html>

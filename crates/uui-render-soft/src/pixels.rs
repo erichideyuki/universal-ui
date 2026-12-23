@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! A buffer that is a [`Target`].
+
+use uui_scene::shape::{Brush, Shape, intersect, is_empty, mix};
+use uui_scene::{Axis, Image, Mask, MaskDepth, Pattern8, Rect, Rgb, Target};
+
+use crate::pixel::{Pixel, part};
+
+/// A buffer of pixels with a clip rectangle: a whole window ([`Pixels::new`])
+/// or a part of one ([`Pixels::part`]). Rows go top first.
+pub struct Pixels<'a, P: Pixel = u32> {
+    data: &'a mut [P],
+    /// What the buffer has of the window.
+    area: Rect,
+    bounds: Rect,
+    clip: Rect,
+    /// What is filled is a row of a gradient.
+    shading: bool,
+}
+
+impl<'a, P: Pixel> Pixels<'a, P> {
+    /// Wraps a buffer of `width * height` pixels.
+    ///
+    /// # Panics
+    /// When a dimension is negative or the buffer has another length.
+    pub fn new(data: &'a mut [P], width: i32, height: i32) -> Pixels<'a, P> {
+        assert!(width >= 0 && height >= 0, "negative size");
+        Pixels::part(data, [0, 0, width, height], (width, height))
+    }
+
+    /// Wraps a buffer with the pixels `area` of a window of `size`. The
+    /// drawing goes on in the coordinates of the window.
+    ///
+    /// # Panics
+    /// When the area is not inside the window or the buffer has another length.
+    pub fn part(data: &'a mut [P], area: Rect, size: (i32, i32)) -> Pixels<'a, P> {
+        let bounds = [0, 0, size.0, size.1];
+        assert!(intersect(area, bounds) == area && area[0] <= area[2] && area[1] <= area[3], "{area:?} in a window of {size:?}");
+        assert_eq!(data.len(), (area[2] - area[0]) as usize * (area[3] - area[1]) as usize, "buffer length");
+        Pixels { data, area, bounds, clip: area, shading: false }
+    }
+
+    /// The pixels painted so far.
+    pub fn data(&self) -> &[P] {
+        self.data
+    }
+
+    /// Calls `f` with each row of `r` inside the clip, and where it starts.
+    #[inline]
+    fn rows(&mut self, r: Rect, mut f: impl FnMut(i32, i32, &mut [P])) {
+        let c = intersect(r, self.clip);
+        if is_empty(c) {
+            return;
+        }
+        let stride = (self.area[2] - self.area[0]) as usize;
+        let (from, to) = ((c[0] - self.area[0]) as usize, (c[2] - self.area[0]) as usize);
+        let (first, count) = ((c[1] - self.area[1]) as usize, (c[3] - c[1]) as usize);
+        for (y, row) in (c[1]..).zip(self.data[first * stride..(first + count) * stride].chunks_exact_mut(stride)) {
+            f(c[0], y, &mut row[from..to]);
+        }
+    }
+}
+
+/// The colour of step `i` of `len` of a gradient.
+fn step(from: Rgb, to: Rgb, i: i32, len: i32) -> Rgb {
+    if len <= 1 { from } else { mix(from, to, (i * 255 / (len - 1)) as u8) }
+}
+
+impl<P: Pixel> Target for Pixels<'_, P> {
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn clip(&self) -> Rect {
+        self.clip
+    }
+
+    fn set_clip(&mut self, clip: Rect) {
+        let c = intersect(clip, self.area);
+        self.clip = if is_empty(c) { [0, 0, 0, 0] } else { c };
+    }
+
+    fn fill(&mut self, r: Rect, color: Rgb) {
+        if self.shading {
+            return self.rows(r, |x, y, row| P::shade(row, x, y, color));
+        }
+        let color = P::new(color);
+        self.rows(r, |_, _, row| row.fill(color));
+    }
+
+    fn pattern(&mut self, r: Rect, pattern: &Pattern8, origin: (i32, i32), fg: Rgb, bg: Option<Rgb>) {
+        let (fg, bg) = (P::new(fg), bg.map(P::new));
+        self.rows(r, |x, y, row| {
+            let bits = pattern[((y - origin.1) & 7) as usize].rotate_left(((x - origin.0) & 7) as u32);
+            for (i, p) in row.iter_mut().enumerate() {
+                if bits >> (7 - (i & 7)) & 1 == 1 {
+                    *p = fg;
+                } else if let Some(bg) = bg {
+                    *p = bg;
+                }
+            }
+        });
+    }
+
+    fn invert(&mut self, r: Rect) {
+        self.rows(r, |_, _, row| row.iter_mut().for_each(|p| *p = p.invert()));
+    }
+
+    fn mask(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
+        let ink = P::new(color);
+        self.rows([x, y, x + mask.width, y + mask.height], |px, py, row| {
+            let (skip, at) = ((px - x) as usize, (py - y) as usize * mask.stride);
+            match mask.depth {
+                MaskDepth::A8 => P::cover(row, &mask.bits[at + skip..at + skip + row.len()], color),
+                MaskDepth::A1 => {
+                    let bits = &mask.bits[at..];
+                    for (i, p) in (skip..).zip(row) {
+                        if bits[i / 8] >> (7 - i % 8) & 1 == 1 {
+                            *p = ink;
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
+        self.rows([x, y, x + image.width, y + image.height], |px, py, row| {
+            let from = part(image, py - y, px - x, row.len());
+            P::image(row, from, image.alpha, px, py);
+        });
+    }
+
+    fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis) {
+        match axis {
+            Axis::Vertical => self.rows(r, |x, y, row| P::shade(row, x, y, step(from, to, y - r[1], r[3] - r[1]))),
+            Axis::Horizontal => self.rows(r, |x, y, row| {
+                for (x, p) in (x..).zip(row) {
+                    P::shade(core::slice::from_mut(p), x, y, step(from, to, x - r[0], r[2] - r[0]));
+                }
+            }),
+        }
+    }
+
+    fn veil(&mut self, r: Rect, color: Rgb, alpha: u8) {
+        self.rows(r, |_, _, row| P::veil(row, color, alpha));
+    }
+
+    fn shape(&mut self, shape: &Shape) -> bool {
+        if !P::COARSE || self.shading || !matches!(shape, Shape::Fill(_, _, brush, _) if !matches!(brush, Brush::Solid(_))) {
+            return false;
+        }
+        self.shading = true;
+        shape.draw(self);
+        self.shading = false;
+        true
+    }
+}

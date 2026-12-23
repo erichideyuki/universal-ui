@@ -94,6 +94,6 @@ impl Widget for Drawer {
     }
 
     fn access(&self) -> Access {
-        Access::new(Role::Dialog, &self.name)
+        Access { modal: true, ..Access::new(Role::Dialog, &self.name) }
     }
 }

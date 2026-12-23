@@ -22,13 +22,14 @@ uui-pickers = { path = "../uui-pickers" }
 uui-render-soft = { path = "../uui-render-soft" }
 uui-scene = { path = "../uui-scene" }
 uui-surfaces = { path = "../uui-surfaces" }
+uui-text = { path = "../uui-text" }
 uui-text-web = { path = "../uui-text-web" }
 uui-theme-era = { path = "../uui-theme-era" }
 uui-theme-ios = { path = "../uui-theme-ios" }
 uui-theme-macos = { path = "../uui-theme-macos" }
 uui-theme-material = { path = "../uui-theme-material" }
 uui-theme-winui = { path = "../uui-theme-winui" }
+uui-view = { path = "../uui-view" }
 
 [dev-dependencies]
 uui-testkit = { path = "../uui-testkit" }
-uui-text = { path = "../uui-text" }

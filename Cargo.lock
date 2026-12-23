@@ -7,6 +7,53 @@ name = "ubox-ui-era"
 version = "0.0.0"
 
 [[package]]
+name = "uui-access-win32"
+version = "0.0.0"
+dependencies = [
+ "uui-core",
+ "uui-testkit",
+]
+
+[[package]]
+name = "uui-bench"
+version = "0.0.0"
+dependencies = [
+ "uui-controls",
+ "uui-core",
+ "uui-docs",
+ "uui-inputs",
+ "uui-render-soft",
+ "uui-scene",
+ "uui-surfaces",
+ "uui-text",
+ "uui-text-gdi",
+ "uui-text-web",
+]
+
+[[package]]
+name = "uui-capi"
+version = "0.0.0"
+dependencies = [
+ "uui-controls",
+ "uui-core",
+ "uui-docs",
+ "uui-inputs",
+ "uui-lists",
+ "uui-navigation",
+ "uui-overlays",
+ "uui-pickers",
+ "uui-platform-win32",
+ "uui-surfaces",
+ "uui-text",
+ "uui-text-gdi",
+ "uui-theme-era",
+ "uui-theme-ios",
+ "uui-theme-macos",
+ "uui-theme-material",
+ "uui-theme-winui",
+]
+
+[[package]]
 name = "uui-controls"
 version = "0.0.0"
 dependencies = [
@@ -46,6 +93,7 @@ dependencies = [
  "uui-theme-macos",
  "uui-theme-material",
  "uui-theme-winui",
+ "uui-view",
 ]
 
 [[package]]
@@ -101,6 +149,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "uui-platform-win32"
+version = "0.0.0"
+dependencies = [
+ "uui-access-win32",
+ "uui-core",
+ "uui-render-soft",
+ "uui-scene",
+ "uui-testkit",
+]
+
+[[package]]
 name = "uui-render-soft"
 version = "0.0.0"
 dependencies = [
@@ -135,6 +194,14 @@ name = "uui-text"
 version = "0.0.0"
 dependencies = [
  "uui-scene",
+]
+
+[[package]]
+name = "uui-text-gdi"
+version = "0.0.0"
+dependencies = [
+ "uui-scene",
+ "uui-text",
 ]
 
 [[package]]
@@ -204,4 +271,16 @@ dependencies = [
  "uui-scene",
  "uui-testkit",
  "uui-theme",
+]
+
+[[package]]
+name = "uui-view"
+version = "0.0.0"
+dependencies = [
+ "uui-controls",
+ "uui-core",
+ "uui-render-soft",
+ "uui-testkit",
+ "uui-theme-era",
+ "uui-theme-material",
 ]

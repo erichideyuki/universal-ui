@@ -8,7 +8,10 @@
 | dialog shapes and button order (`WindowsClassic`, `Windows`, `Macos`, `Gnome`, `Kde`) | `docs/temas.md` §4 (conventions recorded there from memory) |
 | `Ios` shape: 270 wide, actions at least 45 high, two side by side unless one is longer than half, more below each other, lines above and between them, centred text of 13 under the title, no icon | Flutter, `packages/flutter/lib/src/cupertino/dialog.dart` (`_kCupertinoDialogWidth`, `_kDialogMinButtonHeight`), commit `6fb584fd1c06fd404b02b659dc5f9917d103db68`, BSD-3-Clause: two numbers and the arrangement, no code. The notice is in `../uui-theme-ios/ORIGEM.md` |
 | dialog actions as data, theme only draws | `docs/temas.md` §3.2 |
-| snackbar never takes the focus | WAI-ARIA APG, "Alert" pattern |
+| snackbar does not take the focus when it appears; `alert` role | https://www.w3.org/WAI/ARIA/apg/patterns/alert/ (read 2026-12-22) |
+| menu: popup and expanded only on entries that open, checked state, vertical, a name | https://www.w3.org/WAI/ARIA/apg/patterns/menubar/ and https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/ (read 2026-12-22) |
+| popup list: position and total of options that are not all there | https://www.w3.org/WAI/ARIA/apg/patterns/listbox/ (read 2026-12-22) |
+| dialog: named by its title, described by its message, modal | https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/ (read 2026-12-22) |
 | highlight of a menu row from edge to edge when `Size::MenuPadX` is 0 | Material 3, menus, specs (m3.material.io/components/menus/specs, read 2026-12-22): baseline menu |
 | starting shape of the popup menu | `poc/janela/src/components/menu.rs` |
 
@@ -41,10 +44,22 @@
 - Popup list: lower than its rows when the window has no room, but never under two; Enter with nothing highlighted closes
   it as Escape does; the highlighted row gets `State::EMPHASIZED`, for the keyboard works there.
 - Enter with Ctrl, Alt or Meta does not answer a dialog.
-- Snackbar: 5000 ms; the pointer over it holds the time, which starts again when it leaves; close mark always shown;
-  the action is a text button with `ColorRole::InverseLink`.
+- Snackbar: 5000 ms, or until it is dismissed when it has an action and the app gave no time; the pointer or the focus on
+  it stops the time, which starts again when they leave; close mark always shown; the action is a text button with
+  `ColorRole::InverseLink`.
+- Snackbar, keyboard: one Tab stop after the screen, Left and Right between its buttons (Home and End too), Enter or
+  Space, Escape closes. The focus mark is a line of 2 in the colour of its text, the only one sure to be seen on it.
+- Assistive technology: the message of a dialog is its description and also an item, to be read again piece by piece; a
+  dialog without a title has the message as its name. Of the title buttons of a framed dialog only one is told, for both
+  close it. A popover is a dialog that is not modal; a drawer is modal.
+- Only the entries and options in view are told, with their position; the others take `Focus` and `Reveal` by their index.
+- A context menu without a name is called `Words::context_menu` (see "Prior knowledge").
+- A snackbar without an action goes away by itself, which the "Alert" pattern advises against: `Snackbar::timeout(None)`
+  keeps it.
 - Drawer: `Size::SideBar` wide, leaving at least two row heights of window.
 
 ## Prior knowledge, to be replaced
 
-- None beyond what `docs/temas.md` §4 already marks as from memory.
+- What `docs/temas.md` §4 marks as from memory.
+- `Words::context_menu` is "Context", the name context menus of Windows are commonly told by.
+- PageUp and PageDown do nothing in a menu: they scrolled it without painting it (2026-12-23, ours).

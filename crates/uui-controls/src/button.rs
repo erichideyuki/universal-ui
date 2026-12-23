@@ -6,7 +6,7 @@
 use alloc::string::String;
 
 use uui_core::{
-    Access, Action, Align, Arrange, ButtonKind, Checked, Common, Env, Event, EventCx, Extent, Flex, IconButtonKind, Measure, Paint, Part,
+    Access, AccessAction, Action, Align, Arrange, ButtonKind, Checked, Common, Env, Event, EventCx, Extent, Flex, IconButtonKind, Measure, Paint, Part, Popup,
     Rect, Role, Size, State, TextRole, Widget, mid,
 };
 
@@ -48,6 +48,31 @@ fn content_width(env: &mut Env, icon: Option<Size>, space: (Size, Size), text: &
     side + gap + env.width(TextRole::Button, text) + 2 * env.size(space.0)
 }
 
+/// What a button opens. The app opens it, and tells the button.
+#[derive(Clone, Copy, Debug)]
+struct Opens {
+    popup: Popup,
+    open: bool,
+}
+
+impl Opens {
+    /// Adds it to what a button tells.
+    fn tell(opens: Option<Opens>, access: Access) -> Access {
+        Access { popup: opens.map(|o| o.popup), expanded: opens.map(|o| o.open), ..access }
+    }
+
+    /// `Some(true)` when assistive technology asks for what a press does now,
+    /// `Some(false)` when it is as asked already.
+    fn asked(opens: Option<Opens>, event: Event) -> Option<bool> {
+        let open = opens?.open;
+        match event {
+            Event::Access(None, AccessAction::Expand) => Some(!open),
+            Event::Access(None, AccessAction::Collapse) => Some(open),
+            _ => None,
+        }
+    }
+}
+
 /// A push button with a label and an optional icon.
 #[derive(Clone, Debug)]
 pub struct Button {
@@ -56,12 +81,13 @@ pub struct Button {
     icon: Option<Icon>,
     default: bool,
     command: Option<u32>,
+    opens: Option<Opens>,
 }
 
 impl Button {
     /// An outlined button.
     pub fn new(text: &str) -> Button {
-        Button { text: text.into(), kind: ButtonKind::default(), icon: None, default: false, command: None }
+        Button { text: text.into(), kind: ButtonKind::default(), icon: None, default: false, command: None, opens: None }
     }
 
     /// The emphasis.
@@ -86,6 +112,20 @@ impl Button {
     pub fn command(mut self, command: u32) -> Button {
         self.command = Some(command);
         self
+    }
+
+    /// It opens a menu, a list or a dialog, which the app does on the press; the
+    /// app says when it is open with [`Button::set_open`].
+    pub fn opens(mut self, popup: Popup) -> Button {
+        self.opens = Some(Opens { popup, open: false });
+        self
+    }
+
+    /// Tells whether what it opens is open.
+    pub fn set_open(&mut self, on: bool) {
+        if let Some(o) = &mut self.opens {
+            o.open = on;
+        }
     }
 
     /// The label.
@@ -124,7 +164,7 @@ impl Widget for Button {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let Some(activate) = press(cx, event) else { return false };
+        let Some(activate) = Opens::asked(self.opens, event).or_else(|| press(cx, event)) else { return false };
         if activate {
             cx.emit(self.command.map_or(Action::Click, Action::Command));
         }
@@ -136,7 +176,7 @@ impl Widget for Button {
     }
 
     fn access(&self) -> Access {
-        Access::new(Role::Button, &self.text)
+        Opens::tell(self.opens, Access::new(Role::Button, &self.text))
     }
 }
 
@@ -148,12 +188,13 @@ pub struct IconButton {
     kind: IconButtonKind,
     on: Option<bool>,
     command: Option<u32>,
+    opens: Option<Opens>,
 }
 
 impl IconButton {
     /// A standard icon button.
     pub fn new(icon: Icon, name: &str) -> IconButton {
-        IconButton { icon, name: name.into(), kind: IconButtonKind::default(), on: None, command: None }
+        IconButton { icon, name: name.into(), kind: IconButtonKind::default(), on: None, command: None, opens: None }
     }
 
     /// The emphasis.
@@ -173,6 +214,20 @@ impl IconButton {
     pub fn command(mut self, command: u32) -> IconButton {
         self.command = Some(command);
         self
+    }
+
+    /// It opens a menu, a list or a dialog, which the app does on the press; the
+    /// app says when it is open with [`IconButton::set_open`].
+    pub fn opens(mut self, popup: Popup) -> IconButton {
+        self.opens = Some(Opens { popup, open: false });
+        self
+    }
+
+    /// Tells whether what it opens is open.
+    pub fn set_open(&mut self, on: bool) {
+        if let Some(o) = &mut self.opens {
+            o.open = on;
+        }
     }
 
     /// Whether a toggle button is on.
@@ -209,7 +264,7 @@ impl Widget for IconButton {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let Some(activate) = press(cx, event) else { return false };
+        let Some(activate) = Opens::asked(self.opens, event).or_else(|| press(cx, event)) else { return false };
         if activate {
             if let Some(on) = &mut self.on {
                 *on = !*on;
@@ -233,7 +288,7 @@ impl Widget for IconButton {
     }
 
     fn access(&self) -> Access {
-        Access { checked: self.on.map(Checked::from), ..Access::new(Role::Button, &self.name) }
+        Opens::tell(self.opens, Access { checked: self.on.map(Checked::from), ..Access::new(Role::Button, &self.name) })
     }
 }
 
@@ -345,6 +400,6 @@ impl Widget for ToolGroup {
     }
 
     fn access(&self) -> Access {
-        Access::new(Role::Group, &self.name)
+        Access::new(if self.name.is_empty() { Role::None } else { Role::Group }, &self.name)
     }
 }

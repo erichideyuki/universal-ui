@@ -4,6 +4,7 @@
 //! editable text with selection and caret, and the blink of the caret.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use uui_core::shape::{intersect, is_empty};
 use uui_core::*;
@@ -18,6 +19,8 @@ const BLINK: u32 = 500;
 #[derive(Clone, Debug)]
 pub(crate) struct Frame {
     pub label: String,
+    /// What assistive technology says in place of the label.
+    pub name: String,
     pub helper: String,
     pub error: Option<String>,
     pub kind: FieldKind,
@@ -29,6 +32,8 @@ pub(crate) struct Frame {
     pub list: bool,
     /// It is the box of a combo box: text, and something that drops.
     pub combo: bool,
+    /// It has to be filled.
+    pub required: bool,
 }
 
 /// Where the pieces are.
@@ -42,7 +47,7 @@ pub(crate) struct Boxes {
 
 impl Frame {
     pub fn new(label: &str) -> Frame {
-        Frame { label: label.into(), helper: String::new(), error: None, kind: FieldKind::default(), width: WIDTH, height: Size::Field, list: false, combo: false }
+        Frame { label: label.into(), name: String::new(), helper: String::new(), error: None, kind: FieldKind::default(), width: WIDTH, height: Size::Field, list: false, combo: false, required: false }
     }
 
     /// The label is in the box, or over its border.
@@ -178,15 +183,44 @@ impl Frame {
         }
     }
 
-    /// Name and description for assistive technology.
-    pub fn name(&self) -> String {
-        let mut name = self.label.clone();
-        if let Some(error) = &self.error {
-            name.push_str(", ");
-            name.push_str(error);
-        }
-        name
+    /// What assistive technology is told: the name, the line below as the
+    /// description, and whether it is an error.
+    pub fn access(&self, role: Role) -> Access {
+        let below = self.error.as_ref().filter(|e| !e.is_empty()).unwrap_or(&self.helper);
+        Access { description: below.clone(), invalid: self.error.is_some(), required: self.required, ..Access::new(role, self.name()) }
     }
+
+    pub fn name(&self) -> &str {
+        if self.name.is_empty() { &self.label } else { &self.name }
+    }
+
+    /// The same, of a field to type in. The placeholder names a field without a
+    /// label, and then is not told again.
+    pub fn text_access(&self, role: Role, value: &str, placeholder: &str) -> Access {
+        let mut a = self.access(role);
+        if a.name.is_empty() {
+            a.name = placeholder.into();
+        }
+        if a.name != placeholder {
+            a.placeholder = placeholder.into();
+        }
+        a.value = Some(value.into());
+        a
+    }
+}
+
+/// The line `start..end` of `text`, its line break included, in a row of the
+/// screen with its first letter at `left`.
+pub(crate) fn access_line(env: &mut Env, text: &str, (start, end): (usize, usize), left: i32, (top, bottom): (i32, i32)) -> AccessLine {
+    let line = &text[start..end];
+    let shown = line.trim_end_matches('\n');
+    let bytes = env.edges(TextRole::Body, shown);
+    let mut edges: Vec<i32> = shown.char_indices().map(|(i, _)| left + bytes[i]).collect();
+    let right = left + bytes[shown.len()];
+    // a line break has no width
+    edges.extend(line[shown.len()..].chars().map(|_| right));
+    edges.push(right);
+    AccessLine { start, end, rect: [left, top, right, bottom], edges }
 }
 
 /// Horizontal distance from the start of `text` to the byte `at`.
@@ -243,13 +277,14 @@ impl Line<'_> {
         }
         let (top, bottom) = cx.env.letters(TextRole::Body, self.area);
         let left = self.area[0] - self.scroll;
-        let edges = cx.env.edges(TextRole::Body, self.text);
+        let (a, b) = self.selection;
+        // measured only for what needs it: most fields have not the focus
+        let edges = if a != b || self.caret.is_some() { cx.env.edges(TextRole::Body, self.text) } else { Vec::new() };
         let width = cx.env.width(TextRole::Body, self.text);
         // the room past the text is for a last letter that leans out
         let whole = [left, self.area[1], (left + width).max(self.area[2]), self.area[3]];
         cx.target.set_clip(clip);
         cx.env.draw_text(cx.target, TextRole::Body, self.text, whole, Align::Start, self.color);
-        let (a, b) = self.selection;
         if a != b {
             let end = if self.joined { top + self.area[3] - self.area[1] } else { bottom };
             let mark = intersect(clip, [left + edges[a], top, left + edges[b], end]);

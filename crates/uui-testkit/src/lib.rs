@@ -11,10 +11,12 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod access;
 pub mod every;
 pub mod marks;
 mod plain;
 mod recorder;
+pub use access::{access_problems, assert_accessible};
 pub use plain::Plain;
 pub use recorder::Recorder;
 

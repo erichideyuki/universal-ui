@@ -287,6 +287,10 @@ impl Theme for XpLike {
                 let d = self.tune.scale.px(XP_MEASURES.field_inset);
                 [r[0] + d, r[1] + d, r[2] - d, r[3] - d]
             }
+            Part::Common(Common::TabPanel) => {
+                let d = self.tune.scale.stroke(1);
+                [r[0] + d, r[1] + d, r[2] - d, r[3] - d]
+            }
             // the ones that are not the current one start lower
             Part::Common(Common::Tab(_)) if !state.has(State::SELECTED) => [r[0], r[1] + self.tune.scale.px(XP_MEASURES.tab_rise), r[2], r[3]],
             _ if sinks(part) && state.has(State::PUSHED) => {

@@ -4,7 +4,7 @@
 
 use alloc::string::String;
 
-use uui_core::{Access, Align, Common, Extent, IconButtonKind, Measure, Paint, Role, Size, State, TextRole, Widget, fit, shape};
+use uui_core::{Access, Align, Common, Extent, IconButtonKind, Live, Measure, Paint, Role, Size, State, TextRole, Widget, fit, shape};
 
 /// A small mark with a count or a short word, or a dot.
 #[derive(Clone, Debug, Default)]
@@ -22,6 +22,13 @@ impl Badge {
     /// A dot; `name` says what it means.
     pub fn dot(name: &str) -> Badge {
         Badge { text: String::new(), name: name.into() }
+    }
+
+    /// What a screen reader says in place of the text alone: `{}` is where the
+    /// text goes, as in `{} unread messages`.
+    pub fn name(mut self, name: &str) -> Badge {
+        self.name = name.into();
+        self
     }
 
     /// The text; empty for a dot.
@@ -71,7 +78,9 @@ impl Widget for Badge {
     }
 
     fn access(&self) -> Access {
-        Access::new(Role::Status, if self.text.is_empty() { &self.name } else { &self.text })
+        let name = if self.name.is_empty() { self.text.clone() } else { self.name.replace("{}", &self.text) };
+        let role = if name.is_empty() { Role::None } else { Role::Status };
+        Access { live: Some(Live::Polite), ..Access::new(role, &name) }
     }
 }
 

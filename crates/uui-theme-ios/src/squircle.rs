@@ -107,7 +107,7 @@ fn run(t: &mut dyn Target, from: i32, to: i32, y: i32, (color, alpha): (Rgb, u8)
 
 /// Fills a rectangle with an opacity.
 pub(crate) fn wash(t: &mut dyn Target, r: Rect, color: Rgb, alpha: u8) {
-    if alpha == 255 { t.fill(r, color) } else { blend_round(t, r, Corners::NONE, color, alpha, Smoothing::Smooth) }
+    if alpha == 255 { t.fill(r, color) } else { t.veil(r, color, alpha) }
 }
 
 /// Fills a rounded rectangle; the brush goes over its whole height.

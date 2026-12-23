@@ -192,6 +192,7 @@ impl Theme for SevenLike {
         match part {
             Part::PushButton | Part::Common(Common::Button(_) | Common::Fab | Common::Chip) => [r[0], r[1] + down, r[2], r[3] + down],
             Part::FieldFrame | Part::Common(Common::Field { .. } | Common::Breadcrumb) => inset(r, k.px(FIELD_INSET)),
+            Part::Common(Common::TabPanel) => inset(r, k.stroke(1)),
             Part::Common(Common::Tab(_)) if !s.has(State::SELECTED) => [r[0], r[1] + k.px(TAB_RISE), r[2], r[3]],
             Part::WindowBorder { width, .. } => inset(r, width),
             Part::Common(Common::WindowBack { caption, border }) => [r[0] + border, r[1] + border + caption, r[2] - border, r[3] - border],

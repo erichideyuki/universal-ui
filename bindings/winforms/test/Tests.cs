@@ -1,0 +1,617 @@
+// SPDX-License-Identifier: MPL-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Linq;
+using System.Threading;
+using System.Windows.Automation;
+using System.Windows.Forms;
+
+namespace UniversalUI.WinForms.Test
+{
+    static partial class Program
+    {
+        static IEnumerable<KeyValuePair<string, Action>> Tests()
+        {
+            Func<string, Action, KeyValuePair<string, Action>> t = (name, run) => new KeyValuePair<string, Action>(name, run);
+            yield return t("events", Events);
+            yield return t("fields", Fields);
+            yield return t("lists", Lists);
+            yield return t("popups", Popups);
+            yield return t("focus", TabOrder);
+            yield return t("dialogs", Dialogs);
+            yield return t("themes", Themes);
+            yield return t("containers", Containers);
+            yield return t("painting", Painting);
+            yield return t("handles", Handles);
+            yield return t("throwing", Throwing);
+            yield return t("access", Access);
+            yield return t("click focus", ClickFocus);
+            yield return t("commits", Commits);
+            yield return t("validation", Validation);
+            yield return t("designing", Designing);
+            yield return t("expanding", Expanding);
+            yield return t("pages", Pages);
+            yield return t("tab frame", TabFrame);
+            yield return t("removing", Removing);
+            yield return t("combo", Combo);
+            yield return t("without library", WithoutLibrary);
+            yield return t("shipping", Shipping);
+            yield return t("leaks", Leaks);
+        }
+
+        static Far With(params Control[] all)
+        {
+            var f = new Far();
+            int y = 10;
+            foreach (Control c in all) { c.Location = new Point(10, y); f.Controls.Add(c); y += c.Height + 10; }
+            f.Show();
+            Pump();
+            return f;
+        }
+
+        static UniversalItem Item(string text) { return new UniversalItem(text); }
+
+        static void Events()
+        {
+            int clicks = 0, changes = 0, values = 0;
+            var button = new UniversalButton { Text = "&Save" };
+            button.Click += delegate { clicks++; };
+            var check = new UniversalCheckBox { Text = "Check" };
+            check.CheckedChanged += delegate { changes++; };
+            var on = new UniversalSwitch { Text = "Switch" };
+            on.CheckedChanged += delegate { changes++; };
+            var radio = new UniversalRadioGroup { AccessibleName = "Size" };
+            radio.Items.AddRange("Small", "Medium", "Large");
+            radio.SelectedIndexChanged += delegate { changes++; };
+            var slider = new UniversalSlider { Minimum = 10, Maximum = 20 };
+            slider.ValueChanged += delegate { values++; };
+            using (With(button, check, on, radio, slider))
+            {
+                Click(button);
+                Same(clicks, 1, "a click");
+                Key(button, Keys.Space);
+                Same(clicks, 2, "a click by the keyboard");
+                button.PerformClick();
+                Same(clicks, 3, "PerformClick");
+                // the press goes out of the button
+                PostMessageW(button.Handle, WM_LBUTTONDOWN, (IntPtr)1, At(20, 15));
+                PostMessageW(button.Handle, WM_LBUTTONUP, IntPtr.Zero, At(20, 400));
+                Pump();
+                Same(clicks, 3, "a press that ends outside");
+                button.Enabled = false;
+                Click(button);
+                Same(clicks, 3, "a click when disabled");
+
+                Click(check, 12, check.Height / 2);
+                Same(check.Checked, true, "checked by the mouse");
+                Key(check, Keys.Space);
+                Same(check.Checked, false, "by the keyboard");
+                check.CheckState = CheckState.Indeterminate;
+                Same(check.CheckState, CheckState.Indeterminate, "partly on");
+                Same(changes, 3, "CheckedChanged");
+                check.AutoCheck = false;
+                Click(check, 12, check.Height / 2);
+                Same(check.CheckState, CheckState.Indeterminate, "without AutoCheck");
+                Click(on, 12, on.Height / 2);
+                Same(on.Checked, true, "switch");
+                Same(changes, 4, "CheckedChanged of the switch");
+
+                radio.SelectedIndex = 0;
+                Focus(radio);
+                Key(radio, Keys.Down);
+                Same(radio.SelectedIndex, 1, "radio by the arrows");
+                Same(radio.SelectedItem.Text, "Medium", "SelectedItem");
+                Same(changes, 6, "SelectedIndexChanged");
+
+                Same(slider.Value, 10, "a slider starts at its minimum");
+                Focus(slider);
+                Key(slider, Keys.Right);
+                Same(slider.Value, 11, "slider by the arrows");
+                slider.Maximum = 10;
+                Same(slider.Value, 10, "the limit brings the value");
+                Same(values, 2, "ValueChanged");
+                bool refused = false;
+                try { slider.Value = 50; } catch (ArgumentOutOfRangeException) { refused = true; }
+                Check(refused, "a value out of the limits is refused");
+            }
+        }
+
+        static void Fields()
+        {
+            int changes = 0;
+            var text = new UniversalTextBox { Label = "Name", MaxLength = 6 };
+            text.TextChanged += delegate { changes++; };
+            var area = new UniversalTextArea { Label = "Notes" };
+            var number = new UniversalNumberBox { Minimum = 1, Maximum = 99, Value = 5 };
+            var search = new UniversalSearchBox { PlaceholderText = "Search" };
+            string searched = null;
+            search.Search += delegate { searched = search.Text; };
+            var date = new UniversalDatePicker { Value = new DateTime(2026, 2, 3, 10, 0, 0) };
+            var chips = new UniversalChipBox { Chips = new[] { "a", "b" } };
+            using (With(text, area, number, search, date, chips))
+            {
+                Click(text, 30, text.Height - 15);
+                Type(text, "Olá mundo");
+                Same(text.Text, "Olá mu", "typed, up to MaxLength");
+                Same(changes, 6, "TextChanged");
+                Key(text, Keys.Back);
+                Same(text.Text, "Olá m", "Backspace");
+                text.SelectAll();
+                Same(text.SelectionLength, 5, "SelectAll");
+                Type(text, "x");
+                Same(text.Text, "x", "typed over the selection");
+                text.ReadOnly = true;
+                Type(text, "y");
+                Same(text.Text, "x", "read only");
+                text.ErrorText = "Wrong";
+                Same(text.ErrorText, "Wrong", "ErrorText");
+
+                area.Text = "one\r\ntwo";
+                Same(area.Text, "one\r\ntwo", "line breaks of Windows");
+                Same(area.Lines.Length, 2, "Lines");
+                Click(area, 40, area.Height / 2);
+                Key(area, Keys.Enter);
+                Same(area.Lines.Length, 3, "Enter breaks the line");
+
+                Click(number, 20, number.Height / 2);
+                Key(number, Keys.Up);
+                Same(number.Value, 6, "number by the arrows");
+
+                Click(search, 60, search.Height / 2);
+                Type(search, "abc");
+                Key(search, Keys.Enter);
+                Same(searched, "abc", "Search");
+
+                Same(date.Value, new DateTime(2026, 2, 3), "a date without the hour");
+                date.Value = null;
+                Same(date.Value, null, "no date");
+                Same(string.Join(",", chips.Chips), "a,b", "chips");
+            }
+        }
+
+        static void Lists()
+        {
+            int selected = 0, activated = 0;
+            var list = new UniversalListBox { MultiSelect = true };
+            list.Items.AddRange(Enumerable.Range(1, 10000).Select(i => "Row " + i).ToArray());
+            list.SelectedIndexChanged += delegate { selected++; };
+            list.ItemActivate += delegate { activated++; };
+            var table = new UniversalTable();
+            table.Columns.Add("Name", 120);
+            table.Columns.Add("Size", 80, HorizontalAlignment.Right);
+            foreach (string s in new[] { "b", "a", "c" }) table.Rows.Add(s, "1");
+            var tree = new UniversalTreeView();
+            UniversalItem leaf = Item("Leaf"), top = new UniversalItem("Top", leaf);
+            tree.Nodes.Add(top);
+            tree.Nodes.Add("Other");
+            string told = "";
+            tree.AfterSelect += (s, e) => told += "select " + e.Item + ";";
+            tree.AfterExpand += (s, e) => told += "expand " + e.Item + ";";
+            using (With(list, table, tree))
+            {
+                Click(list, 50, 20);
+                Same(list.SelectedIndex, 0, "first row");
+                Key(list, Keys.End);
+                Key(list, Keys.Space);
+                Same(string.Join(",", list.SelectedIndices), "0,9999", "the last row too, by End and Space");
+                Key(list, Keys.Enter);
+                Same(activated, 1, "ItemActivate");
+                list.SelectedIndices = new[] { 3, 5 };
+                Same(string.Join(",", list.SelectedIndices), "3,5", "SelectedIndices");
+                Same(selected, 3, "SelectedIndexChanged");
+                list.Items.RemoveAt(9999);
+                list.Items[3].Text = "Changed";
+                list.SelectedIndex = 9998;
+                Same(list.SelectedItem.Text, "Row 9999", "after a change of the items");
+
+                Click(table, 40, 14);
+                Same(table.SortColumn, 0, "sorted by the header");
+                Same(table.SortAscending, true, "ascending");
+                Click(table, 40, 50);
+                Same(table.SelectedIndex, 1, "the first on the screen is the second row");
+                table.Sort(1, false);
+                Same(table.SortAscending, false, "Sort");
+
+                Click(tree, 60, 20);
+                Same(tree.SelectedNode, top, "node by the mouse");
+                Key(tree, Keys.Right);
+                Same(top.Expanded, true, "Expanded follows the user");
+                Key(tree, Keys.Down);
+                Same(tree.SelectedNode, leaf, "node by the arrows");
+                Same(told, "select Top;expand Top;select Leaf;", "events of the tree");
+            }
+        }
+
+        static void Popups()
+        {
+            var select = new UniversalSelect { Label = "City", Width = 200 };
+            select.Items.AddRange("Belém", "Curitiba", "Manaus");
+            int changed = 0;
+            select.SelectedIndexChanged += delegate { changed++; };
+            var menu = new UniversalMenuButton { Text = "Menu", Width = 120 };
+            string chosen = null;
+            menu.Items.AddRange(new UniversalItem("Cut"), new UniversalItem("More", Item("Inside")), new UniversalItem("Paste"));
+            menu.ItemClick += (s, e) => chosen = e.Item.Text;
+            var date = new UniversalDatePicker { Value = new DateTime(2026, 2, 3) };
+            var other = new UniversalButton { Text = "Other" };
+            int pressed = 0;
+            other.Click += delegate { pressed++; };
+            using (Far form = With(select, menu, date, other))
+            {
+                Same(select.Popups().Length, 0, "nothing open");
+                Click(select);
+                Same(select.DroppedDown, true, "the list drops");
+                IntPtr[] open = select.Popups();
+                Same(open.Length, 1, "in one window");
+                if (open.Length == 1)
+                {
+                    Check(IsWindowVisible(open[0]), "which shows");
+                    Same(GetWindowLongW(open[0], -20) & 0x08000080, 0x08000080, "never active, not in the task bar");
+                    Native.Box r;
+                    GetWindowRect(open[0], out r);
+                    Check(r.Left < -20000 && r.Top < -20000, "beside the control, out of the screen: " + r.Left + "," + r.Top);
+                    Same((int)SendMessageW(open[0], 0x21, IntPtr.Zero, IntPtr.Zero), 3, "MA_NOACTIVATE");
+                    // GCL_HMODULE: with the class of the program, a second copy of the library would use the procedure of the first
+                    Same(ModuleOfClass(open[0]), GetModuleHandleW("uui.dll"), "of the library, not of the program");
+                    using (Bitmap b = Picture(open[0])) Check(Colors(b) > 5, "the list is painted");
+                    int w = r.Right - r.Left, h = r.Bottom - r.Top;
+                    PostMessageW(open[0], WM_MOUSEMOVE, IntPtr.Zero, At(w / 2, h / 2));
+                    PostMessageW(open[0], WM_LBUTTONDOWN, (IntPtr)1, At(w / 2, h / 2));
+                    PostMessageW(open[0], WM_LBUTTONUP, IntPtr.Zero, At(w / 2, h / 2));
+                    Pump();
+                }
+                Same(select.SelectedIndex, 1, "chosen in the popup");
+                Same(changed, 1, "one event, from the popup");
+                Same(select.Popups().Length, 0, "it closed");
+
+                // by the keyboard
+                select.DroppedDown = true;
+                Pump();
+                Key(select, Keys.Down);
+                Key(select, Keys.Enter);
+                Same(select.SelectedIndex, 2, "chosen by the keyboard");
+                select.DroppedDown = true;
+                Pump();
+                Key(select, Keys.Escape);
+                Same(select.DroppedDown, false, "Escape closes it");
+
+                // a press on another control closes it and still counts there
+                select.DroppedDown = true;
+                Pump();
+                Click(other);
+                Same(select.Popups().Length, 0, "a press elsewhere closes it");
+                Same(pressed, 1, "and presses the other control");
+                select.DroppedDown = true;
+                Pump();
+                form.Left -= 10;
+                Pump();
+                Same(select.Popups().Length, 0, "it closes when the form moves");
+                select.DroppedDown = true;
+                Pump();
+                SendMessageW(form.Handle, 0x06, IntPtr.Zero, IntPtr.Zero);
+                Pump();
+                Same(select.Popups().Length, 0, "and when it is not the active one");
+
+                Click(menu);
+                Same(menu.Popups().Length, 1, "a menu");
+                Key(menu, Keys.Down);
+                Key(menu, Keys.Down);
+                Key(menu, Keys.Right);
+                Same(menu.Popups().Length, 2, "a submenu");
+                Key(menu, Keys.Enter);
+                Same(chosen, "Inside", "an entry of the submenu");
+                Same(menu.Popups().Length, 0, "all of them closed");
+
+                date.DroppedDown = true;
+                Pump();
+                Same(date.Popups().Length, 1, "the calendar");
+                Key(date, Keys.Right);
+                Key(date, Keys.Enter);
+                Same(date.Value, new DateTime(2026, 2, 4), "a day by the keyboard");
+
+                select.DroppedDown = true;
+                Pump();
+                Same(select.Popups().Length, 1, "open when the form goes");
+                open = select.Popups();
+                form.Close();
+                Pump();
+                Check(!IsWindowVisible(open[0]), "nothing stays on the screen");
+            }
+        }
+
+        static void TabOrder()
+        {
+            var first = new TextBox();
+            var button = new UniversalButton { Text = "&Ours" };
+            var label = new UniversalLabel { Text = "&Field" };
+            var field = new UniversalTextBox();
+            var group = new UniversalGroupBox { Text = "Group", Size = new Size(200, 90) };
+            var inside = new TextBox();
+            group.Controls.Add(inside);
+            var last = new Button { Text = "Last" };
+            using (Far form = With(first, button, label, field, group, last))
+            {
+                var order = new List<Control>();
+                form.ActiveControl = first;
+                for (int i = 0; i < 5; i++)
+                {
+                    order.Add(Deepest(form));
+                    var tab = Message.Create(Deepest(form).Handle, WM_KEYDOWN, (IntPtr)9, (IntPtr)1);
+                    // as the loop of WinForms does with a Tab
+                    Deepest(form).PreProcessMessage(ref tab);
+                    Pump(5);
+                }
+                Check(order.SequenceEqual(new Control[] { first, button, field, inside, last }), "Tab: " + string.Join(", ", order.Select(c => c.GetType().Name + " " + c.Text)));
+                Same(Deepest(form), first, "and round");
+                bool used = Mnemonic(form, 'f');
+                Check(used && Deepest(form) == field, "Alt+F goes to the field after the label");
+                int clicks = 0;
+                button.Click += delegate { clicks++; };
+                Mnemonic(form, 'o');
+                Same(clicks, 1, "Alt+O presses the button");
+            }
+        }
+        static Control Deepest(ContainerControl c) { Control at = c.ActiveControl; while (at is ContainerControl && ((ContainerControl)at).ActiveControl != null) at = ((ContainerControl)at).ActiveControl; return at ?? c; }
+        static bool Mnemonic(Control c, char k)
+        {
+            // protected; the form gives it to the controls as with Alt
+            var m = typeof(Control).GetMethod("ProcessMnemonic", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(char) }, null);
+            return (bool)m.Invoke(c, new object[] { k });
+        }
+
+        static bool Dialog(Control c, Keys key)
+        {
+            var m = Message.Create(c.Handle, WM_KEYDOWN, (IntPtr)(int)key, (IntPtr)1);
+            return c.PreProcessMessage(ref m);
+        }
+
+        static void Dialogs()
+        {
+            var field = new UniversalTextBox();
+            var select = new UniversalSelect();
+            select.Items.AddRange("a", "b");
+            var ok = new UniversalButton { Text = "OK", DialogResult = DialogResult.OK };
+            var cancel = new UniversalButton { Text = "Cancel", DialogResult = DialogResult.Cancel };
+            using (Far form = With(field, select, ok, cancel))
+            {
+                form.AcceptButton = ok;
+                form.CancelButton = cancel;
+                form.ActiveControl = field;
+                Check(Dialog(field, Keys.Enter), "Enter in a field is of the form");
+                Same(form.DialogResult, DialogResult.OK, "and presses the default button");
+                Check(Dialog(field, Keys.Escape), "Escape too");
+                Same(form.DialogResult, DialogResult.Cancel, "and presses the other one");
+                form.DialogResult = DialogResult.None;
+                form.ActiveControl = select;
+                select.DroppedDown = true;
+                Pump();
+                Check(!Dialog(select, Keys.Escape), "with a list open, Escape is of the list");
+                Check(!Dialog(select, Keys.Enter), "and Enter");
+                Same(form.DialogResult, DialogResult.None, "the dialog stays");
+            }
+        }
+
+        static void Themes()
+        {
+            Same(UniversalTheme.Names.Length, 13, "themes");
+            var a = new UniversalButton { Text = "A" };
+            var b = new UniversalButton { Text = "B", Theme = "w9x" };
+            using (Far form = With(a, b))
+            using (var theme = new UniversalTheme { ContainerControl = form })
+            {
+                int winui = a.Height, own = b.Height;
+                Check(winui != own, "each theme has its height");
+                theme.Theme = "material";
+                Check(a.Height != winui, "the height follows the theme of the form");
+                Same(b.Height, own, "a control with its own theme stays");
+                theme.Dark = true;
+                Pump();
+                Same(form.BackColor, theme.GetColor(UniversalColor.Window), "the form has the colour of the theme");
+                Check(form.BackColor.GetBrightness() < 0.3, "and it is dark");
+                using (Bitmap p = Picture(a)) Same(p.GetPixel(0, 0).ToArgb(), form.BackColor.ToArgb(), "behind the button");
+                Color before = theme.GetColor(UniversalColor.Accent);
+                theme.SetToken("md.sys.color.primary", "#102030");
+                Same(theme.GetColor(UniversalColor.Accent), Color.FromArgb(0x10, 0x20, 0x30), "a token");
+                theme.SetToken("md.sys.color.primary", null);
+                Same(theme.GetColor(UniversalColor.Accent), before, "and the value of the theme again");
+                foreach (string name in UniversalTheme.Names)
+                {
+                    theme.Theme = name;
+                    Pump(5);
+                    using (Bitmap p = Picture(a)) Check(Colors(p) > 1, name + " is painted");
+                }
+                bool refused = false;
+                try { theme.Theme = "none"; } catch (ArgumentException) { refused = true; }
+                Check(refused, "a theme that does not exist is refused");
+            }
+        }
+
+        static void Containers()
+        {
+            var card = new UniversalCard { Size = new Size(220, 120) };
+            var docked = new TextBox { Multiline = true, Dock = DockStyle.Fill };
+            card.Controls.Add(docked);
+            var expander = new UniversalExpander { Text = "More", Size = new Size(220, 140) };
+            var child = new CheckBox { Text = "Native", Location = new Point(20, 60) };
+            expander.Controls.Add(child);
+            var tabs = new UniversalTabControl { Size = new Size(260, 120) };
+            UniversalTabPage one = tabs.AddPage("One"), two = tabs.AddPage("Two");
+            two.Controls.Add(new TextBox());
+            int changed = 0;
+            tabs.SelectedIndexChanged += delegate { changed++; };
+            using (With(card, expander, tabs))
+            {
+                Check(docked.Left > 4 && docked.Right < card.Width - 4, "docked inside the card: " + docked.Bounds);
+                Same(docked.Bounds, card.DisplayRectangle, "in all of DisplayRectangle");
+                int open = expander.Height;
+                Click(expander, 60, 15);
+                Same(expander.Expanded, false, "a press on the title closes it");
+                Check(expander.Height < open && !child.Visible, "and it is as high as the title");
+                expander.Expanded = true;
+                Pump();
+                Same(expander.Height, open, "open, it has its height again");
+                Check(child.Visible, "and its content");
+                Check(one.Visible && !two.Visible, "the first page");
+                Focus(tabs);
+                Key(tabs, Keys.Right);
+                Same(tabs.SelectedTab, two, "the next page");
+                Check(two.Visible && !one.Visible, "shows");
+                Same(changed, 1, "SelectedIndexChanged");
+                Same(two.Bounds, tabs.DisplayRectangle, "under the tabs");
+            }
+        }
+
+        static void Painting()
+        {
+            var types = typeof(UniversalControl).Assembly.GetTypes().Where(t => t.IsPublic && !t.IsAbstract && typeof(UniversalControl).IsAssignableFrom(t)).ToArray();
+            Check(types.Length >= 30, types.Length + " controls");
+            foreach (Type t in types)
+            {
+                var c = (UniversalControl)Activator.CreateInstance(t);
+                if (c.Text == "") c.Text = "Text";
+                var items = t.GetProperty("Items") ?? t.GetProperty("Nodes");
+                if (items != null) ((UniversalItemCollection)items.GetValue(c, null)).AddRange(new UniversalItem("One", Item("In")), Item("Two"));
+                using (Far form = With(c))
+                {
+                    using (Bitmap b = Picture(c)) Check(Colors(b) > 1 || c is UniversalDivider, t.Name + " is painted");
+                    // every one lives through some input
+                    Click(c);
+                    Key(c, Keys.Down);
+                    Key(c, Keys.Escape);
+                    PostMessageW(c.Handle, WM_MOUSEWHEEL, (IntPtr)(-120 << 16), IntPtr.Zero);
+                    c.Size = new Size(1, 1);
+                    c.Size = new Size(300, 200);
+                    Pump(5);
+                }
+            }
+        }
+
+        class Again : UniversalTextBox { public void Recreate() { RecreateHandle(); } }
+        static void Handles()
+        {
+            var text = new Again { Label = "Name" };
+            text.Text = "before";
+            using (With(text))
+            {
+                Click(text, 40, text.Height - 15);
+                Key(text, Keys.End);
+                Type(text, "!");
+                IntPtr old = text.Handle;
+                text.Recreate();
+                Check(text.Handle != old, "another window");
+                Same(text.Text, "before!", "what the user typed stays");
+                Same(text.Label, "Name", "and the properties");
+            }
+            Same(text.Text, "before!", "after Dispose it can still be read");
+        }
+
+        static void Throwing()
+        {
+            var button = new UniversalButton { Text = "Throw" };
+            button.Click += delegate { throw new ApplicationException("ours"); };
+            var gone = new UniversalButton { Text = "Close" };
+            using (Far form = With(button, gone))
+            {
+                Exception seen = null;
+                try { Click(button); } catch (ApplicationException e) { seen = e; }
+                Check(seen != null, "an exception of a handler goes through WinForms");
+                Pump();
+                gone.Click += delegate { form.Close(); form.Dispose(); };
+                Click(gone);
+                Check(form.IsDisposed, "a handler may destroy the form");
+            }
+        }
+
+        static void Access()
+        {
+            var button = new UniversalButton { Text = "&Save" };
+            int clicks = 0;
+            button.Click += delegate { clicks++; };
+            var label = new Label { Text = "&Name" };
+            var field = new UniversalTextBox { Text = "Ana" };
+            var check = new UniversalCheckBox { Text = "Agree" };
+            var list = new UniversalListBox { AccessibleName = "People", Height = 120 };
+            list.Items.AddRange("Ana", "Bruno");
+            var select = new UniversalSelect { AccessibleName = "City" };
+            select.Items.AddRange("Belém", "Curitiba");
+            using (With(button, label, field, check, list, select))
+            {
+                IntPtr[] windows = { button.Handle, field.Handle, check.Handle, list.Handle, select.Handle };
+                string problem = null;
+                var got = new List<string>();
+                var times = new List<long>();
+                // the client is in another thread, as one of another program would be
+                var client = new Thread(() =>
+                {
+                    try
+                    {
+                        Stopwatch w = Stopwatch.StartNew();
+                        AutomationElement b = Inside(windows[0], ControlType.Button);
+                        times.Add(w.ElapsedMilliseconds);
+                        AutomationElement f = Inside(windows[1], ControlType.Edit), c = Inside(windows[2], ControlType.CheckBox), l = Inside(windows[3], ControlType.List), s = Inside(windows[4], ControlType.ComboBox);
+                        times.Add(w.ElapsedMilliseconds);
+                        got.Add("button " + b.Current.Name);
+                        ((InvokePattern)b.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+                        got.Add("edit " + f.Current.Name + "=" + ((ValuePattern)f.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
+                        ((ValuePattern)f.GetCurrentPattern(ValuePattern.Pattern)).SetValue("Bia");
+                        got.Add("check " + c.Current.Name);
+                        ((TogglePattern)c.GetCurrentPattern(TogglePattern.Pattern)).Toggle();
+                        got.Add("list " + l.Current.Name + " " + l.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)).Count);
+                        times.Add(w.ElapsedMilliseconds);
+                        got.Add("combo " + s.Current.Name);
+                        got.Add("root " + AutomationElement.FromHandle(windows[0]).Current.ControlType.ProgrammaticName);
+                        ((ExpandCollapsePattern)s.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
+                    }
+                    catch (Exception e) { problem = e.ToString(); }
+                });
+                client.SetApartmentState(ApartmentState.MTA);
+                client.Start();
+                Stopwatch time = Stopwatch.StartNew();
+                Pump(20000, () => !client.IsAlive);
+                if (Environment.GetEnvironmentVariable("UUI_TIMES") != null) Console.WriteLine("  client " + time.ElapsedMilliseconds + " ms, " + string.Join(" ", times));
+                Pump(50);
+                Check(problem == null, "client: " + problem);
+                Same(string.Join("; ", got), "button Save; edit Name=Ana; check Agree; list People 2; combo City; root ControlType.Pane", "what a client sees");
+                Same(clicks, 1, "pressed by a client");
+                Same(field.Text, "Bia", "written by a client");
+                Same(check.Checked, true, "checked by a client");
+                Same(select.DroppedDown, true, "opened by a client");
+            }
+        }
+        static AutomationElement Inside(IntPtr window, ControlType type)
+        {
+            AutomationElement e = AutomationElement.FromHandle(window).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, type));
+            if (e == null) throw new Exception("no " + type.ProgrammaticName);
+            return e;
+        }
+
+        static void Leaks()
+        {
+            IntPtr me = Process.GetCurrentProcess().Handle;
+            Action round = () =>
+            {
+                var select = new UniversalSelect();
+                select.Items.AddRange("a", "b");
+                var card = new UniversalCard();
+                card.Controls.Add(new UniversalTextBox { Text = "x" });
+                using (With(new UniversalButton { Text = "a" }, select, card, new UniversalLabel { Text = "t", TextRole = UniversalTextRole.Title }))
+                {
+                    select.DroppedDown = true;
+                    Pump(1);
+                }
+            };
+            // what is kept for the whole program is there after some
+            for (int i = 0; i < 10; i++) round();
+            GC.Collect(); GC.WaitForPendingFinalizers(); Pump(5);
+            int gdi = GetGuiResources(me, 0), user = GetGuiResources(me, 1);
+            for (int i = 0; i < 200; i++) round();
+            GC.Collect(); GC.WaitForPendingFinalizers(); Pump(5);
+            int gdi2 = GetGuiResources(me, 0), user2 = GetGuiResources(me, 1);
+            Check(gdi2 <= gdi + 5, "GDI objects after 200 rounds: " + gdi + " -> " + gdi2);
+            Check(user2 <= user + 5, "USER objects after 200 rounds: " + user + " -> " + user2);
+        }
+    }
+}

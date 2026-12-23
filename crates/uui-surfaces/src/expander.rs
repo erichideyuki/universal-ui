@@ -8,7 +8,7 @@ use alloc::string::String;
 use uui_controls::items::{Pointer, Track};
 use uui_controls::{Icon, draw_icon};
 use uui_core::{
-    Access, Action, Align, Arrange, Common, Env, Event, EventCx, Extent, Flex, Key, Measure, NodeId, Paint,
+    Access, AccessAction, Action, Align, Arrange, Common, Env, Event, EventCx, Extent, Flex, Key, Measure, NodeId, Paint,
     Rect, Role, Size, State, TextRole, Ui, Widget, shape,
 };
 
@@ -124,10 +124,16 @@ impl Widget for Expander {
             // keys that a child of the body did not use are not ours
             Event::Key(Key::Enter | Key::Space, m) if self.focused && !(m.ctrl || m.alt || m.meta) => self.set(cx, !self.open),
             Event::Item(_) => self.set(cx, !self.open),
+            Event::Access(None, AccessAction::Expand) => self.set(cx, true),
+            Event::Access(None, AccessAction::Collapse) => self.set(cx, false),
             _ => return false,
         }
         cx.redraw_in(reach);
         true
+    }
+
+    fn access_rect(&self, env: &Env, r: Rect) -> Rect {
+        Expander::header(env, r)
     }
 
     /// The body stays as it is while the header changes.

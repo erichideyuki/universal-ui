@@ -191,13 +191,24 @@ impl Widget for SegmentedButton {
                 self.choose(cx, i);
                 true
             }
+            // a single choice follows the focus, as with the arrows
+            Event::Access(Some(i), AccessAction::Focus) if i < n => {
+                if self.multiple {
+                    self.cursor = i;
+                    cx.redraw();
+                } else if i != self.cursor {
+                    self.choose(cx, i);
+                }
+                true
+            }
             _ => false,
         }
     }
 
     fn access(&self) -> Access {
         let mut a = Access::new(Role::Group, &self.name);
-        a.active_item = Some(self.cursor);
+        a.active_item = (!self.labels.is_empty()).then_some(self.cursor);
+        a.vertical = Some(false);
         a
     }
 
@@ -211,7 +222,7 @@ impl Widget for SegmentedButton {
                 let mut access = Access::new(role, &self.labels[index]);
                 access.checked = Some(Checked::from(self.on[index]));
                 access.position = Some((index as u32 + 1, n));
-                AccessItem { index, rect, access }
+                AccessItem { index, rect, depth: 0, access }
             })
             .collect()
     }

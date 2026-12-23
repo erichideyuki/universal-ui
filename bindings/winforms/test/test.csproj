@@ -1,0 +1,33 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net48;net10.0-windows</TargetFrameworks>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>UniversalUI.WinForms.Test</RootNamespace>
+    <AssemblyName>UniversalUI.WinForms.Test</AssemblyName>
+    <ApplicationManifest>..\demo\app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Prefer32Bit>false</Prefer32Bit>
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+  <!-- the same tests in a process of 32 bits, over the same library: -p:Small=true -->
+  <PropertyGroup Condition="'$(Small)' == 'true'">
+    <PlatformTarget>x86</PlatformTarget>
+    <OutputPath>bin\Release32\</OutputPath>
+    <IntermediateOutputPath>obj\Release32\</IntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\UniversalUI.WinForms\UniversalUI.WinForms.csproj" />
+    <Compile Include="..\demo\DemoForm.cs" Link="DemoForm.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="System.Design" />
+    <Reference Include="UIAutomationClient" />
+    <Reference Include="UIAutomationTypes" />
+    <Reference Include="WindowsBase" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' != 'net48'">
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+</Project>

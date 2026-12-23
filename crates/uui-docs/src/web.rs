@@ -5,11 +5,26 @@
 //! length returned by the function that made them.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt::Write;
 
-use uui_core::{Button, Checked, Cursor, Key, Mods, Role, Scale, Value};
+use uui_core::{Access, AccessAction, AccessNode, Button, Checked, Cursor, Key, Live, Mods, NodeId, Popup, Rect, Role, Scale, TextRole, Value};
+
+use uui_render_soft::{Bands, Rgba};
 
 use crate::{Choice, EXAMPLES, Stage, THEMES, meanings};
+
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "page")]
+unsafe extern "C" {
+    /// Puts a strip of pixels, in the order of a canvas, on the canvas of the
+    /// stage that is painting.
+    fn put(pixels: *const Rgba, x: i32, y: i32, width: i32, height: i32);
+}
+
+/// Outside the web nothing is shown.
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn put(_: *const Rgba, _: i32, _: i32, _: i32, _: i32) {}
 
 #[derive(Default)]
 struct Page {
@@ -17,11 +32,18 @@ struct Page {
     choice: Choice,
     input: Vec<u8>,
     out: String,
-    changed: Vec<[i32; 4]>,
+    /// The buffer every stage paints in.
+    bands: Bands<Rgba>,
+    /// A number for each component told to the page, by stage, and the last one
+    /// given. The page keeps the element of a component while it lives.
+    numbers: HashMap<(usize, NodeId), u32>,
+    number: u32,
+    caret: [i32; 2],
 }
 
 thread_local! {
-    static PAGE: RefCell<Page> = RefCell::default();
+    // strips four times the usual: each one costs a call to the browser
+    static PAGE: RefCell<Page> = RefCell::new(Page { bands: Bands::with(512, 256 * 1024), ..Page::default() });
 }
 
 fn page<R>(f: impl FnOnce(&mut Page) -> R) -> R {
@@ -184,7 +206,10 @@ pub extern "C" fn uui_open(example: usize, width: i32, height: i32) -> usize {
 /// Ends an example.
 #[unsafe(no_mangle)]
 pub extern "C" fn uui_close(id: usize) {
-    page(|p| p.stages[id] = None);
+    page(|p| {
+        p.stages[id] = None;
+        p.numbers.retain(|(stage, _), _| *stage != id);
+    });
 }
 
 /// Height an example takes in a width. Lay it out again after this.
@@ -215,33 +240,19 @@ pub extern "C" fn uui_wake(id: usize) -> i32 {
     stage(id, |s| Some(s.ui.next_wake().map_or(-1, |t| t.wrapping_sub(s.ui.env.clock).cast_signed().max(0)))).unwrap_or(-1)
 }
 
-/// Paints what changed in a stage; answers how many rectangles, which
-/// [`uui_changed`] gives as four numbers each.
+/// Paints what changed in a stage: `put` of the page gets each strip. The canvas
+/// is the only one that keeps the image.
 #[unsafe(no_mangle)]
-pub extern "C" fn uui_paint(id: usize) -> usize {
-    page(|p| match p.stages.get_mut(id) {
-        Some(Some(s)) => {
-            p.changed.clear();
-            p.changed.extend_from_slice(s.paint());
-            p.changed.len()
+pub extern "C" fn uui_paint(id: usize) {
+    page(|p| {
+        if let Some(Some(s)) = p.stages.get_mut(id) {
+            s.paint(&mut p.bands, |r, pixels, _| {
+                // SAFETY: the page only reads the pixels of the strip, before it
+                // returns.
+                unsafe { put(pixels.as_ptr(), r[0], r[1], r[2] - r[0], r[3] - r[1]) }
+            });
         }
-        _ => 0,
-    })
-}
-
-/// The rectangles of the last [`uui_paint`].
-#[unsafe(no_mangle)]
-pub extern "C" fn uui_changed() -> *const [i32; 4] {
-    page(|p| p.changed.as_ptr())
-}
-
-/// The image of a stage, `width * height * 4` bytes in RGBA.
-#[unsafe(no_mangle)]
-pub extern "C" fn uui_image(id: usize) -> *const u32 {
-    page(|p| match p.stages.get(id) {
-        Some(Some(s)) => s.image().as_ptr(),
-        _ => core::ptr::null(),
-    })
+    });
 }
 
 /// Pointer input, after a [`uui_tick`] as every input: an animation it starts
@@ -264,14 +275,14 @@ pub extern "C" fn uui_wheel(id: usize, x: i32, y: i32, dy: i32) -> bool {
 }
 
 /// Key down: the order of the page's table, 100 + n for Fn, or 1000 + a
-/// character for a letter. True when the example used it; for Tab, false when
-/// the focus goes on to the next element of the page.
+/// character for a letter. 0 when the example did not use it; for Tab, when the
+/// focus goes on to the next element of the page. 1 when it did.
 ///
-/// The page keeps the browser from acting on a key that was used, which also
-/// stops the character of a space, so it is typed here: only where the key
-/// left the focus, since the key may have opened or closed something.
+/// 2 is a space that was used and is still to be typed, because the focus stayed
+/// where it was: a real field types it by itself, and for the rest it goes to
+/// [`uui_char`].
 #[unsafe(no_mangle)]
-pub extern "C" fn uui_key(id: usize, code: u32, modifiers: u32) -> bool {
+pub extern "C" fn uui_key(id: usize, code: u32, modifiers: u32) -> u32 {
     const KEYS: [Key; 14] = [
         Key::Enter, Key::Space, Key::Escape, Key::Tab, Key::Left, Key::Right, Key::Up, Key::Down, Key::Home, Key::End, Key::PageUp,
         Key::PageDown, Key::Backspace, Key::Delete,
@@ -280,19 +291,17 @@ pub extern "C" fn uui_key(id: usize, code: u32, modifiers: u32) -> bool {
         0..=13 => KEYS[code as usize],
         101..=112 => Key::Function((code - 100) as u8),
         1000.. => Key::Letter(char::from_u32(code - 1000).unwrap_or(' ')),
-        _ => return false,
+        _ => return 0,
     };
     let mods = mods(modifiers);
     stage(id, |s| {
         if key == Key::Tab {
-            return s.ui.tab(mods.shift);
+            return s.ui.tab(mods.shift).into();
         }
         let focus = s.ui.focus();
         let used = s.ui.key(key, mods);
-        if used && key == Key::Space && !(mods.ctrl || mods.alt || mods.meta) && s.ui.focus() == focus {
-            s.ui.type_char(' ');
-        }
-        used
+        let types = key == Key::Space && !(mods.ctrl || mods.alt || mods.meta) && s.ui.focus() == focus;
+        u32::from(used) + u32::from(used && types)
     })
 }
 
@@ -373,60 +382,150 @@ pub extern "C" fn uui_last(id: usize) -> usize {
     })
 }
 
-/// Assistive technology activated a line of the accessibility tree.
+/// Does what assistive technology asks of a line of the accessibility tree: 0
+/// focus, 1 activate, 2 increase, 3 decrease, 4 the number `value`, 5 expand, 6
+/// collapse, 7 reveal. True when it was done.
 #[unsafe(no_mangle)]
-pub extern "C" fn uui_activate(id: usize, line: usize) {
+pub extern "C" fn uui_do(id: usize, line: usize, action: u32, value: i32) -> bool {
+    let action = match action {
+        0 => AccessAction::Focus,
+        1 => AccessAction::Activate,
+        2 => AccessAction::Increase,
+        3 => AccessAction::Decrease,
+        4 => AccessAction::SetValue(value),
+        5 => AccessAction::Expand,
+        6 => AccessAction::Collapse,
+        _ => AccessAction::Reveal,
+    };
+    stage(id, |s| s.nodes.get(line).map(|n| (n.id, n.item)).is_some_and(|(node, item)| s.ui.access_do(node, item, action)))
+}
+
+/// Selects in a field, from the anchor to the caret, in UTF-16 units.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_select(id: usize, line: usize, anchor: usize, caret: usize) -> bool {
+    stage(id, |s| s.nodes.get(line).map(|n| n.id).is_some_and(|node| select(s, node, anchor, caret)))
+}
+
+/// Puts the text in the input buffer in place of what is between two positions
+/// of a field, in UTF-16 units: what the browser did in its own element.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_edit(id: usize, line: usize, from: usize, to: usize) {
+    let text = page(|p| String::from_utf8_lossy(&p.input).into_owned());
     stage(id, |s| {
-        let Some(node) = s.nodes.get(line) else { return };
-        match (node.id, node.item) {
-            (id, Some(item)) => s.ui.activate_item(id, item),
-            (id, None) => s.ui.activate_node(id),
+        let Some(node) = s.nodes.get(line).map(|n| n.id) else { return };
+        // a character at the caret is typing: selecting first would close the list
+        // of a combo box, as a click in the field does
+        let (value, at) = field(s, node);
+        let here = s.ui.focus() == Some(node) && at.is_some_and(|(a, c)| (a.min(c), a.max(c)) == (byte(&value, from), byte(&value, to)));
+        let mut chars = text.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) if here && !s.ui.wants_paste() => _ = s.ui.type_char(c),
+            _ if here || select(s, node, from, to) => s.ui.paste(&text),
+            _ => {}
         }
     });
 }
 
-/// The accessibility tree as JSON lines; its length.
+/// Anchor and caret of a field in UTF-16 units, or -1 in what is not one.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_caret(id: usize, line: usize) -> *const [i32; 2] {
+    let at = stage(id, |s| {
+        let node = s.nodes.get(line)?.id;
+        let (value, at) = field(s, node);
+        at.map(|(a, c)| [units(&value, a), units(&value, c)])
+    });
+    page(|p| {
+        p.caret = at.unwrap_or([-1; 2]);
+        &raw const p.caret
+    })
+}
+
+/// The font of the text of a field: size in 1/64 of a pixel, weight and faces,
+/// with a tab between them; the length.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_font(id: usize) -> usize {
+    page(|p| {
+        p.out.clear();
+        if let Some(Some(s)) = p.stages.get(id) {
+            let look = s.ui.env.style.text(TextRole::Body);
+            _ = write!(p.out, "{}\t{}\t{}", s.ui.env.scale().px64(look.size), look.weight, look.faces.join(","));
+        }
+        p.out.len()
+    })
+}
+
+/// The text of a field, and its anchor and caret in bytes.
+fn field(s: &mut Stage, node: NodeId) -> (String, Option<(usize, usize)>) {
+    let value = s.ui.access().into_iter().find(|n| n.id == node && n.item.is_none()).and_then(|n| n.access.value).unwrap_or_default();
+    let at = s.ui.access_text(node).map(|t| (t.anchor.min(value.len()), t.caret.min(value.len())));
+    (value, at)
+}
+
+fn select(s: &mut Stage, node: NodeId, anchor: usize, caret: usize) -> bool {
+    let value = field(s, node).0;
+    s.ui.access_do(node, None, AccessAction::Select(byte(&value, anchor), byte(&value, caret)))
+}
+
+/// The byte at a position in UTF-16 units; inside a pair, the start of it.
+fn byte(text: &str, unit: usize) -> usize {
+    let mut n = 0;
+    for (at, c) in text.char_indices() {
+        n += c.len_utf16();
+        if n > unit {
+            return at;
+        }
+    }
+    text.len()
+}
+
+fn units(text: &str, byte: usize) -> i32 {
+    text.char_indices().take_while(|(at, _)| *at < byte).map(|(_, c)| c.len_utf16() as i32).sum()
+}
+
+/// The accessibility tree as JSON, a line for each node; its length. What is not
+/// told is what [`Access::default`] has.
+///
+/// `node` and `item` name a line while it exists. A component that Tab stops at
+/// has `stop`; one that opened something has in `opens` the node of it. A field
+/// has `text`: left, top and height of its first line, and then where each of
+/// the others begins, in UTF-16 units.
 #[unsafe(no_mangle)]
 pub extern "C" fn uui_access(id: usize) -> usize {
     page(|p| {
-        let Page { stages, out, .. } = p;
+        let Page { stages, out, numbers, number, .. } = p;
         out.clear();
         out.push('[');
         if let Some(Some(s)) = stages.get_mut(id) {
-            for (i, n) in s.describe().iter().enumerate() {
-                let (a, r) = (&n.access, n.rect);
-                _ = write!(out, "{}{{\"depth\":{},\"rect\":[{},{},{},{}],\"focused\":{}", if i > 0 { "," } else { "" }, n.depth, r[0], r[1], r[2], r[3], n.focused);
-                out.push_str(",\"role\":");
-                quote(out, role(a.role));
-                out.push_str(",\"name\":");
-                quote(out, &a.name);
-                if let Some(value) = &a.value {
-                    out.push_str(",\"value\":");
-                    quote(out, value);
+            s.describe();
+            let stops = s.ui.tab_order();
+            let mut number = |node| {
+                *numbers.entry((id, node)).or_insert_with(|| {
+                    *number += 1;
+                    *number
+                })
+            };
+            for (i, n) in s.nodes.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
                 }
-                if let Some((now, min, max)) = a.range {
-                    _ = write!(out, ",\"range\":[{now},{min},{max}]");
-                }
-                if let Some(c) = a.checked {
-                    out.push_str(match c {
-                        Checked::Off => ",\"checked\":\"false\"",
-                        Checked::On => ",\"checked\":\"true\"",
-                        Checked::Mixed => ",\"checked\":\"mixed\"",
-                    });
-                }
-                for (key, value) in [("selected", a.selected), ("expanded", a.expanded), ("disabled", a.disabled.then_some(true))] {
-                    if let Some(on) = value {
-                        _ = write!(out, ",\"{key}\":{on}");
+                _ = write!(out, "{{\"node\":{},\"depth\":{},\"rect\":", number(n.id), n.depth);
+                rect(out, n.rect);
+                told(out, n);
+                if n.item.is_none() {
+                    if stops.contains(&n.id) {
+                        out.push_str(",\"stop\":true");
                     }
-                }
-                if let Some(item) = a.active_item {
-                    _ = write!(out, ",\"active\":{item}");
-                }
-                if let Some(item) = n.item {
-                    _ = write!(out, ",\"item\":{item}");
-                }
-                if let Some((at, of)) = a.position {
-                    _ = write!(out, ",\"position\":[{at},{of}]");
+                    if let Some(layer) = s.ui.owned_layer(n.id) {
+                        _ = write!(out, ",\"opens\":{}", number(layer));
+                    }
+                    if let Some(t) = s.ui.access_text(n.id)
+                        && let Some(l) = t.lines.first()
+                    {
+                        let value = n.access.value.as_deref().unwrap_or_default();
+                        _ = write!(out, ",\"text\":[{},{},{}", l.rect[0], l.rect[1], l.rect[3] - l.rect[1]);
+                        t.lines[1..].iter().for_each(|l| _ = write!(out, ",{}", units(value, l.start)));
+                        out.push(']');
+                    }
                 }
                 out.push('}');
             }
@@ -436,7 +535,69 @@ pub extern "C" fn uui_access(id: usize) -> usize {
     })
 }
 
-/// The ARIA role.
+fn rect(out: &mut String, r: Rect) {
+    _ = write!(out, "[{},{},{},{}]", r[0], r[1], r[2], r[3]);
+}
+
+/// The data of a node, as members of a JSON object.
+fn told(out: &mut String, n: &AccessNode) {
+    // without `..`, so that a new member of the contract is not forgotten here
+    let Access {
+        role: r, name, value, range, checked, selected, disabled, active_item, position, expanded, description, invalid, required, read_only, multiline,
+        password, placeholder, level, popup, shortcut, multiselect, vertical, sorted, cell, live, current, modal,
+    } = &n.access;
+    let live = live.map(|l| match l {
+        Live::Polite => "polite",
+        Live::Assertive => "assertive",
+    });
+    let popup = popup.map(|p| match p {
+        Popup::Menu => "menu",
+        Popup::List => "listbox",
+        Popup::Dialog => "dialog",
+    });
+    let checked = checked.map(|c| match c {
+        Checked::Off => "false",
+        Checked::On => "true",
+        Checked::Mixed => "mixed",
+    });
+    let some = |text: &'_ String| (!text.is_empty()).then(|| text.clone());
+    let texts = [
+        ("role", some(&role(*r).into())), ("name", some(name)), ("value", value.clone()), ("description", some(description)), ("placeholder", some(placeholder)),
+        ("shortcut", some(shortcut)), ("checked", checked.map(String::from)), ("popup", popup.map(String::from)), ("live", live.map(String::from)),
+    ];
+    for (key, value) in texts {
+        if let Some(value) = value {
+            _ = write!(out, ",\"{key}\":");
+            quote(out, &value);
+        }
+    }
+    let flag = |on: &bool| on.then_some(true);
+    let flags = [
+        ("selected", *selected), ("expanded", *expanded), ("vertical", *vertical), ("sorted", *sorted), ("focused", flag(&n.focused)), ("disabled", flag(disabled)),
+        ("invalid", flag(invalid)), ("required", flag(required)), ("readonly", flag(read_only)), ("multiline", flag(multiline)), ("password", flag(password)),
+        ("multiselect", flag(multiselect)), ("current", flag(current)), ("modal", flag(modal)),
+    ];
+    for (key, value) in flags {
+        if let Some(on) = value {
+            _ = write!(out, ",\"{key}\":{on}");
+        }
+    }
+    for (key, value) in [("active", *active_item), ("item", n.item), ("level", level.map(|l| l as usize))] {
+        if let Some(value) = value {
+            _ = write!(out, ",\"{key}\":{value}");
+        }
+    }
+    for (key, pair) in [("position", position), ("cell", cell)] {
+        if let Some((a, b)) = pair {
+            _ = write!(out, ",\"{key}\":[{a},{b}]");
+        }
+    }
+    if let Some((now, min, max)) = range {
+        _ = write!(out, ",\"range\":[{now},{min},{max}]");
+    }
+}
+
+/// The ARIA role, before what the page makes of it by what is around it.
 fn role(role: Role) -> &'static str {
     match role {
         Role::None | Role::Text => "",
@@ -450,6 +611,7 @@ fn role(role: Role) -> &'static str {
         Role::TextField => "textbox",
         Role::SearchField => "searchbox",
         Role::ComboBox => "combobox",
+        Role::SpinButton => "spinbutton",
         Role::List => "listbox",
         Role::ListItem => "option",
         Role::Tree => "tree",
@@ -463,12 +625,30 @@ fn role(role: Role) -> &'static str {
         Role::Dialog => "dialog",
         Role::Tooltip => "tooltip",
         Role::Status => "status",
+        Role::Alert => "alert",
         Role::Navigation => "navigation",
         Role::ToolBar => "toolbar",
         Role::Table => "table",
         Role::Grid => "grid",
+        Role::Row => "row",
+        Role::Cell => "cell",
+        Role::ColumnHeader => "columnheader",
+        Role::Link => "link",
         Role::Separator => "separator",
         Role::Image => "img",
-        _ => "group",
+        // ARIA has no window: its `window` role is abstract
+        Role::Group | Role::Window => "group",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_go_between_bytes_and_units() {
+        let text = "aé😀b";
+        assert_eq!([0, 1, 2, 3, 4, 5, 9].map(|u| byte(text, u)), [0, 1, 3, 3, 7, 8, 8]);
+        assert_eq!([0, 1, 3, 7, 8].map(|b| units(text, b)), [0, 1, 2, 4, 5]);
     }
 }

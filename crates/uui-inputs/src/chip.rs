@@ -11,7 +11,7 @@ use uui_core::shape::{contains, intersect};
 use uui_core::{Button as Pointer, *};
 
 use crate::edit::Editor;
-use crate::field::{Blink, Frame, Line, byte_at, caret_rect, scroll_for, x_of};
+use crate::field::{Blink, Frame, Line, access_line, byte_at, caret_rect, scroll_for, x_of};
 
 /// Places of the pieces of a chip.
 struct Pieces {
@@ -192,6 +192,12 @@ impl Widget for Chip {
     fn access(&self) -> Access {
         Access { checked: self.checked.map(Checked::from), ..Access::new(Role::Button, &self.text) }
     }
+
+    fn access_in(&self, env: &Env) -> Access {
+        // a button is read as a single thing: the mark cannot be one more
+        let description = if self.removable { env.words.delete_removes.clone() } else { String::new() };
+        Access { description, ..self.access() }
+    }
 }
 
 /// Smallest width left for typing beside the chips, in logical pixels.
@@ -235,6 +241,20 @@ impl ChipField {
     /// A line below the field.
     pub fn helper(mut self, text: &str) -> ChipField {
         self.frame.helper = text.into();
+        self
+    }
+
+    /// What a screen reader says in place of the label: for a field whose
+    /// visible name is elsewhere.
+    pub fn named(mut self, name: &str) -> ChipField {
+        self.frame.name = name.into();
+        self
+    }
+
+    /// It has to be filled. Assistive technology is told; the label says it to
+    /// the others, in the way of the app.
+    pub fn required(mut self) -> ChipField {
+        self.frame.required = true;
         self
     }
 
@@ -441,14 +461,29 @@ impl Widget for ChipField {
                 self.blink.restart(cx);
                 true
             }
-            Event::Item(i) => {
-                self.remove(cx, i);
+            // a chip, or the mark that removes it
+            Event::Item(i) if i >= self.chips.len() => {
+                self.remove(cx, i - self.chips.len());
+                true
+            }
+            Event::Item(i) | Event::Access(Some(i), AccessAction::Focus) if i < self.chips.len() => {
+                self.at = Some(i);
+                self.blink.restart(cx);
+                true
+            }
+            Event::Access(None, AccessAction::Select(anchor, caret)) => {
+                self.at = None;
+                self.editor.select(anchor, caret);
+                self.follow(cx.env, cx.rect);
+                self.blink.restart(cx);
                 true
             }
             Event::Focus(on) => {
                 if on {
                     self.blink.restart(cx);
+                    self.follow(cx.env, cx.rect);
                 } else {
+                    self.scroll = 0;
                     self.at = None;
                     self.dragging = false;
                     self.blink.stop();
@@ -474,24 +509,31 @@ impl Widget for ChipField {
     }
 
     fn access(&self) -> Access {
-        let mut a = Access::new(Role::TextField, &self.frame.name());
-        a.value = Some(self.editor.text().into());
-        a.active_item = self.at;
-        a
+        Access { active_item: self.at, ..self.frame.text_access(Role::TextField, self.editor.text(), "") }
+    }
+
+    fn access_text(&self, env: &mut Env, r: Rect) -> Option<AccessText> {
+        let (input, text) = (self.places(env, r).1, self.editor.text());
+        let ((from, to), caret) = (self.editor.selection(), self.editor.caret());
+        // with the keyboard on a chip the text is shown from its start
+        let scroll = if self.at.is_none() { self.scroll } else { 0 };
+        let line = access_line(env, text, (0, text.len()), input[0] - scroll, (input[1], input[3]));
+        Some(AccessText { anchor: if caret == from { to } else { from }, caret, lines: alloc::vec![line] })
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
-        let n = self.chips.len() as u32;
-        self.places(env, r)
-            .0
-            .into_iter()
-            .zip(&self.chips)
-            .enumerate()
-            .map(|(index, (rect, text))| {
-                let mut access = Access::new(Role::ListItem, text);
-                access.position = Some((index as u32 + 1, n));
-                AccessItem { index, rect, access }
-            })
-            .collect()
+        let n = self.chips.len();
+        let mut out = Vec::with_capacity(2 * n);
+        for (index, (rect, text)) in self.places(env, r).0.into_iter().zip(&self.chips).enumerate() {
+            let mut access = Access::new(Role::ListItem, text);
+            access.position = Some((index as u32 + 1, n as u32));
+            access.description = env.words.delete_removes.clone();
+            out.push(AccessItem { index, rect, depth: 0, access });
+            if let Some(rect) = pieces(env, rect, false, true).remove {
+                let access = Access { description: text.clone(), ..Access::new(Role::Button, &env.words.remove) };
+                out.push(AccessItem { index: n + index, rect, depth: 1, access });
+            }
+        }
+        out
     }
 }

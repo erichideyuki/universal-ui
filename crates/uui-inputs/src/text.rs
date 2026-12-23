@@ -3,14 +3,15 @@
 //! One-line fields: text, search and number (WAI-ARIA "textbox", "searchbox"
 //! and "spinbutton" patterns).
 
-use alloc::format;
+use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 use uui_controls::{Icon, draw_icon};
 use uui_core::{Button as Pointer, shape::contains, *};
 
 use crate::edit::{Edited, Editor};
-use crate::field::{Blink, Frame, Line, byte_at, caret_rect, scroll_for, x_of};
+use crate::field::{Blink, Frame, Line, access_line, byte_at, caret_rect, scroll_for, x_of};
 
 /// Character shown for each one of a password.
 const BULLET: char = '•';
@@ -83,6 +84,20 @@ impl TextField {
         self
     }
 
+    /// What a screen reader says in place of the label: for a field whose
+    /// visible name is elsewhere.
+    pub fn named(mut self, name: &str) -> TextField {
+        self.frame.name = name.into();
+        self
+    }
+
+    /// It has to be filled. Assistive technology is told; the label says it to
+    /// the others, in the way of the app.
+    pub fn required(mut self) -> TextField {
+        self.frame.required = true;
+        self
+    }
+
     /// Hides the characters; copy and cut do nothing.
     pub fn password(mut self) -> TextField {
         self.password = true;
@@ -127,7 +142,8 @@ impl TextField {
     }
 
     /// A button at the end of the box; the owner asks [`TextField::hits_trailing`].
-    /// Alone, the field emits [`Action::Click`] when it is pressed.
+    /// Alone, the field emits [`Action::Click`] when it is pressed, or with
+    /// Alt+Down.
     pub fn trailing(mut self, icon: Icon, name: &str) -> TextField {
         self.trailing = Some((icon, name.into()));
         self
@@ -206,8 +222,8 @@ impl TextField {
     }
 
     /// The text as painted, and a byte position of the text in it.
-    fn shown(&self) -> String {
-        if self.password { self.editor.text().chars().map(|_| BULLET).collect() } else { self.editor.text().into() }
+    fn shown(&self) -> Cow<'_, str> {
+        if self.password { Cow::Owned(self.editor.text().chars().map(|_| BULLET).collect()) } else { Cow::Borrowed(self.editor.text()) }
     }
 
     fn to_shown(&self, at: usize) -> usize {
@@ -354,6 +370,10 @@ impl Widget for TextField {
                 self.dragging = false;
                 true
             }
+            Event::Key(Key::Down, mods) if mods.alt && self.trailing.is_some() => {
+                cx.emit(Action::Click);
+                true
+            }
             Event::Key(key, mods) => match self.editor.key(cx, key, mods, self.read_only, self.password) {
                 Some(edited) => {
                     self.done(cx, edited);
@@ -384,6 +404,15 @@ impl Widget for TextField {
                 self.blink.tick(cx, caret);
                 true
             }
+            Event::Access(None, AccessAction::Select(anchor, caret)) => {
+                self.editor.select(self.typed_position(anchor), self.typed_position(caret));
+                self.done(cx, Edited::Moved);
+                true
+            }
+            Event::Item(0) if self.trailing.is_some() => {
+                cx.emit(Action::Click);
+                true
+            }
             _ => false,
         }
     }
@@ -395,12 +424,22 @@ impl Widget for TextField {
     }
 
     fn access(&self) -> Access {
-        let mut a = Access::new(Role::TextField, &self.frame.name());
-        if self.frame.label.is_empty() {
-            a.name = self.placeholder.clone();
-        }
-        a.value = Some(if self.password { self.shown() } else { self.value().into() });
-        a
+        let a = self.frame.text_access(Role::TextField, &self.shown(), &self.placeholder);
+        Access { read_only: self.read_only, password: self.password, ..a }
+    }
+
+    fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
+        let Some(((_, name), rect)) = self.trailing.as_ref().zip(self.trailing_rect(env, r)) else { return Vec::new() };
+        alloc::vec![AccessItem { index: 0, rect, depth: 0, access: Access::new(Role::Button, name) }]
+    }
+
+    fn access_text(&self, env: &mut Env, r: Rect) -> Option<AccessText> {
+        let (area, shown) = (self.area(env, r), self.shown());
+        let (from, to) = self.editor.selection();
+        let caret = self.to_shown(self.editor.caret());
+        let anchor = self.to_shown(if self.editor.caret() == from { to } else { from });
+        let line = access_line(env, &shown, (0, shown.len()), area[0] - self.scroll, (area[1], area[3]));
+        Some(AccessText { anchor, caret, lines: alloc::vec![line] })
     }
 }
 
@@ -446,7 +485,7 @@ impl SearchField {
 
     /// The clear button is there only when there is something to clear.
     fn sync(&mut self) {
-        self.field.trailing = (!self.field.value().is_empty()).then(|| (Icon::Close, "Clear".into()));
+        self.field.trailing = (!self.field.value().is_empty()).then(|| (Icon::Close, String::new()));
         if self.field.trailing.is_none() {
             self.field.over = false;
         }
@@ -483,10 +522,16 @@ impl Widget for SearchField {
                 self.clear(cx);
                 true
             }
+            Event::Item(0) if self.field.trailing.is_some() => {
+                self.clear(cx);
+                true
+            }
             Event::Key(Key::Escape, _) if !self.value().is_empty() => {
                 self.clear(cx);
                 true
             }
+            // the key of the button of a field: here it is Escape
+            Event::Key(Key::Down, mods) if mods.alt => false,
             Event::Key(Key::Enter, _) => {
                 cx.emit(Action::Click);
                 true
@@ -506,6 +551,16 @@ impl Widget for SearchField {
 
     fn access(&self) -> Access {
         Access { role: Role::SearchField, ..self.field.access() }
+    }
+
+    fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
+        let mut items = self.field.access_items(env, r);
+        items.iter_mut().for_each(|i| i.access.name = env.words.clear.clone());
+        items
+    }
+
+    fn access_text(&self, env: &mut Env, r: Rect) -> Option<AccessText> {
+        self.field.access_text(env, r)
     }
 }
 
@@ -561,6 +616,20 @@ impl NumberField {
     /// A line below the field.
     pub fn helper(mut self, text: &str) -> NumberField {
         self.field.frame.helper = text.into();
+        self
+    }
+
+    /// What a screen reader says in place of the label: for a field whose
+    /// visible name is elsewhere.
+    pub fn named(mut self, name: &str) -> NumberField {
+        self.field.frame.name = name.into();
+        self
+    }
+
+    /// It has to be filled. Assistive technology is told; the label says it to
+    /// the others, in the way of the app.
+    pub fn required(mut self) -> NumberField {
+        self.field.frame.required = true;
         self
     }
 
@@ -700,22 +769,35 @@ impl Widget for NumberField {
                 self.commit(cx);
                 self.field.event(cx, event)
             }
+            Event::Access(None, action) if writable && matches!(action, AccessAction::Increase | AccessAction::Decrease | AccessAction::SetValue(_)) => {
+                match action {
+                    AccessAction::Increase => self.add(cx, self.step),
+                    AccessAction::Decrease => self.add(cx, -self.step),
+                    AccessAction::SetValue(v) => self.put(cx, v),
+                    _ => {}
+                }
+                true
+            }
             Event::Text(c) if !(c.is_ascii_digit() || c == '-' && self.min < 0) => true,
             _ => self.field.event(cx, event),
         }
     }
 
     fn paste(&mut self, cx: &mut EventCx<'_>, text: &str) {
-        let text = text.trim();
-        if text.parse::<i64>().is_ok() {
-            self.field.paste(cx, text);
+        // nothing in place of the selection is a deletion; only spaces are not
+        let number = text.trim();
+        if text.is_empty() || number.parse::<i64>().is_ok() {
+            self.field.paste(cx, number);
         }
     }
 
     fn access(&self) -> Access {
-        // there is no spin button role: a text field whose value is the number
-        let mut a = self.field.access();
-        a.value = Some(format!("{}", self.value));
-        a
+        // the value is what is typed, for the caret to be followed in it; the
+        // number taken is in the range
+        Access { role: Role::SpinButton, range: Some((self.value, self.min, self.max)), ..self.field.access() }
+    }
+
+    fn access_text(&self, env: &mut Env, r: Rect) -> Option<AccessText> {
+        self.field.access_text(env, r)
     }
 }

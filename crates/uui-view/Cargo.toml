@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-view"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0 AND Apache-2.0"
+publish = false
+description = "Chained styles of universal-ui: boxes styled in the code, with the names of Tailwind and GPUI"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-controls = { path = "../uui-controls" }
+
+[dev-dependencies]
+uui-render-soft = { path = "../uui-render-soft" }
+uui-testkit = { path = "../uui-testkit" }
+uui-theme-era = { path = "../uui-theme-era" }
+uui-theme-material = { path = "../uui-theme-material" }

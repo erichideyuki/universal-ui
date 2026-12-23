@@ -3,6 +3,7 @@
 //! Input, component events and accessibility data.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use crate::{NodeId, Rect};
 
@@ -121,6 +122,10 @@ pub enum Event {
     Reveal(Rect),
     /// Assistive technology activated an item of `Widget::access_items`.
     Item(usize),
+    /// Assistive technology asks for something else, of the component (`None`)
+    /// or of one of its items. A component answers true only to what it did;
+    /// see [`crate::Ui::access_do`] for what the tree does by itself.
+    Access(Option<usize>, AccessAction),
     /// Something happened in a layer this widget opened; `Action::Dismiss`
     /// when it was closed from outside.
     Layer(Action),
@@ -195,6 +200,89 @@ pub enum Role {
     Group,
     Separator,
     Image,
+    /// A row of a [`Role::Table`] or [`Role::Grid`]; its cells come after it,
+    /// one level deeper.
+    Row,
+    Cell,
+    ColumnHeader,
+    /// A number typed or stepped.
+    SpinButton,
+    Link,
+    /// A message that appeared by itself and has to be told at once.
+    Alert,
+    /// A window with a title bar.
+    Window,
+}
+
+/// What opens from a component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Popup {
+    /// A menu.
+    Menu,
+    /// A list of values.
+    List,
+    /// A dialog, or something as rich, such as a calendar.
+    Dialog,
+}
+
+/// How a change of a component that does not have the focus is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Live {
+    /// When the user is idle.
+    Polite,
+    /// At once.
+    Assertive,
+}
+
+/// What assistive technology asks of a component, besides pressing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessAction {
+    /// Take the keyboard focus; of an item, become the current one without
+    /// being chosen, where the component can tell the two apart.
+    Focus,
+    /// Press it, or choose the item: what a click does.
+    Activate,
+    /// One step up.
+    Increase,
+    /// One step down.
+    Decrease,
+    /// A new number, in the units of [`Access::range`].
+    SetValue(i32),
+    /// Caret and selection of a text: the anchor and the caret, as byte
+    /// positions in [`Access::value`].
+    Select(usize, usize),
+    /// Open it: a list, a menu, a branch, a section.
+    Expand,
+    /// Close it.
+    Collapse,
+    /// Scroll until it is seen.
+    Reveal,
+}
+
+/// Text of a field as it is on the screen, for a screen reader to follow the
+/// caret. Positions are bytes of [`Access::value`], which for a password is the
+/// string of bullets.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccessText {
+    /// Where the selection began; the same as the caret when there is none.
+    pub anchor: usize,
+    /// The caret.
+    pub caret: usize,
+    /// The lines as wrapped; at least one.
+    pub lines: Vec<AccessLine>,
+}
+
+/// A line of an [`AccessText`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccessLine {
+    /// First byte.
+    pub start: usize,
+    /// One after the last, a line break included.
+    pub end: usize,
+    /// Its rectangle; it may be scrolled out of the field.
+    pub rect: Rect,
+    /// Left edge of each character and, last, the right edge of the last one.
+    pub edges: Vec<i32>,
 }
 
 /// State of a check box.
@@ -222,6 +310,9 @@ pub struct AccessItem {
     pub index: usize,
     /// Its rectangle.
     pub rect: Rect,
+    /// Levels below the first items of the component: 0, or 1 for the cells of
+    /// the row before them.
+    pub depth: usize,
     /// Its data.
     pub access: Access,
 }
@@ -237,7 +328,7 @@ pub struct AccessNode {
     pub depth: usize,
     /// Its rectangle.
     pub rect: Rect,
-    /// It has the focus.
+    /// It has the focus, or holds the keyboard as a layer with nothing to focus.
     pub focused: bool,
     /// Its data.
     pub access: Access,
@@ -266,6 +357,42 @@ pub struct Access {
     pub position: Option<(u32, u32)>,
     /// Expanded, collapsed, or `None` when it cannot expand.
     pub expanded: Option<bool>,
+    /// What the name does not say: the helper text, the message of a dialog, the
+    /// reason of an error.
+    pub description: String,
+    /// The value is not accepted; [`Access::description`] says why.
+    pub invalid: bool,
+    /// It has to be filled.
+    pub required: bool,
+    /// It can be read and copied, not changed.
+    pub read_only: bool,
+    /// A text with several lines.
+    pub multiline: bool,
+    /// A text that is not shown.
+    pub password: bool,
+    /// Text shown while it is empty.
+    pub placeholder: String,
+    /// Level in a tree, from 1; of a heading, 1 to 6.
+    pub level: Option<u32>,
+    /// What opens from it.
+    pub popup: Option<Popup>,
+    /// The keys that activate it, as shown: `Ctrl+S`.
+    pub shortcut: String,
+    /// Several of its items can be chosen at once.
+    pub multiselect: bool,
+    /// Its items, or its range, go from top to bottom.
+    pub vertical: Option<bool>,
+    /// Direction of the order of a column: ascending or not.
+    pub sorted: Option<bool>,
+    /// Row and column of a cell, from 1; of a table, how many there are. Row 0
+    /// is the header.
+    pub cell: Option<(u32, u32)>,
+    /// Its changes are told.
+    pub live: Option<Live>,
+    /// It is the current page or level among its siblings.
+    pub current: bool,
+    /// It keeps everything outside it from being used.
+    pub modal: bool,
 }
 
 impl Access {

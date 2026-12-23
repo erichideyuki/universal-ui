@@ -10,6 +10,8 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | Select | WAI-ARIA APG, "Combobox" pattern, select-only example |
 | ComboBox: arrows wrap, Alt+Down, Enter, Escape closes then clears | WAI-ARIA APG, "Combobox" pattern, list autocomplete |
 | NumberField: arrows, Page keys, Home, End | WAI-ARIA APG, "Spinbutton" pattern |
+| name, description, invalid, required, read only, placeholder told apart | WAI-ARIA 1.2, `aria-describedby`, `aria-invalid`, `aria-required`, `aria-readonly`, `aria-placeholder` (https://www.w3.org/TR/wai-aria-1.2/#state_prop_def) |
+| ComboBox: the focus stays in the field, the active option is in its list | WAI-ARIA APG, "Combobox" pattern (https://www.w3.org/WAI/ARIA/apg/patterns/combobox/) |
 | ChipField: Enter adds, Backspace at the start removes the last | behaviour of `universal-material` `chip-field` (read, not copied) |
 | type-ahead with a 1000 ms pause, one letter moves on | behaviour of `universal-material` `select` (read, not copied) |
 | editing keys (word jumps with Ctrl, Shift extends, Ctrl+A/C/X/V), double and triple click | common desktop editing; no source document |
@@ -42,10 +44,19 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | NumberField: the two spin buttons are equal halves, and the middle of the box parts them for the pointer | |
 | TextArea: a change paints only the lines that look different | |
 | ComboBox: prefix match ignoring case, no inline completion; `restricted` puts the last exact match back or clears | |
+| without a label the placeholder is the name, and is not told as a placeholder | |
+| NumberField: the value told is the text typed, for the caret to be followed; the number taken is in the range | |
+| NumberField: an empty text put in place of the selection deletes it, as a browser does; other text that is not a number is refused | |
+| a button at the end of a TextField answers Alt+Down too, the key that opens the calendar of a DateField | |
+| ChipField: a chip activated by assistive technology becomes the current one; the button after it removes it | |
+| Chip that can be removed: a button has nothing inside, so its description tells the key | |
+| a required field is told, not drawn: the mark in the label is the app's | |
+| activating a Select or a ComboBox opens it; a DateField only takes the focus | |
 | Chip: a chosen filter shows a check mark in the place of its icon; padding `Size::Gap`, inner gap half of it | |
 | ChipField: Left at the start walks into the chips; smallest typing room | 60 |
-| SegmentedButton: equal widths; with `multiple`, arrows move and Space toggles | |
+| SegmentedButton: equal widths; with `multiple`, arrows move and Space toggles; in a single choice, to give the focus to a segment is to choose it | |
 
 ## Prior knowledge, to be replaced
 
 None known.
+- The text of a field is measured for a caret or a selection only when there is one, and is not copied to be painted (2026-12-23, ours).

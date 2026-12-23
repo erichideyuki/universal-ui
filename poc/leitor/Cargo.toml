@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-poc-leitor"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "The documentation examples in a window of Windows, to test with a screen reader"
+
+[[bin]]
+name = "leitor"
+path = "src/main.rs"
+
+[dependencies]
+uui-controls = { path = "../../crates/uui-controls" }
+uui-core = { path = "../../crates/uui-core" }
+uui-docs = { path = "../../crates/uui-docs" }
+uui-inputs = { path = "../../crates/uui-inputs" }
+uui-navigation = { path = "../../crates/uui-navigation" }
+uui-overlays = { path = "../../crates/uui-overlays" }
+uui-platform-win32 = { path = "../../crates/uui-platform-win32" }
+uui-scene = { path = "../../crates/uui-scene" }
+uui-text-gdi = { path = "../../crates/uui-text-gdi" }
+
+[profile.release]
+opt-level = 2
+panic = "abort"
+
+[workspace]

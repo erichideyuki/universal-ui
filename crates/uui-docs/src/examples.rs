@@ -83,6 +83,11 @@ examples! {
         part groups, "Group box", (720, 0), "Settings that belong together.";
         part expanders, "Expanders", (720, 300), "Opening one closes the others.";
     }
+    "Styling" {
+        part view_cards, "A list of cards", (720, 0), "Boxes styled in the code, with the names of Tailwind. The round mark follows the pointer over its card.";
+        part view_plans, "Plans", (720, 0), "The cards are the theme's own; the contents are boxes, texts and components together. They have one height, and wrap.";
+        part view_toolbar, "A bar that follows the window", (720, 0), "In a row from 640 pixels on, and one part below the other in a narrower window.";
+    }
     "Text and selection" {
         part text_fields, "Text fields", (720, 0), "Caret, selection, clipboard, helper and error text. Type an address without an @ to see the error.";
         part text_areas, "Text area", (720, 0), "Several lines.";
@@ -103,7 +108,7 @@ examples! {
     "Overlays" {
         part menus, "Menus", (720, 380), "Submenus, check marks, shortcuts and disabled entries. The square button is the overflow menu.";
         part dialogs, "Dialogs", (720, 320), "The shape gives the order and the arrangement of the buttons. It is data: the app, or the host, chooses it.";
-        part snackbars, "Snackbar", (720, 180), "Goes away by itself, or with its action.";
+        part snackbars, "Snackbar", (720, 180), "With an action, it stays until it is dismissed. Tab goes to it, and Escape closes it.";
     }
     "Windows" {
         window window, "Window", (720, 420), "The frame, the title bar and the window buttons come from the frame theme; the rest, from the theme of the controls.";

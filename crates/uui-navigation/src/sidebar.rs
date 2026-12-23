@@ -313,24 +313,37 @@ impl Nav {
     /// `parent` gives the parent of an item in a bar with levels, whose items
     /// are those of a tree.
     fn accessible(&self, rect: Places<'_>, view: Rect, parent: Option<&dyn Fn(usize) -> Option<usize>>) -> Vec<AccessItem> {
-        let told = |i: &usize| !self.items[*i].is_title() && !is_empty(rect(*i));
+        let shown = |i: &usize| !is_empty(rect(*i));
+        // a title is not one of those that are counted
+        let told = |i: &usize| !self.items[*i].is_title() && shown(i);
         let mut out = Vec::new();
-        for index in (0..self.items.len()).filter(told) {
-            let shown = intersect(rect(index), view);
-            if is_empty(shown) {
+        for index in (0..self.items.len()).filter(shown) {
+            let at = intersect(rect(index), view);
+            // one out of view takes Focus and Reveal by its index
+            if is_empty(at) {
                 continue;
             }
             let t = &self.items[index];
+            let level = parent.map(|p| core::iter::successors(Some(index), |i| p(*i)).count() as u32);
+            if t.is_title() {
+                // a tree only has rows, and nothing can be done with this one
+                let access = Access { level, disabled: parent.is_some(), ..Access::new(if parent.is_some() { Role::TreeItem } else { Role::Heading }, &t.label) };
+                out.push(AccessItem { index, rect: at, depth: 0, access });
+                continue;
+            }
             let sibling = |i: &usize| parent.is_none_or(|p| p(*i) == p(index));
             let place = (0..=index).filter(told).filter(sibling).count() as u32;
             let total = place + (index + 1..self.items.len()).filter(told).filter(sibling).count() as u32;
-            let mut access = Access::new(if parent.is_some() { Role::TreeItem } else { Role::ListItem }, &t.label);
-            access.selected = (!t.section).then_some(self.selected == Some(index));
+            let mut access = Access::new(if parent.is_some() { Role::TreeItem } else { Role::Link }, &t.label);
+            access.current = self.selected == Some(index);
+            access.selected = (!t.section).then_some(access.current);
             access.disabled = !t.enabled;
-            access.value = t.badge.clone().or_else(|| t.count.clone());
+            let more: Vec<&str> = t.badge.iter().chain(&t.count).map(|s| &**s).collect();
+            access.description = more.join(", ");
+            access.level = level;
             access.position = Some((place, total));
             access.expanded = t.expanded.filter(|_| parent.is_some());
-            out.push(AccessItem { index, rect: shown, access });
+            out.push(AccessItem { index, rect: at, depth: 0, access });
         }
         out
     }
@@ -339,7 +352,7 @@ impl Nav {
 /// The badge component itself, in the middle of a place.
 fn badge_in(cx: &mut Paint<'_>, text: &str, rect: Rect) {
     let state = cx.state.at_rest();
-    Badge::new(text).paint(&mut Paint { target: &mut *cx.target, env: &mut *cx.env, rect, child_rects: &[], state, focused: false });
+    Badge::new(text).paint(&mut Paint { target: &mut *cx.target, env: &mut *cx.env, rect, child_rects: &[], state, focused: false, inherited: cx.inherited });
 }
 
 /// The mark of an item that folds, in the middle of a place: the expand mark of
@@ -662,6 +675,22 @@ impl Widget for SideBar {
                 self.fold_key(cx, &plan, &rect, key == Key::Right);
                 return true;
             }
+            Event::Access(Some(i), what) if !is_empty(rect(i)) => {
+                match what {
+                    AccessAction::Focus if self.nav.can(&rect, i) => {
+                        self.nav.go(cx, &rect, i);
+                        self.show(cx, &plan, i);
+                    }
+                    AccessAction::Expand | AccessAction::Collapse if plan.tree && self.nav.items[i].can() && self.nav.items[i].expanded.is_some() => {
+                        if self.nav.items[i].expanded != Some(what == AccessAction::Expand) {
+                            self.fold(cx, i);
+                        }
+                    }
+                    AccessAction::Reveal => self.show(cx, &plan, i),
+                    _ => return false,
+                }
+                return true;
+            }
             _ => {}
         }
         match self.nav.event(cx, event, &rect, Key::Down, Key::Up) {
@@ -669,9 +698,7 @@ impl Widget for SideBar {
             Did::Used => {}
             Did::Moved(i) => self.show(cx, &plan, i),
             Did::Chose(i) if self.nav.can(&rect, i) => {
-                // assistive technology has only one action: on the chosen item it folds
-                let again = plan.tree && matches!(event, Event::Item(_)) && self.nav.selected == Some(i) && self.nav.items[i].expanded.is_some();
-                if self.nav.items[i].section || again {
+                if self.nav.items[i].section {
                     self.fold(cx, i);
                 } else {
                     self.nav.choose(cx, &rect, i);
@@ -694,7 +721,7 @@ impl Widget for SideBar {
         let plan = self.plan.last();
         let rect = |i: usize| plan.as_ref().map_or([0, 0, 1, 1], |p| p.rect(0, i));
         let role = if plan.as_ref().is_some_and(|p| p.tree) { Role::Tree } else { Role::Navigation };
-        Access { active_item: self.nav.current(&rect), ..Access::new(role, &self.nav.name) }
+        Access { active_item: self.nav.current(&rect), vertical: Some(true), ..Access::new(role, &self.nav.name) }
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
@@ -770,6 +797,12 @@ impl Widget for NavigationBar {
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let rect = self.places(cx.rect);
+        if let Event::Access(Some(i), AccessAction::Focus) = event
+            && self.nav.can(&rect, i)
+        {
+            self.nav.go(cx, &rect, i);
+            return true;
+        }
         match self.nav.event(cx, event, &rect, Key::Right, Key::Left) {
             Did::Nothing => return false,
             Did::Chose(i) => self.nav.choose(cx, &rect, i),
@@ -787,7 +820,7 @@ impl Widget for NavigationBar {
     }
 
     fn access(&self) -> Access {
-        Access { active_item: self.nav.current(&|_| [0, 0, 1, 1]), ..Access::new(Role::Navigation, &self.nav.name) }
+        Access { active_item: self.nav.current(&self.places([0, 0, 1 << 16, 1])), vertical: Some(false), ..Access::new(Role::Navigation, &self.nav.name) }
     }
 
     fn access_items(&self, _: &mut Env, r: Rect) -> Vec<AccessItem> {

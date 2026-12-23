@@ -204,6 +204,21 @@ impl Widget for Breadcrumb {
         match event {
             Event::Focus(on) => self.focused = on,
             Event::Item(i) => self.run(cx, i),
+            Event::Access(Some(i), what) if stops.contains(&i) => match what {
+                AccessAction::Focus => {
+                    self.go(cx, &stops, i);
+                    if i > 0 {
+                        self.close_menu(cx);
+                    }
+                }
+                AccessAction::Expand if i == 0 => {
+                    if !self.open {
+                        self.run(cx, i);
+                    }
+                }
+                AccessAction::Collapse if i == 0 => self.close_menu(cx),
+                _ => return false,
+            },
             Event::Layer(action) => {
                 self.open = false;
                 self.repaint_place(cx, 0);
@@ -240,7 +255,8 @@ impl Widget for Breadcrumb {
     }
 
     fn access(&self) -> Access {
-        Access { active_item: self.active.or(Some(self.levels.len())), ..Access::new(Role::Navigation, &self.name) }
+        let active_item = self.places.last().and_then(|p| self.current(&Breadcrumb::stops(&p.1)));
+        Access { active_item, vertical: Some(false), ..Access::new(Role::Navigation, &self.name) }
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
@@ -248,11 +264,12 @@ impl Widget for Breadcrumb {
         Breadcrumb::stops(rects)
             .into_iter()
             .map(|index| {
-                let name = if index == 0 { DOTS } else { &self.levels[index - 1] };
-                let mut access = Access::new(Role::Button, name);
-                access.selected = (index == self.levels.len()).then_some(true);
-                access.expanded = (index == 0).then_some(self.open);
-                AccessItem { index, rect: rects[index], access }
+                let access = if index == 0 {
+                    Access { popup: Some(Popup::Menu), expanded: Some(self.open), ..Access::new(Role::Button, &env.words.more) }
+                } else {
+                    Access { current: index == self.levels.len(), ..Access::new(Role::Link, &self.levels[index - 1]) }
+                };
+                AccessItem { index, rect: rects[index], depth: 0, access }
             })
             .collect()
     }

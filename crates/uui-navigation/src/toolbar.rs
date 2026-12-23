@@ -377,6 +377,21 @@ impl Widget for ToolBar {
         match event {
             Event::Focus(on) => self.focused = on,
             Event::Item(i) => self.run(cx, i),
+            Event::Access(Some(i), what) if i < places.rects.len() && self.can(&places, i) => match what {
+                AccessAction::Focus => {
+                    self.go(cx, &places, i);
+                    if i != self.more() {
+                        self.close_menu(cx);
+                    }
+                }
+                AccessAction::Expand if i == self.more() => {
+                    if !self.open {
+                        self.run(cx, i);
+                    }
+                }
+                AccessAction::Collapse if i == self.more() => self.close_menu(cx),
+                _ => return false,
+            },
             Event::Layer(action) => {
                 self.open = false;
                 self.repaint_more(cx);
@@ -414,8 +429,8 @@ impl Widget for ToolBar {
     }
 
     fn access(&self) -> Access {
-        let first = self.items.iter().position(|t| t.enabled && !t.separator);
-        Access { active_item: self.active.or(first), ..Access::new(Role::ToolBar, &self.name) }
+        let active_item = self.places.last().and_then(|p| self.current(&p));
+        Access { active_item, vertical: Some(false), ..Access::new(Role::ToolBar, &self.name) }
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
@@ -423,12 +438,12 @@ impl Widget for ToolBar {
         let shown = places.rects.iter().copied().enumerate().filter(|(i, q)| !is_empty(*q) && self.items.get(*i).is_none_or(|t| !t.separator));
         shown
             .map(|(index, rect)| {
-                let mut access = Access::new(Role::Button, self.items.get(index).map_or("More", |t| &t.label));
+                let mut access = Access::new(Role::Button, self.items.get(index).map_or(&*env.words.more, |t| &t.label));
                 match self.items.get(index) {
                     Some(t) => (access.checked, access.disabled) = (t.checked.map(Checked::from), !t.enabled),
-                    None => access.expanded = Some(self.open),
+                    None => (access.popup, access.expanded) = (Some(Popup::Menu), Some(self.open)),
                 }
-                AccessItem { index, rect, access }
+                AccessItem { index, rect, depth: 0, access }
             })
             .collect()
     }

@@ -4,7 +4,7 @@
 //!
 //! The children of a [`Tabs`] are its panels, one per tab, added with
 //! [`Tabs::add_panel`]; only the selected one is placed, which
-//! hides the others.
+//! hides the others. Each is told as the panel of its tab.
 
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -59,11 +59,26 @@ pub struct Tabs {
     items: Vec<TabItem>,
     selected: usize,
     panels: Vec<NodeId>,
+    /// One area for all the tabs, whose content the app changes.
+    area: bool,
     name: String,
     track: Track,
     typed: Typed,
     focused: bool,
     places: Kept<Vec<Spot>>,
+}
+
+/// What a panel is in for assistive technology: it has the name of its tab.
+struct Panel(String);
+
+impl Widget for Panel {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        cx.children().into_iter().map(|c| cx.child(c, max)).fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)))
+    }
+
+    fn access(&self) -> Access {
+        Access::new(Role::TabPanel, &self.0)
+    }
 }
 
 /// Where a tab goes, and the width of its label.
@@ -96,6 +111,13 @@ impl Tabs {
         self
     }
 
+    /// Draws the panel although there is none: any child added to the tabs is in
+    /// it whatever the tab, and the app changes what it shows.
+    pub fn with_area(mut self) -> Tabs {
+        self.area = true;
+        self
+    }
+
     /// The selected tab.
     pub fn current(&self) -> usize {
         self.selected
@@ -113,11 +135,12 @@ impl Tabs {
 
     /// Adds the panel of the next tab under `tabs`.
     pub fn add_panel(ui: &mut Ui, tabs: NodeId, panel: impl Widget) -> NodeId {
-        let id = ui.add(tabs, panel);
+        let name = ui.get::<Tabs>(tabs).and_then(|t| t.items.get(t.panels.len())).map_or_else(String::new, |t| t.label.clone());
+        let holder = ui.add(tabs, Panel(name));
         if let Some(t) = ui.get_mut::<Tabs>(tabs) {
-            t.panels.push(id);
+            t.panels.push(holder);
         }
-        id
+        ui.add(holder, panel)
     }
 
     /// Text of the labels.
@@ -187,6 +210,11 @@ impl Tabs {
         })
     }
 
+    /// The part of the area inside the frame that the theme paints around it.
+    fn inside(&self, env: &Env, r: Rect) -> Rect {
+        if self.area { env.content(Part::Common(Common::TabPanel), r, State::NONE) } else { r }
+    }
+
     fn choose(&mut self, cx: &mut EventCx<'_>, i: usize) {
         if i != self.selected && self.items.get(i).is_some_and(|t| t.enabled) {
             self.selected = i;
@@ -200,12 +228,14 @@ impl Tabs {
 
 impl Widget for Tabs {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let head = Tabs::height(cx.env) + if self.panels.is_empty() { 0 } else { Tabs::apart(cx.env) };
+        let head = Tabs::height(cx.env) + if self.panels.is_empty() && !self.area { 0 } else { Tabs::apart(cx.env) };
         let strip: i32 = self.items.iter().map(|t| Tabs::natural(cx.env, t).0).sum();
         let (mut w, mut h) = (strip, 0);
+        let frame = self.inside(cx.env, [0; 4]);
+        let around = (frame[0] - frame[2], frame[1] - frame[3]);
         for k in cx.children() {
-            let c = cx.child(k, (max.0, (max.1 - head).max(0)));
-            (w, h) = (w.max(c.0), h.max(c.1));
+            let c = cx.child(k, ((max.0 - around.0).max(0), (max.1 - head - around.1).max(0)));
+            (w, h) = (w.max(c.0 + around.0), h.max(c.1 + around.1));
         }
         (w.min(max.0), head + h)
     }
@@ -216,7 +246,7 @@ impl Widget for Tabs {
         let top = (Tabs::strip(cx.env, r)[3] + Tabs::apart(cx.env)).min(r[3]);
         for child in cx.children() {
             let shown = self.panels.iter().position(|p| *p == child).is_none_or(|i| i == self.selected);
-            cx.place(child, if shown { [r[0], top, r[2], r[3]] } else { [0; 4] });
+            cx.place(child, if shown { self.inside(cx.env, [r[0], top, r[2], r[3]]) } else { [0; 4] });
         }
     }
 
@@ -225,7 +255,7 @@ impl Widget for Tabs {
         let still = cx.state.at_rest();
         let strip = Tabs::strip(cx.env, r);
         let layout = cx.env.style.tabs();
-        if !self.panels.is_empty() {
+        if !self.panels.is_empty() || self.area {
             // an attached tab covers the top line of the panel
             let over = if layout == TabLayout::Attached { cx.env.stroke(1) } else { 0 };
             let top = (strip[3] - over + Tabs::apart(cx.env)).min(r[3]);
@@ -293,6 +323,8 @@ impl Widget for Tabs {
                 return true;
             }
             Event::Item(i) => Some(i),
+            // the tab with the focus is the selected one
+            Event::Access(Some(i), AccessAction::Focus) if i < n && can(i) => Some(i),
             Event::Key(key, m) if self.focused && !(m.ctrl || m.alt || m.meta) => match key_step(key, Key::Left, Key::Right, n, from, can) {
                 None => return false,
                 to => to,
@@ -324,7 +356,7 @@ impl Widget for Tabs {
     }
 
     fn access(&self) -> Access {
-        Access { active_item: Some(self.selected), ..Access::new(Role::TabList, &self.name) }
+        Access { active_item: (!self.items.is_empty()).then_some(self.selected), vertical: Some(false), ..Access::new(Role::TabList, &self.name) }
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
@@ -338,7 +370,7 @@ impl Widget for Tabs {
                 access.selected = Some(index == self.selected);
                 access.disabled = !t.enabled;
                 access.position = Some((index as u32 + 1, total));
-                AccessItem { index, rect, access }
+                AccessItem { index, rect, depth: 0, access }
             })
             .collect()
     }

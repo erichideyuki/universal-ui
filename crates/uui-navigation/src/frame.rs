@@ -439,7 +439,7 @@ impl Widget for WindowFrame {
     }
 
     fn access(&self) -> Access {
-        Access::new(Role::Group, &self.title)
+        Access::new(Role::Window, &self.title)
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
@@ -448,15 +448,17 @@ impl Widget for WindowFrame {
             .into_iter()
             .enumerate()
             .map(|(index, (b, _, rect))| {
+                let words = &env.words;
                 let name = match b {
-                    CaptionButton::Close => "Close",
-                    CaptionButton::Minimize => "Minimize",
-                    CaptionButton::Maximize => "Maximize",
-                    CaptionButton::Restore => "Restore",
-                    CaptionButton::SystemMenu => "System menu",
-                    CaptionButton::Help => "Help",
+                    CaptionButton::Close => &words.close,
+                    CaptionButton::Minimize => &words.minimize,
+                    CaptionButton::Maximize => &words.maximize,
+                    CaptionButton::Restore => &words.restore,
+                    CaptionButton::SystemMenu => &words.system_menu,
+                    CaptionButton::Help => &words.help,
                 };
-                AccessItem { index, rect, access: Access::new(Role::Button, name) }
+                let popup = (b == CaptionButton::SystemMenu).then_some(Popup::Menu);
+                AccessItem { index, rect, depth: 0, access: Access { popup, ..Access::new(Role::Button, name) } }
             })
             .collect()
     }

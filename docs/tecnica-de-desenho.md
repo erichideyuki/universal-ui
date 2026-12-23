@@ -302,7 +302,7 @@ motor.
 
 | motor | host | como rasteriza | observação |
 |---|---|---|---|
-| `uui-text-gdi` | 9x, XP (e reserva em qualquer Windows) | GDI numa DIB section de 1 ou 8 bpp, recortada em máscaras para o cache; ou direto com `ExtTextOutW` quando o renderer é o GDI | Uniscribe (`usp10`) para escrita complexa onde existir. Quais funções `W` de texto o 95 tem: teste na sessão, no host 95; a reserva é a versão `A` com a página de código do host |
+| `uui-text-gdi` | 9x, XP (e reserva em qualquer Windows) | **Feito (2026-12-23):** `TextOutW` numa DIB section de 32 bpp, um glifo por caractere, recortado em máscara A8 para o cache; sem escrita complexa e sem kerning. **Previsto:** direto com `ExtTextOutW` quando o renderer for o GDI | Previsto: Uniscribe (`usp10`) para escrita complexa onde existir. Quais funções `W` de texto o 95 tem: teste na sessão, no host 95; a reserva é a versão `A` com a página de código do host |
 | `uui-text-dwrite` | 7 em diante | análise da sequência de glifos em máscara A8 | sem subpixel: compomos sobre fundos quaisquer |
 | `uui-text-cosmic` | Linux, macOS, outros | cosmic-text com as fontes do host | licença a conferir ao entrar (o projeto declara MIT/Apache-2.0) |
 | `uui-text-bitmap` | o mínimo da época | máscaras A1 pré-rasterizadas | ver abaixo |
@@ -418,6 +418,59 @@ Em paralelo, sem depender dos passos acima:
 - a personalidade precisa do tema já;
 - medir a faixa contra o nativo decide se vale construir o backend GDI;
 - a medição não precisa de layout.
+
+## 7.1 Built and measured: the software renderer (2026-12-23)
+
+**What a host calls.** `uui_render_soft::Bands<P>`, one for the whole program:
+`bands.paint(size, &ui.take_damage(), back, |t| ui.paint(t), |rect, pixels, stride| copy)`. Each dirty rectangle is painted
+in a buffer of at most 64 rows and 64 KB (`Bands::with(rows, bytes)`), and each strip goes to the host when it is ready. A
+rectangle that fits in one strip is drawn straight in it. `P` is the format of the screen: `u32` (`0x00RRGGBB`), `Rgba`
+(canvas) or `Rgb565` (gradients and images dithered). `Pixels<P>` is still there for a whole image.
+
+**How.**
+- A rectangle larger than a strip is drawn once in a flat list (`Scene`, 20 bytes for each thing drawn), and the list is
+  painted for each strip. Going through the tree once for each strip was measured too and lost (table). It is also not what
+  the tree expects: a ripple counts as finished only when all of it was painted in one call.
+- The list keeps a rounded rectangle, a line or a shadow as one item (`Target::shape`), and a glyph seen before is not copied
+  again. A fill of the whole rectangle throws away what is below it; in each strip, what is below the last fill of the
+  whole strip is skipped. Other hidden parts are painted: the overdraw is about 1.1.
+- Coverage of round shapes: where the border crosses each line of samples, not 16 tests for each pixel. This, and not
+  the strips, is what made Material faster. A cache of corners was not needed.
+- Mixing: two components in one multiplication, no division, the same rounding as before.
+
+**Times.** Microseconds, the lowest median of 4 runs of `uui-bench time`, 800 × 600, on the development machine (20 threads), shared
+with other work. "Before" is the old renderer and the old shapes with the same tree. `release` is the profile of the repository
+(`opt-level = "s"`); `pentium` is a build for i586 without MMX or SSE, with its own std, on the same processor: it shows
+the cost of the code, not of the memory of an old machine.
+
+| build | operation | before | whole buffer | strips, tree again | **strips, list** | strips, 565 |
+|---|---|---|---|---|---|---|
+| x64, `opt-level = 2` | w9x, all | 166 | 165 | 159 | **138** | 106 |
+| | Material, all | 546 | 255 | 276 | **225** | 188 |
+| | Material, hover | 16.9 | 5.9 | 5.6 | **5.6** | 5.2 |
+| | Material, scroll of 500 | 540 | 238 | 282 | **214** | 174 |
+| x64, release | w9x, all | 210 | 207 | 214 | **198** | 173 |
+| | Material, all | 791 | 314 | 366 | **302** | 271 |
+| i686, `opt-level = 2` | w9x, all | 199 | 195 | 212 | **175** | 145 |
+| | Material, all | 608 | 299 | 371 | **281** | 247 |
+| pentium, release | w9x, all | 279 | 278 | 314 | **277** | 259 |
+| | Material, all | 1176 | 499 | 594 | **500** | 470 |
+| | Material, toggle | 39.7 | 15.3 | 15.1 | **15.2** | 14.8 |
+
+**Memory**, without the tree: 1875 KB before, about 90 KB now (62 of the strip and the rest of the list and its indexes); a
+whole 565 buffer would be 937 KB. Every pixel is still copied once to the screen (480,000 for a whole paint). Pixels
+written: w9x 568,534 before and now; Material 550,554 before, 531,364 now.
+
+**In the browser**, page Overview, 14 examples: 35.8 MB of engine memory before, 2.0 MB now, the same pixels in every canvas.
+A paint takes about the same time (1.0 to 1.5 ms before, 1.2 to 1.5 ms now), although the desktop behind a window is drawn
+again at each paint.
+
+**The same pixels.** `uui-bench hash FILE [whole|bands|walk] [32|canvas|565]`: whole and strips are equal in 32 bits, canvas and 565,
+in every example and theme, and equal to the old renderer over the same tree.
+
+**Not done:** complex scripts and kerning in `uui-text-gdi` (§5), 8 bits with a palette, 555, a Pentium or a real card (a modern processor hides the cost of the memory, which
+is what the strips are for), the rows of the squircle of the iOS theme, which still samples every pixel. `opt-level = 3`
+only for `uui-render-soft` gave about 5 % for 5 KB on x64; the profile was left as it is.
 
 ## 8. De onde vêm as ideias
 

@@ -375,6 +375,15 @@ impl Widget for List {
                 });
                 true
             }
+            Event::Access(Some(i), what @ (AccessAction::Focus | AccessAction::Reveal)) if i < self.items.len() => {
+                self.change(cx, |list, cx| {
+                    if what == AccessAction::Focus {
+                        (list.active, list.selection.anchor) = (Some(i), i);
+                    }
+                    list.reveal(cx, i);
+                });
+                true
+            }
             _ => false,
         }
     }
@@ -382,22 +391,25 @@ impl Widget for List {
     fn access(&self) -> Access {
         let mut a = Access::new(Role::List, &self.name);
         a.active_item = self.active;
+        a.multiselect = self.selection.mode == SelectionMode::Multiple;
+        a.vertical = Some(true);
         a
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
         let total = self.items.len() as u32;
         let rows = self.rows(env, r);
+        // one out of view has no place to tell; it takes Focus and Reveal by its index
         rows.shown()
             .map(|index| {
                 let item = &self.items[index];
                 let mut access = Access::new(Role::ListItem, &item.label);
                 let texts: Vec<&str> = [item.secondary.as_deref(), item.tertiary.as_ref().map(|t| t.1.as_str()), item.trailing.as_deref()].into_iter().flatten().collect();
-                access.value = (!texts.is_empty()).then(|| texts.join(", "));
+                access.description = texts.join(", ");
                 access.selected = Some(self.selection.set.contains(&index));
                 access.disabled = !item.enabled;
                 access.position = Some((index as u32 + 1, total));
-                AccessItem { index, rect: rows.rect(index), access }
+                AccessItem { index, rect: rows.rect(index), depth: 0, access }
             })
             .collect()
     }

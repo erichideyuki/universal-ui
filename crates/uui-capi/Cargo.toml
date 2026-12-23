@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-capi"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "uui.dll: the components of universal-ui with a C interface, for wrappers in other languages"
+
+[lib]
+name = "uui"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+uui-controls = { path = "../uui-controls" }
+uui-core = { path = "../uui-core" }
+uui-inputs = { path = "../uui-inputs" }
+uui-lists = { path = "../uui-lists" }
+uui-navigation = { path = "../uui-navigation" }
+uui-overlays = { path = "../uui-overlays" }
+uui-pickers = { path = "../uui-pickers" }
+uui-platform-win32 = { path = "../uui-platform-win32" }
+uui-surfaces = { path = "../uui-surfaces" }
+uui-text = { path = "../uui-text" }
+uui-text-gdi = { path = "../uui-text-gdi" }
+uui-theme-era = { path = "../uui-theme-era" }
+uui-theme-ios = { path = "../uui-theme-ios" }
+uui-theme-macos = { path = "../uui-theme-macos" }
+uui-theme-material = { path = "../uui-theme-material" }
+uui-theme-winui = { path = "../uui-theme-winui" }
+
+[dev-dependencies]
+uui-docs = { path = "../uui-docs" }

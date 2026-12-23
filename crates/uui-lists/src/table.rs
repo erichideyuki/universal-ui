@@ -110,6 +110,22 @@ enum SortKey {
     Text(String),
 }
 
+/// What an index of [`Widget::access_items`] names; rows by their data index,
+/// so that the number stays when the order changes.
+#[derive(Clone, Copy)]
+enum Named {
+    Row(usize),
+    Header(usize),
+    Cell(usize, usize),
+    HeaderRow,
+}
+
+/// The texts of a row as its name; empty cells are left out.
+fn spoken(cells: &[&str]) -> String {
+    let told: Vec<&str> = cells.iter().copied().filter(|c| !c.trim().is_empty()).collect();
+    told.join(", ")
+}
+
 impl SortKey {
     fn new(cell: &str) -> SortKey {
         cell.trim().parse().map_or_else(|_| SortKey::Text(cell.chars().flat_map(char::to_lowercase).collect()), SortKey::Number)
@@ -352,6 +368,45 @@ impl Table {
         let Some((from, to)) = self.spans(cx.env, &p).nth(column) else { return };
         let start = p.head[0] - p.x;
         self.across.show(p.across, p.total, from - start, to - start);
+    }
+
+    /// Rows first, then headers, cells row by row, and the row of the headers.
+    fn index_of(&self, named: Named) -> usize {
+        let (rows, columns) = (self.rows.len(), self.columns.len());
+        match named {
+            Named::Row(row) => row,
+            Named::Header(c) => rows + c,
+            Named::Cell(row, c) => rows + columns + row * columns + c,
+            Named::HeaderRow => rows + columns + rows * columns,
+        }
+    }
+
+    fn named_by(&self, index: usize) -> Option<Named> {
+        let (rows, columns) = (self.rows.len(), self.columns.len());
+        if index < rows {
+            return Some(Named::Row(index));
+        }
+        if index < rows + columns {
+            return Some(Named::Header(index - rows));
+        }
+        let cell = index - rows - columns;
+        match cell.cmp(&(rows * columns)) {
+            Ordering::Less => Some(Named::Cell(cell / columns, cell % columns)),
+            Ordering::Equal => Some(Named::HeaderRow),
+            Ordering::Greater => None,
+        }
+    }
+
+    /// Where a row of the data is on screen.
+    fn position(&self, row: usize) -> Option<usize> {
+        self.order.iter().position(|d| *d == row)
+    }
+
+    /// The keyboard goes back to the rows.
+    fn leave_header(&mut self, cx: &mut EventCx<'_>, p: &Places) {
+        if let Some(column) = self.head.take() {
+            cx.redraw_in(self.header(cx.env, p, column));
+        }
     }
 
     fn mark(&self, at: usize) -> Mark {
@@ -678,23 +733,52 @@ impl Widget for Table {
                 }
                 true
             }
-            Event::Item(i) if i < self.rows.len() => {
-                if let Some(at) = self.order.iter().position(|d| *d == i) {
-                    if let Some(column) = self.head.take() {
-                        cx.redraw_in(self.header(cx.env, &p, column));
+            Event::Item(i) => {
+                match self.named_by(i) {
+                    Some(Named::Row(row) | Named::Cell(row, _)) => {
+                        let Some(at) = self.position(row) else { return false };
+                        self.leave_header(cx, &p);
+                        self.change(cx, |table, cx| {
+                            table.active = Some(at);
+                            if table.selection.only(row, at) {
+                                cx.emit(Action::Select(row));
+                            }
+                            table.reveal_row(cx, at);
+                        });
                     }
-                    self.change(cx, |table, cx| {
-                        table.active = Some(at);
-                        if table.selection.only(i, at) {
-                            cx.emit(Action::Select(i));
-                        }
-                        table.reveal_row(cx, at);
-                    });
+                    Some(Named::Header(column)) => self.sort_by(cx, column),
+                    Some(Named::HeaderRow) | None => return false,
                 }
                 true
             }
-            Event::Item(i) if i - self.rows.len() < self.columns.len() => {
-                self.sort_by(cx, i - self.rows.len());
+            Event::Access(Some(i), what @ (AccessAction::Focus | AccessAction::Reveal)) => {
+                let focus = what == AccessAction::Focus;
+                let Some(named) = self.named_by(i) else { return false };
+                match named {
+                    Named::Row(row) | Named::Cell(row, _) => {
+                        let Some(at) = self.position(row) else { return false };
+                        if focus {
+                            self.leave_header(cx, &p);
+                        }
+                        self.change(cx, |table, cx| {
+                            if focus {
+                                (table.active, table.selection.anchor) = (Some(at), at);
+                            }
+                            table.reveal_row(cx, at);
+                        });
+                    }
+                    Named::Header(column) if focus => {
+                        self.head = Some(column);
+                        cx.redraw();
+                    }
+                    Named::HeaderRow if focus => return false,
+                    Named::Header(_) | Named::HeaderRow => {}
+                }
+                if let Named::Header(column) | Named::Cell(_, column) = named {
+                    self.reveal_column(cx, column);
+                    cx.no_ink();
+                    cx.redraw();
+                }
                 true
             }
             _ => false,
@@ -704,31 +788,49 @@ impl Widget for Table {
     fn access(&self) -> Access {
         let mut a = Access::new(Role::Grid, &self.name);
         a.active_item = match self.head {
-            Some(c) => Some(self.rows.len() + c),
+            Some(c) => Some(self.index_of(Named::Header(c))),
             None => self.active.map(|p| self.order[p]),
         };
+        a.multiselect = self.selection.mode == SelectionMode::Multiple;
+        a.cell = Some((self.rows.len() as u32, self.columns.len() as u32));
         a
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
         let p = self.places(env, r);
-        let mut out: Vec<AccessItem> = self
-            .spans(env, &p)
-            .enumerate()
-            .map(|(c, (a, b))| {
-                let mut access = Access::new(Role::Button, &self.columns[c].title);
-                access.value = self.sort.filter(|s| s.0 == c).map(|s| String::from(if s.1 { "ascending" } else { "descending" }));
-                AccessItem { index: self.rows.len() + c, rect: [a, p.head[1], b, p.head[3]], access }
-            })
-            .collect();
-        let total = self.rows.len() as u32;
+        let mut out = Vec::new();
+        // what is out of view has no place to tell; it takes Focus and Reveal by its index
+        let mut add = |named, rect, view, depth, access| {
+            if !is_empty(intersect(rect, view)) {
+                out.push(AccessItem { index: self.index_of(named), rect, depth, access });
+            }
+        };
+        let spans: Vec<(i32, i32)> = self.spans(env, &p).collect();
+        if !self.columns.is_empty() {
+            let titles: Vec<&str> = self.columns.iter().map(|c| &*c.title).collect();
+            add(Named::HeaderRow, p.head, p.head, 0, Access::new(Role::Row, &spoken(&titles)));
+        }
+        for (c, (column, (a, b))) in self.columns.iter().zip(&spans).enumerate() {
+            let mut access = Access::new(Role::ColumnHeader, &column.title);
+            access.sorted = self.sort.filter(|s| s.0 == c).map(|s| s.1);
+            access.cell = Some((0, c as u32 + 1));
+            add(Named::Header(c), [*a, p.head[1], *b, p.head[3]], p.head, 1, access);
+        }
         let rows = self.rows_in(env, p.body);
+        // clear of the vertical bar
+        let view = [p.head[0], p.body[1], p.head[2], p.body[3]];
         for at in rows.shown() {
-            let index = self.order[at];
-            let mut access = Access::new(Role::ListItem, &self.rows[index].join(", "));
-            access.selected = Some(self.selection.set.contains(&index));
-            access.position = Some((at as u32 + 1, total));
-            out.push(AccessItem { index, rect: rows.rect(at), access });
+            let (row, q) = (self.order[at], rows.rect(at));
+            let cells: Vec<&str> = self.rows[row].iter().map(|c| &**c).collect();
+            let mut access = Access::new(Role::Row, &spoken(&cells));
+            access.selected = Some(self.selection.set.contains(&row));
+            access.position = Some((at as u32 + 1, self.rows.len() as u32));
+            add(Named::Row(row), q, view, 0, access);
+            for (c, (a, b)) in spans.iter().enumerate() {
+                let mut access = Access::new(Role::Cell, cells.get(c).copied().unwrap_or_default());
+                access.cell = Some((at as u32 + 1, c as u32 + 1));
+                add(Named::Cell(row, c), [*a, q[1], *b, q[3]], view, 1, access);
+            }
         }
         out
     }

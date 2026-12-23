@@ -30,7 +30,7 @@ pub mod measures;
 mod paint;
 pub mod resources;
 
-use uui_scene::shape::mix;
+use uui_scene::shape::{inset, mix};
 use uui_theme::{
     ButtonKind, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, GroupTitle, IconButtonKind, Label, Metric, Part, Rect, Rgb, Size,
     State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
@@ -223,8 +223,12 @@ impl Theme for WinUi {
         paint::draw(self, t, part, r, state, colors)
     }
 
-    fn content(&self, _: Part, r: Rect, _: State) -> Rect {
-        r // nothing shifts when pressed
+    fn content(&self, part: Part, r: Rect, _: State) -> Rect {
+        match part {
+            // inside the round corners too: a square whose corner is on the arc is 0.3 of the radius from each side
+            Part::Common(Common::TabPanel) => inset(r, self.tune.scale.stroke(1) + (self.tune.scale.px(self.corner(Corner::Card)) * 3 + 9) / 10),
+            _ => r, // nothing shifts when pressed
+        }
     }
 
     fn label(&self, part: Part, state: State, colors: &[ColorRef]) -> Label {

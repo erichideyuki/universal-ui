@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-text-gdi"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Text engine of universal-ui over GDI, for Windows"
+
+[dependencies]
+uui-scene = { path = "../uui-scene" }
+uui-text = { path = "../uui-text" }

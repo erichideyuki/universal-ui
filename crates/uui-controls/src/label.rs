@@ -16,7 +16,10 @@ pub struct Label {
     color: ColorRole,
     wrap: bool,
     align: Align,
-    heading: bool,
+    /// Level of a heading.
+    heading: Option<u32>,
+    /// The control beside it says it.
+    names_control: bool,
     /// Bytes of each line in the width it was given, so that painting does not
     /// break the text again.
     lines: RefCell<Vec<(usize, usize)>>,
@@ -25,7 +28,7 @@ pub struct Label {
 impl Label {
     /// A line of body text.
     pub fn new(text: &str) -> Label {
-        Label { text: text.into(), role: None, color: ColorRole::Text, wrap: false, align: Align::Start, heading: false, lines: RefCell::default() }
+        Label { text: text.into(), role: None, color: ColorRole::Text, wrap: false, align: Align::Start, heading: None, names_control: false, lines: RefCell::default() }
     }
 
     /// The font role; [`TextRole::Body`], or [`TextRole::Title`] for a heading.
@@ -52,9 +55,22 @@ impl Label {
         self
     }
 
-    /// Exposed as a heading.
-    pub fn heading(mut self) -> Label {
-        self.heading = true;
+    /// Exposed as a heading of the second level, a part of the screen; the title
+    /// of the screen is of the first ([`Label::heading_level`]).
+    pub fn heading(self) -> Label {
+        self.heading_level(2)
+    }
+
+    /// Exposed as a heading of a level from 1, the title of the screen, to 6.
+    pub fn heading_level(mut self, level: u32) -> Label {
+        self.heading = Some(level.clamp(1, 6));
+        self
+    }
+
+    /// It is the visible name of the control beside it, which already has it
+    /// (a slider, a group of radio buttons): not said a second time.
+    pub fn names_control(mut self) -> Label {
+        self.names_control = true;
         self
     }
 
@@ -75,7 +91,7 @@ impl Label {
     }
 
     fn font(&self) -> TextRole {
-        self.role.unwrap_or(if self.heading { TextRole::Title } else { TextRole::Body })
+        self.role.unwrap_or(if self.heading.is_some() { TextRole::Title } else { TextRole::Body })
     }
 }
 
@@ -115,6 +131,11 @@ impl Widget for Label {
     }
 
     fn access(&self) -> Access {
-        Access::new(if self.heading { Role::Heading } else { Role::Text }, &self.text)
+        let role = match self.heading {
+            _ if self.names_control || self.text.trim().is_empty() => Role::None,
+            Some(_) => Role::Heading,
+            None => Role::Text,
+        };
+        Access { level: self.heading, ..Access::new(role, &self.text) }
     }
 }

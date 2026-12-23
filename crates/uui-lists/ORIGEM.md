@@ -7,7 +7,27 @@
 | tree: arrows, Home, End, `*`, type-ahead, expanded state | WAI-ARIA APG, "Tree View" pattern |
 | heights, insets, indents, fonts and colours | the theme (`Size::Row`, `Row2`, `Row3`, `TreeRow`, `TableRow`, `ListInset`, `RowPad`, `SideIndent`, `Icon`, `Gap`...); their sources are in the `ORIGEM.md` of each theme crate |
 
+## What assistive technology is told
+
+W3C pages read on 2026-12-22.
+
+| what | source |
+|---|---|
+| list: several can be chosen, position and total of rows that are not all there | https://www.w3.org/WAI/ARIA/apg/patterns/listbox/ (`aria-multiselectable`, `aria-setsize`, `aria-posinset`) |
+| table: a grid of rows and cells, sort on the header of the sorted column only, number of rows and columns, place of a cell | https://www.w3.org/WAI/ARIA/apg/patterns/grid/ (`aria-sort`, `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex`) |
+| tree: level, position among siblings, expanded only on nodes with children | https://www.w3.org/WAI/ARIA/apg/patterns/treeview/ (`aria-level`, `aria-posinset`, `aria-setsize`, `aria-expanded`) |
+
 ## Our choices, to be reviewed
+
+- Only the rows, headers and cells in view are told, with their position. The others take `AccessAction::Focus` and
+  `Reveal` by their index: rows by data index, then headers, cells row by row, and last the row of the headers.
+- The name of a row is its cells, without the empty ones. The header is row 0, and is not in the count of rows.
+- `Focus` on a row of a list or a table makes it the current one and chooses nothing. In a tree the current node is the
+  chosen one, so it chooses.
+- `Activate` of a node of a tree only chooses it, as a click does; `Expand` and `Collapse` open and close it.
+- With nothing selected the first line of a tree is the current one: Left, Right, Enter and `*` act on it (Enter chooses
+  it first), and the first Down or Up chooses a line.
+- The second, third and trailing texts of a row of a list are its description.
 
 - Mouse in multiple selection: a click keeps only that row, Ctrl or Cmd toggles, Shift extends.
 - A range leaves disabled rows out.

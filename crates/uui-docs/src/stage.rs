@@ -4,9 +4,10 @@
 
 use uui_core::shape::{self, Brush, Smoothing};
 use uui_navigation::WindowFrame;
-use uui_scene::Axis;
-use uui_core::{AccessNode, Action, ColorRole, Env, Flex, Rect, Target, Token, Ui, Value};
-use uui_render_soft::Pixels;
+use uui_scene::{Axis, Mask, MaskDepth};
+use uui_text::TextEngine;
+use uui_core::{AccessNode, Action, ColorRole, Env, Flex, NodeId, Rect, Scroll, Target, Token, Ui, Value};
+use uui_render_soft::{Bands, Pixel, Pixels};
 use uui_text_web::WebText;
 
 use crate::examples::{Example, Handler};
@@ -21,12 +22,6 @@ pub struct Stage {
     pub ui: Ui,
     handler: Handler,
     desktop: bool,
-    /// The last image, `0x00RRGGBB`, and the same for the canvas.
-    pixels: Vec<u32>,
-    canvas: Vec<u32>,
-    /// The desktop behind a window.
-    desk: Vec<u32>,
-    changed: Vec<Rect>,
     size: (i32, i32),
     /// The tokens the page changed, by name.
     tokens: Vec<(String, Value)>,
@@ -34,21 +29,72 @@ pub struct Stage {
     pub nodes: Vec<AccessNode>,
     /// The last action, for the line below the example.
     pub last: Option<Action>,
+    /// The frame of the host's window, in a stage of [`Stage::in_window`].
+    pub window: Option<NodeId>,
+    /// What the window buttons asked since the host looked, as the commands of
+    /// [`WindowFrame`].
+    pub asked: Vec<u32>,
 }
 
 impl Stage {
     /// Builds an example with a theme. The size is in the pixels of the display.
     pub fn new(example: &Example, choice: &Choice, width: i32, height: i32) -> Stage {
+        Stage::with_text(example, choice, Box::new(WebText::default()), width, height)
+    }
+
+    /// The same, with the text engine of the host.
+    pub fn with_text(example: &Example, choice: &Choice, text: Box<dyn TextEngine>, width: i32, height: i32) -> Stage {
         let (style, frame) = make(choice);
-        let env = Env::new(style, frame, Box::new(WebText::default()));
+        let env = Env::new(style, frame, text);
         // A window sits on a desktop; everything else, on the window colour.
         let pad = if example.desktop { 20 } else { PAD };
         let mut ui = Ui::new(env, Flex::column().pad(pad).gap(12));
         let root = ui.root();
         let handler = (example.build)(&mut ui, root);
+        Stage::start(ui, handler, choice, example.desktop, width, height)
+    }
+
+    /// Examples in a window of the host, whose client area is all of it: the
+    /// frame is ours. A window example is the window; the others go one below
+    /// the other in the content of one, called `title`.
+    pub fn in_window(examples: &[&Example], title: &str, choice: &Choice, text: Box<dyn TextEngine>, width: i32, height: i32) -> Stage {
+        let (style, frame) = make(choice);
+        let mut ui = Ui::new(Env::new(style, frame, text), Flex::column());
+        let root = ui.root();
+        let mut parts: Vec<(NodeId, Handler)> = Vec::new();
+        if let [only] = examples
+            && only.desktop
+        {
+            parts.push((root, (only.build)(&mut ui, root)));
+        } else {
+            let window = ui.add(root, WindowFrame::new(title));
+            ui.set_grow(window, 1);
+            let scroll = ui.add(window, Scroll::new());
+            let page = ui.add(scroll, Flex::column().pad(PAD).gap(2 * PAD));
+            for example in examples.iter().filter(|e| !e.desktop) {
+                let part = ui.add(page, Flex::column().gap(12));
+                if examples.len() > 1 {
+                    ui.add(part, uui_controls::Label::new(example.title).heading());
+                }
+                parts.push((part, (example.build)(&mut ui, part)));
+            }
+        }
+        let window = ui.children(root).first().copied().filter(|id| ui.get::<WindowFrame>(*id).is_some());
+        // each example only knows its own components
+        let handler: Handler = Box::new(move |ui, event| {
+            if let Some((_, handler)) = parts.iter_mut().find(|(part, _)| holds(ui, *part, event.source)) {
+                handler(ui, event);
+            }
+        });
+        let mut stage = Stage::start(ui, handler, choice, false, width, height);
+        stage.window = window;
+        stage
+    }
+
+    fn start(mut ui: Ui, handler: Handler, choice: &Choice, desktop: bool, width: i32, height: i32) -> Stage {
         ui.set_scale(choice.scale);
         ui.resize(width, height);
-        Stage { ui, handler, desktop: example.desktop, pixels: Vec::new(), canvas: Vec::new(), desk: Vec::new(), changed: Vec::new(), size: (width, height), tokens: Vec::new(), nodes: Vec::new(), last: None }
+        Stage { ui, handler, desktop, size: (width, height), tokens: Vec::new(), nodes: Vec::new(), last: None, window: None, asked: Vec::new() }
     }
 
     /// Gives the themes of a choice, with the tokens the page changed.
@@ -95,80 +141,59 @@ impl Stage {
     pub fn pump(&mut self) {
         while let Some(event) = self.ui.poll() {
             self.last = Some(event.action);
+            if let (Action::Command(command), true) = (event.action, self.window == Some(event.source)) {
+                self.asked.push(command);
+            }
             (self.handler)(&mut self.ui, event);
         }
     }
 
-    /// Paints again what changed since the last time. The image is in the byte
-    /// order of a canvas; the answer is the rectangles painted.
-    pub fn paint(&mut self) -> &[Rect] {
-        let (w, h) = self.size;
-        let len = (w * h) as usize;
-        self.changed = self.ui.take_damage();
-        if self.canvas.len() != len {
-            self.canvas = vec![0; len];
-            self.pixels = vec![0; len];
-            self.changed = vec![[0, 0, w, h]];
-            self.desk = Vec::new();
-            if self.desktop {
-                self.desk = vec![0; len];
-                wallpaper(&mut Pixels::new(&mut self.desk, w, h), [0, 0, w, h]);
-            }
-        }
-        for r in self.changed.clone() {
-            let rows = (r[1]..r[3]).map(|y| (y * w + r[0]) as usize..(y * w + r[2]) as usize);
-            if self.desktop {
-                rows.clone().for_each(|row| self.pixels[row.clone()].copy_from_slice(&self.desk[row]));
-            }
-            let mut target = Pixels::new(&mut self.pixels, w, h);
-            target.set_clip(r);
-            if !self.desktop {
-                target.fill(r, self.ui.env.style.color(ColorRole::Window));
-            }
-            self.ui.paint(&mut target);
-            self.cut_corners(r);
-            for row in rows {
-                for (to, p) in self.canvas[row.clone()].iter_mut().zip(&self.pixels[row]) {
-                    *to = 0xFF00_0000 | (*p & 0xFF) << 16 | (*p & 0xFF00) | (*p >> 16 & 0xFF);
-                }
-            }
-        }
-        &self.changed
+    /// Paints again what changed since the last time, by strips that `put` takes
+    /// to the screen, which keeps the image: nothing of it is kept here. The
+    /// answer is the rectangles painted.
+    pub fn paint<P: Pixel>(&mut self, bands: &mut Bands<P>, put: impl FnMut(Rect, &[P], usize)) -> Vec<Rect> {
+        let changed = self.ui.take_damage();
+        let back = self.ui.env.style.color(ColorRole::Window);
+        bands.paint(self.size, &changed, back, |t| self.draw(t), put);
+        changed
     }
 
-    /// The image, `width * height` pixels.
-    pub fn image(&self) -> &[u32] {
-        &self.canvas
+    /// Draws all of the stage that is inside the clip, for a host that has its
+    /// own way to the screen and asks the tree what changed
+    /// ([`Ui::take_damage`]). The window colour is already there.
+    pub fn draw(&mut self, t: &mut dyn Target) {
+        if self.desktop {
+            wallpaper(t, [0, 0, self.size.0, self.size.1]);
+        }
+        self.ui.paint(t);
+        self.cut_corners(t);
     }
 
     /// Gives the window its shape, as a compositor does: puts the desktop back
-    /// outside its rounded corners, inside `clip`.
-    fn cut_corners(&mut self, clip: Rect) {
+    /// outside its rounded corners.
+    fn cut_corners(&self, t: &mut dyn Target) {
         let Some(id) = self.ui.children(self.ui.root()).first().copied().filter(|_| self.desktop) else { return };
         let Some(window) = self.ui.get::<WindowFrame>(id) else { return };
         let (c, r) = (window.corners(&self.ui.env), self.ui.rect(id));
-        let (w, _) = self.size;
         let blocks = [
             [r[0], r[1], r[0] + c.tl, r[1] + c.tl],
             [r[2] - c.tr, r[1], r[2], r[1] + c.tr],
             [r[2] - c.br, r[3] - c.br, r[2], r[3]],
             [r[0], r[3] - c.bl, r[0] + c.bl, r[3]],
         ];
+        let all = [0, 0, self.size.0, self.size.1];
         for block in blocks {
-            let b = shape::intersect(block, clip);
+            let b = shape::intersect(shape::intersect(block, all), t.clip());
             if shape::is_empty(b) {
                 continue;
             }
-            let side = b[2] - b[0];
-            let mut cover = vec![0; (side * (b[3] - b[1])) as usize];
-            let at = [r[0] - b[0], r[1] - b[1], r[2] - b[0], r[3] - b[1]];
-            shape::fill_round(&mut Pixels::new(&mut cover, side, b[3] - b[1]), at, c, Brush::Solid(0xFF), Smoothing::Smooth);
-            for y in b[1]..b[3] {
-                for x in b[0]..b[2] {
-                    let i = (y * w + x) as usize;
-                    let cover = cover[((y - b[1]) * side + x - b[0]) as usize];
-                    self.pixels[i] = shape::mix(self.desk[i], self.pixels[i], cover as u8);
-                }
+            let len = ((b[2] - b[0]) * (b[3] - b[1])) as usize;
+            let (mut cover, mut desk) = (vec![0u32; len], vec![0u32; len]);
+            shape::fill_round(&mut Pixels::part(&mut cover, b, self.size), r, c, Brush::Solid(0xFF), Smoothing::Smooth);
+            wallpaper(&mut Pixels::part(&mut desk, b, self.size), all);
+            for (i, (cover, desk)) in (0..).zip(cover.iter().zip(&desk)).filter(|(_, (cover, _))| **cover < 255) {
+                let (x, y) = (b[0] + i % (b[2] - b[0]), b[1] + i / (b[2] - b[0]));
+                t.mask(x, y, &Mask { width: 1, height: 1, stride: 1, depth: MaskDepth::A8, bits: &[255 - *cover as u8] }, *desk);
             }
         }
     }
@@ -188,8 +213,13 @@ impl Stage {
     }
 }
 
+/// `id` is `at` or below it.
+fn holds(ui: &Ui, at: NodeId, id: NodeId) -> bool {
+    at == id || ui.children(at).iter().any(|c| holds(ui, *c, id))
+}
+
 /// Soft diagonal bands, so that a translucent frame has something behind it.
-fn wallpaper(t: &mut dyn uui_core::Target, r: uui_core::Rect) {
+fn wallpaper(t: &mut dyn Target, r: Rect) {
     t.gradient(r, 0x003E_6C8F, 0x0086_B3A6, Axis::Vertical);
     let (w, h) = (r[2], r[3]);
     for i in 0..5 {
