@@ -39,7 +39,7 @@ universal-ui/
 │  ├─ documents ─── xlsx · pdf                                   (no UI; names open)
 │  └─ universal-ui                                               (facade: re-exports, one feature per area)
 ├─ bindings/        web (custom elements) · react · angular · vue · later node, c#, java
-└─ docs/ · poc/ · tools/
+└─ docs/ · tools/
 ```
 
 A layer depends only on the layers below it. The UniversalBox personality uses the foundation and the themes and

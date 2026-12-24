@@ -92,20 +92,23 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 | `docs\site\` (this repository) | documentation page with live examples of every component in every theme; how to build, serve and test it: `docs\packages.md` §6 |
 | `docs\wrappers.md` (this repository) | entry into existing ecosystems: thin wrappers, the embedding API, per-host fitting and host content inside our components |
 | `bindings\winforms\` (this repository) | the library for .NET Framework 4.8 and .NET 10 over `uui.dll` (`crates\uui-capi`, C interface in `include\uui.h`), its demo and tests; `README.md` |
-| `poc\leitor\` (this repository) | the examples of the documentation in a real Windows window, over `uui-platform-win32`, and the accessibility test |
-| `poc\scaffold\` (this repository) | the scaffold engine (`scaffold.js`), the page with the situations in the style of the M3 grid (`index.html`) and the live Mail app in a resizable window (`live.html`) |
-| `poc\temas-desktop\` (this repository) | canvas mockup of the same app in each system theme, with a separate frame and a simulated or detected host; the screen is built by the scaffold engine (page at `/temas-desktop/`, the server serves `poc`) |
-| `poc\material-desktop\` (this repository) | canvas mockup of "Material for desktop" (reference Material 3, Lite and super-dense); the compiled version is `material.exe` in `poc\janela` |
-| `poc\web-integracao\` (this repository) | POC of the canvas with Vue, React, Angular, server HTML and floor browsers; results in its `README.md` |
-| `poc\w95\` (this repository) | the engine in a real Windows 95, in an emulator at the speed of a 486, a Pentium 100, 166 and 233: what may move there, who tells the frames, what costs the most, and what a host for 9x has to do; its `README.md` has the measures |
-| `poc\signals\` (this repository) | POC of a signals runtime in Rust: time and memory on a heavy screen, and the survey of GCs in Rust |
-| `poc\janela\` (this repository) | POC of our own desktop window (Win32 with the 95 API), with the visuals and frame ported from the box; `material.exe` builds the screen with the scaffold engine in Rust (`src\layout.rs`) and, on Windows 11, can ask WinUI 3 for the common controls (`src\winui.rs`); `configurator.exe` is the UniversalBox configurator built on this engine; its `README.md` says what came from where |
+| `poc\leitor\` (on disk only) | the examples of the documentation in a real Windows window, over `uui-platform-win32`, and the accessibility test |
+| `poc\scaffold\` (on disk only) | the scaffold engine (`scaffold.js`), the page with the situations in the style of the M3 grid (`index.html`) and the live Mail app in a resizable window (`live.html`) |
+| `poc\temas-desktop\` (on disk only) | canvas mockup of the same app in each system theme, with a separate frame and a simulated or detected host; the screen is built by the scaffold engine (page at `/temas-desktop/`, the server serves `poc`) |
+| `poc\material-desktop\` (on disk only) | canvas mockup of "Material for desktop" (reference Material 3, Lite and super-dense); the compiled version is `material.exe` in `poc\janela` |
+| `poc\web-integracao\` (on disk only) | POC of the canvas with Vue, React, Angular, server HTML and floor browsers; results in its `README.md` |
+| `poc\w95\` (on disk only) | the engine in a real Windows 95, in an emulator at the speed of a 486, a Pentium 100, 166 and 233: what may move there, who tells the frames, what costs the most, and what a host for 9x has to do; the measures are in `docs\windows-95.md` |
+| `poc\signals\` (on disk only) | POC of a signals runtime in Rust: time and memory on a heavy screen, and the survey of GCs in Rust |
+| `poc\janela\` (on disk only) | POC of our own desktop window (Win32 with the 95 API), with the visuals and frame ported from the box; `material.exe` builds the screen with the scaffold engine in Rust (`src\layout.rs`) and, on Windows 11, can ask WinUI 3 for the common controls (`src\winui.rs`); `configurator.exe` is the UniversalBox configurator built on this engine; its `README.md` says what came from where |
 | `D:\Projects\poc-flutter-canvas` | POC of the canvas + Wasm engine against HTML and Flutter; measurements in `CLAUDE.md` and in `docs\` |
 | `..\universal-box\docs\configurador\README.md` | the first consumer's screens; §10 and Q-29 to Q-31 cover the host floor and the screen technology |
 | `...\universal-box\docs\projeto\08-hosts-antigos.md` | 9x constraints, Rust on 9x, the Tiny Core i586 test machine |
 | `...\universal-box\docs\projeto\18-visual-dos-controles.md` | visuals per Windows version; frame and controls as separate choices |
 | `D:\Projects\universal-material` | the current M3 components (Lit), tokens in `scss\`, Angular and React packages |
 | `D:\Projects\data-grid` | the current `<u-grid>`, `API.md` and `.specs\` |
+
+**Proofs of concept [D] (2026-12-24):** `poc\` is not in the repository (`.gitignore`), only on disk. Nothing in the repository may need it to build or to be tested; what one of them
+measured goes to `docs\`. Documents and `ORIGEM.md` files still name them as the place something was tried or came from.
 
 UniversalBox code that already covers part of what this engine needs (2026-12-02):
 

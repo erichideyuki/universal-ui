@@ -4,33 +4,7 @@ A program of 1.2 MB with the real engine (`uui-core`, the components, the themes
 window of a real Windows 95, in an emulator with a fixed slow processor. It answers: what may move on a machine of that time, who tells
 the frames, and what costs the most.
 
-| in Windows 95 | |
-|---|---|
-| ![Material](docs/material.png) | ![WinUI 3](docs/winui.png) |
-| ![Material in 256 colours](docs/material-256-colours.png) | ![Windows 9x](docs/w9x.png) ![rings](docs/material-rings.png) |
-
-## Run it
-
-```sh
-poc/w95/measure.sh                                         # builds, starts, runs every theme at every speed, tables, stops
-poc/w95/measure.sh /d/tmp/w95 "material w9x" "25000"       # some of it
-MOVES=1 poc/w95/measure.sh /d/tmp/w95 material "25000"     # each movement, on, off and left to the Pacer
-```
-
-In Git Bash on Windows with WSL. It needs Rust nightly with `rust-src`, the emulator Rust-DOS (a tool: nothing of it is here) and the image of a
-disk with Windows 95 and the driver of the S3 Trio64. Neither is in the repository: `W95_EMULATOR` and `W95_IMAGE` say where they
-are. The image is copied and never written. One theme at one speed takes about 2 minutes.
-
-| file | what it does |
-|---|---|
-| `src/app.rs` | the host: messages, frames told to the `Pacer`, copy to the screen, times. The arguments are in its first lines |
-| `src/scenes.rs` | the screens and the script of the user, one step each 50 ms |
-| `src/probe.rs` | `w95 probe`: clocks, timers, display, text and copies; `w95 modes`: the rates of DirectDraw |
-| `src/rt.rs`, `src/sys.rs` | what replaces `std` and the C runtime; the functions of Windows, only those that 95 has |
-| `guest.py` | the machine: `start`, `run`, `mode` (another number of colours, with a restart), `key`, `shot`, `stop` |
-| `table.py`, `moves.py`, `hot.py` | the tables; the movements; where the instructions go, by function (`guest.py run --trace FILE`, and `W95_FLAGS="-C link-arg=/MAP:FILE" build.sh`) |
-
-The program goes in by a floppy, is copied to the hard disk, runs, and writes its report back to the floppy.
+The program, `poc/w95`, is kept only on the disk of the project, as every proof of concept is: file names and commands below are of it.
 
 ## Method, and what the numbers are not
 
@@ -174,7 +148,7 @@ P100, 800 x 600 (the cost of a copy at 1024 x 768 is the same), ms:
 | 256 colours | numbers of the palette | 3.1 | not built | | |
 
 - **The strip has to have the format of the screen.** The conversion of the system costs 12 to 17 times the copy.
-- In 256 colours the system takes the nearest of its fixed colours: Material becomes grey (image above). With a strip of 8 bits the copy would be
+- In 256 colours the system takes the nearest of its fixed colours: Material becomes grey. With a strip of 8 bits the copy would be
   2.4 times cheaper, and the colours ours. The engine does not have it.
 
 ### The rate of the monitor
@@ -215,7 +189,7 @@ Who tells the frames (w9x, P100):
 5. Call `CreateThread` with a place for the number of the thread: the published contract asks for it in 9x, and without it no thread starts.
 
 `uui-text-gdi` did not work here: `CreateFontW`, `GetTextMetricsW` and `GetTextFaceW` exist and fail with the error 120. It now goes to the narrow ones, and needs no `std`.
-`uui-platform-win32` needs `std` and wide windows: it is not for 9x, and `src/app.rs` is the start of what would be.
+`uui-platform-win32` needs `std` and wide windows: it is not for 9x, and `poc/w95/src/app.rs` is the start of what would be.
 
 ## Movements: on, off, and left to the `Pacer`
 
@@ -420,7 +394,7 @@ Without a patch:
 
 ## What scrolls is moved (2026-12-24)
 
-The tree tells what moved (`Ui::take_slides`), `src/app.rs` moves it with `ScrollDC` and paints only the rest. The tables above are from before; `slide:0` is their way. The same program both ways, `opt-level = 2`,
+The tree tells what moved (`Ui::take_slides`), `poc/w95/src/app.rs` moves it with `ScrollDC` and paints only the rest. The tables above are from before; `slide:0` is their way. The same program both ways, `opt-level = 2`,
 32 bits, `scenes:scroll+go-scroll`, `hurry:0`, medians in ms with paint and copy:
 
 | | P100, painted whole | P100, **moved** | 486DX2-66 *, painted whole | 486DX2-66 *, **moved** | pixels copied |
@@ -434,10 +408,6 @@ The tree tells what moved (`Ui::take_slides`), `src/app.rs` moves it with `Scrol
 - So `ScrollDC` works there. At rest, after a list went down and up again, the screens of the two ways are the same, in w9x and Material.
 - Between the move and the paint, the strip that came in still shows what was there. Painted whole, the window shows the strips one after the other too. Neither has a second buffer.
 - **The first frame of a glide after a pause** costs far more than those after it, moved or not: 156 ms in Material on a P100, with 54,000 pixels, and 200 painted whole. The cause was not looked for.
-
-## Not in the repository yet
-
-`src/rt.rs` (allocator, end in a panic, divisions of 64 bits and the check of the stack) waits for a review of its origin (`docs/workflows.md`, "Training-memory review"). Without it the program does not build.
 
 ## Sources
 

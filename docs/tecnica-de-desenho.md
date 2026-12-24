@@ -472,7 +472,7 @@ in every example and theme, and equal to the old renderer over the same tree.
 is what the strips are for), the rows of the squircle of the iOS theme, which still samples every pixel. `opt-level = 3`
 only for `uui-render-soft` gave about 5 % for 5 KB on x64; the profile was left as it is.
 
-**On a real Windows 95 (2026-12-23).** [`poc/w95`](../poc/w95/README.md) runs the final tree of the day in a real Windows 95, in an emulator at the speed of a 486, a P100, a P166 and a P233.
+**On a real Windows 95 (2026-12-23).** [`poc/w95`](windows-95.md) runs the final tree of the day in a real Windows 95, in an emulator at the speed of a 486, a P100, a P166 and a P233.
 On a P100: what is small moves well (a bar 60 frames a second, a ring 30, a switch, a hover, a ripple); a menu, a dialog, an expander, a side bar or a list that glides has two frames in
 half a second, and is seen later than with movement off. The `Pacer` finds it out by itself when the program is in constant use, but did not with a menu now and then: one quick
 frame made it forget the slow ones, and now it takes 30. The strip has to have the format of the screen (565 on 16 bits, or the copy costs 12 to 17 times more); `SetTimer` gives 18 frames a
@@ -494,7 +494,7 @@ the layout does it when all of them went the same way; one that paints its own r
   painted; the whole area is, with child windows in it, a window over it (or over a panel it is in) that the system does not take out of its DC, or a mirrored window. `WM_PAINT` and `WM_PRINTCLIENT` never move anything. A popup moves its kept image:
   `Slide::root` says which surface. For 800 × 600 on Windows 11 the move takes 13 to 15 µs, the copy of the whole window 430 to 450 and that of a strip of 48 rows 42.
 
-- **On Windows 95**, in the emulator at the speed of a P100, a step of a list went from 69 to **35 ms** in w9x, from 118 to **55** in Material and from 97 to **27** in WinUI 3 ([`poc/w95`](../poc/w95/README.md)).
+- **On Windows 95**, in the emulator at the speed of a P100, a step of a list went from 69 to **35 ms** in w9x, from 118 to **55** in Material and from 97 to **27** in WinUI 3 ([`poc/w95`](windows-95.md)).
 
 A turn of the wheel of 48 pixels, 800 × 600, 500 rows, `opt-level = 2`, `uui-bench time` (`paints` is the host that cannot move). Microseconds are of a shared machine; the pixels are exact.
 

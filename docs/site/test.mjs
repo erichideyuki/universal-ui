@@ -6,7 +6,7 @@
 //   UUI_ONLY=caret node docs/site/test.mjs   the tests with this in their names
 //   UUI_CLIPBOARD=0 node docs/site/test.mjs   without those that write in the clipboard, which is that of the machine
 //
-// Uses the module next to the page unless another one is given, and Playwright from poc/web-integracao/tests.
+// Uses the module next to the page unless another one is given, and Playwright (npm ci in this folder).
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -15,7 +15,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const site = fileURLToPath(new URL('.', import.meta.url));
-const { chromium } = createRequire(join(site, '../../poc/web-integracao/tests/package.json'))('@playwright/test');
+const { chromium } = createRequire(import.meta.url)('@playwright/test');
 // The elements that have a role without an attribute for it.
 const NATIVE = { textbox: ['input[type=text]:not([role])', 'input[type=password]', 'textarea'], slider: 'input[type=range]' };
 const wasm = process.argv[2] ?? join(site, 'uui_docs.wasm');

@@ -7,7 +7,7 @@
 //!
 //! It works from Windows 95 on, where the wide functions that make and describe
 //! a font only fail, and those that measure and draw a text work
-//! (`poc/w95/README.md`). It needs no standard library.
+//! (`docs/windows-95.md`). It needs no standard library.
 
 #![cfg(windows)]
 #![cfg_attr(not(test), no_std)]

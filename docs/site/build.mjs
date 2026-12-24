@@ -27,7 +27,7 @@ execFileSync('cargo', ['+nightly', 'build', '--release', '-p', 'uui-docs', '--ta
   // the names of the functions are a third of the file, and the page does not use them
   cwd: root, stdio: 'inherit', env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f'), CARGO_PROFILE_RELEASE_STRIP: process.argv.includes('--names') ? 'none' : 'symbols' },
 });
-execFileSync('node', [join(root, 'poc', 'web-integracao', 'engine', 'check-mvp.mjs'), wasm], { stdio: 'inherit' });
+execFileSync('node', [join(root, 'docs', 'site', 'check-mvp.mjs'), wasm], { stdio: 'inherit' });
 const module = readFileSync(wasm, 'latin1');
 const leaked = [homedir(), homedir().replaceAll('\\', '/'), root].find((path) => module.includes(path));
 if (leaked) throw new Error('the module has a path of this machine: ' + leaked);
