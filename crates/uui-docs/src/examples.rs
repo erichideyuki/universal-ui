@@ -75,6 +75,7 @@ examples! {
     }
     "Status" {
         part progress, "Progress", (720, 0), "Bar and ring, with a value or busy. With reduced motion the busy ones stand still.";
+        part loading, "Loading", (720, 0), "For a short wait, in the place of what will come. Material 3 Expressive has shapes that turn into each other; the other themes show their busy ring. With reduced motion it is one still shape.";
         part badges, "Badges, avatars and dividers", (720, 0), "Small marks.";
         part labels, "Text", (720, 0), "The text roles of the theme.";
     }
@@ -117,6 +118,9 @@ examples! {
         window window_files, "Files", (1080, 620), "The bar is over the card, in the row of the window buttons: no title bar is needed. The frames up to Windows 7 always have one.";
         window window_cards, "Cards on one surface", (1080, 500), "Side bar and window are one surface, with the contents in cards. With the window buttons on the right the title bar is separate, because they would be half over a card; on macOS they are on the other side, and go into the bar of the first card when the side bar closes.";
         part settings, "Settings", (720, 0), "Many components together, to compare themes.";
+    }
+    "Motion" {
+        part motion, "What moves", (720, 420), "All of it, or each sort alone: a sort that is on or off wins over the rest. How a thing moves is up to the theme, and the old systems hardly do.";
     }
     "Tokens" {
         part tokens, "Tokens from the app", (720, 0), "The app changes a value of the theme by its name; every component that uses it follows.";

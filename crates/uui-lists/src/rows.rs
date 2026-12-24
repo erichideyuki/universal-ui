@@ -184,23 +184,21 @@ fn seen(rows: &Rows) -> core::ops::Range<usize> {
     shown.start..(shown.end + 1).min(rows.count)
 }
 
-/// The marks of the rows in view, for [`repaint`].
+/// The marks of the rows in view, for [`changed`].
 pub(crate) fn marks(rows: &Rows, mark: impl Fn(usize) -> Mark) -> Vec<Mark> {
     seen(rows).map(mark).collect()
 }
 
-/// Asks for the paint of the rows whose marks changed, or of everything when
-/// the rows moved: then the answer is true.
-pub(crate) fn repaint(cx: &mut EventCx<'_>, before: &Rows, old: &[Mark], now: &Rows, mark: impl Fn(usize) -> Mark) -> bool {
-    let moved = !before.same_place(now);
-    if moved {
-        // another row may be where the press was
-        cx.no_ink();
-        cx.redraw();
-    } else {
-        seen(now).zip(old).filter(|(i, old)| mark(*i) != **old).for_each(|(i, _)| cx.redraw_in(now.rect(i)));
-    }
-    moved
+/// `bar` scrolled the rows from where they were, `rows` with the bar `before`: they go along, and none is lit until
+/// the pointer is told again.
+pub(crate) fn scrolled(cx: &mut EventCx<'_>, bar: &ScrollBar, before: &ScrollBar, rows: &Rows, hot: &mut Option<usize>) {
+    hover(cx, rows, hot, None);
+    bar.scrolled(cx, before, rows.view, rows.content(), rows.view, rows.area());
+}
+
+/// Asks for the paint of the rows whose marks changed, where they are `now`.
+pub(crate) fn changed(cx: &mut EventCx<'_>, before: &Rows, old: &[Mark], now: &Rows, mark: impl Fn(usize) -> Mark) {
+    seen(before).zip(old).filter(|(i, old)| mark(*i) != **old).for_each(|(i, _)| cx.redraw_in(now.rect(i)));
 }
 
 /// The pointer is over another row, or over none.

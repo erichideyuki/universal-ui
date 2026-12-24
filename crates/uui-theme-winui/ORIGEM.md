@@ -32,7 +32,7 @@ are ours. No font, icon or image of the project is in this repository.
 | tree rows; side bar, its items and its pane | the same | `TreeView/TreeViewRES`, `NavigationView/NavigationViewRES` |
 | menus, menu bar, tooltip | the same | `CommonStyles/MenuFlyoutRES`, `MenuBar/MenuBarRES`, `CommonStyles/ToolTipRES` |
 | dialog and its strip | `paint::dialog` | `CommonStyles/ContentDialogRES` |
-| progress bar (3 over 1; times and easing of the busy one), ring (stroke and round ends) | `paint.rs` | `ProgressBar/ProgressBar.xaml` and RES, `ProgressRing/` |
+| progress bar (3 over 1), ring (stroke and round ends) | `paint.rs` | `ProgressBar/ProgressBar.xaml` and RES, `ProgressRing/` |
 | tabs, segments (selector bar), expander, breadcrumb, badge | `paint.rs` | `TabView/TabViewRES`, `SelectorBar/SelectorBarRES`, `Expander/ExpanderRES`, `Breadcrumb/BreadcrumbBarRES`, `InfoBadge/InfoBadgeRES` |
 | tool bar and its buttons | `measures::size` | `CommonStyles/CommandBarRES`, `AppBarButtonRES`, `AppBarToggleButtonRES` |
 | calendar days, their text and ring by state | `paint::day`, `lib.rs` | `CommonStyles/CalendarViewRES`, `../../dxaml/xcp/core/core/elements/CalendarViewBaseItemChrome.cpp` |
@@ -45,6 +45,44 @@ are ours. No font, icon or image of the project is in this repository.
 | window: radius 8, line of 1 (2 from 150 %), buttons 45 and a gap of 1 (here 46, joined), glyphs of 10, 12, 15, 15, 20, close `C42B1C` and that at 0.9 | `measures::CAPTION`, `CLOSE`, `paint::glyph` | bridge **w11/01**, through `ubox-ui-era/src/frame10.rs` and `uui-theme-era/src/classic/frame.rs` |
 | the default accent and its six shades | `measures::ACCENT_SHADES` | bridge w11/01 section 4.1, and measured on this host (Windows 11, build 26300, 2026-12-22) with the public `Windows.UI.ViewManagement.UISettings.GetColorValue`, no window |
 | numbering of the colour table | `lib.rs` | the public `COLOR_*` constants |
+
+## Movement
+
+`src/motion.rs`. "KS" is a key spline or a `cubic-bezier`. All from the same commit; `xcp` stands for `src/dxaml/xcp/dxaml/lib`.
+
+| what | numbers | source |
+|---|---|---|
+| the three times and the spline of the controls | 250, 167, 83; KS 0,0,0,1 | `CommonStyles/Common_themeresources_any.xaml`, `ControlNormalAnimationDuration` and the next |
+| faces of buttons | 83, line | `CommonStyles/ButtonRES`, `ToggleButtonRES`, `HyperlinkButtonRES`, `AppBarButtonRES`, `BackgroundTransition` |
+| switch: knob size and colours 83, both looks crossing 83, the knob 367 | KS 0,0,0,1; line; theme | `CommonStyles/ToggleSwitchRES` |
+| check mark: drawn 317, gone 67 | KS .55,0,0,1; line | `AnimatedIcon/AnimatedVisuals/AnimatedAcceptVisualSource.cpp`, frames 15 to 34 and 0 to 4 |
+| dot of a radio button 250, from 4 when it is not chosen | KS 0,0,0,1 | `CommonStyles/RadioButtonRES` |
+| dot of a slider: 250, back 167 | KS 0,0,0,1 | `CommonStyles/SliderRES` |
+| arrow of a list that drops: 150, 83, 233 | in `BOB` | `AnimatedIcon/AnimatedVisuals/AnimatedChevronDownSmallVisualSource.cpp` |
+| arrow of a branch: 150 | KS .167,.167,0,1 | `AnimatedIcon/AnimatedVisuals/AnimatedChevronRightDownSmallVisualSource.cpp` |
+| mark of a list: opacity 83, height 167, pressed 167 | KS .167,.167,0,1; 0,0,0,1 | `xcp/ListViewBaseItemPresenter_Partial.cpp` |
+| mark in a list that drops, pressed: 167; of a selector bar: from 4 to 16 wide in 167 | KS 0,0,0,1 | `ComboBox/ComboBoxRES`, `ComboBoxItemScaleAnimationDuration`; `SelectorBar/SelectorBar.xaml` |
+| mark of a side bar: 200 and 400 | KS .9,.1,1,.2; .1,.9,.2,1 | `NavigationView/NavigationView.cpp`, `PlayIndicatorAnimations` |
+| scroll bar: waits 400 and 500, size 167, track 83 | KS 0,0,0,1; line | `CommonStyles/ScrollBarRES` |
+| expander: 333 and 167 | KS 0,0,0,1; 1,1,0,1 | `Expander/Expander.xaml` |
+| pane over the contents: 350 and 120 | KS .1,.9,.2,1 | `SplitView/SplitViewRES` |
+| progress bar 367; two runs of 40 and 60 %, where they start and end | theme; KS .4,0,.6,1 | `ProgressBar/ProgressBar.xaml`, `ProgressBar.cpp` |
+| busy ring: 900 degrees in 2 s, up to half a turn | line | `ProgressRing/AnimatedVisuals/ProgressRingIndeterminate.cpp` |
+| menu: from half of its height 250, gone 83 | KS 0,0,0,1; line | `xcp/MenuPopupThemeTransition_Partial.h`, `LayoutTransition_partial.cpp`, `MenuFlyout_Partial.cpp` |
+| list that drops: 250; 167 with the last 83 fading | the same | `xcp/SplitOpenThemeAnimation_Partial.h`, `SplitCloseThemeAnimation_Partial.h` |
+| dialog and what dims the rest: 83 | line | `xcp/ContentDialogOpenCloseThemeTransition_Partial.h` |
+| flyout: 50 from its place, 367, seen from 83 to 166 | theme | `xcp/FlyoutBase_partial.cpp`, `g_entranceThemeOffset` |
+| snackbar: 300 and 200 | KS .1,.9,.2,1; .7,0,1,.5 | `TeachingTip/TeachingTip.h` and `.cpp` |
+| tooltip: 167 | theme | `CommonStyles/ToolTipRES` |
+
+**Theme:** WinUI has no numbers for `RepositionThemeAnimation`, `FadeInThemeAnimation`, `FadeOutThemeAnimation` and `PopupThemeTransition`: `xcp/ThemeGenerator.cpp` asks
+them of Windows. They were read on this host (Windows 11, build 26300, 2026-12-23, no window) with the same public functions, `OpenThemeData(NULL, "Animations")`,
+`GetThemeAnimationProperty`, `GetThemeAnimationTransform` and `GetThemeTimingFunction` (learn.microsoft.com/windows/win32/api/uxtheme, storyboards of
+`vsanimation.h` in the Windows SDK): `TAS_REPOSITION` 367 with KS .1,.9,.2,1; `TAS_FADEIN` and `TAS_FADEOUT` 167, line; `TAS_SHOWPOPUP` opacity 83 after 83, line, and
+place 367 with KS .1,.9,.2,1; `TAS_HIDEPOPUP` 83, line.
+
+The busy bar and the busy ring start at another moment of their turn than in WinUI (`BUSY_BAR`, `BUSY_RING`), so that the picture without movement is the
+one there was.
 
 ## Colours
 
@@ -117,18 +155,36 @@ are ours. No font, icon or image of the project is in this repository.
 - **Tabs** keep their feet inside their rectangle (4 on each side). The separator is at the start of a tab, and in WinUI at the
   end: under the pointer only the one before the tab goes away, and not the one after it.
 - **Frame of a list, a tree or a table:** the view with the line of a card all round and corners of 4. A list has no frame in WinUI.
-- **Scroll bar:** it opens at once when the pointer is over it; WinUI waits and animates.
+- **Scroll bar:** without movement it opens at once when the pointer is over it; with it, it waits as in WinUI. One that is dragged does not
+  wait.
 - **Line of a table header and of a status bar:** the divider colour, opaque over the window.
 - **Disabled day of today:** its text is that of a disabled accent button; WinUI keeps `TextOnAccentFillColorPrimary`,
   black on dark grey in the dark scheme.
 - **Window glyphs:** the box of 10 to 20 takes the parity of the button, so 15 becomes 14 in an even height. The bar of
   minimize is one line, so in an even height it is half a pixel above the middle.
 - **Error look** of a field: WinUI has none in the text box; the line takes `SystemFillColorCritical`.
-- **Progress:** lengths of the two runs of the busy bar (40 and 60 %) and the movement of the busy ring.
 - **What WinUI does not have:** floating button, chip (a toggle button), column header, status bar, rail (items of the
   navigation view under each other), navigation bar at the bottom (items of the top navigation view), task pane.
 - Every measure tagged `[ours]` in `measures.rs`; glyphs, size grip, bevels.
 - No smallest width for a button, as in WinUI.
+
+### Of movement
+
+- **What the original has and is not here:** a dialog also goes from 1.05 of its size (the engine does not scale a layer); in a menu that opens the
+  items slide down with its edge, here they are uncovered, and the same in the body of an expander, which comes out from under its header
+  (`ExpandDown`, `CollapseUp`); the mark of a side bar shrinks and grows in its place between items of two depths, here it goes from one to the other, and is there at
+  once when a branch closes over it; the mark of a navigation bar slides without stretching, because its items have no width that the
+  theme knows; what a component draws with an icon of ours (menu button, search, back) does not move with a press.
+- **The arrow of a list that drops** does the whole of its way as the list opens. In the original it stays down while the button is held; here what is held
+  has to look as it does without movement.
+- **The arrow of a branch** turns with the numbers that WinUI has for that glyph; its own `TreeView` swaps two glyphs.
+- **The text of a button** goes along with its face; WinUI changes it at once.
+- **The mark of the chosen item under the focus rectangle** is painted by the item, below it, so with the keyboard it is seen only on its way.
+- **Taken from what is near, for what the source has nothing for:** the way back of the dot of a radio button (that of the slider); a press of a radio button that is not
+  chosen, 250 in place of 167; a snackbar, that is scaled only in height and also fades; the rows of a branch and the groups of a task pane (the
+  expander); chips that come and go (`REPOSITION`); a month (350, the second part of the year view); a ring that grows, 200; a scroll that glides, 250.
+- **At once, as in the source:** colours of check boxes, radio buttons, fields, lists, menus, side bars, calendar days, segments and tabs; the line of a field in use;
+  the mixed mark; the dot of a radio button chosen with the keyboard; the caption buttons (nothing measured in the bridge).
 
 ## Prior knowledge, to be replaced
 
@@ -137,7 +193,7 @@ are ours. No font, icon or image of the project is in this repository.
 ## Third-party notice
 
 For the tables of `src/resources.rs`, the values tagged with a file name in `src/measures.rs`,
-and the timings, proportions and states that the tables above credit to a file in `src/paint.rs` and `src/lib.rs`:
+and the timings, curves, proportions and states that the tables above credit to a file in `src/motion.rs`, `src/paint.rs` and `src/lib.rs`:
 
 ```
 MIT License

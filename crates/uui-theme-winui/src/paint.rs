@@ -11,17 +11,17 @@
 //! control templates of WinUI 3, by the file named in `measures`.
 
 use uui_scene::shape::{
-    self, Brush, Corners, Smoothing, arc16, centred, disc16, fill_round, inset, intersect, is_empty, isqrt, line16, mix, polygon16, ring16, shadow,
+    self, Brush, Corners, Smoothing, arc16, centred, disc16, fill_round, inset, intersect, is_empty, isqrt, line16, mix, polygon16, ring16, sweep16, shadow,
     square, stroke_round,
 };
 use uui_scene::{Axis, Image, Mask, MaskDepth, Pattern8, Scale, fit, mid};
 use uui_theme::{
-    BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Edge, Effect, IconButtonKind, Part, Place,
-    Rect, Rgb, ScrollPart, Size, State, Style, Target, draw_edge, rgb,
+    BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Edge, Effect, Fade, IconButtonKind, Mark as Whose, ONE, Part, Place,
+    Rect, Rgb, ScrollPart, Size, State, Style, Target, between, bezier, draw_edge, part_of, quarter_turn, rgb, turn,
 };
 
 use crate::resources::{Argb, Resources};
-use crate::{WinUi, at, look, measures as m, over, settled, solid};
+use crate::{WinUi, at, look, measures as m, motion, over, settled, solid};
 
 /// Pixels sent to the target at a time.
 const RUN: usize = 64;
@@ -63,15 +63,17 @@ impl Target for Veil<'_> {
     }
 
     fn mask(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
-        // the shapes give rows of coverage of at most a run
-        if mask.depth != MaskDepth::A8 || mask.height != 1 || mask.width as usize > RUN {
+        // the shapes give rows of coverage
+        if mask.depth != MaskDepth::A8 || mask.height != 1 {
             return self.t.mask(x, y, mask, color);
         }
-        let mut row = [0; RUN];
-        for (to, from) in row.iter_mut().zip(&mask.bits[..mask.width as usize]) {
-            *to = ((u32::from(*from) * u32::from(self.alpha) + 127) / 255) as u8;
+        for (i, part) in mask.bits[..mask.width as usize].chunks(RUN).enumerate() {
+            let mut row = [0; RUN];
+            for (to, from) in row.iter_mut().zip(part) {
+                *to = ((u32::from(*from) * u32::from(self.alpha) + 127) / 255) as u8;
+            }
+            self.t.mask(x + (i * RUN) as i32, y, &Mask { width: part.len() as i32, stride: RUN, bits: &row, ..*mask }, color);
         }
-        self.t.mask(x, y, &Mask { stride: RUN, bits: &row, ..*mask }, color);
     }
 
     // no shape uses these
@@ -107,15 +109,46 @@ fn blend(a: Argb, b: Argb, t: u8) -> Argb {
     alpha << 24 | mix(a & 0xFF_FFFF, b & 0xFF_FFFF, t)
 }
 
+/// `c` with a share of its opacity.
+fn share_of(c: Argb, share: i32) -> Argb {
+    (part_of((c >> 24) as i32, share.clamp(0, ONE)) as u32) << 24 | (c & 0xFF_FFFF)
+}
+
+/// Goes from a colour to another, as `number` does it with a number: what is not there has no colour of its own to show.
+fn tinted(number: impl Fn(&dyn Fn(State) -> i32) -> i32, color: impl Fn(State) -> Argb) -> Argb {
+    let alpha = |s| (color(s) >> 24) as i32;
+    let all = number(&alpha).clamp(0, 255);
+    if all == 0 {
+        return 0;
+    }
+    let channel = |shift: u32| {
+        let v = number(&|s| alpha(s) * (color(s) >> shift & 0xFF) as i32);
+        (((v + all / 2) / all).clamp(0, 255) as u32) << shift
+    };
+    (all as u32) << 24 | channel(16) | channel(8) | channel(0)
+}
+
+/// Two shades of the same thing, one going as the other comes.
+fn crossed(from: Argb, to: Argb, share: i32) -> Argb {
+    match share {
+        ..=0 => from,
+        ONE.. => to,
+        _ => tinted(|of| between(of(State::NONE), of(State::CHECKED), share), |s| if s == State::NONE { from } else { to }),
+    }
+}
+
 /// What a part needs to paint itself.
 struct Pen<'a> {
     theme: &'a WinUi,
+    part: Part,
     c: &'a Resources,
     scale: Scale,
     smooth: Smoothing,
     shadows: bool,
     t: &'a mut dyn Target,
+    /// The state it goes to, and how far it has come.
     state: State,
+    fade: Fade,
     colors: &'a [ColorRef],
 }
 
@@ -226,14 +259,31 @@ impl Pen<'_> {
         self.has(State::DISABLED)
     }
 
+    /// From here on the state is this one; what was changing goes on.
+    fn settle(&mut self, state: State) {
+        self.fade = self.fade.to(state);
+        self.state = state;
+    }
+
+    /// A colour that depends on the state, on its way from one to the other.
+    fn tint(&self, color: impl Fn(State) -> Argb) -> Argb {
+        if self.fade.is_rest() {
+            return color(self.state);
+        }
+        tinted(|of| self.fade.number(of), |s| color(settled(self.part, s)))
+    }
+
     /// One of the values at rest, under the pointer, pressed and disabled.
     fn pick(&self, values: [Argb; 4]) -> Argb {
-        values[if self.disabled() { 3 } else { look(self.state) }]
+        self.tint(|s| values[if s.has(State::DISABLED) { 3 } else { look(s) }])
+    }
+
+    fn accent_in(&self, s: State) -> Argb {
+        if s.has(State::DISABLED) { self.c.accent_disabled } else { self.theme.marks.fill[look(s)] }
     }
 
     fn accent(&self) -> Argb {
-        let [rest, hot, pushed] = self.theme.marks.fill;
-        self.pick([rest, hot, pushed, self.c.accent_disabled])
+        self.tint(|s| self.accent_in(s))
     }
 
     /// The accent of a mark, which has no states but disabled.
@@ -297,6 +347,23 @@ impl Pen<'_> {
         });
     }
 
+    /// A capsule by its sides in sixteenths, for what is between two places. In whole pixels it is [`Pen::fill`].
+    fn capsule16(&mut self, b: Rect, color: Argb) {
+        if b.iter().all(|v| v % 16 == 0) {
+            return self.fill(b.map(|v| v / 16), i32::MAX, color);
+        }
+        let (w, h, s) = (b[2] - b[0], b[3] - b[1], self.smooth);
+        // rounded to one side also where they are negative, out of the window
+        let (thick, x, y) = (w.min(h), (b[0] + b[2]) >> 1, (b[1] + b[3]) >> 1);
+        if thick > 0 {
+            let (dx, dy) = ((w - thick) / 2, (h - thick) / 2);
+            through(self.t, color, |t, c| match (dx, dy) {
+                (0, 0) => disc16(t, x, y, thick / 2, c, s),
+                _ => line16(t, (x - dx, y - dy), (x + dx, y + dy), thick, c, s),
+            });
+        }
+    }
+
     /// A line `width` display pixels thick inside the border of `r`.
     fn stroke(&mut self, r: Rect, radius: i32, width: i32, color: Argb) {
         let s = self.smooth;
@@ -349,15 +416,33 @@ impl Pen<'_> {
         self.graded(r, radius, !self.theme.dark, m::ELEVATION, near, self.c.stroke);
     }
 
-    /// `CircleElevationBorderBrush`: a small disc is darker from the middle down.
-    fn disc_line(&mut self, r: Rect) {
-        let c = self.c;
+    /// `CircleElevationBorderBrush`: a small disc is darker from the middle down. `there` is how much of the line there is.
+    fn disc_line(&mut self, r: Rect, there: i32) {
+        let [near, far] = [self.c.stroke_strong_end, self.c.stroke].map(|c| share_of(c, there));
         if self.shadows {
             let (share, hold) = m::DISC_ELEVATION;
-            self.graded16(r, i32::MAX, true, ((r[3] - r[1]) * 16 * share / 100, hold), c.stroke_strong_end, c.stroke);
+            self.graded16(r, i32::MAX, true, ((r[3] - r[1]) * 16 * share / 100, hold), near, far);
         } else {
             let width = self.line(1);
-            self.stroke(r, i32::MAX, width, c.stroke);
+            self.stroke(r, i32::MAX, width, far);
+        }
+    }
+
+    /// The same of a capsule in sixteenths.
+    fn disc_line16(&mut self, b: Rect, there: i32) {
+        if b.iter().all(|v| v % 16 == 0) {
+            return self.disc_line(b.map(|v| v / 16), there);
+        }
+        if b[2] - b[0] != b[3] - b[1] {
+            return self.disc_line(b.map(|v| (v + 8) >> 4), there);
+        }
+        // the upper half and the lower one, which is as dark as the gradient holds
+        let (x, y, r, width, s) = ((b[0] + b[2]) >> 1, (b[1] + b[3]) >> 1, (b[3] - b[1]) / 2, self.line(1) * 16, self.smooth);
+        let middle = (y + r * (100 - 2 * m::DISC_ELEVATION.0 + 20) / 100 + 8) >> 4;
+        let all = [(b[0] >> 4) - 1, (b[1] >> 4) - 1, (b[2] >> 4) + 2, (b[3] >> 4) + 2];
+        let foot = if self.shadows { self.c.stroke_strong_end } else { self.c.stroke };
+        for (part, color) in [([all[0], all[1], all[2], middle], self.c.stroke), ([all[0], middle, all[2], all[3]], foot)] {
+            self.within(part, |p| through(p.t, share_of(color, there), |t, c| ring16(t, x, y, r - width / 2, width, c, s)));
         }
     }
 
@@ -386,17 +471,30 @@ impl Pen<'_> {
     }
 
     fn accent_face(&mut self, r: Rect, radius: i32) {
-        self.fill(r, radius, self.accent());
+        self.fill(r, radius, self.face());
         if !self.disabled() && !self.has(State::PUSHED) {
             let near = if self.shadows { self.c.accent_stroke_end } else { self.c.accent_stroke };
             self.graded(r, radius, true, m::ELEVATION, near, self.c.accent_stroke);
         }
     }
 
-    fn control_face(&mut self, r: Rect, radius: i32) {
+    /// The colour of a button, on its way between any two of its looks.
+    fn face(&self) -> Argb {
         let c = self.c;
-        let face = self.pick([c.control, c.control_hot, c.control_pushed, c.control_disabled]);
-        let width = self.line(1);
+        let bare = matches!(self.part, Part::Common(Common::IconButton(IconButtonKind::Standard) | Common::NavButton));
+        self.tint(|s| {
+            if WinUi::accented(self.part, s) {
+                self.accent_in(s)
+            } else if bare {
+                self.subtle_in(s)
+            } else {
+                [c.control, c.control_hot, c.control_pushed, c.control_disabled][if s.has(State::DISABLED) { 3 } else { look(s) }]
+            }
+        })
+    }
+
+    fn control_face(&mut self, r: Rect, radius: i32) {
+        let (face, width) = (self.face(), self.line(1));
         self.fill(inset(r, width), inner(radius, width), face);
         self.elevation(r, radius);
     }
@@ -408,13 +506,18 @@ impl Pen<'_> {
 
     /// The layer of what has no face at rest.
     fn subtle(&mut self, r: Rect, radius: i32) {
-        if self.disabled() {
-            return;
-        }
-        if self.has(State::PUSHED) {
-            self.fill(r, radius, self.c.subtle_pushed);
-        } else if self.has(State::HOT) || self.has(State::OPEN) {
-            self.fill(r, radius, self.c.subtle_hot);
+        self.fill(r, radius, self.tint(|s| self.subtle_in(s)));
+    }
+
+    fn subtle_in(&self, s: State) -> Argb {
+        if s.has(State::DISABLED) {
+            0
+        } else if s.has(State::PUSHED) {
+            self.c.subtle_pushed
+        } else if s.has(State::HOT) || s.has(State::OPEN) {
+            self.c.subtle_hot
+        } else {
+            0
         }
     }
 
@@ -423,17 +526,18 @@ impl Pen<'_> {
         if accent || matches!(kind, IconButtonKind::Tonal | IconButtonKind::Outlined) {
             return self.button(r, radius, accent);
         }
-        self.subtle(r, radius);
+        // a chosen one that is let go goes back from the accent
+        self.fill(r, radius, self.face());
         self.halo(r, radius);
     }
 
     /// The face of an empty box, circle or switch. `fades` is for the line of the
     /// first two, which is weaker while pressed.
-    fn hollow(&mut self, r: Rect, radius: i32, fades: bool) {
+    fn hollow(&mut self, r: Rect, radius: i32, fades: bool, there: i32) {
         let c = self.c;
-        let weak = self.disabled() || (fades && self.has(State::PUSHED));
         let face = self.pick([c.alt, c.alt_hot, c.alt_pushed, c.alt_disabled]);
-        self.framed(r, radius, face, if weak { c.strong_stroke_disabled } else { c.strong_stroke });
+        let line = self.tint(|s| if s.has(State::DISABLED) || (fades && s.has(State::PUSHED)) { c.strong_stroke_disabled } else { c.strong_stroke });
+        self.framed(r, radius, share_of(face, there), share_of(line, there));
     }
 
     /// The colour of a mark on the accent.
@@ -444,20 +548,47 @@ impl Pen<'_> {
     fn check(&mut self, r: Rect) {
         let b = square(r, self.px(self.theme.size(Size::Check)));
         let (corner, mixed) = (self.corner(Corner::Check), self.has(State::MIXED));
+        let ink = self.on_accent(Part::Common(Common::Button(ButtonKind::Filled)));
+        let mark = Mark::new(b, i32::MAX);
+        let there = self.fade.of(State::CHECKED);
         if self.has(State::CHECKED) || mixed {
             self.fill(b, corner, self.accent());
-            let ink = self.on_accent(Part::Common(Common::Button(ButtonKind::Filled)));
-            let mark = Mark::new(b, i32::MAX);
             if mixed {
                 let (w, h) = (fit(b[2] - b[0], mark.side * 2 / 5), fit(b[3] - b[1], self.scale.px16(3) / 2));
                 self.t.fill(centred(b, w, h), ink);
             } else {
-                self.polyline(mark, &[(26, 51), (42, 67), (74, 33)], 20, ink);
+                self.tick(mark, 0, there, ink);
             }
         } else {
-            self.hollow(b, corner, true);
+            self.hollow(b, corner, true, ONE);
+            // the colour does not change with the box: it is hardly seen
+            self.tick(mark, ONE - there, ONE, ink);
         }
         self.halo(b, corner);
+    }
+
+    /// The mark of a check box from a share of its length to another.
+    fn tick(&mut self, b: Mark, from: i32, to: i32, ink: Rgb) {
+        const POINTS: [(i32, i32); 3] = [(26, 51), (42, 67), (74, 33)];
+        // of the whole, what the first stroke is: 22.6 and 46.7
+        const FIRST: i32 = ONE / 1000 * 326;
+        let (from, to) = (from.clamp(0, ONE), to.clamp(0, ONE));
+        if from >= to {
+            return;
+        }
+        let width = self.px(20);
+        for (pair, start, end) in [(&POINTS[..2], 0, FIRST), (&POINTS[1..], FIRST, ONE)] {
+            let (a, z) = (from.max(start), to.min(end));
+            if a >= z {
+                continue;
+            }
+            let (p, q) = (b.at(pair[0]), b.at(pair[1]));
+            let at = |v: i32| {
+                let share = (i64::from(v - start) * i64::from(ONE) / i64::from(end - start)) as i32;
+                (between(p.0, q.0, share), between(p.1, q.1, share))
+            };
+            line16(self.t, at(a), at(z), width, ink, self.smooth);
+        }
     }
 
     fn radio(&mut self, r: Rect) {
@@ -466,19 +597,26 @@ impl Pen<'_> {
         if on {
             self.fill(b, i32::MAX, self.accent());
         } else {
-            self.hollow(b, i32::MAX, true);
+            self.hollow(b, i32::MAX, true, ONE);
         }
         // pressing an empty one already shows a dot
         if on || (self.has(State::PUSHED) && !self.disabled()) {
-            let size = if self.disabled() { m::RADIO_DOT[1] } else { m::RADIO_DOT[look(self.state)] };
-            // as large in a box of another size
-            let size = fit(b[3] - b[1], self.scale.px16(size) * self.theme.size(Size::Radio) / 20);
-            let dot = square(b, size);
+            let size = self.fade.measure(|s| {
+                let size = match look(s) {
+                    _ if s.has(State::DISABLED) => m::RADIO_DOT[1],
+                    0 | 1 if !on => m::RADIO_DOT_EMPTY,
+                    look => m::RADIO_DOT[look],
+                };
+                // as large in a box of another size
+                fit(b[3] - b[1], self.scale.px16(size) * self.theme.size(Size::Radio) / 20) * 16
+            });
+            let (x, y) = ((b[0] + b[2]) * 8, (b[1] + b[3]) * 8);
+            let dot = [x - size / 2, y - size / 2, x + size / 2, y + size / 2];
             // white over the disabled accent too
             let ink = solid(self.theme.color(ColorRole::OnAccent));
-            self.fill(dot, i32::MAX, ink);
-            if size > self.px(6) {
-                self.disc_line(dot);
+            self.capsule16(dot, ink);
+            if size > self.px(6) * 16 {
+                self.disc_line16(dot, ONE);
             }
         }
         self.halo(b, i32::MAX);
@@ -487,37 +625,40 @@ impl Pen<'_> {
     fn switch(&mut self, r: Rect, position: u16) {
         let track = self.band(r, self.theme.size(Size::SwitchHeight));
         let (position, high) = (i32::from(position.min(1000)), track[3] - track[1]);
-        let on = position >= 500;
-        if on {
-            self.fill(track, i32::MAX, self.accent());
-        } else {
-            self.hollow(track, i32::MAX, false);
+        // how much of the look of one that is on there is: at rest, where the knob is tells it
+        let on = match self.fade.of(State::CHECKED) {
+            share if share == if self.has(State::CHECKED) { ONE } else { 0 } && matches!(position, 0 | 1000) => if position >= 500 { ONE } else { 0 },
+            share => share,
+        };
+        if on < ONE {
+            self.hollow(track, i32::MAX, false, ONE - on);
+        }
+        if on > 0 {
+            self.fill(track, i32::MAX, share_of(self.accent(), on));
         }
         // in proportion to the height, as the original does in its 20
         let sized = |v: i32| self.scale.px16(v) * self.theme.size(Size::SwitchHeight) / 20;
-        let (w, h) = if self.disabled() || look(self.state) == 0 {
-            (None, m::KNOB[0])
-        } else if look(self.state) == 1 {
-            (None, m::KNOB[1])
-        } else {
-            (Some(m::KNOB_PUSHED.0), m::KNOB_PUSHED.1)
-        };
-        let h = fit(high, sized(h));
-        let w = w.map_or(h, |w| (sized(w) + 8) / 16);
+        let look_of = |s: State| if s.has(State::DISABLED) { 0 } else { look(s) };
+        let tall = |s| fit(high, sized([m::KNOB[0], m::KNOB[1], m::KNOB_PUSHED.1][look_of(s)]));
+        let h = self.fade.measure(|s| tall(s) * 16);
+        let w = self.fade.measure(|s| if look_of(s) == 2 { (sized(m::KNOB_PUSHED.0) + 8) / 16 } else { tall(s) } * 16);
         // the same space beside it as above it
-        let side = (high - h) / 2;
-        let x = track[0] + side + ((track[2] - track[0] - 2 * side - w).max(0) * position + 500) / 1000;
-        let knob = [x, track[1] + side, x + w, track[1] + side + h];
-        let ink = if on {
-            if self.disabled() { self.c.on_accent_disabled } else { self.role(ColorRole::OnAccent) }
-        } else if self.disabled() {
-            self.c.text_disabled
-        } else {
-            self.c.text_secondary
+        let side = (high * 16 - h) / 2;
+        let way = ((track[2] - track[0]) * 16 - 2 * side - w).max(0);
+        let (x, y) = (track[0] * 16 + side + way * position / 1000, track[1] * 16 + side);
+        let knob = [x, y, x + w, y + h];
+        let ink = |on| {
+            self.tint(|s| match (on, s.has(State::DISABLED)) {
+                (true, true) => self.c.on_accent_disabled,
+                (true, false) => self.role(ColorRole::OnAccent),
+                (false, true) => self.c.text_disabled,
+                (false, false) => self.c.text_secondary,
+            })
         };
-        self.fill(knob, i32::MAX, ink);
-        if on && !self.disabled() {
-            self.disc_line(knob);
+        let ink = crossed(ink(false), ink(true), on);
+        self.capsule16(knob, ink);
+        if on > 0 && !self.disabled() {
+            self.disc_line16(knob, on);
         }
         self.halo(track, i32::MAX);
     }
@@ -534,8 +675,7 @@ impl Pen<'_> {
                 p.stroke(b, i32::MAX, width, p.c.stroke);
             }
         });
-        let dot = m::SLIDER_DOT[if self.disabled() { 1 } else { look(self.state) }];
-        let radius = self.px(dot) * self.theme.size(Size::SliderThumb) / (2 * 22);
+        let radius = self.fade.measure(|s| self.px(m::SLIDER_DOT[if s.has(State::DISABLED) { 1 } else { look(s) }]) * self.theme.size(Size::SliderThumb) / (2 * 22));
         let Mark { x, y, side } = Mark::new(b, i32::MAX);
         // opaque, since what is under it is the thumb
         let color = over(self.c.solid & 0xFF_FFFF, self.accent());
@@ -566,22 +706,36 @@ impl Pen<'_> {
         self.value_bar(bar, value, self.mark_accent());
     }
 
-    /// Two runs that cross the bar, the second longer and later. The times and
-    /// the easing are those of `ProgressBar.xaml`, over a turn of 2 seconds.
-    fn busy(&mut self, r: Rect, phase: u8) {
+    /// Two runs that cross the bar, of 40 and 60 % of it, the second later: from 0.4 before it to 1.2, and from 0.9 before to
+    /// 0.996, over a turn of 2 seconds (`ProgressBar.xaml`, `ProgressBar.cpp`).
+    fn busy(&mut self, r: Rect, clock: u32) {
         let bar = self.band(r, self.theme.size(Size::Progress));
-        let (w, now) = (bar[2] - bar[0], i32::from(phase) * 2000 / 255);
-        for (from, to, share) in [(0, 1500, 40), (750, 2000, 60)] {
-            // a cubic close to the spline 0.4, 0, 0.6, 1
-            let t = ((now - from) * 256 / (to - from)).clamp(0, 256);
-            let eased = t * t * (768 - 2 * t) / (256 * 256);
-            let run = w * share / 100;
-            let x = bar[0] - run + (w + run) * eased / 256;
-            let part = intersect([x, bar[1], x + run, bar[3]], bar);
-            if !is_empty(part) {
-                self.fill(part, i32::MAX, self.mark_accent());
+        let (w, h) = ((bar[2] - bar[0]) * 16, (bar[3] - bar[1]) * 16);
+        let (now, old, color) = (i32::from(turn(clock, 2000).wrapping_add(motion::BUSY_BAR)), self.t.clip(), self.mark_accent());
+        self.t.set_clip(intersect(old, bar));
+        for (from, to, long, start, way) in [(0, ONE / 4 * 3, 400, -400, 1600), (ONE / 8 * 3, ONE, 600, -900, 1896)] {
+            // the key spline of both
+            let eased = bezier([400, 0, 600, 1000], (i64::from((now - from).max(0)) * i64::from(ONE) / i64::from(to - from)).min(i64::from(ONE)) as i32);
+            let run = (i64::from(w) * i64::from(long) / 1000) as i32;
+            let x = bar[0] * 16 + (i64::from(w) * i64::from(start) / 1000 + ((i64::from(w) * way / 1000 * i64::from(eased)) >> 16)) as i32;
+            let y = (bar[1] + bar[3]) * 8;
+            if eased > 0 && eased < ONE {
+                line16(self.t, (x + h / 2, y), (x + (run - h / 2).max(h / 2), y), h, color, self.smooth);
             }
         }
+        self.t.set_clip(old);
+    }
+
+    /// The arc of a busy `ProgressRing`: in 2 seconds it goes round two and a half times, while it grows to half a turn and
+    /// then shrinks from behind (`ProgressRing/AnimatedVisuals/ProgressRingIndeterminate.cpp`).
+    fn busy_ring(&mut self, r: Rect, clock: u32) {
+        let Mark { x, y, side } = Mark::new(r, i32::MAX);
+        let (width, radius) = ((side * 3 / 32).max(self.scale.px16(1)), side * 14 / 32);
+        let color = if self.disabled() { over(self.c.base & 0xFF_FFFF, self.c.accent_disabled) } else { self.theme.marks.fill[0] & 0xFF_FFFF };
+        let now = i32::from(turn(clock, 2000).wrapping_add(motion::BUSY_RING.0));
+        let behind = (now - ONE / 2).max(0);
+        let from = now * 5 / 2 + behind + motion::BUSY_RING.1;
+        sweep16(self.t, (x, y), radius, width, from as u16, now.min(ONE / 2) - behind, color, self.smooth);
     }
 
     /// The arc of `ProgressRing`, with round ends and no track.
@@ -634,11 +788,27 @@ impl Pen<'_> {
         }
     }
 
-    /// A chevron `side` wide pointing right, or down when `down`.
-    fn chevron(&mut self, r: Rect, side: i32, down: bool, color: Rgb) {
-        let b = self.mark(r, side);
-        let points: &[(i32, i32)] = if down { &[(10, 30), (50, 70), (90, 30)] } else { &[(30, 10), (70, 50), (30, 90)] };
-        self.polyline(b, points, 17, color);
+    /// A chevron `side` wide pointing right, or down when `down`, or on its way from one to the other.
+    fn chevron(&mut self, r: Rect, side: i32, down: i32, color: Rgb) {
+        self.chevron_at(self.mark(r, side), down, color);
+    }
+
+    fn chevron_at(&mut self, b: Mark, down: i32, color: Rgb) {
+        match down {
+            ..=0 => self.polyline(b, &[(30, 10), (70, 50), (30, 90)], 17, color),
+            ONE.. => self.polyline(b, &[(10, 30), (50, 70), (90, 30)], 17, color),
+            _ => {
+                let at = |(x, y): (i32, i32)| {
+                    let (x, y) = quarter_turn((b.side * x / 100, b.side * y / 100), down);
+                    (b.x + x, b.y + y)
+                };
+                let points = [(-20, -40), (20, 0), (-20, 40)].map(at);
+                let width = self.px(17);
+                for pair in points.windows(2) {
+                    line16(self.t, pair[0], pair[1], width, color, self.smooth);
+                }
+            }
+        }
     }
 
     fn text_of(&self, part: Part) -> Rgb {
@@ -652,21 +822,49 @@ impl Pen<'_> {
     }
 
     /// The accent mark of a selected row or item, at its start. That of a list is
-    /// shorter while pressed.
-    fn pill(&mut self, r: Rect, shrinks: bool) {
-        let long = if shrinks && self.has(State::PUSHED) && !self.disabled() { m::PILL_PUSHED } else { m::PILL.1 };
-        // a taller row has a longer mark: what is over 40
-        let more = ((r[3] - r[1]) * 16 - self.scale.px16(40 - 2 * m::ROW_MARGIN + m::PILL.1)).max(0);
-        let h = fit(r[3] - r[1], self.scale.px16(long) + more);
-        let y = mid(r[1], r[3], h);
-        self.fill([r[0], y, (r[0] + self.px(m::PILL.0)).min(r[2]), y + h], i32::MAX, self.mark_accent());
+    /// shorter while pressed. `grown` is how much of its height there is, and `there` how much of its colour.
+    fn pill(&mut self, r: Rect, shrinks: bool, grown: i32, there: i32) {
+        let (h, y) = (part_of(self.pill_height(r, shrinks), grown), (r[1] + r[3]) * 8);
+        self.capsule16([r[0] * 16, y - h / 2, (r[0] + self.px(m::PILL.0)).min(r[2]) * 16, y + h / 2], share_of(self.mark_accent(), there));
     }
 
-    /// The same under an item, at the bottom of `r`.
-    fn pill_below(&mut self, r: Rect) {
-        let w = fit(r[2] - r[0], self.scale.px16(m::PILL.1));
-        let x = mid(r[0], r[2], w);
-        self.fill([x, (r[3] - self.px(m::PILL.0)).max(r[1]), x + w, r[3]], i32::MAX, self.mark_accent());
+    /// In sixteenths.
+    fn pill_height(&self, r: Rect, shrinks: bool) -> i32 {
+        // a taller row has a longer mark: what is over 40
+        let more = ((r[3] - r[1]) * 16 - self.scale.px16(40 - 2 * m::ROW_MARGIN + m::PILL.1)).max(0);
+        self.fade.measure(|s| {
+            let long = if shrinks && s.has(State::PUSHED) && !s.has(State::DISABLED) { m::PILL_PUSHED } else { m::PILL.1 };
+            fit(r[3] - r[1], self.scale.px16(long) + more) * 16
+        })
+    }
+
+    /// The same under a segment, at the bottom of `r`: it comes from a dot to its width.
+    fn pill_below(&mut self, r: Rect, there: i32) {
+        let (w, thick) = (fit(r[2] - r[0], self.scale.px16(m::PILL.1)) * 16, self.px(m::PILL.0));
+        let w = between(w / 4, w, there);
+        let x = (r[0] + r[2]) * 8;
+        self.capsule16([x - w / 2, (r[3] - thick).max(r[1]) * 16, x + w / 2, r[3] * 16], share_of(self.mark_accent(), there));
+    }
+
+    /// The mark of the chosen item of a side bar, a rail or a navigation bar. Between two items of the first two `r` covers
+    /// both, and so does the mark: it is as far from each end as in an item alone.
+    fn mark_of(&mut self, r: Rect, whose: Whose) {
+        let size = match whose {
+            Whose::Navigation if self.has(State::FOCUSED) && !self.disabled() => return, // as below
+            Whose::Navigation => return self.pill_below(self.row(r), ONE),
+            Whose::Rail => Size::RailItem,
+            _ => Size::SideItem,
+        };
+        let high = (r[3] - r[1]).min(self.px(self.theme.size(size)));
+        if self.has(State::FOCUSED) && !self.disabled() && r[3] - r[1] <= high {
+            // it is under the focus rectangle of the item, which paints it
+            return;
+        }
+        let item = self.row([r[0], r[1], r[2], r[1] + high]);
+        let h = self.pill_height(item, false);
+        let top = (item[1] + item[3]) * 8 - h / 2;
+        let more = (r[3] - self.px(m::ROW_MARGIN) - item[3]).max(0) * 16;
+        self.capsule16([r[0] * 16, top, (r[0] + self.px(m::PILL.0)).min(r[2]) * 16, top + h + more], self.mark_accent());
     }
 
     /// The highlight of a row: selected and pointed at are one layer, and both
@@ -691,8 +889,17 @@ impl Pen<'_> {
     fn item(&mut self, r: Rect, corner: Corner, selected: bool) {
         let (r, radius) = (self.row(r), self.corner(corner));
         self.highlight(r, radius, selected);
-        if selected {
-            self.pill(r, corner != Corner::SideItem);
+        // that of a side bar is a part of its own, but for what is under the focus rectangle
+        if corner == Corner::SideItem && selected && self.has(State::FOCUSED) && !self.disabled() {
+            self.pill(r, false, ONE, ONE);
+        } else if corner == Corner::MenuItem && selected {
+            self.pill(r, true, ONE, ONE);
+        } else if corner == Corner::Row {
+            let there = self.fade.of(State::SELECTED);
+            if there > 0 {
+                // it comes from its middle, and goes as it is
+                self.pill(r, true, if selected { self.fade.shape(State::SELECTED) } else { ONE }, there);
+            }
         }
         self.ring(r, radius);
     }
@@ -885,34 +1092,30 @@ impl Pen<'_> {
 
     fn scroll(&mut self, r: Rect, part: ScrollPart, vertical: bool) {
         // the pointer over any part of the bar opens it
-        let live = [State::PUSHED, State::HOT, State::NEAR].into_iter().any(|s| self.has(s));
+        let live = |s: State| if [State::PUSHED, State::HOT, State::NEAR].into_iter().any(|bit| s.has(bit)) { ONE } else { 0 };
         let color = if self.disabled() { self.c.strong_disabled } else { self.c.strong };
         match part {
             // the bar at rest is only the thin thumb
             ScrollPart::Track => {
-                if live {
-                    self.fill(r, i32::MAX, self.theme.flyout());
-                }
+                self.fill(r, i32::MAX, share_of(self.theme.flyout(), self.fade.number(live)));
             }
             ScrollPart::Thumb => {
                 let (thin, wide) = m::SCROLL_THUMB;
                 let (across, end) = (if vertical { r[2] - r[0] } else { r[3] - r[1] }, self.px(3));
-                let (from, size) = if live {
-                    let size = fit(across, self.scale.px16(wide));
-                    (mid(0, across, size), size)
-                } else {
-                    // against the edge of the view, 2 from it
-                    let size = self.px(thin);
-                    ((across - self.px(2) - size).max(0), size)
-                };
+                let share = self.fade.measure(live);
+                // open in the middle, and closed against the edge of the view, 2 from it
+                let open = fit(across, self.scale.px16(wide));
+                let shut = self.px(thin);
+                let (from, size) = (between((across - self.px(2) - shut).max(0) * 16, mid(0, across, open) * 16, share), between(shut * 16, open * 16, share));
+                let to = (from + size).min(across * 16);
                 let thumb = if vertical {
                     let end = end.min((r[3] - r[1] - 1) / 2);
-                    [r[0] + from, r[1] + end, (r[0] + from + size).min(r[2]), r[3] - end]
+                    [r[0] * 16 + from, (r[1] + end) * 16, r[0] * 16 + to, (r[3] - end) * 16]
                 } else {
                     let end = end.min((r[2] - r[0] - 1) / 2);
-                    [r[0] + end, r[1] + from, r[2] - end, (r[1] + from + size).min(r[3])]
+                    [(r[0] + end) * 16, r[1] * 16 + from, (r[2] - end) * 16, r[1] * 16 + to]
                 };
-                self.fill(thumb, i32::MAX, color);
+                self.capsule16(thumb, color);
             }
             // only for who asks: this theme gives them no room
             ScrollPart::ArrowStart | ScrollPart::ArrowEnd => {
@@ -966,7 +1169,7 @@ impl Pen<'_> {
 
     /// The same for what is not pointed at.
     fn panel(&mut self, r: Rect) {
-        self.state = self.state.only(State::DISABLED);
+        self.settle(self.state.only(State::DISABLED));
         self.card(r);
     }
 
@@ -1013,13 +1216,9 @@ impl Pen<'_> {
             Common::SliderTrack { value } => self.slider_track(r, value),
             Common::SliderThumb => self.slider_thumb(r),
             Common::Progress { value } => self.progress(r, value),
-            Common::ProgressBusy { phase } => self.busy(r, phase),
+            Common::ProgressBusy { clock } => self.busy(r, clock),
             Common::ProgressRing { value } => self.ring_progress(r, 0, i32::from(value.min(1000)) * 256 / 1000),
-            // a turn, while the arc grows to half of it and shrinks
-            Common::ProgressRingBusy { phase } => {
-                let p = i32::from(phase);
-                self.ring_progress(r, 2 * p, 16 + (128 - (p - 128).abs()) * 7 / 8);
-            }
+            Common::ProgressRingBusy { clock } => self.busy_ring(r, clock),
             Common::SpinButton { up } => {
                 let radius = self.corner(Corner::Button);
                 let gap = self.line(1);
@@ -1060,8 +1259,9 @@ impl Pen<'_> {
                 self.t.fill([r[0], r[1], r[2], r[1] + line], color);
             }
             Common::Segment(_) => {
-                if self.has(State::SELECTED) || self.has(State::CHECKED) {
-                    self.pill_below(r);
+                let there = [State::SELECTED, State::CHECKED].into_iter().filter(|s| self.has(*s)).map(|s| self.fade.of(s)).max();
+                if let Some(there) = there.filter(|there| *there > 0) {
+                    self.pill_below(r, there);
                 }
                 self.ring(r, self.corner(Corner::Segment));
             }
@@ -1085,7 +1285,12 @@ impl Pen<'_> {
             Common::NavigationItem => {
                 let (r, radius) = (self.row(r), self.corner(Corner::SideItem));
                 // the selected one has no layer, not even under the pointer
-                if self.has(State::SELECTED) { self.pill_below(r) } else { self.subtle(r, radius) }
+                if !self.has(State::SELECTED) {
+                    self.subtle(r, radius);
+                } else if self.has(State::FOCUSED) && !self.disabled() {
+                    // under the focus rectangle; without it, it is a part of its own
+                    self.pill_below(r, ONE);
+                }
                 self.ring(r, radius);
             }
             Common::ColumnHeader(place) => {
@@ -1125,7 +1330,7 @@ impl Pen<'_> {
             Common::Scrim => self.fill(r, 0, c.smoke),
             Common::ExpanderHeader => {
                 let (radius, line) = (self.page_radius(), self.line(1));
-                let corners = if self.has(State::OPEN) { Corners::top(radius) } else { Corners::all(radius) };
+                let corners = if self.fade.of(State::OPEN) > 0 { Corners::top(radius) } else { Corners::all(radius) };
                 self.fill_corners(inset(r, line), corners.inner(line), c.card);
                 self.stroke_corners(r, corners, c.card_stroke);
                 if !self.disabled() && look(self.state) > 0 {
@@ -1148,37 +1353,41 @@ impl Pen<'_> {
             }
             Common::TreeToggle => {
                 let color = self.text_of(Part::Common(common));
-                self.chevron(r, 10, self.has(State::OPEN), color);
+                self.chevron(r, 10, self.fade.of(State::OPEN), color);
             }
             Common::CalendarDay => self.day(r),
             Common::TaskPaneHeader => {
                 let radius = self.corner(Corner::Row);
                 // an open section stays open: it is not a look
-                self.state = self.state.without(State::OPEN);
+                self.settle(self.state.without(State::OPEN));
                 self.subtle(r, radius);
                 self.ring(r, radius);
             }
             // the text alone tells the state
             Common::BreadcrumbSegment => self.ring(r, self.corner(Corner::Field)),
+            Common::Mark(whose @ (Whose::Side | Whose::Rail | Whose::Navigation)) => self.mark_of(r, whose),
             _ => return Drawn::NotDrawn,
         }
         Drawn::Done
     }
 }
 
-pub(crate) fn draw(theme: &WinUi, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
+/// Paints a part in a state, or on its way to it.
+pub(crate) fn draw(theme: &WinUi, t: &mut dyn Target, part: Part, r: Rect, fade: &Fade, colors: &[ColorRef]) -> Drawn {
     if is_empty(r) {
         return Drawn::Done;
     }
-    let state = settled(part, state);
+    let state = settled(part, fade.state());
     let mut pen = Pen {
         theme,
+        part,
         c: &theme.res,
         scale: theme.tuning().scale,
         smooth: if theme.effect(Effect::Smooth) == 0 { Smoothing::Hard } else { Smoothing::Smooth },
         shadows: theme.effect(Effect::Shadow) != 0,
         t,
         state,
+        fade: fade.to(state),
         colors,
     };
     let c = pen.c;
@@ -1191,7 +1400,9 @@ pub(crate) fn draw(theme: &WinUi, t: &mut dyn Target, part: Part, r: Rect, state
         Part::FieldFrame => pen.field_line(r, pen.corner(Corner::Field)),
         Part::DropButton => {
             let color = pen.text_of(part);
-            pen.chevron(r, 12, true, color);
+            let mut b = pen.mark(r, 12);
+            b.y += pen.px(motion::bob(pen.fade.shape(State::PUSHED)));
+            pen.chevron_at(b, ONE, color);
         }
         Part::Scroll { part, vertical } => pen.scroll(r, part, vertical),
         Part::SizeGrip => {
@@ -1210,7 +1421,7 @@ pub(crate) fn draw(theme: &WinUi, t: &mut dyn Target, part: Part, r: Rect, state
         Part::MenuBar => pen.t.fill(r, pen.color(30)),
         Part::MenuItem => {
             // checked is the current value of a list that drops
-            pen.state = state.when(state.has(State::SELECTED) || state.has(State::OPEN), State::HOT);
+            pen.settle(state.when(state.has(State::SELECTED) || state.has(State::OPEN), State::HOT));
             pen.item(r, Corner::MenuItem, state.has(State::CHECKED));
         }
         Part::MenuPopup => pen.elevated(r, Corner::Menu, m::MENU_SHADOW, pen.color(4), c.flyout_stroke),
@@ -1221,7 +1432,7 @@ pub(crate) fn draw(theme: &WinUi, t: &mut dyn Target, part: Part, r: Rect, state
         }
         Part::MenuArrow => {
             let ink = pen.text_of(part);
-            pen.chevron(r, 10, false, ink);
+            pen.chevron(r, 10, 0, ink);
         }
         Part::Common(common) => return pen.common(r, common),
         _ => return Drawn::NotDrawn,

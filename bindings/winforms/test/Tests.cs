@@ -20,6 +20,7 @@ namespace UniversalUI.WinForms.Test
             yield return t("fields", Fields);
             yield return t("lists", Lists);
             yield return t("popups", Popups);
+            yield return t("motion", Motion);
             yield return t("focus", TabOrder);
             yield return t("dialogs", Dialogs);
             yield return t("themes", Themes);
@@ -394,9 +395,114 @@ namespace UniversalUI.WinForms.Test
             }
         }
 
+        static bool Alike(Bitmap a, Bitmap b)
+        {
+            for (int y = 0; y < a.Height; y++) for (int x = 0; x < a.Width; x++) if (a.GetPixel(x, y) != b.GetPixel(x, y)) return false;
+            return true;
+        }
+        static void Motion()
+        {
+            var theme = new UniversalTheme();
+            Same(theme.Motion, UniversalMotion.Auto, "as Windows says, until somebody chooses");
+            var property = System.ComponentModel.TypeDescriptor.GetProperties(theme)["Motion"];
+            Check(!property.ShouldSerializeValue(theme), "the designer writes nothing");
+            theme.Motion = UniversalMotion.On;
+            Check(property.ShouldSerializeValue(theme), "and then what was chosen");
+            var select = new UniversalSelect { Label = "City", Width = 200 };
+            select.Items.AddRange("Belém", "Curitiba", "Manaus");
+            // the list as it is after its button was told to close it
+            Func<int> left = () => { select.DroppedDown = true; Pump(600); select.DroppedDown = false; Pump(1); return select.Popups().Length; };
+            using (Far form = With(select))
+            {
+                theme.ContainerControl = form;
+                theme.Theme = "material";
+                Pump();
+                Same(left(), 1, "a list that closes is still seen");
+                Same(select.DroppedDown, false, "though it is closed");
+                IntPtr going = select.Popups().FirstOrDefault();
+                Same(GetWindowLongW(going, -20) & 0x20, 0x20, "and lets the pointer through");
+                Check(Pump(2000, () => select.Popups().Length == 0), "and then it is gone");
+                Same(IsWindowVisible(going), false, "with its window");
+                select.DroppedDown = true;
+                Pump(5);
+                Same(select.Popups().Length, 1, "it opens again");
+                theme.SetToken("uui.motion.open", "off");
+                Same(left(), 0, "with this sort off it is gone at once");
+                theme.SetToken("uui.motion.open", null);
+                theme.Theme = "ios";
+                theme.Theme = "material";
+                theme.Motion = UniversalMotion.Off;
+                Same(left(), 0, "with all of it off too");
+                theme.SetToken("uui.motion.open", "on");
+                Same(left(), 1, "but for a sort that is on");
+                theme.Motion = UniversalMotion.On;
+                Same(left(), 1, "one more, for the form to close with it");
+                going = select.Popups().FirstOrDefault();
+                Same(IsWindowVisible(going), true, "it is there");
+                form.Close();
+                Same(IsWindowVisible(going), false, "and does not outlive the form");
+                theme.ContainerControl = null;
+            }
+            bool refused = false;
+            try { theme.Motion = (UniversalMotion)7; } catch (System.ComponentModel.InvalidEnumArgumentException) { refused = true; }
+            Check(refused, "a value that does not exist is refused");
+            refused = false;
+            try { theme.SetToken("uui.motion.ripple", "no"); } catch (InvalidOperationException) { refused = true; }
+            Check(refused, "and so is a word that means nothing");
+            theme.Theme = "ios";
+            Same(theme.Theme, "ios", "which is not kept: the theme changes after it");
+            theme.SetToken("uui.motion", " on ");
+            Same(theme.Motion, UniversalMotion.On, "spaces around a value do not count");
+
+            // the height that a control takes is the one at the end of what moves, with and without movement
+            foreach (string name in new[] { "material", "winui" })
+            {
+                Func<UniversalMotion, string> heights = motion =>
+                {
+                    var box = new UniversalTextBox { Label = "Name", Width = 200 };
+                    var panel = new UniversalExpander { Text = "More", Size = new Size(220, 140), Top = 120 };
+                    using (Far form = With(box, panel))
+                    using (var own = new UniversalTheme { ContainerControl = form, Theme = name, Motion = motion })
+                    {
+                        Pump();
+                        string all = "";
+                        foreach (bool on in new[] { true, false })
+                        {
+                            box.ErrorText = on ? "Too short" : "";
+                            panel.Expanded = !on;
+                            Pump(700);
+                            all += box.Height + " " + panel.Height + " ";
+                        }
+                        return all;
+                    }
+                };
+                Same(heights(UniversalMotion.On), heights(UniversalMotion.Off), "heights in " + name);
+            }
+
+            var loading = new UniversalLoadingIndicator();
+            Check(loading.Busy, "a loading indicator is busy from the start");
+            using (Far form = With(loading))
+            using (var on = new UniversalTheme { ContainerControl = form, Theme = "material-expressive", Motion = UniversalMotion.On })
+            {
+                using (Bitmap one = Picture(loading))
+                {
+                    Pump(300);
+                    using (Bitmap other = Picture(loading)) Check(!Alike(one, other), "and moves");
+                }
+                loading.Busy = false;
+                loading.Value = 50;
+                Pump(600);
+                using (Bitmap one = Picture(loading))
+                {
+                    Pump(300);
+                    using (Bitmap other = Picture(loading)) Check(Alike(one, other), "with a value it rests");
+                }
+            }
+        }
+
         static void Themes()
         {
-            Same(UniversalTheme.Names.Length, 13, "themes");
+            Same(UniversalTheme.Names.Length, 15, "themes");
             var a = new UniversalButton { Text = "A" };
             var b = new UniversalButton { Text = "B", Theme = "w9x" };
             using (Far form = With(a, b))

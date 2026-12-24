@@ -86,6 +86,10 @@ No third-party code.
   of an appbar and of the unified row grows as much as its buttons.
 - Pixel counts in this list are logical; the components convert them to the scale of the window.
 - Pointer and keyboard repaint only the items that change; the layouts of paint and input are kept from the arrange pass.
+- Movement (2026-12-23): when the rail opens or closes, panes and appbars go in straight lines from one screen to the other, and the rail goes out to the side with the
+  width it has; the appbar that takes the toggle makes room for it on the way. The items of a side bar fold as the rows of a tree. For the pointer the items of
+  a side bar are where they will be while they fold, and where they are seen while they glide (2026-12-24). All ours.
+- Scrolling (2026-12-24): the items of a side bar and the lines of a task pane go along with their pixels; none is lit until the pointer is told again. Ours.
 
 ## Prior knowledge, to be replaced
 

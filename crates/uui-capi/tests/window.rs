@@ -28,6 +28,8 @@ unsafe extern "system" {
     fn CreateWindowExW(extended: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: Handle, menu: Handle, instance: Handle, data: *const u8) -> Handle;
     fn SetLayeredWindowAttributes(hwnd: Handle, key: u32, alpha: u8, flags: u32) -> i32;
     fn DestroyWindow(hwnd: Handle) -> i32;
+    fn IsWindow(hwnd: Handle) -> i32;
+    fn GetWindowLongW(hwnd: Handle, what: i32) -> i32;
     fn DefWindowProcW(hwnd: Handle, message: u32, w: usize, l: isize) -> isize;
     fn SendMessageW(hwnd: Handle, message: u32, w: usize, l: isize) -> isize;
     fn PeekMessageW(m: *mut [usize; 8], hwnd: Handle, first: u32, last: u32, remove: u32) -> i32;
@@ -57,6 +59,8 @@ const TEXT: u32 = 1;
 const ITEMS: u32 = 7;
 const SELECTION: u32 = 9;
 const ENABLED: u32 = 32;
+const THEME: u32 = 100;
+const MOTION: u32 = 107;
 const VISIBLE: u32 = 33;
 const SELECTED: u32 = 40;
 const ICON: u32 = 42;
@@ -246,6 +250,8 @@ fn a_list_closes_with_what_it_belongs_to() {
     for (prop, kinds) in [(ENABLED, &[17u32, 18, 27, 29]), (VISIBLE, &[17, 18, 27, 29])] {
         for &kind in kinds {
             let (hwnd, s) = far();
+            // gone at once, whatever this machine says of movement
+            uui_set_int(s, 0, MOTION, 0);
             let c = add(s, kind);
             if kind != 27 {
                 set(s, c, ITEMS, "A\u{1E}B");
@@ -264,6 +270,36 @@ fn a_list_closes_with_what_it_belongs_to() {
             SURFACES.set([(0, 0); 4]);
         }
     }
+}
+
+#[test]
+fn a_list_that_closed_goes_and_does_not_outlive_its_window() {
+    let (hwnd, s) = far();
+    uui_set_int(s, 0, MOTION, 1);
+    set(s, 0, THEME, "material");
+    let c = add(s, 17);
+    set(s, c, ITEMS, "A\u{1E}B");
+    let close = || {
+        uui_set_int(s, c, OPEN, 1);
+        pump(600, usize::MAX);
+        assert_eq!(popups(s).len(), 1);
+        uui_set_int(s, c, OPEN, 0);
+        pump(1, 1000);
+        assert_eq!(int(s, c, OPEN), 0);
+        popups(s)
+    };
+    let going = close();
+    assert_eq!(going.len(), 1, "it is still seen");
+    // GWL_EXSTYLE, WS_EX_TRANSPARENT
+    assert_ne!(unsafe { GetWindowLongW(going[0], -20) } & 0x20, 0, "and the pointer goes through it");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !popups(s).is_empty() && std::time::Instant::now() < end {
+        pump(10, 1000);
+    }
+    assert_eq!((popups(s).len(), unsafe { IsWindow(going[0]) }), (0, 0), "then it is gone");
+    let going = close();
+    unsafe { DestroyWindow(hwnd) };
+    assert_eq!(unsafe { IsWindow(going[0]) }, 0, "with the window it was of");
 }
 
 #[test]

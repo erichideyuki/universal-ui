@@ -6,7 +6,7 @@ use uui_core::{Scale, Style};
 use uui_theme_era::{Classic, Glass, SevenLike, XpLike};
 use uui_theme_ios::Ios;
 use uui_theme_macos::Macos;
-use uui_theme_material::{Material, Seed};
+use uui_theme_material::{Material, PRESETS, Seed};
 use uui_theme_winui::WinUi;
 
 /// A theme in the page's list.
@@ -23,6 +23,11 @@ pub struct ThemeInfo {
 
 const fn info(id: &'static str, name: &'static str, dark: bool, schemes: &'static [&'static str]) -> ThemeInfo {
     ThemeInfo { id, name, dark, schemes }
+}
+
+/// One theme with two options, by the names it gives to their combinations.
+const fn preset(i: usize) -> ThemeInfo {
+    info(PRESETS[i].id, PRESETS[i].name, true, SEEDS)
 }
 
 const ACCENTS: &[(&str, u32)] =
@@ -66,8 +71,10 @@ pub const THEMES: &[ThemeInfo] = &[
     info("7-like-plain", "7-like, no effects", false, &[]),
     info("macos", "macOS-like", true, ACCENT_NAMES),
     info("ios", "iOS-like", true, IOS_NAMES),
-    info("material", "Material 3", true, SEEDS),
-    info("material-dense", "Material 3, dense", true, SEEDS),
+    preset(0),
+    preset(1),
+    preset(2),
+    preset(3),
     info("winui", "WinUI 3", true, ACCENT_NAMES),
     info("w10", "Windows 10/11", false, &[]),
     info("w9x", "Windows 9x", false, &[]),
@@ -98,7 +105,11 @@ pub fn make(choice: &Choice) -> (Box<dyn Style>, Box<dyn Style>) {
 
 fn one(index: usize, choice: &Choice) -> Box<dyn Style> {
     let seed = Seed::ALL[choice.scheme.min(Seed::ALL.len() - 1)];
-    match THEMES[index.min(THEMES.len() - 1)].id {
+    let id = THEMES[index.min(THEMES.len() - 1)].id;
+    if let Some(material) = Material::preset(id, seed, choice.dark) {
+        return Box::new(material.low_resolution_corners(choice.low));
+    }
+    match id {
         "xp-like" => Box::new(XpLike::modern()),
         "xp-like-era" => Box::new(XpLike::era()),
         "7-like" => Box::new(SevenLike::new(Glass::Translucent)),
@@ -106,8 +117,6 @@ fn one(index: usize, choice: &Choice) -> Box<dyn Style> {
         "7-like-plain" => Box::new(SevenLike::new(Glass::Plain)),
         "macos" => Box::new(Macos::new(choice.dark, ACCENTS[choice.scheme.min(ACCENTS.len() - 1)].1)),
         "ios" => Box::new(Ios::new(choice.dark, uui_theme_ios::ACCENTS[choice.scheme.min(uui_theme_ios::ACCENTS.len() - 1)].1.light.rgb())),
-        "material" => Box::new(Material::new(seed, choice.dark).low_resolution_corners(choice.low)),
-        "material-dense" => Box::new(Material::dense(seed, choice.dark).low_resolution_corners(choice.low)),
         "winui" => {
             let scheme = choice.scheme.min(ACCENTS.len() - 1);
             Box::new(WinUi::new(choice.dark, if scheme == 0 { uui_theme_winui::ACCENT } else { ACCENTS[scheme].1 }))

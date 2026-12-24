@@ -44,6 +44,8 @@ other sections of the W3C were written from knowledge of the published texts, an
 | `flex_col` and `flex_row` turn `flex` on; a component does not shrink and grows only when told | |
 | `h_flex` and `v_flex` | see below |
 | widths of `from_width` are of the window, not of the container | it costs nothing in the arrangement |
+- `transition()`: the name, the 150 ms and the curve `cubic-bezier(0.4, 0, 0.2, 1)` are those of Tailwind (MIT, `packages/tailwindcss/theme.css`, v4.1.0, commit
+  8f631d0d8ac9c26c0b6af89eb065deeebdde6915, read on 2026-12-23): two values, no code. That it moves only the colours of the box itself is ours.
 
 ## Prior knowledge, to be replaced
 

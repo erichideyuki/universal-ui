@@ -12,6 +12,17 @@ namespace UniversalUI.WinForms
     /// <summary>Semantic colours of a theme.</summary>
     public enum UniversalColor { Window, Backdrop, View, Text, TextDim, Placeholder, TextDisabled, Accent, OnAccent, Link, Line, Selection, OnSelection, Error, OnError, SideBar, InverseLink }
 
+    /// <summary>Whether the controls move.</summary>
+    public enum UniversalMotion
+    {
+        /// <summary>As Windows says ("Animation effects").</summary>
+        Auto,
+        /// <summary>Always, in a theme that has movement.</summary>
+        On,
+        /// <summary>Never.</summary>
+        Off
+    }
+
     /// <summary>The look of the controls: <see cref="Default"/> is that of all of them, and a component on a form is that of the
     /// form. A control may have its own.</summary>
     [DefaultProperty("Theme"), DefaultEvent("Changed"), ToolboxItemFilter("System.Windows.Forms"), Description("Theme of the UniversalUI controls of a form.")]
@@ -78,6 +89,24 @@ namespace UniversalUI.WinForms
         [DefaultValue(typeof(Color), ""), Category("Appearance"), Description("Accent colour; empty is that of the theme.")]
         public Color Accent { get { return accent; } set { if (accent != value) { accent = value; OnChanged(EventArgs.Empty); } } }
 
+        /// <summary>Whether the controls move. Each sort of movement can also be set alone, with <see cref="SetToken"/>:
+        /// "uui.motion.ripple", "uui.motion.open" and the others of docs/motion.md, as "auto", "on" or "off".</summary>
+        [DefaultValue(UniversalMotion.Auto), Category("Behavior"), Description("Whether the controls move: as Windows says, always, or never.")]
+        public UniversalMotion Motion
+        {
+            get
+            {
+                string now;
+                if (!tokens.TryGetValue("uui.motion", out now)) return UniversalMotion.Auto;
+                return now == "on" ? UniversalMotion.On : now == "off" ? UniversalMotion.Off : UniversalMotion.Auto;
+            }
+            set
+            {
+                if (value < UniversalMotion.Auto || value > UniversalMotion.Off) throw new InvalidEnumArgumentException("value", (int)value, typeof(UniversalMotion));
+                if (value != Motion) SetToken("uui.motion", value == UniversalMotion.Auto ? null : value == UniversalMotion.On ? "on" : "off");
+            }
+        }
+
         /// <summary>The container that follows this theme.</summary>
         [DefaultValue(null), Browsable(false)]
         public ContainerControl ContainerControl
@@ -100,9 +129,10 @@ namespace UniversalUI.WinForms
         public bool PaintContainer { get { return paint; } set { if (paint != value) { paint = value; OnChanged(EventArgs.Empty); } } }
 
         /// <summary>Changes a token of the theme by its name ("uui.radius.control", "md.sys.color.primary"), as "8px", "#6750A4" or
-        /// "500"; null gives it back. It stays when the theme changes.</summary>
+        /// "500"; null gives it back. It stays when the theme changes. A value that means nothing is refused, and nothing changes.</summary>
         public void SetToken(string name, string value)
         {
+            if (value != null) { value = value.Trim(); Measuring.Try(name, value); }
             if (value == null) tokens.Remove(name); else tokens[name] = value;
             OnChanged(EventArgs.Empty);
         }
@@ -177,6 +207,14 @@ namespace UniversalUI.WinForms
                 if (surface == 0) surface = Native.Create(IntPtr.Zero, true);
                 return surface;
             }
+        }
+
+        /// <summary>Throws when no token takes this value.</summary>
+        internal static void Try(string name, string value)
+        {
+            if (!Native.Available) return;
+            Native.Check(Native.uui_set_token(Surface, name, value));
+            Native.uui_set_token(Surface, name, null);
         }
 
         internal static Color Color(UniversalTheme t, UniversalColor role)

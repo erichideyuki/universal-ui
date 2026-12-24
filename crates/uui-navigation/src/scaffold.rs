@@ -358,6 +358,10 @@ impl Scaffold {
     /// The screen this scaffold gives in a window of `w` by `h` display pixels
     /// with these themes.
     pub fn layout_in(&self, env: &Env, w: i32, h: i32) -> Layout {
+        self.layout_with(env, w, h, self.collapsed)
+    }
+
+    fn layout_with(&self, env: &Env, w: i32, h: i32, collapsed: bool) -> Layout {
         let style = &*env.style;
         // a small window has no cards (C5)
         let cards = w >= env.px(Config::BASE.compact_below) && self.panes.iter().any(|p| !p.hidden && p.background == Bg::Card);
@@ -380,7 +384,7 @@ impl Scaffold {
                 None => self.titlebar,
             },
             menus: self.menus,
-            rail: if self.collapsed { RailMode::Modal } else { self.rail },
+            rail: if collapsed { RailMode::Modal } else { self.rail },
             rail_bg,
             own_side_bar: style.own_side_bar(),
             spacing: self.spacing.map_or_else(|| env.size(Size::Spacing), |s| env.px(s)),
@@ -411,8 +415,15 @@ impl Scaffold {
     /// The layout in a rectangle, in window coordinates. The arrange pass makes
     /// it, and painting finds it done.
     fn placed(&self, env: &Env, r: Rect) -> Rc<Layout> {
+        self.placed_at(env, r, None)
+    }
+
+    /// The same, `open` of the way to the rail being open.
+    fn placed_at(&self, env: &Env, r: Rect, open: Option<i32>) -> Rc<Layout> {
         self.kept.get(r, || {
-            let mut l = self.layout_in(env, r[2] - r[0], r[3] - r[1]);
+            let (w, h) = (r[2] - r[0], r[3] - r[1]);
+            let way = open.and_then(|share| self.layout_with(env, w, h, false).opening(&self.layout_with(env, w, h, true), share, env.size(Size::Gap)));
+            let mut l = way.unwrap_or_else(|| self.layout_in(env, w, h));
             let mv = |q: &mut Rect| {
                 if !is_empty(*q) {
                     *q = [q[0] + r[0], q[1] + r[1], q[2] + r[0], q[3] + r[1]];
@@ -500,6 +511,10 @@ impl Scaffold {
     }
 }
 
+/// How much of the rail there is, for the tree that moves it.
+const RAIL: u8 = 0;
+const RAIL_OF: Part = Part::Common(Common::SideBar);
+
 impl Widget for Scaffold {
     fn measure(&self, _: &mut Measure<'_>, max: Extent) -> Extent {
         max
@@ -516,8 +531,11 @@ impl Widget for Scaffold {
         let frame = cx.env.joined_caption;
         self.joined.set(frame);
         cx.env.joined_caption = frame.map(|f| JoinedCaption { joined: false, ..f });
-        let l = self.placed(cx.env, r);
-        self.rail_open.set(!is_empty(l.rail_rect));
+        let share = cx.share(RAIL, Animation::Expand, RAIL_OF, !self.collapsed).clamp(0, ONE);
+        let moves = share != if self.collapsed { 0 } else { ONE } && self.rail != RailMode::Modal;
+        let l = self.placed_at(cx.env, r, moves.then_some(share));
+        let leaves = moves && self.collapsed && !is_empty(l.rail_rect);
+        self.rail_open.set(!is_empty(l.rail_rect) && !leaves);
         let children = cx.children();
         let slot = |id: NodeId| self.slots.iter().find(|s| s.0 == id).map(|s| s.1);
         // the rail starts below the first appbar row and below its own toggle
@@ -535,11 +553,17 @@ impl Widget for Scaffold {
             }
             let top = rail[3] - gap - cx.child(child, (x1 - x0, room)).1.min(room);
             cx.place(child, [x0, top, x1, rail[3] - gap]);
+            if leaves {
+                cx.leaves(child);
+            }
             rail[3] = top - gap;
         }
         if !is_empty(l.rail_bar) {
             let parts: Vec<(NodeId, BarPart)> = children.iter().filter(|c| slot(**c) == Some(Slot::RailBar)).map(|c| (*c, BarPart::End)).collect();
             Scaffold::arrange_bar(cx, l.rail_bar, &parts);
+            if leaves {
+                parts.iter().for_each(|p| cx.leaves(p.0));
+            }
         }
         for &child in &children {
             let at = match slot(child) {
@@ -553,6 +577,9 @@ impl Widget for Scaffold {
                 None => Some(r),
             };
             cx.place(child, at.unwrap_or([0; 4]));
+            if leaves && slot(child) == Some(Slot::Rail) {
+                cx.leaves(child);
+            }
         }
         for decl in 0..self.bars.len() {
             let parts: Vec<(NodeId, BarPart)> = children
@@ -575,7 +602,12 @@ impl Widget for Scaffold {
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
+        // as the rail comes, all of it is somewhere else at each frame
+        cx.share(RAIL, Animation::Expand, RAIL_OF, !self.collapsed, cx.rect);
+        let old = cx.target.clip();
+        cx.target.set_clip(intersect(old, cx.rect));
         self.backdrop(cx, &self.placed(cx.env, cx.rect));
+        cx.target.set_clip(old);
     }
 
     /// A flush body reaches the corners of its card: what it painted out of the

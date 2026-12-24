@@ -113,6 +113,8 @@ pub const MENU_TITLE_MARGIN: i32 = 4;
 /// The dot of a radio button: at rest, under the pointer or disabled, pressed.
 /// `[RadioButton]`
 pub const RADIO_DOT: [i32; 3] = [12, 14, 10];
+/// That of one that is not chosen, from where it grows while pressed. `[RadioButton: PressedCheckGlyph]`
+pub const RADIO_DOT_EMPTY: i32 = 4;
 /// The knob of a switch: at rest, under the pointer. `[ToggleSwitch]`
 pub const KNOB: [i32; 2] = [12, 14];
 /// The knob while pressed, width and height. `[ToggleSwitch]`

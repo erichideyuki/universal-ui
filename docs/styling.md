@@ -38,6 +38,7 @@ Three running examples are in the "Styling" page of `docs/site`; their source is
 | a role | `.bg(ColorRole::View)` | yes, with dark mode and the tokens of the app |
 | a role with an opacity | `.bg(ColorRole::Accent.alpha(15))` | yes |
 | a veil over the background | `.hover(\|s\| s.tint(ColorRole::Text.alpha(6)))` | yes: darker in a light theme, lighter in a dark one |
+| colours that go from one state to the other in 150 ms | `.transition()`; `.transition_with(Move::linear(80))` for another time | yes, unless the user turned movement off ([`motion.md`](motion.md)) |
 | a background of the theme | `.surface(Surface::Card(CardKind::Outlined))` | yes, with its bevel, its border and its states |
 | a fixed colour | `.bg(rgb(0x2E8B57))` | no |
 
@@ -197,4 +198,4 @@ Changing one box lays out only what depends on it, and painting never allocates 
 | round corners that cut what is inside | `overflow_hidden` cuts at the rectangle |
 | margins that collapse, `order`, columns that wrap | |
 | an absolute box with no width as wide as its longest word | it is no wider than the room it has |
-| transitions | |
+| a movement of the size, the place, the corners or the text colour | `transition()` moves only the colours of the box: they cost one box painted again |

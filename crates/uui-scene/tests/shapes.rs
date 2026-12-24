@@ -3,7 +3,7 @@
 //! The shapes against their definition: 16 samples in each pixel, each inside
 //! or outside. What draws them never samples a pixel; it must give the same.
 
-use uui_scene::shape::{Brush, Corners, Shape, Smoothing, contains, fill_round, inset, intersect, is_empty, polygon16};
+use uui_scene::shape::{Brush, Corners, Shape, Smoothing, contains, fill_round, inset, intersect, is_empty, polygon16, towards, SIDES};
 use uui_scene::{Axis, Image, Mask, Offset, Pattern8, Rect, Rgb, Target};
 
 const SIZE: i32 = 64;
@@ -128,7 +128,7 @@ fn wanted(shape: &Shape, x: i32, y: i32) -> u8 {
                 }
             })
         }
-        Shape::Shadow(..) | Shape::Arc(..) => unreachable!("not made here"),
+        Shape::Shadow(..) | Shape::Arc(..) | Shape::Sweep(..) => unreachable!("not made here"),
     }
 }
 
@@ -188,6 +188,12 @@ fn a_polygon_is_its_samples() {
             let (x, y, w, up) = (random.from(-100, 600), random.from(500, 1100), random.from(1, 700), random.from(1, 500));
             points = vec![(x, y), (x + up, y - up), (x + up + w, y - up), (x + w, y)];
         }
+        if n % 40 == 1 {
+            // many sides: a round thing with teeth
+            let (cx, cy, r, teeth, sides) = (random.from(0, 1000), random.from(0, 1000), random.from(40, 500), random.from(1, 40), random.from(3, SIDES as i32 + 1));
+            let far = |i: i32| r + r / 4 * (i * teeth % sides) / sides;
+            points = (0..sides).map(|i| (towards((i * 65535 / sides) as u16, far(i)), (cx, cy))).map(|(p, c)| (p.0 + c.0, p.1 + c.1)).collect();
+        }
         let mut t = Cover::new();
         polygon16(&mut t, &points, 1, s);
         for (i, got) in (0..).zip(&t.pixels) {
@@ -243,5 +249,48 @@ fn a_polygon_may_be_larger_than_a_screen() {
         for (x, y) in (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y))).filter(|(x, y)| x != y) {
             assert_eq!(t.pixels[(y * SIZE + x) as usize], if x < y { 255 } else { 0 }, "{x},{y} at {at}");
         }
+    }
+}
+
+/// The arc with round ends, against its definition with the numbers of the machine: the samples of a line at the
+/// very edge may fall on the other side.
+#[test]
+fn a_sweep_is_an_arc_with_round_ends() {
+    let mut random = Random(0x1234_5678);
+    for _ in 0..600 {
+        let (c, r, w) = ((random.from(200, 800), random.from(200, 800)), random.from(60, 400), random.from(16, 90));
+        let (from, sweep) = (random.from(0, 1 << 16) as u16, random.from(0, 1 << 16));
+        let shape = Shape::Sweep(c, r, w, from, sweep, 1, Smoothing::Smooth);
+        let mut t = Cover::new();
+        shape.draw(&mut t);
+        let turn = core::f64::consts::TAU / 65536.0;
+        let end = |at: f64| (f64::from(c.0) + f64::from(r) * (at * turn).sin(), f64::from(c.1) - f64::from(r) * (at * turn).cos());
+        let ends = [end(from.into()), end(f64::from(from) + f64::from(sweep))];
+        let half = f64::from(w / 2);
+        for (i, got) in (0..).zip(&t.pixels) {
+            let (x, y) = (i % SIZE, i / SIZE);
+            let want = sampled(x, y, Smoothing::Smooth, |x, y| {
+                let (x, y) = (x as f64, y as f64);
+                let (dx, dy) = (x - f64::from(c.0), y - f64::from(c.1));
+                let at = (dx.atan2(-dy) / turn - f64::from(from)).rem_euclid(65536.0);
+                ((dx.hypot(dy) - f64::from(r)).abs() <= half && at <= sweep.into()) || ends.iter().any(|e| (x - e.0).hypot(y - e.1) <= half)
+            });
+            assert!(got.abs_diff(want) <= 80, "{x},{y} of {shape:?}: {got} and not {want}");
+            assert!(*got == 0 || contains(shape.bounds(), x, y), "{x},{y} is outside of the bounds of {shape:?}");
+        }
+    }
+}
+
+/// With the same opacity everywhere it is the plain translucent fill.
+#[test]
+fn an_opacity_that_does_not_change_is_a_blend() {
+    let mut random = Random(77);
+    for _ in 0..300 {
+        let (x, y) = (random.from(-10, 40), random.from(-10, 40));
+        let (r, c) = ([x, y, x + random.from(1, 300), y + random.from(1, 60)], Corners::all(random.from(0, 30)));
+        let (alpha, mut a, mut b) = (random.from(1, 256) as u8, Cover::new(), Cover::new());
+        uui_scene::shape::blend_with(&mut a, r, c, 1, Smoothing::Smooth, &mut |_, _, row| row.fill(alpha));
+        uui_scene::shape::blend_round(&mut b, r, c, 1, alpha, Smoothing::Smooth);
+        assert_eq!(a.pixels, b.pixels, "{r:?} {c:?} {alpha}");
     }
 }

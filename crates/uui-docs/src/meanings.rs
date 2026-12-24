@@ -49,6 +49,8 @@ pub fn meanings() -> Vec<(String, String)> {
             Token::TextLine(_) => text("height of a line"),
             Token::TextWeight(_) => text("weight, 1 to 1000"),
             Token::Effect(_) => format!("{}; 0 is off", of(item)),
+            Token::Motion => "Whether anything moves: on, off, or auto, as the system says".to_owned(),
+            Token::Animation(_) => format!("{}: on, off, or auto, as uui.motion says", of(item)),
         };
         (name, meaning)
     });

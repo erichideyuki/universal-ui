@@ -14,6 +14,11 @@
 //! component it was given to ([`Env::px`], [`Env::size`]). So equal controls
 //! have equal sizes anywhere, at any scale.
 //!
+//! **Movement.** A component asks for a value that goes somewhere
+//! ([`Paint::share`], [`Measure::share`]), the theme says how it goes, and the
+//! tree keeps it; [`Pacer`] says when a host paints it. The model is in
+//! `docs/motion.md`.
+//!
 //! What a component does comes out as [`UiEvent`]s, read with [`Ui::poll`]:
 //! plain data, with no callbacks, so other languages can wrap it.
 //! The API is a first version, open to review.
@@ -28,6 +33,9 @@ mod corners;
 mod env;
 mod event;
 mod layout;
+mod motion;
+mod pace;
+mod still;
 mod ui;
 mod words;
 
@@ -35,7 +43,8 @@ pub use corners::{corner_clips, corner_cut};
 pub use env::{Align, Env, JoinedCaption};
 pub use event::{Access, AccessAction, AccessItem, AccessLine, AccessNode, AccessText, Action, Button, Checked, Cursor, Event, Key, Live, Mods, Popup, Role, UiEvent};
 pub use layout::{Flex, Flow, Justify, Scroll, ScrollBar, Spacer, Stack};
-pub use ui::{Anchor, Arrange, EventCx, Inherited, Layer, Measure, NodeId, Paint, PopupLayer, Ui, Widget};
+pub use pace::{Ask, Micros, Pacer};
+pub use ui::{Anchor, Arrange, EventCx, Inherited, Layer, Measure, NodeId, Paint, PopupLayer, Slide, Ui, Widget};
 pub use words::Words;
 pub use uui_scene::{Offset, Rect, Rgb, Scale, Scaled, Target, fit, mid, shape};
 pub use uui_theme::*;

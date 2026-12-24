@@ -162,7 +162,38 @@ pub trait Target {
         _ = (points, color, smoothing);
         false
     }
+
+    /// Starts a group: what is drawn from here to [`Target::end_group`], inside
+    /// `r` and the clip, is shown as one thing with one opacity. False in a
+    /// target that cannot do it, as here: then nothing was started, and the
+    /// caller draws as usual and calls no `end_group`. The clip set at the start
+    /// is the one to be set at the end; one group may be inside another.
+    fn begin_group(&mut self, r: Rect) -> bool {
+        _ = r;
+        false
+    }
+
+    /// Ends the last group started: with the opacity 0 nothing of it shows, and
+    /// with 255 it is as if there had been no group, to the pixel.
+    fn end_group(&mut self, alpha: u8) {
+        _ = alpha;
+    }
+
+    /// The note of what was drawn that depends on where it is on the screen, and
+    /// so cannot be moved there by any distance: [`PATTERNED`] and [`BLENDED`].
+    /// `None` in a target that takes none; [`Scaled`] does.
+    fn anchored(&mut self) -> Option<&mut u8> {
+        None
+    }
 }
+
+/// In [`Target::anchored`]: a pattern anchored at the corner of the window. One with
+/// another origin is taken to go with what it is part of.
+pub const PATTERNED: u8 = 1;
+
+/// In [`Target::anchored`]: a gradient or an image, which a renderer may dither by the
+/// place of each pixel.
+pub const BLENDED: u8 = 2;
 
 /// A target that tells the scale of what is drawn on it.
 pub struct Scaled<'a> {
@@ -170,9 +201,21 @@ pub struct Scaled<'a> {
     pub target: &'a mut dyn Target,
     /// Display pixels per logical pixel.
     pub scale: Scale,
+    anchored: u8,
+}
+
+impl<'a> Scaled<'a> {
+    /// What is drawn goes to `target`, and is told `scale`.
+    pub fn new(target: &'a mut dyn Target, scale: Scale) -> Scaled<'a> {
+        Scaled { target, scale, anchored: 0 }
+    }
 }
 
 impl Target for Scaled<'_> {
+    fn anchored(&mut self) -> Option<&mut u8> {
+        Some(&mut self.anchored)
+    }
+
     fn bounds(&self) -> Rect {
         self.target.bounds()
     }
@@ -194,6 +237,9 @@ impl Target for Scaled<'_> {
     }
 
     fn pattern(&mut self, r: Rect, pattern: &Pattern8, origin: (i32, i32), fg: Rgb, bg: Option<Rgb>) {
+        if origin == (0, 0) {
+            self.anchored |= PATTERNED;
+        }
         self.target.pattern(r, pattern, origin, fg, bg);
     }
 
@@ -206,10 +252,12 @@ impl Target for Scaled<'_> {
     }
 
     fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
+        self.anchored |= BLENDED;
         self.target.image(x, y, image);
     }
 
     fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis) {
+        self.anchored |= BLENDED;
         self.target.gradient(r, from, to, axis);
     }
 
@@ -218,11 +266,22 @@ impl Target for Scaled<'_> {
     }
 
     fn shape(&mut self, shape: &shape::Shape) -> bool {
+        if matches!(shape, shape::Shape::Fill(_, _, brush, _) if !matches!(brush, shape::Brush::Solid(_))) {
+            self.anchored |= BLENDED;
+        }
         self.target.shape(shape)
     }
 
     fn polygon(&mut self, points: &[(i32, i32)], color: Rgb, smoothing: shape::Smoothing) -> bool {
         self.target.polygon(points, color, smoothing)
+    }
+
+    fn begin_group(&mut self, r: Rect) -> bool {
+        self.target.begin_group(r)
+    }
+
+    fn end_group(&mut self, alpha: u8) {
+        self.target.end_group(alpha);
     }
 }
 
@@ -249,6 +308,10 @@ impl Offset<'_> {
 }
 
 impl Target for Offset<'_> {
+    fn anchored(&mut self) -> Option<&mut u8> {
+        self.target.anchored()
+    }
+
     fn bounds(&self) -> Rect {
         self.outside(self.target.bounds())
     }
@@ -303,6 +366,14 @@ impl Target for Offset<'_> {
             *to = (from.0 - self.x * 16, from.1 - self.y * 16);
         }
         self.target.polygon(&moved[..points.len().min(shape::SIDES)], color, smoothing)
+    }
+
+    fn begin_group(&mut self, r: Rect) -> bool {
+        self.target.begin_group(self.inside(r))
+    }
+
+    fn end_group(&mut self, alpha: u8) {
+        self.target.end_group(alpha);
     }
 }
 

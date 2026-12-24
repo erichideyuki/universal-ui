@@ -4,8 +4,9 @@
 
 use alloc::format;
 use alloc::string::String;
+use core::cell::Cell;
 
-use uui_core::{Access, AccessAction, Action, Button as Pointer, Common, Event, EventCx, Extent, Key, Measure, Paint, Rect, Role, Size, State, Widget, fit, mid, shape};
+use uui_core::{Access, AccessAction, Action, Animation, Button as Pointer, Common, Event, EventCx, Extent, Key, Measure, ONE, Paint, Part, Rect, Role, Size, State, Widget, fit, mid, shape};
 
 use crate::common::middle;
 
@@ -23,13 +24,18 @@ pub struct Slider {
     page: Option<i32>,
     width: i32,
     dragging: bool,
+    /// The value came in one step, by a click or a key: the thumb goes there.
+    jumped: bool,
 }
+
+/// The value on its way, for the tree that moves it.
+const VALUE: u8 = 0;
 
 impl Slider {
     /// From `min` to `max`, at `min`, in steps of 1.
     pub fn new(name: &str, min: i32, max: i32) -> Slider {
         let max = max.max(min);
-        Slider { name: name.into(), min, max, value: min, step: 1, page: None, width: LENGTH, dragging: false }
+        Slider { name: name.into(), min, max, value: min, step: 1, page: None, width: LENGTH, dragging: false, jumped: true }
     }
 
     /// Starting value.
@@ -90,9 +96,9 @@ impl Slider {
         if range == 0 { 0 } else { (i64::from(self.value) - i64::from(self.min)) * 1000 / range }
     }
 
-    /// Left side of the thumb, `thumb` wide.
-    fn thumb_at(&self, r: Rect, thumb: i32) -> i32 {
-        r[0] + ((i64::from(r[2] - r[0] - thumb) * self.part_of_range() + 500) / 1000) as i32
+    /// Left side of the thumb, `thumb` wide, at a value in thousandths of the range.
+    fn thumb_at(value: i64, r: Rect, thumb: i32) -> i32 {
+        r[0] + ((i64::from(r[2] - r[0] - thumb) * value + 500) / 1000) as i32
     }
 
     /// Top and height of the track and of the thumb in `from..to`. Both have
@@ -115,10 +121,14 @@ impl Widget for Slider {
         let r = cx.rect;
         let tw = cx.size(Size::SliderThumb);
         let [track, thumb] = Slider::bands(cx.size(Size::SliderTrack), cx.size(Size::SliderThumbHeight), r[1], r[3]);
-        let value = self.part_of_range() as u16;
+        // what goes with the thumb is all of the track; the theme may leave a gap beside it
+        let (x, y) = (cx.px(8), cx.env.spill());
+        let (to, area, part) = (self.part_of_range() as i32, [r[0] - x, r[1] - y, r[2] + x, r[3] + y], Part::Common(Common::SliderThumb));
+        let value = if self.jumped { cx.value(VALUE, Animation::Selection, part, to, area) } else { cx.put(VALUE, Animation::Selection, part, to, area) };
+        let value = value.clamp(0, 1000) as u16;
         let state = cx.state.when(self.dragging, State::PUSHED);
         cx.common(Common::SliderTrack { value }, [r[0], track.0, r[2], track.0 + track.1], state.without(State::FOCUSED));
-        let x = self.thumb_at(r, tw);
+        let x = Slider::thumb_at(value.into(), r, tw);
         cx.common(Common::SliderThumb, [x, thumb.0, x + tw, thumb.0 + thumb.1], state);
     }
 
@@ -129,7 +139,7 @@ impl Widget for Slider {
         let page = i64::from(self.page.unwrap_or(((i64::from(self.max) - i64::from(self.min)) / 10).clamp(1, i64::from(i32::MAX)) as i32));
         let step = i64::from(self.step);
         let before = (self.value, self.dragging);
-        let from = self.thumb_at(r, thumb);
+        let from = Slider::thumb_at(self.part_of_range(), r, thumb);
         let to = match event {
             Event::Down { x, button: Pointer::Main, .. } => {
                 self.dragging = true;
@@ -156,6 +166,8 @@ impl Widget for Slider {
         };
         self.value = to;
         if self.value != before.0 {
+            // a pointer that only passes, or trembles in a click, leaves the thumb on its way
+            self.jumped = !matches!(event, Event::Move { .. });
             cx.emit(Action::Value(to));
         }
         if self.dragging != before.1 {
@@ -163,7 +175,7 @@ impl Widget for Slider {
         } else if self.value != before.0 {
             // the thumb, where it was and where it is, and the track between
             // them; the theme may leave a gap beside the thumb
-            let (now, y) = (self.thumb_at(r, thumb), cx.spill());
+            let (now, y) = (Slider::thumb_at(self.part_of_range(), r, thumb), cx.spill());
             let x = y.max(cx.px(8));
             cx.redraw_only([from.min(now) - x, r[1] - y, from.max(now) + thumb + x, r[3] + y]);
         }
@@ -179,8 +191,9 @@ impl Widget for Slider {
     }
 }
 
-/// Milliseconds per phase step: a cycle of 256 steps takes about two seconds.
-const PHASE: u32 = 8;
+/// The time at which what is busy stands still, with less motion: something of
+/// it shows in every theme.
+const STILL: u32 = 600;
 
 /// Progress as a bar or a ring, with a value or busy.
 #[derive(Clone, Debug)]
@@ -189,12 +202,19 @@ pub struct Progress {
     ring: bool,
     value: Option<u16>,
     length: Option<i32>,
+    /// The values between which the theme draws the done part as a wave, which moves all the time; found when it is measured.
+    waves: Cell<Option<(u16, u16)>>,
+    /// It was last painted busy: the value that comes is of something else.
+    was_busy: Cell<bool>,
 }
+
+/// The wave of the done part, coming and going.
+const WAVE: u8 = 1;
 
 impl Progress {
     /// A bar at zero.
     pub fn bar(name: &str) -> Progress {
-        Progress { name: name.into(), ring: false, value: Some(0), length: None }
+        Progress { name: name.into(), ring: false, value: Some(0), length: None, waves: Cell::new(None), was_busy: Cell::new(false) }
     }
 
     /// A ring at zero. A theme without rings shows a bar.
@@ -229,12 +249,26 @@ impl Progress {
     pub fn set_value(&mut self, value: Option<u16>) {
         self.value = value.map(|v| v.min(1000));
     }
+
+    /// The done part on its way to its new length, painted as `part` in `area`; `None` when busy.
+    pub(crate) fn shown(&self, cx: &mut Paint<'_>, part: Common, area: Rect) -> Option<u16> {
+        let was_busy = self.was_busy.replace(self.value.is_none());
+        let (to, part) = (self.value?.into(), Part::Common(part));
+        let now = if was_busy { cx.put(VALUE, Animation::Progress, part, to, area) } else { cx.value(VALUE, Animation::Progress, part, to, area) };
+        Some(now.clamp(0, 1000) as u16)
+    }
+
+    /// The done part is a wave now, or will be when it gets there.
+    fn waves(&self) -> bool {
+        self.waves.get().zip(self.value).is_some_and(|((from, to), v)| v > from && v < to)
+    }
 }
 
 impl Widget for Progress {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        self.waves.set(cx.env.style.waves());
         if self.ring && cx.env.style.draws(Common::ProgressRing { value: 0 }) {
-            let side = self.length.map_or_else(|| cx.size(Size::IconButton), |l| cx.px(l));
+            let side = self.length.map_or_else(|| cx.size(Size::ProgressRing), |l| cx.px(l));
             (side, side)
         } else {
             (cx.px(self.length.unwrap_or(LENGTH)).min(max.0), cx.size(Size::Progress))
@@ -243,24 +277,31 @@ impl Widget for Progress {
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let ring = self.ring && cx.env.style.draws(Common::ProgressRing { value: 0 });
-        let phase = if cx.env.motion { (cx.env.clock / PHASE) as u8 } else { 0 };
-        let part = match (ring, self.value) {
-            (false, Some(value)) => Common::Progress { value },
-            (false, None) => Common::ProgressBusy { phase },
-            (true, Some(value)) => Common::ProgressRing { value },
-            (true, None) => Common::ProgressRingBusy { phase },
-        };
+        let clock = if cx.env.moves(Animation::Progress) { cx.env.clock } else { STILL };
         let r = cx.rect;
         let r = if ring {
             shape::square(r, i32::MAX)
         } else {
             middle(r, r[0], r[2] - r[0], cx.size(Size::Progress).min(r[3] - r[1]))
         };
+        let value = self.shown(cx, if ring { Common::ProgressRing { value: 0 } } else { Common::Progress { value: 0 } }, r);
+        let swing = value.filter(|_| self.waves.get().is_some()).map(|value| {
+            let part = if ring { Common::ProgressRingWave { value, swing: 0, clock: 0 } } else { Common::ProgressWave { value, swing: 0, clock: 0 } };
+            (i64::from(cx.share(WAVE, Animation::Progress, Part::Common(part), self.waves(), r).clamp(0, ONE)) * 1000 / i64::from(ONE)) as u16
+        });
+        let part = match (ring, value) {
+            (false, Some(value)) if swing.is_some_and(|s| s > 0) => Common::ProgressWave { value, swing: swing.unwrap_or(0), clock },
+            (true, Some(value)) if swing.is_some_and(|s| s > 0) => Common::ProgressRingWave { value, swing: swing.unwrap_or(0), clock },
+            (false, Some(value)) => Common::Progress { value },
+            (false, None) => Common::ProgressBusy { clock },
+            (true, Some(value)) => Common::ProgressRing { value },
+            (true, None) => Common::ProgressRingBusy { clock },
+        };
         cx.common(part, r, cx.state);
     }
 
     fn animates(&self) -> bool {
-        self.value.is_none()
+        self.value.is_none() || self.waves()
     }
 
     fn access(&self) -> Access {

@@ -4,7 +4,7 @@
 name = "uui-theme-winui"
 version = "0.0.0"
 edition = "2024"
-license = "MPL-2.0"
+license = "MPL-2.0 AND MIT"
 publish = false
 description = "WinUI 3 theme of universal-ui, light and dark, ported from the MIT resources of microsoft-ui-xaml"
 

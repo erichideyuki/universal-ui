@@ -16,7 +16,7 @@ use uui_controls::{Icon, draw_icon};
 use uui_core::shape::{centred, intersect, is_empty};
 use uui_core::*;
 
-use crate::corners::{content_pad, lit, row_at, row_clips, seen};
+use crate::corners::{content_pad, lit, row_at, row_clips, rows_area, seen};
 
 /// One line of a menu, as data: the app declares commands and the menu
 /// presents them.
@@ -196,10 +196,17 @@ impl MenuPopup {
         let pad = cx.size(Size::MenuPad);
         let top: i32 = self.entries[..i].iter().map(|e| Self::height_of(cx.env, e)).sum::<i32>() + pad;
         let content = self.content(cx.env);
+        let before = self.bar;
         if self.bar.show(cx.rect, content, top - pad, top + Self::height_of(cx.env, &self.entries[i]) + pad) {
-            cx.no_ink();
-            cx.redraw();
+            self.scrolled(cx, &before, content);
         }
+    }
+
+    /// The bar scrolled the entries from where `before` is.
+    fn scrolled(&self, cx: &mut EventCx<'_>, before: &ScrollBar, content: i32) {
+        let (r, bar) = (cx.rect, self.bar.thickness(cx.env, cx.rect, content));
+        let rows = rows_area(&row_clips(cx.env, Part::MenuPopup, r, bar > 0), r, bar);
+        self.bar.jumped(cx, before.offset(r, content), r, content, rows);
     }
 
     /// Closes the open submenu, unless it is that of `keep`.
@@ -407,25 +414,28 @@ impl Widget for MenuPopup {
         let rows = self.rows(cx.env, r);
         let bar = self.bar.thickness(cx.env, r, content);
         let clips = row_clips(cx.env, Part::MenuPopup, r, bar > 0);
-        cx.in_clips(&clips, |cx| {
+        cx.in_clips(&clips, |cx| cx.in_scroll(|cx| {
             for (i, q) in rows.iter().enumerate() {
                 if seen(cx, *q) {
                     self.paint_entry(cx, i, *q, bar, base);
                 }
             }
-        });
+        }));
         cx.in_clips(&clips, |cx| self.bar.paint(cx, r, content));
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let content = self.content(cx.env);
         self.bar.follow(cx, cx.rect, content, event);
+        let before = self.bar;
         // a key would scroll it and leave the highlight behind
         if !matches!(event, Event::Key(..))
             && let Some(used) = self.bar.event(cx.env, cx.rect, content, event)
         {
-            cx.no_ink();
-            cx.redraw();
+            // a wheel at the limit moves nothing
+            if used {
+                self.scrolled(cx, &before, content);
+            }
             return used;
         }
         let rows = self.rows(cx.env, cx.rect);

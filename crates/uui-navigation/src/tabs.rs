@@ -215,6 +215,13 @@ impl Tabs {
         if self.area { env.content(Part::Common(Common::TabPanel), r, State::NONE) } else { r }
     }
 
+    /// The mark of the selected one, in a theme that has it apart.
+    fn paint_mark(&self, cx: &mut Paint<'_>, mark: Mark, spots: &[Spot]) -> Option<Rect> {
+        let still = cx.state.at_rest();
+        let state = self.track.state(cx.state, still, self.selected).when(cx.state.has(State::FOCUSED), State::FOCUSED);
+        cx.mark(mark, spots.get(self.selected).map(|s| (self.selected, s.rect)), state)
+    }
+
     fn choose(&mut self, cx: &mut EventCx<'_>, i: usize) {
         if i != self.selected && self.items.get(i).is_some_and(|t| t.enabled) {
             self.selected = i;
@@ -262,10 +269,12 @@ impl Widget for Tabs {
             cx.common(Common::TabPanel, [r[0], top, r[2], r[3]], still);
         }
         let spots = self.spots(cx.env, r);
+        let mut on_way = None;
         if layout == TabLayout::Segmented {
             if let (Some(a), Some(b)) = (spots.first().map(|s| s.rect), spots.last().map(|s| s.rect)) {
                 cx.common(Common::SegmentTrack, [a[0], a[1], b[2], b[3]], still);
             }
+            on_way = self.paint_mark(cx, Mark::Segment, &spots);
         } else {
             // the strip stops above the line the selected tab covers
             cx.common(Common::TabStrip, strip, still);
@@ -284,7 +293,9 @@ impl Widget for Tabs {
                 .when(i == self.selected, State::SELECTED)
                 .when(i == self.selected + 1, State::AFTER_SELECTED)
                 .when(i == self.selected && cx.state.has(State::FOCUSED), State::FOCUSED);
-            cx.common(part, q, state);
+            // the line between two segments does not show over the mark that goes by
+            let over = on_way.is_some_and(|m| m[0] < q[0] && q[0] < m[2]);
+            cx.common(part, q, state.when(over, State::AFTER_SELECTED));
             let inner = cx.env.content(Part::Common(part), q, state);
             let icon = t.icon.map_or(0, |_| cx.size(Size::Icon));
             let gap = t.icon.map_or(0, |_| cx.size(Size::Gap));
@@ -297,6 +308,9 @@ impl Widget for Tabs {
             // `inner` is already shifted by a pushed theme, so the text is not
             let color = cx.label(part, state);
             cx.text(Tabs::text(cx.env), &t.label, [x, inner[1], inner[2].min(x + label), inner[3]], Align::Start, color);
+        }
+        if layout != TabLayout::Segmented {
+            self.paint_mark(cx, Mark::Tab, &spots);
         }
     }
 

@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-use uui_controls::{Avatar, Badge, Button, CheckBox, Divider, Fab, Icon, IconButton, Label, Progress, RadioGroup, Slider, Switch};
+use uui_controls::{Avatar, Badge, Button, CheckBox, Divider, Fab, Icon, IconButton, Label, LoadingIndicator, Progress, RadioGroup, Slider, Switch};
 use uui_core::{Align, ButtonKind, CardKind, Checked, ColorRole, Event, Extent, FieldKind, Flex, IconButtonKind, Measure, NodeId, TextRole, Ui, Widget};
 use uui_inputs::{Chip, ChipField, ComboBox, NumberField, SearchField, SegmentedButton, Select, TextArea, TextField};
 use uui_lists::{List, SelectionMode, Table, Tree};
@@ -127,6 +127,7 @@ kinds! {
     ColumnK = 39,
     RowK = 40,
     SlotK = 41,
+    LoadingIndicatorK = 42,
 }
 
 /// `$w = $w.f(..)` for each property that was given.
@@ -316,6 +317,32 @@ impl Kind for ProgressK {
     fn put(w: &mut Progress, prop: u32, p: &Props) -> bool {
         if matches!(prop, VALUE | BUSY) {
             w.set_value(done(p));
+        }
+        matches!(prop, VALUE | BUSY)
+    }
+}
+
+struct LoadingIndicatorK;
+impl LoadingIndicatorK {
+    /// Busy until it has a value.
+    fn done(p: &Props) -> Option<u16> {
+        p.int(VALUE).and_then(|_| done(p))
+    }
+}
+impl Kind for LoadingIndicatorK {
+    type W = LoadingIndicator;
+    fn build(p: &Props) -> LoadingIndicator {
+        let mut w = LoadingIndicator::new(p.text(NAME));
+        with!(w, p, WIDTH => size);
+        if p.int(VARIANT) == Some(1) {
+            w = w.contained();
+        }
+        w.set_value(LoadingIndicatorK::done(p));
+        w
+    }
+    fn put(w: &mut LoadingIndicator, prop: u32, p: &Props) -> bool {
+        if matches!(prop, VALUE | BUSY) {
+            w.set_value(LoadingIndicatorK::done(p));
         }
         matches!(prop, VALUE | BUSY)
     }

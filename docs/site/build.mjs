@@ -8,7 +8,7 @@
 // Needs the nightly Rust with rust-src: the ready-made std of wasm32-unknown-unknown uses features newer than
 // WebAssembly 1.0, so it is compiled here with -C target-cpu=mvp.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,16 +33,25 @@ const leaked = [homedir(), homedir().replaceAll('\\', '/'), root].find((path) =>
 if (leaked) throw new Error('the module has a path of this machine: ' + leaked);
 copyFileSync(wasm, page);
 
-// The notices are kept in the ORIGEM.md of each crate, in its last block.
+// The notices are kept in the ORIGEM.md of each crate, each in a block of its own.
 const PORTED = [
-  ['uui-theme-winui', 'WinUI 3, https://github.com/microsoft/microsoft-ui-xaml: colours, measures, states and geometry of the theme WinUI 3.'],
-  ['uui-theme-ios', 'Cupertino, of Flutter, https://github.com/flutter/flutter: colours, measures, opacities and shadows of the theme iOS-like.'],
+  ['uui-theme-winui', 'WinUI 3, https://github.com/microsoft/microsoft-ui-xaml: colours, measures, states, geometry and movement of the theme WinUI 3.'],
+  ['uui-theme-ios', 'Cupertino, of Flutter, https://github.com/flutter/flutter: colours, measures, opacities, shadows and movement of the theme iOS-like.'],
+  ['uui-theme-material', 'androidx (Compose Material 3 and graphics-shapes), https://github.com/androidx/androidx, Material Web, https://github.com/material-components/material-web, and Material Components for Android, https://github.com/material-components/material-components-android: movement, shadows, loading indicator and waves of the theme Material. Changed: written again in integers; the outlines of the loading indicator are tables made by a port of graphics-shapes. The second licence is of universal-material, after which the ripple was written.'],
+  ['uui-theme', 'Material library of Flutter, https://github.com/flutter/flutter: times and curves of the busy progress. Changed: written again in integers.'],
   ['uui-view', 'GPUI, https://github.com/zed-industries/zed: names, scales and model of the boxes styled in the code. Changed: written again for this engine.'],
 ];
+// a file that has something of another project says so in its first line
+for (const crate of readdirSync(join(root, 'crates'))) {
+  const src = join(root, 'crates', crate, 'src');
+  const ported = readdirSync(src, { recursive: true }).some((file) => file.endsWith('.rs') && /SPDX-License-Identifier:.*(Apache|BSD|MIT)/.test(readFileSync(join(src, file), 'utf8').split('\n', 1)[0]));
+  if (ported && !PORTED.some(([name]) => name === crate)) throw new Error('the licences of the page do not have ' + crate);
+}
 const notices = PORTED.map(([crate, about]) => {
-  const text = readFileSync(join(root, 'crates', crate, 'ORIGEM.md'), 'utf8').replaceAll('\r', '').match(/```(?:text)?\n((?:(?!```)[^])*)\n```\s*$/)?.[1];
-  if (!text?.includes('Copyright')) throw new Error('no licence at the end of the ORIGEM.md of ' + crate);
-  return about + '\n\n' + text + '\n';
+  const text = readFileSync(join(root, 'crates', crate, 'ORIGEM.md'), 'utf8').replaceAll('\r', '');
+  const blocks = [...text.matchAll(/^```(?:text)?\n([^]*?)\n```$/gm)].map((m) => m[1]).filter((block) => block.includes('Copyright'));
+  if (blocks.length === 0) throw new Error('no licence in the ORIGEM.md of ' + crate);
+  return about + '\n\n' + blocks.join('\n\n') + '\n';
 });
 writeFileSync(join(root, 'docs', 'site', 'licences.txt'), [
   'Universal UI: Mozilla Public License 2.0, https://www.mozilla.org/MPL/2.0/.\nThis page also has parts ported from the projects below, under their licences.\n', ...notices,

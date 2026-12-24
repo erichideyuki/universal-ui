@@ -6,12 +6,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Ref, RefCell};
 
-use uui_controls::items::{Rows, Typed};
-use uui_controls::{Icon, draw_icon};
+use uui_controls::items::{Fold, Rows, Typed};
+use uui_controls::{Icon, draw_icon, draw_turning};
 use uui_core::shape::{centred, contains, inset, intersect};
 use uui_core::*;
 
-use crate::rows::{frame_clips, border, highlight, hover, paint_frame, row_pad, row_state, target};
+use crate::rows::{border, frame_clips, highlight, hover, paint_frame, row_pad, row_state, scrolled, target};
 
 /// A node of a [`Tree`]. The `id` is chosen by the app and must be unique in
 /// the tree.
@@ -98,6 +98,13 @@ pub struct Tree {
     selected: Option<u32>,
     hot: Option<usize>,
     toggled: Option<u32>,
+    /// The rows that came last below the one opened, or went from it.
+    fold: Option<Fold>,
+    /// With it all the rows are in other places, and not only those below; and all of it is painted again, for that
+    /// or for the scroll bar.
+    all: (bool, bool),
+    /// The lines with those that go, while they are seen.
+    old: Option<Lines>,
     bar: ScrollBar,
     typed: Typed,
     visible: usize,
@@ -124,7 +131,7 @@ fn walk(nodes: &[TreeNode], depth: i32, parent: Option<usize>, selected: Option<
 impl Tree {
     /// A tree from its top nodes.
     pub fn new(roots: Vec<TreeNode>) -> Tree {
-        Tree { roots, lines: RefCell::new(None), selected: None, hot: None, toggled: None, bar: ScrollBar::default(), typed: Typed::default(), visible: 10, framed: true, name: String::new() }
+        Tree { roots, lines: RefCell::new(None), selected: None, hot: None, toggled: None, fold: None, all: (false, false), old: None, bar: ScrollBar::default(), typed: Typed::default(), visible: 10, framed: true, name: String::new() }
     }
 
     /// Accessible name.
@@ -175,6 +182,7 @@ impl Tree {
     /// A node, to be changed (to load children on demand, for example).
     pub fn node_mut(&mut self, id: u32) -> Option<&mut TreeNode> {
         self.lines.take();
+        (self.fold, self.old) = (None, None);
         self.roots.iter_mut().find_map(|n| n.find(id))
     }
 
@@ -202,7 +210,19 @@ impl Tree {
     }
 
     fn rows(&self, env: &Env, r: Rect) -> Rows {
-        Rows::new(env, &self.bar, inset(r, border(env, self.framed)), env.row(Size::TreeRow, TextRole::Body), self.lines().all.len(), row_pad(env, self.framed))
+        self.rows_of(env, r, self.lines().all.len(), false)
+    }
+
+    /// The rows of `count` lines, which are the old ones when `old`.
+    fn rows_of(&self, env: &Env, r: Rect, count: usize, old: bool) -> Rows {
+        let (view, height) = (inset(r, border(env, self.framed)), env.row(Size::TreeRow, TextRole::Body));
+        // what is after those that come or go is above its place, or below it
+        let gap = self.fold.filter(|f| f.moves(env)).map_or((0, 0), |f| {
+            let whole = f.count as i32 * height;
+            let shown = f.shown(env, whole, view[3] - view[1]);
+            if f.open || old { (f.first + f.count, shown - whole) } else { (f.first, shown) }
+        });
+        Rows::with_gap(env, &self.bar, view, height, count, row_pad(env, self.framed), gap)
     }
 
     /// The room of the expand mark in a row: a column as wide as an icon, or as
@@ -218,20 +238,17 @@ impl Tree {
 
     /// Scrolls to a line, without choosing it.
     fn show(&mut self, cx: &mut EventCx<'_>, line: usize) {
-        let before = self.rows(cx.env, cx.rect);
+        let (before, bar) = (self.rows(cx.env, cx.rect), self.bar);
         before.reveal(&mut self.bar, line);
         let now = self.rows(cx.env, cx.rect);
         cx.reveal(now.rect(line));
         if !before.same_place(&now) {
-            self.hot = None;
-            cx.no_ink();
-            cx.redraw();
+            scrolled(cx, &self.bar, &bar, &before, &mut self.hot);
         }
     }
 
     fn choose(&mut self, cx: &mut EventCx<'_>, position: usize) {
         let Some(id) = self.node(position).map(|n| n.id) else { return };
-        let before = self.rows(cx.env, cx.rect);
         let old = self.lines().active;
         if self.selected != Some(id) {
             self.selected = Some(id);
@@ -240,23 +257,19 @@ impl Tree {
             }
             cx.emit(Action::Select(id as usize));
         }
-        before.reveal(&mut self.bar, position);
+        self.show(cx, position);
         let now = self.rows(cx.env, cx.rect);
-        cx.reveal(now.rect(position));
-        if before.same_place(&now) {
-            // with nothing selected, the focus was on the first line
-            cx.redraw_in(now.rect(old.unwrap_or(0)));
-            cx.redraw_in(now.rect(position));
-        } else {
-            self.hot = None;
-            cx.no_ink();
-            cx.redraw();
-        }
+        // with nothing selected, the focus was on the first line
+        cx.redraw_in(now.rect(old.unwrap_or(0)));
+        cx.redraw_in(now.rect(position));
     }
 
     fn expand(&mut self, cx: &mut EventCx<'_>, id: u32, on: bool) {
         // a collapsed node takes the selection from inside it
         let selected = self.selected;
+        let moves = cx.env.moves(Animation::Expand);
+        let (before, place) = (self.fold, self.rows(cx.env, cx.rect));
+        let old = moves.then(|| self.lines().clone());
         let Some(node) = self.node_mut(id) else { return };
         if node.children.is_empty() || node.expanded == on {
             return;
@@ -271,6 +284,26 @@ impl Tree {
         }
         self.hot = None;
         cx.redraw();
+        if let Some(old) = old {
+            let now = self.lines().all.len();
+            let first = (0..old.all.len()).find(|i| self.siblings(&old, *i).0.id == id).map_or(0, |i| i + 1);
+            let fold = Fold { first, count: now.abs_diff(old.all.len()), open: on };
+            self.fold = Some(fold);
+            self.old = (!on).then_some(old);
+            let after = self.rows(cx.env, cx.rect);
+            let (from, to) = (place.at_rest().rect(0), after.at_rest().rect(0));
+            // with another scroll all of them go; the thumb of a scroll bar changes, and it may come or go
+            self.all = (from[1] != to[1], from != to || self.bar.thickness(cx.env, after.view, after.content()) > 0);
+            let (row, area) = self.areas(&after, fold);
+            fold.begin(cx, before, row, area);
+        }
+    }
+
+    /// What is painted and what is in other places while a branch opens or closes.
+    fn areas(&self, rows: &Rows, fold: Fold) -> (Rect, Rect) {
+        let (rows, view) = (rows.at_rest(), rows.view);
+        let row = if self.all.1 { view } else { rows.rect(fold.first.saturating_sub(1)) };
+        (row, if self.all.0 { view } else { [view[0], rows.rect(fold.first)[1].min(view[3]).max(view[1]), view[2], view[3]] })
     }
 
     fn key(&mut self, cx: &mut EventCx<'_>, key: Key) -> bool {
@@ -319,15 +352,43 @@ impl Tree {
     fn paint_inside(&self, cx: &mut Paint<'_>, view: Rect) {
         let old = cx.target.clip();
         cx.target.set_clip(intersect(old, view));
-        let lines = self.lines();
-        let active = lines.active;
-        let (gap, icon_side) = (cx.size(Size::Gap), cx.size(Size::Icon));
+        let now = self.lines();
         let rows = self.rows(cx.env, cx.rect);
-        for i in rows.painted(cx.target.clip()) {
-            let (node, q) = (self.siblings(&lines, i).0, rows.rect(i));
+        if let Some(fold) = self.fold {
+            let (row, area) = self.areas(&rows, fold);
+            fold.step(cx, row, area);
+        }
+        self.bar.glide_rows(cx, view, rows.content(), view, rows.area());
+        cx.in_scroll(|cx| self.paint_rows(cx, &now));
+        cx.target.set_clip(old);
+        self.bar.paint(cx, view, self.rows(cx.env, cx.rect).content_now());
+    }
+
+    fn paint_rows(&self, cx: &mut Paint<'_>, now: &Lines) {
+        let (gap, icon_side) = (cx.size(Size::Gap), cx.size(Size::Icon));
+        // the branch that closes is seen until it has
+        let fold = self.fold.filter(|f| f.moves(cx.env));
+        let closing = self.old.as_ref().filter(|_| fold.is_some());
+        let lines = closing.unwrap_or(now);
+        let rows = self.rows_of(cx.env, cx.rect, lines.all.len(), closing.is_some());
+        // only what is where it stays is marked: what is above the branch
+        let hot = self.hot.filter(|i| fold.is_none_or(|f| *i < f.first) && rows.rect(*i)[1] == rows.at_rest().rect(*i)[1]);
+        let clip = cx.target.clip();
+        for i in rows.painted(clip) {
+            let (node, q) = (self.siblings(lines, i).0, rows.rect(i));
+            let mut turn = if node.expanded { ONE } else { 0 };
+            if let Some(f) = fold {
+                if i + 1 == f.first {
+                    turn = f.share(cx.env);
+                }
+                let comes = (f.first..f.first + f.count).contains(&i);
+                let end = rows.rect(f.first + f.count)[1];
+                cx.target.set_clip(if comes { [clip[0], clip[1], clip[2], clip[3].min(end).max(clip[1])] } else { clip });
+            }
             // with nothing selected, the focus shows on the first line
-            let focus = active.unwrap_or(0) == i;
-            let st = row_state(cx, active == Some(i), self.hot == Some(i), focus, true);
+            let selected = self.selected == Some(node.id);
+            let focus = selected || (now.active.is_none() && i == 0);
+            let st = row_state(cx, selected, hot == Some(i), focus, true);
             let fill = highlight(cx.env, q);
             cx.common(Common::ListRow, fill, st);
             let color = cx.label(Common::ListRow, st);
@@ -340,8 +401,7 @@ impl Tree {
                 let mark = centred(room, fit(w, side), fit(h, side));
                 let open = st.without(State::FOCUSED).when(node.expanded, State::OPEN);
                 if !cx.try_part(Part::Common(Common::TreeToggle), mark, open) {
-                    let icon = if node.expanded { Icon::Chevron } else { Icon::Right };
-                    draw_icon(cx.target, icon, mark, icon_side.min(mark[3] - mark[1]), color, false);
+                    draw_turning(cx.target, Icon::Right, Icon::Chevron, turn, mark, icon_side.min(mark[3] - mark[1]), color);
                 }
             }
             let mut left = room[2] + gap / 2;
@@ -352,8 +412,7 @@ impl Tree {
             }
             cx.label_text(TextRole::Body, Common::ListRow, st, &node.label, [left, q[1], fill[2] - cx.size(Size::RowPad), q[3]], Align::Start);
         }
-        cx.target.set_clip(old);
-        self.bar.paint(cx, view, rows.content());
+        cx.target.set_clip(clip);
     }
 }
 
@@ -378,16 +437,18 @@ impl Widget for Tree {
         cx.in_clips(&clips, |cx| self.paint_inside(cx, view));
     }
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
+        if self.old.is_some() && self.fold.is_none_or(|f| !f.moves(cx.env)) {
+            self.old = None;
+        }
         let rows = self.rows(cx.env, cx.rect);
         self.bar.follow(cx, rows.view, rows.content(), event);
+        let before = self.bar;
         if !matches!(event, Event::Key(..))
             && let Some(used) = self.bar.event(cx.env, rows.view, rows.content(), event)
         {
             // a wheel at the limit moves nothing
             if used {
-                self.hot = None;
-                cx.no_ink();
-                cx.redraw();
+                scrolled(cx, &self.bar, &before, &rows, &mut self.hot);
             }
             return used;
         }
@@ -411,7 +472,8 @@ impl Widget for Tree {
                 true
             }
             Event::Move { x, y } => {
-                hover(cx, &rows, &mut self.hot, rows.at(x, y));
+                let over = if rows.glides() { None } else { rows.at_rest().at(x, y) };
+                hover(cx, &rows, &mut self.hot, over);
                 true
             }
             Event::Leave => {
@@ -470,7 +532,7 @@ impl Widget for Tree {
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
-        let (rows, lines) = (self.rows(env, r), self.lines());
+        let (rows, lines) = (self.rows(env, r).at_rest(), self.lines());
         rows.shown()
             .map(|index| {
                 let (node, siblings) = self.siblings(&lines, index);

@@ -472,6 +472,78 @@ in every example and theme, and equal to the old renderer over the same tree.
 is what the strips are for), the rows of the squircle of the iOS theme, which still samples every pixel. `opt-level = 3`
 only for `uui-render-soft` gave about 5 % for 5 KB on x64; the profile was left as it is.
 
+**On a real Windows 95 (2026-12-23).** [`poc/w95`](../poc/w95/README.md) runs the final tree of the day in a real Windows 95, in an emulator at the speed of a 486, a P100, a P166 and a P233.
+On a P100: what is small moves well (a bar 60 frames a second, a ring 30, a switch, a hover, a ripple); a menu, a dialog, an expander, a side bar or a list that glides has two frames in
+half a second, and is seen later than with movement off. The `Pacer` finds it out by itself when the program is in constant use, but did not with a menu now and then: one quick
+frame made it forget the slow ones, and now it takes 30. The strip has to have the format of the screen (565 on 16 bits, or the copy costs 12 to 17 times more); `SetTimer` gives 18 frames a
+second and `timeSetEvent` 60. From `opt-level` "s" to 3 there are 3 to 15 %; painting less is what counts: a parent that paints nothing was painted again with the whole window when a child
+moved, and that was half of an expander. That and four other measured changes are in the engine now, after these numbers; the README has what each gives.
+
+**What scrolls is moved (2026-12-24).** A host that can move pixels on the screen calls `Ui::take_slides` in place of `take_damage_in`: first it moves each `Slide` (an area, `dx`, `dy`), and then it paints
+the damage. `take_damage` still answers all of the area. A component that scrolls its children (`Scroll`, and a box of `uui-view` with `overflow_y_scroll`) says so with `Widget::scrolls`, and
+the layout does it when all of them went the same way; one that paints its own rows does it with `Paint::in_scroll`, `ScrollBar::glide_rows` and `ScrollBar::scrolled` (list, table, tree, side bar), or only with
+`ScrollBar::jumped` when its rows do not glide (text area, task pane, menu and the lists that drop).
+- **A table** moves its rows up and down and, from side to side, its headers with them. **A text area** moves its lines also when typing or choosing text scrolls it: only the lines that changed are painted. What is in the padding below the
+  last line is painted at each step, since a line shows there only when it starts above it.
+- **What moves is the old picture**, with all that is over and under it. So when an area moves, what is there is painted once more on a target without pixels (`still.rs`): one colour from side to
+  side counts for nothing; anything else that stands still (header, corners, layer, shadow, tooltip, frame over the children) is damage where it is and where its picture goes.
+- Damage that was waiting goes along. Steps of one frame add up. At most 4 areas; one inside another, a step larger than the area, a layer or an ancestor on its way, and three fourths or more to be painted are damage.
+- **Gradients and images** are dithered by place in 16 bits, so with one in what moves only steps of whole blocks of 4 are moved; a pattern anchored at the window needs 8. In 32 bits any step is. A gradient, an image or a pattern *under* what moves is always painted.
+
+- **On Windows** (`uui-platform-win32`) the pixels of the window are moved with `ScrollDC`, on the DC that is painted next. What came from under another window, or was still to be asked for by the system, is
+  painted; the whole area is, with child windows in it, a window over it (or over a panel it is in) that the system does not take out of its DC, or a mirrored window. `WM_PAINT` and `WM_PRINTCLIENT` never move anything. A popup moves its kept image:
+  `Slide::root` says which surface. For 800 × 600 on Windows 11 the move takes 13 to 15 µs, the copy of the whole window 430 to 450 and that of a strip of 48 rows 42.
+
+- **On Windows 95**, in the emulator at the speed of a P100, a step of a list went from 69 to **35 ms** in w9x, from 118 to **55** in Material and from 97 to **27** in WinUI 3 ([`poc/w95`](../poc/w95/README.md)).
+
+A turn of the wheel of 48 pixels, 800 × 600, 500 rows, `opt-level = 2`, `uui-bench time` (`paints` is the host that cannot move). Microseconds are of a shared machine; the pixels are exact.
+
+| | painted before | painted | moved in memory | time before | time |
+|---|---|---|---|---|---|
+| w9x, nodes in a `Scroll` | 480,000 | **50,913** | 432,768 | 335 | **124** |
+| w9x, `List` | 479,264 | **85,617** | 427,440 | 415 | **160** |
+| Material, nodes | 480,000 | **51,130** | 434,976 | 519 | **171** |
+| Material, `List` | 476,864 | **47,240** | 429,632 | 356 | **159** |
+| Material, a frame of a glide, nodes | 480,000 | **16,349** | 466,496 | 539 | **106** |
+| Material, a frame of a glide, `List` | 474,416 | **13,432** | 460,992 | 335 | **127** |
+| w9x, table of 4 columns | 465,596 | **81,671** | 414,180 | 742 | **171** |
+| w9x, tree | 479,264 | **80,460** | 427,440 | 458 | **149** |
+| w9x, side bar | 480,000 | **91,965** | 432,768 | 330 | **158** |
+| w9x, text area | 466,236 | **58,623** | 406,232 | 1644 | **1211** |
+| Material, table | 432,064 | **46,340** | 385,728 | 355 | **143** |
+| Material, a frame of a glide, table | 429,840 | **12,756** | 417,088 | 342 | **120** |
+| Material, tree | 476,864 | **47,240** | 429,632 | 343 | **157** |
+| Material, side bar | 480,000 | **46,224** | 434,976 | 261 | **103** |
+| Material, text area | 446,970 | **65,018** | 380,620 | 1213 | 1234 |
+
+The time of the text area is not of the paint: it wraps its 500 lines again several times for each event. That was so before, and is still to be improved.
+
+Of what is left, 37,632 are the rows that came in; the rest is the bar and the row under the pointer, where it was and where it is.
+
+**The same on the page (2026-12-24).** `site.js` moves the pixels in the canvas with two `drawImage`, through a second canvas that is kept for a second. A canvas that draws itself needs one call, but with the canvas in
+memory Chrome copies all of it first, and that took up to twice the time of painting. Milliseconds of a scroll step in the thread of the page, 200 to 300 steps, 1 or 2 runs, with headless Chrome 159 and Firefox on the
+development machine, shared. "Card" and "memory" is where the canvas is (`--disable-gpu` in Chrome, `gfx.canvas.accelerated` in Firefox).
+
+| canvas, a scroll step of 24 or 48 px | paint | draws itself | **through another** |
+|---|---|---|---|
+| Chrome, card, 720 × 172, a list in half of it | 0.47 | 0.42 | **0.45** |
+| Chrome, card, 1000 × 300 | 0.94 | 0.62 | **0.65** |
+| Chrome, card, 2000 × 600 (200 %) | 1.65 | 0.82 | **0.88** |
+| Chrome, card, 3000 × 900 (300 %) | 2.54 | 0.90 | **0.93** |
+| Chrome, memory, 720 × 172 | 0.46 | 0.52 | **0.51** |
+| Chrome, memory, 2000 × 600 | 1.78 | 2.95 | **1.65** |
+| Chrome, memory, 3000 × 900 | 2.54 | 5.18 | **2.64** |
+| Firefox, 1000 × 300 | 1.15 to 1.39 | 0.85 to 0.95 | **0.99 to 1.09** |
+| Firefox, 2000 × 600 | 2.24 to 3.67 | 2.33 to 2.37 | **2.59 to 5.77**, always more than painting |
+
+- Nothing tells a page where its canvas is, so each example finds out: its first 48 scroll steps in a size move and paint in turns, and the way that wins more often stays. In the runs it kept the faster one where the difference was
+  clear. The engine is told with the answer of `page.slide`: when it is false, all of the area is painted.
+- The pixels are the same: they are opaque and go to whole places, with the smoothing off. `test.mjs` ("what scrolls is moved") compares the canvas with a whole paint in every theme, on the card and in memory, at 100, 125
+  and 150 %, with a display that is not sRGB, out of the screen for a while and with another size. Reading them back (`getImageData`) would be no way: some browsers change what is read, for privacy. [prior knowledge]
+- The desktop behind a window example is the root of its tree, so what scrolls over it is known not to be over one colour.
+- When the card goes away, so does the image: at `contextrestored` everything is painted again.
+- Not measured: Safari, a telephone, Chrome 77 and Firefox 98 themselves. All that is used (`drawImage` with a canvas, `copy`) is older than them; `contextrestored` is newer, and there nothing happens, as before.
+
 ## 8. De onde vêm as ideias
 
 | ideia | origem | como entra |

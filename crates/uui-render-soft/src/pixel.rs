@@ -9,8 +9,10 @@ use uui_scene::{Image, ImageAlpha, Rgb};
 /// A pixel of a buffer, in the format of the screen it goes to, so that the
 /// copy converts nothing.
 pub trait Pixel: Copy + Default + PartialEq + core::fmt::Debug + 'static {
-    /// The format has so few colours that a gradient mixes near ones.
-    const COARSE: bool = false;
+    /// The format has so few colours that a gradient or an image mixes near ones, by the
+    /// place of each pixel in a block of this side; 1 where it does not. For
+    /// `uui_core::Ui::take_slides`.
+    const TILE: i32 = 1;
 
     /// The nearest to a colour.
     fn new(color: Rgb) -> Self;
@@ -27,6 +29,10 @@ pub trait Pixel: Copy + Default + PartialEq + core::fmt::Debug + 'static {
     /// `color` over a row with the same opacity everywhere.
     /// The pixels are those of [`Pixel::cover`]: a shape is painted with both.
     fn veil(row: &mut [Self], color: Rgb, alpha: u8);
+
+    /// Puts back a row that was painted over, as much as `alpha` leaves of it:
+    /// 0 is all of `old`, 255 is what is there.
+    fn unveil(row: &mut [Self], old: &[Self], alpha: u8);
 
     /// A row of one colour of a gradient; `x` and `y` are where it starts in
     /// the window. A format of few colours mixes two near ones.
@@ -70,6 +76,15 @@ fn mix(a: u32, b: u32, t: u32) -> u32 {
     pair(a & PAIR, b & PAIR, t) | pair(a >> 8 & PAIR, b >> 8 & PAIR, t) << 8
 }
 
+/// A row of one colour. In parts of eight, because the compiler does not do it by
+/// itself for a processor without vectors, and most of what is painted is this.
+#[inline]
+pub(crate) fn fill<P: Copy>(row: &mut [P], color: P) {
+    let (parts, rest) = row.as_chunks_mut::<8>();
+    parts.iter_mut().for_each(|part| *part = [color; 8]);
+    rest.iter_mut().for_each(|p| *p = color);
+}
+
 fn cover32<W: Word>(row: &mut [W], cover: &[u8], ink: W) {
     // most of a glyph is empty and a good part is full: four at a time
     let ((row, row_end), (cover, cover_end)) = (row.as_chunks_mut::<4>(), cover.as_chunks::<4>());
@@ -89,13 +104,42 @@ fn cover32<W: Word>(row: &mut [W], cover: &[u8], ink: W) {
 }
 
 fn veil32<W: Word>(row: &mut [W], ink: W, alpha: u8) {
-    // what is below is mostly one colour
-    let (ink, mut last) = (ink.word(), W::default());
-    let mut mixed = W::of(mix(last.word(), ink, alpha.into()));
-    for d in row {
-        if *d != last {
-            last = *d;
-            mixed = W::of(mix(last.word(), ink, alpha.into()));
+    // what is below is mostly one colour: the last one, and what it became
+    let ink = ink.word();
+    let mut last = W::default().word();
+    let mut mixed = W::of(mix(last, ink, alpha.into()));
+    let (parts, rest) = row.as_chunks_mut::<4>();
+    for part in parts {
+        // four like the one before, without a jump for each
+        let [a, b, c, d] = part.map(W::word);
+        if (a ^ last) | (b ^ last) | (c ^ last) | (d ^ last) == 0 {
+            *part = [mixed; 4];
+        } else {
+            part.iter_mut().for_each(|d| (last, mixed) = veiled(d, last, mixed, ink, alpha));
+        }
+    }
+    rest.iter_mut().for_each(|d| (last, mixed) = veiled(d, last, mixed, ink, alpha));
+}
+
+/// One pixel of a veil, given the one before and what it became.
+#[inline(always)]
+fn veiled<W: Word>(d: &mut W, last: u32, mixed: W, ink: u32, alpha: u8) -> (u32, W) {
+    let now = d.word();
+    *d = if now == last { mixed } else { W::of(mix(now, ink, alpha.into())) };
+    (now, *d)
+}
+
+fn unveil32<W: Word>(row: &mut [W], old: &[W], alpha: u8) {
+    // most of a layer is one colour over another, or did not change
+    let mut last = (W::default(), W::default());
+    let mut mixed = last.0;
+    for (d, old) in row.iter_mut().zip(old) {
+        if d == old {
+            continue;
+        }
+        if (*d, *old) != last {
+            last = (*d, *old);
+            mixed = W::of(mix(old.word(), d.word(), alpha.into()));
         }
         *d = mixed;
     }
@@ -161,8 +205,12 @@ impl Pixel for u32 {
         veil32(row, color, alpha);
     }
 
+    fn unveil(row: &mut [u32], old: &[u32], alpha: u8) {
+        unveil32(row, old, alpha);
+    }
+
     fn shade(row: &mut [u32], _: i32, _: i32, color: Rgb) {
-        row.fill(color);
+        fill(row, color);
     }
 
     fn image(row: &mut [u32], from: &[u32], alpha: ImageAlpha, _: i32, _: i32) {
@@ -194,8 +242,12 @@ impl Pixel for Rgba {
         veil32(row, Rgba::new(color), alpha);
     }
 
+    fn unveil(row: &mut [Rgba], old: &[Rgba], alpha: u8) {
+        unveil32(row, old, alpha);
+    }
+
     fn shade(row: &mut [Rgba], _: i32, _: i32, color: Rgb) {
-        row.fill(Rgba::new(color));
+        fill(row, Rgba::new(color));
     }
 
     fn image(row: &mut [Rgba], from: &[u32], alpha: ImageAlpha, _: i32, _: i32) {
@@ -240,7 +292,7 @@ fn steps(cover: u8) -> u32 {
 const SPREAD: u32 = 0x07E0_F81F;
 
 impl Pixel for Rgb565 {
-    const COARSE: bool = true;
+    const TILE: i32 = 4;
 
     #[inline]
     fn new(color: Rgb) -> Rgb565 {
@@ -274,6 +326,11 @@ impl Pixel for Rgb565 {
     fn veil(row: &mut [Rgb565], color: Rgb, alpha: u8) {
         let (wide, a) = (Rgb565::new(color).spread(), steps(alpha));
         row.iter_mut().for_each(|d| *d = d.mix(wide, a));
+    }
+
+    fn unveil(row: &mut [Rgb565], old: &[Rgb565], alpha: u8) {
+        let a = steps(alpha);
+        row.iter_mut().zip(old).filter(|(d, old)| d != old).for_each(|(d, old)| *d = old.mix(d.spread(), a));
     }
 
     fn shade(row: &mut [Rgb565], x: i32, y: i32, color: Rgb) {

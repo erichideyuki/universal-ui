@@ -43,3 +43,13 @@ Ours: operations with a default, so that a target may keep a whole shape or pain
 that does not know them gets the tier-0 operations. The shapes no longer test 16 samples for each pixel: on each line of
 samples they find where the border is (the half chord of a circle, a few steps from the line before; an integer square root
 for the first) and count. The coverage is the same, and `tests/shapes.rs` compares it with the definition.
+
+## 2026-12-23: `Target::begin_group` and `end_group`
+
+Ours: one opacity for all that is drawn between the two. That a group is painted and then mixed as one image, as the opacity of CSS and
+SVG, is prior knowledge; how it is done is of each target, and one that cannot answers false.
+
+## 2026-12-23: polygons of up to 256 sides
+
+Ours: `polygon16` for the outline of a wave or of a round shape. Only the sides that cross a row are looked at for it, and a row in several pieces is added up
+piece by piece. Every pixel is what the definition by samples gives, which `tests/shapes.rs` checks.

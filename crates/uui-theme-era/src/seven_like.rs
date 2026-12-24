@@ -283,7 +283,7 @@ impl Style for SevenLike {
     }
 
     fn draws(&self, part: Common) -> bool {
-        !matches!(part, Common::MenuTitle | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
+        !part.is_rare() && !matches!(part, Common::MenuTitle | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
     }
 
     // the list of a combo box has no column for marks (`docs/tema-7-like.md` §5)

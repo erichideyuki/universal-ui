@@ -31,6 +31,8 @@ use crate::scene::Scene;
 /// ```
 pub struct Bands<P: Pixel = u32> {
     buffer: Vec<P>,
+    /// What was below a group ([`Target::begin_group`]) in a strip.
+    kept: Vec<P>,
     scene: Scene,
     rows: i32,
     bytes: usize,
@@ -60,7 +62,7 @@ impl<P: Pixel> Bands<P> {
     /// Strips of at most `rows` rows and `bytes` bytes, whichever comes first,
     /// and at least one row.
     pub const fn with(rows: i32, bytes: usize) -> Bands<P> {
-        Bands { buffer: Vec::new(), scene: Scene::new(), rows, bytes }
+        Bands { buffer: Vec::new(), kept: Vec::new(), scene: Scene::new(), rows, bytes }
     }
 
     /// Paints the rectangles `dirty` of a window of `size`, up to 32,767 pixels
@@ -72,6 +74,7 @@ impl<P: Pixel> Bands<P> {
     /// it goes, its pixels, and how many from one row to the next.
     pub fn paint(&mut self, size: (i32, i32), dirty: &[Rect], back: Rgb, mut draw: impl FnMut(&mut dyn Target), mut put: impl FnMut(Rect, &[P], usize)) {
         let bounds = [0, 0, size.0, size.1];
+        let mut groups = false;
         for r in dirty.iter().map(|r| intersect(*r, bounds)).filter(|r| !is_empty(*r)) {
             let width = (r[2] - r[0]) as usize;
             let rows = (self.bytes / (width * size_of::<P>())).min(self.rows as usize).max(1) as i32;
@@ -79,30 +82,39 @@ impl<P: Pixel> Bands<P> {
             // what is in it is painted over
             self.buffer.resize(width * height as usize, P::default());
             if height == r[3] - r[1] {
-                let mut target = Pixels::part(&mut self.buffer, r, size);
+                let mut target = Pixels::part(&mut self.buffer, r, size).with(core::mem::take(&mut self.kept));
                 target.fill(r, back);
                 draw(&mut target);
+                groups |= target.grouped();
+                self.kept = target.done();
                 put(r, &self.buffer, width);
                 continue;
             }
             self.scene.start(bounds, r);
             self.scene.fill(r, back);
             draw(&mut self.scene);
-            let buffer = &mut self.buffer;
+            groups |= self.scene.grouped();
+            let (buffer, kept) = (&mut self.buffer, &mut self.kept);
             self.scene.paint(rows, |strip, paint| {
                 let pixels = &mut buffer[..width * (strip[3] - strip[1]) as usize];
-                paint(&mut Pixels::part(pixels, strip, size));
+                let mut target = Pixels::part(pixels, strip, size).with(core::mem::take(kept));
+                paint(&mut target);
+                *kept = target.done();
                 put(strip, pixels, width);
             });
             if self.scene.memory() > Bands::<P>::SCENE {
                 self.scene = Scene::new();
             }
         }
+        if !groups {
+            // it was of a movement that is over
+            self.kept = Vec::new();
+        }
     }
 
     /// Memory it holds, in bytes.
     pub fn memory(&self) -> usize {
-        self.buffer.capacity() * size_of::<P>() + self.scene.memory()
+        (self.buffer.capacity() + self.kept.capacity()) * size_of::<P>() + self.scene.memory()
     }
 
     /// Gives the memory back; the next paint takes it again.

@@ -28,6 +28,12 @@ pub(crate) fn row_clips(env: &Env, part: Part, r: Rect, scrolled: bool) -> Vec<R
     corner_clips(r, Corners::all(radius), false).into_iter().map(|c| intersect(c, area)).filter(|c| !is_empty(*c)).collect()
 }
 
+/// What goes along when rows inside `clips` scroll beside a bar of width `bar`, in a popup at `r`.
+pub(crate) fn rows_area(clips: &[Rect], r: Rect, bar: i32) -> Rect {
+    let whole = clips.iter().copied().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+    intersect(whole.unwrap_or(r), [r[0], r[1], r[2] - bar, r[3]])
+}
+
 /// What is lit of the row `q` beside a scroll bar of width `bar`: a highlight
 /// from edge to edge goes on under the bar, and one with a margin keeps it.
 pub(crate) fn lit(env: &Env, q: Rect, bar: i32) -> Rect {

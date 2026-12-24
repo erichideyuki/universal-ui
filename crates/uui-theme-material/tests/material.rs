@@ -103,7 +103,7 @@ fn measures_are_the_published_ones_at_every_density() {
     let numbers = [
         ("md.sys.state.hover.state-layer-opacity", 80), ("md.sys.state.focus.state-layer-opacity", 100), ("md.sys.state.pressed.state-layer-opacity", 100),
         ("md.sys.state.disabled.state-layer-opacity", 380), ("md.comp.button.filled.disabled.container.opacity", 100),
-        ("md.ripple.grow.duration", 450), ("md.ripple.fade-in.duration", 105), ("md.ripple.least.duration", 225), ("md.ripple.fade-out.duration", 375),
+        ("md.ripple.grow.duration", 1080), ("md.ripple.fade-out.duration", 750), ("md.ripple.opacity", 200),
     ];
     for (name, want) in numbers {
         assert_eq!(theme.token(name), Some(Value::Number(want)), "{name}");
@@ -120,6 +120,7 @@ fn other(v: Value) -> Value {
         Value::Px(v) => Value::Px(v + 1),
         Value::Color(c) => Value::Color(c ^ 0x0012_3456),
         Value::Number(v) => Value::Number(if v == 0 { 1 } else { v - 1 }),
+        Value::Motion(_) => Value::Motion(Motion::Off),
     }
 }
 
@@ -227,7 +228,7 @@ fn a_part_is_painted_inside_its_rectangle_or_within_the_spill() {
     for theme in flavours() {
         for part in every_part() {
             if matches!(part, Part::Common(c) if !theme.draws(c)) {
-                assert!(matches!(part, Part::Common(Common::MenuTitle | Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)));
+                assert!(matches!(part, Part::Common(Common::MenuTitle | Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)) || matches!(part, Part::Common(c) if c.is_rare()));
                 continue;
             }
             for state in STATES {
@@ -425,7 +426,11 @@ fn controls(t: &mut dyn Target, theme: &Material) {
     for (name, part, w, h, text) in rows {
         sh.name(name, 8, y + 6);
         for (i, s) in COLUMNS.iter().enumerate() {
-            sh.common(part, [cell(i), y, cell(i) + w, y + h], *s, text);
+            let r = [cell(i), y, cell(i) + w, y + h];
+            sh.common(part, r, *s, text);
+            if matches!(part, Common::Tab(_)) && s.has(State::SELECTED) {
+                sh.common(Common::Mark(Mark::Tab), r, *s, "");
+            }
         }
         y += h + 6;
     }
@@ -458,11 +463,11 @@ fn controls(t: &mut dyn Target, theme: &Material) {
     y += th + 8;
     sh.name("progress", 8, y);
     let p = size(Size::Progress);
-    for (i, part) in [Common::Progress { value: 0 }, Common::Progress { value: 600 }, Common::Progress { value: 1000 }, Common::ProgressBusy { phase: 100 }].into_iter().enumerate() {
+    for (i, part) in [Common::Progress { value: 0 }, Common::Progress { value: 600 }, Common::Progress { value: 1000 }, Common::ProgressBusy { clock: 800 }].into_iter().enumerate() {
         sh.common(part, [cell(i), y + 4, cell(i) + 96, y + 4 + p], State::NONE, "");
     }
     sh.common(Common::ProgressRing { value: 650 }, [cell(4), y - 6, cell(4) + 32, y + 26], State::NONE, "");
-    sh.common(Common::ProgressRingBusy { phase: 40 }, [cell(5), y - 6, cell(5) + 32, y + 26], State::NONE, "");
+    sh.common(Common::ProgressRingBusy { clock: 320 }, [cell(5), y - 6, cell(5) + 32, y + 26], State::NONE, "");
     y += 36;
     // fields
     let f = size(Size::Field);
@@ -557,6 +562,7 @@ fn controls(t: &mut dyn Target, theme: &Material) {
     sh.common(Common::StatusBar, [380, y, 560, y + size(Size::StatusBar)], State::NONE, "Ready");
     sh.common(Common::TabStrip, [568, y, 750, y + 36], State::NONE, "");
     sh.common(Common::Tab(Place::Only), [568, y, 658, y + 36], State::SELECTED, "Tab");
+    sh.common(Common::Mark(Mark::Tab), [568, y, 658, y + 36], State::NONE, "");
     y += 44;
     sh.common(Common::ExpanderHeader, [8, y, 248, y + 30], State::OPEN, "Expander");
     sh.common(Common::ExpanderBody, [8, y + 30, 248, y + 60], State::NONE, "body");
@@ -755,13 +761,15 @@ fn a_state_does_not_move_or_resize_a_mark() {
         assert!(boxes.iter().all(|b| *b == boxes[0]), "{scale:?}: {boxes:?}");
         // the handle of a switch goes straight to the right, at one height
         let (w, h) = (scale.px(52), scale.px(32));
-        let track = part_shot(&theme, common(Common::SegmentTrack), (w, h), State::NONE, theme.color(ColorRole::Accent));
         let mut last = 0;
-        for position in (500..=1000).step_by(50) {
-            let image = part_shot(&theme, common(Common::Switch { position }), (w, h), State::NONE, theme.color(ColorRole::Accent));
-            let (x, y) = weight_centre(&track, &image).unwrap();
-            let want = MARGIN * 64 + h * 32 + (w - h) * 64 * i32::from(position) / 1000;
-            assert!((x - want).abs() <= 8 && (y - (2 * MARGIN + h) * 32).abs() <= 2, "{scale:?} {position}: {x}, {y} for {want}");
+        for position in (50..=1000).step_by(50) {
+            // the colours change on the way: the handle is what has the colour of its middle
+            let image = part_shot(&theme, common(Common::Switch { position }), (w, h), State::NONE, 0x123456);
+            let want = MARGIN * 2 + h + (w - h) * 2 * i32::from(position) / 1000;
+            let own = image.at(want / 2, MARGIN + h / 2);
+            let r = extent(&image, |c| c == own).unwrap();
+            let x = r[0] + r[2];
+            assert!((x - want).abs() <= 2 && (r[1] + r[3] - 2 * MARGIN - h).abs() <= 1, "{scale:?} {position}: {r:?} for {want}");
             assert!(x > last);
             last = x;
         }
@@ -843,14 +851,15 @@ const PRESSED: [(Part, (i32, i32)); 9] = [
     (Part::Common(Common::RailItem), (80, 64)), (Part::Common(Common::Card(CardKind::Outlined)), (181, 97)),
 ];
 
-fn ink_shot(theme: &Material, part: Part, (w, h): (i32, i32), at: Option<(i32, i32)>, age: u32, left: Option<u32>, back: u32) -> (Shot, InkStep) {
-    let mut step = InkStep::Done;
-    let state = State::HOT.when(left.is_none(), State::PUSHED);
-    let ink = Ink { at: at.map(|(x, y)| (MARGIN + x, MARGIN + y)), age, left };
-    let image = shot(w + 2 * MARGIN, h + 2 * MARGIN, back, |t| {
-        step = theme.draw_ink(t, part, [MARGIN, MARGIN, MARGIN + w, MARGIN + h], state, &ink);
-    });
-    (image, step)
+fn ink_shot(theme: &Material, part: Part, (w, h): (i32, i32), inks: &[Ink], back: u32) -> Shot {
+    let state = State::HOT.when(inks.iter().any(|i| i.left.is_none()), State::PUSHED);
+    let moved: Vec<Ink> = inks.iter().map(|i| Ink { at: i.at.map(|(x, y)| (MARGIN + x, MARGIN + y)), ..*i }).collect();
+    shot(w + 2 * MARGIN, h + 2 * MARGIN, back, |t| theme.draw_ink(t, part, [MARGIN, MARGIN, MARGIN + w, MARGIN + h], state, &moved))
+}
+
+/// How far a pixel is from another, in the component that changes most.
+fn far(a: u32, b: u32) -> u32 {
+    [0, 8, 16].iter().map(|s| (a >> s & 255).abs_diff(b >> s & 255)).max().unwrap()
 }
 
 #[test]
@@ -861,64 +870,91 @@ fn a_ripple_covers_its_part_keeps_to_its_shape_and_ends() {
             let size = (scale.px(w), scale.px(h));
             let back = 0xFFFFFF;
             assert!(theme.takes_ink(part, State::PUSHED) && !theme.takes_ink(part, State::DISABLED));
-            let hover = part_shot(&theme, part, size, State::HOT, back);
-            for at in [Some((0, 0)), Some((size.0 - 1, size.1 - 1)), Some((size.0 / 3, size.1 / 2)), None] {
-                let mut covered = 0;
-                for age in (0..=460).step_by(23) {
-                    let (image, step) = ink_shot(&theme, part, size, at, age, None, back);
-                    // only what the hover paints too, whatever the shape
-                    let blank = part_shot(&theme, part, size, State::NONE, back);
-                    let changed = |y: i32, x: i32| image.at(x, y) != hover.at(x, y);
+            let (hover, blank) = (part_shot(&theme, part, size, State::HOT, back), part_shot(&theme, part, size, State::NONE, back));
+            for at in [(0, 0), (size.0 - 1, size.1 - 1), (size.0 / 3, size.1 / 2)] {
+                let (mut covered, mut held) = (0, None);
+                for age in (0..=4000).step_by(100) {
+                    let ink = Ink { at: Some(at), age, left: None };
+                    let image = ink_shot(&theme, part, size, &[ink], back);
                     let mut now = 0;
-                    for (y, x) in (0..image.height).flat_map(|y| (0..image.width).map(move |x| (y, x))) {
-                        if changed(y, x) {
-                            now += 1;
-                            assert!(blank.at(x, y) != hover.at(x, y) || part == PRESSED[2].0, "{part:?} {at:?} {age}: painted at {x},{y}");
+                    for (i, (p, h)) in image.pixels.iter().zip(&hover.pixels).enumerate() {
+                        // only what the hover paints too, whatever the shape
+                        if p != h {
+                            now += far(*p, *h);
+                            assert!(blank.pixels[i] != *h || part == PRESSED[2].0, "{part:?} {at:?} {age}: painted at {i}");
                         }
                     }
-                    assert!(now + 8 >= covered, "{part:?} {at:?} {age}: it shrank from {covered} to {now}");
+                    assert!(now + now / 50 + 8 >= covered, "{part:?} {at:?} {age}: it shrank from {covered} to {now}");
                     covered = now;
-                    assert_eq!(step, if age < 450 { InkStep::Moving } else { InkStep::Held }, "{age}");
+                    if theme.ink_step(part, [0, 0, size.0, size.1], &ink) == InkStep::Held {
+                        // nothing changes from here on
+                        assert!(held.as_ref().is_none_or(|h| *h == image), "{part:?} {at:?} {age}");
+                        held = Some(image);
+                    } else {
+                        assert!(held.is_none(), "{part:?} {at:?} {age}: it moves again");
+                    }
                 }
                 // at the end every pixel the hover changes has the press
-                let (last, _) = ink_shot(&theme, part, size, at, 460, None, back);
-                let blank = part_shot(&theme, part, size, State::NONE, back);
+                let last = held.expect("it covers its part in 4 s");
                 for (i, (b, h)) in blank.pixels.iter().zip(&hover.pixels).enumerate() {
-                    let far = |a: u32, b: u32| [0, 8, 16].iter().map(|s| (a >> s & 255).abs_diff(b >> s & 255)).max().unwrap();
                     if far(*b, *h) >= 6 {
                         assert_ne!(last.pixels[i], *h, "{part:?} {at:?}: not covered at {i}");
                     }
                 }
             }
-            // a quick press stays for 225 ms and is gone 375 later
-            assert_eq!(ink_shot(&theme, part, size, None, 599, Some(599), back).1, InkStep::Moving);
-            let (end, step) = ink_shot(&theme, part, size, None, 600, Some(600), back);
-            assert_eq!(step, InkStep::Done);
-            assert_eq!(end, hover, "{part:?}: what is left is the hover");
-            // the pointer left and came back with the button down: the press shows, flat
-            let r = [MARGIN, MARGIN, MARGIN + size.0, MARGIN + size.1];
-            let pushed = State::HOT.with(State::PUSHED);
-            let back_in = shot(size.0 + 2 * MARGIN, size.1 + 2 * MARGIN, back, |t| {
-                theme.draw_ink(t, part, r, pushed, &Ink { at: None, age: 900, left: Some(500) });
-            });
-            assert_eq!(back_in, part_shot(&theme, part, size, pushed, back), "{part:?}");
-            // a long one fades from when it is released
-            assert_eq!(ink_shot(&theme, part, size, None, 1300, Some(374), back).1, InkStep::Moving);
-            assert_eq!(ink_shot(&theme, part, size, None, 1300, Some(375), back).1, InkStep::Done);
+            // it fades for 750 ms from the release, however long it was held; from the keyboard, from 300 ms on
+            let step = |at, age, left| theme.ink_step(part, [0, 0, size.0, size.1], &Ink { at, age, left: Some(left) });
+            assert_eq!([step(Some((1, 1)), 800, 749), step(Some((1, 1)), 800, 750)], [InkStep::Moving, InkStep::Done]);
+            assert_eq!([step(None, 1049, 1049), step(None, 1050, 1050)], [InkStep::Moving, InkStep::Done]);
+            assert_eq!(ink_shot(&theme, part, size, &[], back), hover, "{part:?}: what is left is the hover");
+            let faint = ink_shot(&theme, part, size, &[Ink { at: Some((1, 1)), age: 800, left: Some(745) }], back);
+            assert!(faint.pixels.iter().zip(&hover.pixels).all(|(a, b)| far(*a, *b) <= 2), "{part:?}: it goes in a jump");
         }
     }
+}
+
+/// The edge has no line: from a pixel to the next the colour changes little.
+#[test]
+fn the_edge_of_a_ripple_is_soft() {
+    let theme = Material::new(Seed::Purple, false);
+    let image = ink_shot(&theme, common(Common::ListRow), (400, 56), &[Ink { at: Some((200, 28)), age: 300, left: None }], 0xFFFFFF);
+    let y = MARGIN + 28;
+    let row: Vec<u32> = (MARGIN + 60..MARGIN + 340).map(|x| image.at(x, y)).collect();
+    assert!(row.windows(2).all(|w| far(w[0], w[1]) <= 8), "a jump in the edge");
+    assert!(far(row[140], row[0]) >= 20, "the ripple shows");
+}
+
+/// Two presses are both there, and one is over the other.
+#[test]
+fn several_ripples_at_a_time() {
+    let theme = Material::new(Seed::Purple, false);
+    let size = (400, 56);
+    let (a, b) = (Ink { at: Some((60, 28)), age: 250, left: Some(100) }, Ink { at: Some((340, 28)), age: 150, left: None });
+    let of = |inks: &[Ink]| ink_shot(&theme, common(Common::ListRow), size, inks, 0xFFFFFF);
+    let (one, two, both, none) = (of(&[a]), of(&[b]), of(&[a, b]), of(&[]));
+    let at = |s: &Shot, x| s.at(MARGIN + x, MARGIN + 28);
+    assert!(at(&both, 60) == at(&one, 60) && at(&both, 60) != at(&none, 60));
+    assert!(at(&both, 340) == at(&two, 340) && at(&both, 340) != at(&none, 340));
+    let twice = of(&[Ink { age: 3000, ..b }, Ink { at: Some((200, 28)), age: 3000, left: None }]);
+    assert!(far(at(&twice, 200), at(&none, 200)) > far(at(&of(&[Ink { age: 3000, ..b }]), 200), at(&none, 200)), "they add up");
+    // more than what is painted together
+    let many: Vec<Ink> = (0..6).map(|i| Ink { at: Some((40 + i * 60, 28)), age: 60, left: None }).collect();
+    assert!((0..6).all(|i| at(&of(&many), 40 + i * 60) != at(&none, 40 + i * 60)));
 }
 
 #[test]
 fn a_ripple_can_be_faster_or_a_flat_layer() {
     let mut theme = Material::new(Seed::Purple, false);
-    for (name, ms) in [("grow", 225), ("fade-in", 75), ("least", 225), ("fade-out", 150)] {
-        assert!(theme.set_token(&format!("md.ripple.{name}.duration"), Some(Value::Number(ms))));
-    }
-    let step = |theme: &Material, age, left| ink_shot(theme, Part::MenuItem, (100, 48), None, age, left, 0xFFFFFF).1;
-    assert_eq!([step(&theme, 225, None), step(&theme, 374, Some(300)), step(&theme, 375, Some(300))], [InkStep::Held, InkStep::Moving, InkStep::Done]);
+    let r = [0, 0, 100, 48];
+    let step = |theme: &Material, age, left| theme.ink_step(Part::MenuItem, r, &Ink { at: Some((50, 24)), age, left });
+    let covers = |theme: &Material| (0..9000).step_by(10).find(|age| step(theme, *age, None) == InkStep::Held).unwrap();
+    let slow = covers(&theme);
+    assert!((200..1500).contains(&slow), "it covers in {slow} ms");
+    assert!(theme.set_token("md.ripple.grow.duration", Some(Value::Number(540))) && theme.set_token("md.ripple.fade-out.duration", Some(Value::Number(150))));
+    assert!(covers(&theme).abs_diff(slow / 2) <= 20);
+    assert_eq!([step(&theme, 374, Some(149)), step(&theme, 375, Some(150))], [InkStep::Moving, InkStep::Done]);
     // no time at all is not a division by zero
-    for name in ["grow", "fade-in", "least", "fade-out"] {
+    for name in ["grow", "fade-out"] {
         assert!(theme.set_token(&format!("md.ripple.{name}.duration"), Some(Value::Number(0))));
     }
     assert_eq!([step(&theme, 0, None), step(&theme, 0, Some(0))], [InkStep::Held, InkStep::Done]);
@@ -931,9 +967,9 @@ fn painting_a_ripple_in_tiles_equals_painting_it_whole() {
     let theme = at_scale(Material::new(Seed::Purple, false), SCALES[1]);
     for (part, (w, h)) in PRESSED {
         for (age, left) in [(30, None), (120, None), (260, Some(100)), (400, Some(300))] {
-            let ink = Ink { at: Some((40, 30)), age, left };
+            let inks = [Ink { at: Some((40, 30)), age, left }, Ink { at: Some((80, 40)), age: age / 2, left: None }];
             assert_tiles_equal((w + 40, h + 40), (23, 17), &format!("{part:?} at {age}"), |t| {
-                theme.draw_ink(t, part, [20, 20, 20 + w, 20 + h], State::HOT, &ink);
+                theme.draw_ink(t, part, [20, 20, 20 + w, 20 + h], State::HOT, &inks);
             });
         }
     }
@@ -956,8 +992,8 @@ fn cost_of_hover_ripple_and_shadow() {
     for (name, part, (w, h)) in [("filled button 120x40", common(Common::Button(ButtonKind::Filled)), (120, 40)), ("menu item 280x48", Part::MenuItem, (280, 48)), ("list row 400x56", common(Common::ListRow), (400, 56))] {
         let r = [20, 20, 20 + w, 20 + h];
         time(&format!("{name}, hover"), &|t| _ = theme.draw(t, part, r, State::HOT, colors));
-        for age in [60, 200, 460] {
-            time(&format!("{name}, ripple at {age} ms"), &|t| _ = theme.draw_ink(t, part, r, State::HOT, &Ink { at: Some((30, 30)), age, left: None }));
+        for age in [60, 200, 460, 3000] {
+            time(&format!("{name}, ripple at {age} ms"), &|t| theme.draw_ink(t, part, r, State::HOT, &[Ink { at: Some((30, 30)), age, left: None }]));
         }
     }
     for (name, r) in [("menu 200x300", [40, 40, 240, 340]), ("button 120x40", [40, 40, 160, 80])] {

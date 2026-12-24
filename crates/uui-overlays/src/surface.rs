@@ -48,6 +48,10 @@ impl Widget for Popover {
         cx.common(Common::Card(CardKind::Elevated), r, st);
     }
 
+    fn surface(&self) -> Option<Part> {
+        Some(Part::Common(Common::Card(CardKind::Elevated)))
+    }
+
     fn access(&self) -> Access {
         Access::new(Role::Dialog, &self.name)
     }

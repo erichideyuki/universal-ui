@@ -91,6 +91,8 @@ const SIZES: &[(Size, i32, &str)] = &[
     (Size::SliderThumbHeight, 22, "WPF"),
     (Size::SliderTrack, 24, "L-7"),
     (Size::Progress, 15, "L-7"),
+    (Size::ProgressRing, 22, "Button"),
+    (Size::Loading, 22, "Button"),
     (Size::Tab, 22, "H6"),
     (Size::TabPad, 6, "H6, WPF"),
     (Size::Segment, 23, "Button"),
@@ -267,7 +269,7 @@ fn every_part_is_drawn_inside_its_rectangle() {
             if let Part::Common(c) = part
                 && !style.draws(c)
             {
-                assert!(matches!(c, Common::MenuTitle | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame));
+                assert!(c.is_rare() || matches!(c, Common::MenuTitle | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame));
                 continue;
             }
             for s in STATES {
@@ -513,11 +515,11 @@ fn controls(t: &mut dyn Target, style: &SevenLike) {
     y += 62;
     // bars of progress and sliders
     title(t, style, "progress", y + 8);
-    for (i, part) in [Common::Progress { value: 0 }, Common::Progress { value: 600 }, Common::ProgressBusy { phase: 120 }].into_iter().enumerate() {
+    for (i, part) in [Common::Progress { value: 0 }, Common::Progress { value: 600 }, Common::ProgressBusy { clock: 960 }].into_iter().enumerate() {
         let x = 100 + i as i32 * 130;
         draw(t, style, Part::Common(part), [x, y, x + 120, y + 15], N);
     }
-    for (i, part) in [Common::ProgressRing { value: 0 }, Common::ProgressRing { value: 650 }, Common::ProgressRingBusy { phase: 90 }].into_iter().enumerate() {
+    for (i, part) in [Common::ProgressRing { value: 0 }, Common::ProgressRing { value: 650 }, Common::ProgressRingBusy { clock: 720 }].into_iter().enumerate() {
         let x = 500 + i as i32 * 40;
         draw(t, style, Part::Common(part), [x, y - 6, x + 28, y + 22], N);
     }

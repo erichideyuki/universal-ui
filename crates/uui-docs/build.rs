@@ -20,6 +20,7 @@ fn main() {
                 "ColorRole" => "color",
                 "TextRole" => "text",
                 "Effect" => "effect",
+                "Animation" => "motion",
                 _ => panic!("{list} is not a list of tokens"),
             };
             let mut about = String::new();

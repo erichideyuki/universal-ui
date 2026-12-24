@@ -182,7 +182,7 @@ conversation with Eric stays in Brazilian Portuguese.
 Commit and push only when Eric asks, at the end. Before the commit: a cleanliness sceptic over the whole diff, with the licence review.
 
 **[P12]** This repository has no verifier or pre-commit hook of its own. Proposal: run the UniversalBox verifier
-(`../universal-box/tools/verificar_lado_limpo.py`) over this repository too, as its pre-commit hook.
+(`../universal-box/tools/check_clean_side.py`) over this repository too, as its pre-commit hook.
 
 ## Open proposals
 

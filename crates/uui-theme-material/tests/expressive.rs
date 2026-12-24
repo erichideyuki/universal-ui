@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Material 3 Expressive: an option of the theme, and the drawings that only it has.
+
+use uui_testkit::every::{assert_reach, assert_tiles_equal, every_part};
+use uui_testkit::marks::extent;
+use uui_testkit::{Shot, check, shot};
+use uui_theme::*;
+use uui_theme_material::{Material, PRESETS, Seed};
+
+const BACK: Rgb = 0x00FF_00FF;
+
+fn expressive(density: u8) -> Material {
+    Material::new(Seed::Blue, false).density(density).expressive(true)
+}
+
+fn draw(theme: &Material, size: (i32, i32), part: Common, r: Rect, state: State) -> Shot {
+    shot(size.0, size.1, BACK, |t| assert_eq!(theme.draw(t, Part::Common(part), r, state, theme.default_colors()), Drawn::Done))
+}
+
+/// The pixels of a colour, all of it or some.
+fn inked(image: &Shot) -> i32 {
+    image.pixels.iter().filter(|p| **p != BACK).count() as i32
+}
+
+#[test]
+fn the_presets_are_the_options_with_a_name() {
+    let all = |m: &Material| -> Vec<_> { m.own_tokens().iter().map(|n| m.token(n)).chain(Token::all().map(|t| m.token(&t.name()))).collect() };
+    for p in PRESETS {
+        let (named, built) = (Material::preset(p.id, Seed::Red, true).unwrap(), Material::new(Seed::Red, true).density(p.density).expressive(p.expressive));
+        assert_eq!((all(&named), named.name()), (all(&built), built.name()), "{}", p.id);
+    }
+    assert!(Material::preset("material-3", Seed::Red, true).is_none());
+    // the option goes back, and says little: most of the theme is the same
+    let (plain, other) = (Material::new(Seed::Blue, false), expressive(0));
+    assert_eq!(all(&plain), all(&expressive(0).expressive(false)));
+    let (a, b) = (all(&plain), all(&other));
+    let different = a.iter().zip(&b).filter(|(a, b)| a != b).count();
+    assert!(a.len() == b.len() && different * 5 < a.len(), "{different} of {}", a.len());
+}
+
+#[test]
+fn dense_keeps_the_published_small_sizes() {
+    let table = [
+        (Size::Button, [40, 32]), (Size::IconButton, [40, 32]), (Size::Segment, [40, 32]), (Size::MenuItem, [44, 36]), (Size::MenuPad, [2, 2]), (Size::Progress, [10, 10]),
+        (Size::ProgressRing, [48, 40]), (Size::Loading, [48, 40]), (Size::Rail, [96, 80]), (Size::Row, [56, 40]), (Size::Field, [56, 48]),
+    ];
+    for (size, want) in table {
+        assert_eq!([0, 2].map(|d| expressive(d).size(size)), want, "{size:?}");
+    }
+    assert_eq!([TextRole::Title, TextRole::Headline, TextRole::Body].map(|r| expressive(0).text(r).weight), [500, 500, 400]);
+}
+
+/// Parts inside of what they say, and the same in pieces, at every scale.
+#[test]
+fn everything_stays_in_its_place() {
+    for density in [0, 2] {
+        assert_reach(&mut expressive(density));
+    }
+    for scale in [Scale::ONE, Scale::ratio(5, 4), Scale::ratio(3, 2), Scale::ratio(3, 1)] {
+        let mut theme = expressive(0);
+        theme.set_scale(scale);
+        for part in every_part().into_iter().filter(|p| matches!(p, Part::Common(c) if c.is_rare() || matches!(c, Common::ProgressBusy { .. } | Common::ProgressRingBusy { .. }))) {
+            let Part::Common(common) = part else { continue };
+            let bar = matches!(common, Common::ProgressWave { .. } | Common::ProgressBusy { .. });
+            let (w, h) = if bar { (900, scale.px(10)) } else { (scale.px(48), scale.px(48)) };
+            let r = [7, 5, 7 + w, 5 + h];
+            let image = assert_tiles_equal((w + 14, h + 10), (61, 13), &format!("{common:?}"), |t| _ = theme.draw(t, part, r, State::NONE, theme.default_colors()));
+            let painted = extent(&image, |c| c != 0).unwrap();
+            assert!(painted[0] >= 0, "{painted:?}");
+            let alone = draw(&theme, (w + 14, h + 10), common, r, State::NONE);
+            let e = extent(&alone, |c| c != BACK).unwrap();
+            assert!((0..2).all(|i| e[i] >= r[i] && e[i + 2] <= r[i + 2]), "{common:?} at {scale:?}: {e:?} out of {r:?}");
+        }
+    }
+}
+
+/// Every width of a bar, value and moment: no hole, nothing left behind, and no jump from one frame to the next.
+#[test]
+fn waves_and_shapes_never_jump() {
+    let theme = expressive(0);
+    let far = |a: &Shot, b: &Shot| a.pixels.iter().zip(&b.pixels).filter(|(a, b)| (0..3).any(|i| (**a >> (8 * i) & 0xFF).abs_diff(**b >> (8 * i) & 0xFF) > 128)).count();
+    type Moment = fn(u32) -> Common;
+    let moments: [(Moment, u32, (i32, i32), usize); 5] = [
+        (|clock| Common::LoadingBusy { contained: false, clock }, 5000, (48, 48), 60),
+        (|clock| Common::LoadingBusy { contained: true, clock }, 5000, (48, 48), 60),
+        (|clock| Common::ProgressRingBusy { clock }, 7000, (48, 48), 40),
+        (|clock| Common::ProgressRingWave { value: 700, swing: 1000, clock }, 3000, (48, 48), 40),
+        (|clock| Common::ProgressWave { value: 700, swing: 1000, clock }, 3000, (300, 10), 60),
+    ];
+    for (part, end, (w, h), most) in moments {
+        let mut last = draw(&theme, (w, h), part(0), [0, 0, w, h], State::NONE);
+        for clock in (4..end).step_by(4) {
+            let now = draw(&theme, (w, h), part(clock), [0, 0, w, h], State::NONE);
+            let n = far(&now, &last);
+            assert!(n <= most, "{:?}: {n} pixels", part(clock));
+            last = now;
+        }
+    }
+    // a value that grows only adds to the done part
+    for swing in [0, 400, 1000] {
+        for ring in [false, true] {
+            let mut last = 0;
+            for value in 0..=1000 {
+                let part = if ring { Common::ProgressRingWave { value, swing, clock: 300 } } else { Common::ProgressWave { value, swing, clock: 300 } };
+                let (w, h) = if ring { (48, 48) } else { (200, 10) };
+                let image = draw(&theme, (w, h), part, [0, 0, w, h], State::NONE);
+                let done = image.pixels.iter().filter(|p| **p == theme.color(ColorRole::Accent)).count() as i32;
+                assert!(done + 12 >= last, "{part:?}: {done} after {last}");
+                last = done;
+            }
+            assert!(last > 100);
+        }
+    }
+}
+
+#[test]
+fn a_flat_wave_is_the_bar_of_the_value() {
+    let theme = expressive(0);
+    for value in [0, 1, 40, 500, 990, 1000] {
+        let (bar, ring) = ([10, 10, 210, 20], [10, 10, 58, 58]);
+        let same = |a, b, r| assert!(draw(&theme, (220, 68), a, r, State::NONE).pixels == draw(&theme, (220, 68), b, r, State::NONE).pixels, "{a:?}");
+        same(Common::Progress { value }, Common::ProgressWave { value, swing: 0, clock: 777 }, bar);
+        same(Common::ProgressRing { value }, Common::ProgressRingWave { value, swing: 0, clock: 777 }, ring);
+    }
+}
+
+/// A value that gets to its end while the wave is still there: the ring closes, and the wave lies down after.
+#[test]
+fn a_full_ring_keeps_its_wave() {
+    for scale in [Scale::ONE, Scale::ratio(3, 2), Scale::ratio(4, 1)] {
+        let mut theme = expressive(0);
+        theme.set_scale(scale);
+        let (side, accent) = (scale.px(48), theme.color(ColorRole::Accent));
+        let ring = |value, swing, clock| draw(&theme, (side, side), Common::ProgressRingWave { value, swing, clock }, [0, 0, side, side], State::NONE);
+        let far = |a: &Shot, b: &Shot| a.pixels.iter().zip(&b.pixels).filter(|(a, b)| (**a == accent) != (**b == accent)).count();
+        for clock in (0..1000).step_by(50) {
+            let (before, full, round) = (ring(999, 1000, clock), ring(1000, 1000, clock), ring(1000, 0, clock));
+            assert!(far(&before, &full) * 4 < far(&full, &round), "{scale:?} at {clock}: {} and {}", far(&before, &full), far(&full, &round));
+            // no hole on the way around
+            for turn in 0..360 {
+                let ((sin, cos), half) = (f64::from(turn).to_radians().sin_cos(), f64::from(side) / 2.0);
+                let hit = (0..side * 2).map(|d| f64::from(d) / 4.0).any(|d| full.at((half + d * sin) as i32, (half + d * cos) as i32) == accent);
+                assert!(hit, "{scale:?} at {clock}: a hole at {turn}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_press_makes_a_button_square() {
+    for (density, height) in [(0, 40), (2, 32)] {
+        let theme = expressive(density);
+        // how much of the rectangle its corners leave out
+        let missing = |part, state| 100 * height - inked(&draw(&theme, (100, height), part, [0, 0, 100, height], state));
+        for part in [Common::Button(ButtonKind::Filled), Common::IconButton(IconButtonKind::Filled)] {
+            let [rest, on, pushed, both] = [State::NONE, State::CHECKED, State::PUSHED, State::PUSHED.with(State::CHECKED)].map(|s| missing(part, s));
+            assert!(rest > on && on > pushed && pushed == both && pushed > 0, "{part:?}: {rest} {on} {pushed} {both}");
+        }
+        // Material keeps its shape
+        let plain = Material::new(Seed::Blue, false).density(density);
+        let [a, b] = [State::NONE, State::PUSHED].map(|s| inked(&draw(&plain, (100, height), Common::Button(ButtonKind::Filled), [0, 0, 100, height], s)));
+        assert_eq!(a, b);
+        let press = Change { animation: Animation::Shape, part: Part::Common(Common::Button(ButtonKind::Filled)), state: State::PUSHED, on: true };
+        assert_eq!((theme.moves(press), plain.moves(press)), (Some(Move::spring(600, 800)), None));
+    }
+}
+
+#[test]
+fn a_connected_group_has_its_space_and_corners() {
+    let theme = expressive(0);
+    let image = shot(300, 40, BACK, |t| {
+        for (i, place) in [Place::First, Place::Middle, Place::Last].into_iter().enumerate() {
+            let x = 100 * i as i32;
+            theme.draw(t, Part::Common(Common::Segment(place)), [x, 0, x + 100, 40], State::NONE.when(i == 1, State::SELECTED), theme.default_colors());
+        }
+    });
+    let empty = |y: i32| (0..300).filter(|x| image.at(*x, y) == BACK).collect::<Vec<_>>();
+    // two pixels between them in the middle of the height
+    assert_eq!(empty(20), [99, 100, 199, 200]);
+    // round at the ends; the chosen one is round on both sides, its neighbours a little
+    let top = empty(0);
+    assert!(top.contains(&12) && top.contains(&287) && top.contains(&113) && !top.contains(&90) && !top.contains(&209), "{top:?}");
+}
+
+fn sheet(theme: &Material, t: &mut dyn Target) {
+    let s = theme.tuning().scale;
+    let at = |r: Rect| r.map(|v| s.px(v));
+    let mut put = |part: Common, r: Rect, state: State| _ = theme.draw(t, Part::Common(part), at(r), state, theme.default_colors());
+    put(Common::Card(CardKind::Pane), [0, 0, 560, 330], State::NONE);
+    // the shapes, each as it comes to rest and on the way to the next
+    for i in 0..14 {
+        put(Common::LoadingBusy { contained: i % 2 == 1, clock: 325 * i }, [10 + 39 * i as i32, 10, 46 + 39 * i as i32, 46], State::NONE);
+    }
+    for (i, value) in [0, 250, 500, 750, 1000].into_iter().enumerate() {
+        let x = 10 + 110 * i as i32;
+        put(Common::Loading { contained: true, value }, [x, 56, x + 48, 104], State::NONE);
+        put(Common::ProgressRingWave { value, swing: 1000, clock: 0 }, [x + 54, 56, x + 102, 104], State::NONE);
+        put(Common::ProgressWave { value, swing: 1000, clock: 0 }, [x, 112, x + 100, 122], State::NONE);
+        put(Common::ProgressWave { value, swing: 200 * i as u16, clock: 400 }, [x, 128, x + 100, 138], State::NONE);
+        put(Common::ProgressBusy { clock: 400 * i as u32 }, [x, 144, x + 100, 154], State::NONE);
+        put(Common::ProgressRingBusy { clock: 1100 * i as u32 }, [x, 160, x + 40, 200], State::NONE);
+        put(Common::ProgressRing { value }, [x + 54, 160, x + 94, 200], State::NONE);
+    }
+    let states = [State::NONE, State::HOT, State::PUSHED, State::CHECKED, State::DISABLED];
+    for (i, state) in states.into_iter().enumerate() {
+        let x = 10 + 110 * i as i32;
+        put(Common::Button(ButtonKind::Tonal), [x, 208, x + 60, 208 + theme.size(Size::Button)], state);
+        put(Common::IconButton(IconButtonKind::Filled), [x + 66, 208, x + 66 + theme.size(Size::IconButton), 208 + theme.size(Size::IconButton)], state);
+        put(Common::Segment([Place::First, Place::Middle, Place::Middle, Place::Middle, Place::Last][i]), [x, 256, x + 110, 256 + theme.size(Size::Segment)], state.when(state == State::CHECKED, State::SELECTED));
+        put(Common::ListRow, [x, 302, x + 104, 326], state);
+    }
+}
+
+#[test]
+fn the_sheets_are_the_reference() {
+    for (name, dark, density, scale) in [("expressive-light", false, 0, Scale::ONE), ("expressive-dense-dark", true, 2, Scale::ratio(3, 2))] {
+        let mut theme = Material::new(Seed::Purple, dark).density(density).expressive(true);
+        theme.set_scale(scale);
+        let size = (scale.px(560), scale.px(330));
+        let image = assert_tiles_equal(size, (113, 97), name, |t| sheet(&theme, t));
+        check(env!("CARGO_MANIFEST_DIR"), name, &image);
+    }
+}
+
+/// `cargo test --release -p uui-theme-material --test expressive -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a check"]
+fn cost_of_a_frame() {
+    let (theme, plain) = (expressive(0), Material::new(Seed::Blue, false));
+    type Row<'a> = (&'a str, &'a Material, fn(u32) -> Common, (i32, i32));
+    let table: [Row; 8] = [
+        ("loading, 48", &theme, |clock| Common::LoadingBusy { contained: false, clock }, (48, 48)),
+        ("loading contained, 48", &theme, |clock| Common::LoadingBusy { contained: true, clock }, (48, 48)),
+        ("wave with a value, 280", &theme, |clock| Common::ProgressWave { value: 700, swing: 1000, clock }, (280, 10)),
+        ("busy waves, 280", &theme, |clock| Common::ProgressBusy { clock }, (280, 10)),
+        ("busy bar of Material, 280", &plain, |clock| Common::ProgressBusy { clock }, (280, 4)),
+        ("wavy ring with a value, 48", &theme, |clock| Common::ProgressRingWave { value: 700, swing: 1000, clock }, (48, 48)),
+        ("busy wavy ring, 48", &theme, |clock| Common::ProgressRingBusy { clock }, (48, 48)),
+        ("busy ring of Material, 40", &plain, |clock| Common::ProgressRingBusy { clock }, (40, 40)),
+    ];
+    for (name, theme, part, (w, h)) in table {
+        let mut best = u128::MAX;
+        for _ in 0..10 {
+            let start = std::time::Instant::now();
+            _ = shot(w, h, BACK, |t| (0..2000).for_each(|i| _ = theme.draw(t, Part::Common(part(i * 7)), [0, 0, w, h], State::NONE, theme.default_colors())));
+            best = best.min(start.elapsed().as_nanos() / 2000);
+        }
+        println!("{name}: {}.{} us", best / 1000, best % 1000 / 100);
+    }
+}

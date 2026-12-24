@@ -6,6 +6,7 @@
 //!   strip at a time, and no buffer has the size of the window.
 //! - [`Pixels`] is a buffer that implements [`Target`](uui_scene::Target), for a
 //!   whole image.
+//! - [`slide`] moves pixels inside a buffer that a host keeps.
 //!
 //! Both write the format of the screen, a [`Pixel`]: `u32` for `0x00RRGGBB`,
 //! [`Rgba`] for the canvas of a browser and [`Rgb565`] for 16 bits.
@@ -20,7 +21,9 @@ mod bands;
 mod pixel;
 mod pixels;
 mod scene;
+mod slide;
 
 pub use bands::Bands;
 pub use pixel::{Pixel, Rgb565, Rgba};
 pub use pixels::Pixels;
+pub use slide::slide;

@@ -5,7 +5,7 @@
 use uui_scene::shape::{Brush, Corners, arc16, blend, blend_round, inset, intersect, is_empty, ring16, square};
 use uui_scene::{Rect, Rgb, Target, fit, mid};
 use uui_theme::{
-    BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, FieldKind, IconButtonKind, Part, Place, ScrollPart, Sides, Size, State, Style, Token,
+    BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, FieldKind, IconButtonKind, Part, Place, ScrollPart, Sides, Size, State, Style, Token, along, turn,
 };
 
 use super::{Glass, ICON_COLUMN, PALETTE, Palette, SevenLike, TAB_RISE, index, table};
@@ -614,13 +614,13 @@ impl Ctx<'_> {
             }
             Common::SliderThumb => self.button(r, radius, s),
             Common::Progress { value } => self.progress(r, 0, i32::from(value)),
-            Common::ProgressBusy { phase } => {
+            Common::ProgressBusy { clock } => {
                 // a quarter of the trough, from outside to outside
-                let start = 1250 * i32::from(phase) / 256 - 250;
+                let start = along(1250, turn(clock, 2048)) - 250;
                 self.progress(r, start, start + 250);
             }
             Common::ProgressRing { value } => self.ring(r, 0, i32::from(value.min(1000)) * 256 / 1000),
-            Common::ProgressRingBusy { phase } => self.ring(r, i32::from(phase), 64),
+            Common::ProgressRingBusy { clock } => self.ring(r, along(256, turn(clock, 2048)), 64),
             Common::Field { kind, .. } => self.field(r, kind, s, Some(self.system(index::WINDOW))),
             Common::WindowBack { caption, border } => self.frame(r, caption, border, s.has(State::ACTIVE)),
             Common::CaptionGroup => {

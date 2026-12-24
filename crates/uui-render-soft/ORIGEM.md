@@ -11,3 +11,7 @@
 
 Our choices, measured with `uui-bench`: 64 rows and 64 KB for a strip, 256 places in the table of glyphs, 256 KB of list
 kept between paints.
+
+Groups with an opacity (2026-12-23), ours: what is on the strip is copied, the group is painted over it, and both are mixed; the copy is never larger than a
+strip, and its memory is given back by the first paint without a group. Up to four, one inside the other.
+- `slide` (`src/slide.rs`, 2026-12-24): ours, a copy of rows inside a buffer.

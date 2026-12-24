@@ -22,11 +22,15 @@ extern crate alloc;
 pub use uui_scene::{Rect, Rgb, Scale, Target};
 
 mod edge;
+mod motion;
+mod moves;
 mod style;
 mod token;
 pub use edge::*;
+pub use motion::*;
+pub use moves::*;
 pub use style::*;
-pub use token::{Corner, Effect, Token, Tuning, Value};
+pub use token::{Animation, Corner, Effect, Token, Tuning, Value};
 
 /// A colour as `0x00BBGGRR`, the public Windows `COLORREF` layout; the colour
 /// tables a consumer passes use it.

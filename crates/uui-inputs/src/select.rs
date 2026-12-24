@@ -159,7 +159,8 @@ impl Select {
 
 impl Widget for Select {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        self.frame.measure(cx.env, max, self.frame.line_box(cx.env))
+        let height = self.frame.line_box(cx.env);
+        self.frame.measure(cx, max, height)
     }
 
     fn focusable(&self) -> bool {
@@ -193,13 +194,14 @@ impl Widget for Select {
                 cx.text(TextRole::Body, &item.label, area, Align::Start, color);
             }
             None if !(b.inside && !raised) => {
-                let color = cx.color(if state.has(State::DISABLED) { ColorRole::TextDisabled } else { ColorRole::Placeholder });
-                cx.text(TextRole::Body, &self.placeholder, area, Align::Start, color);
+                Frame::paint_hint(cx, &self.placeholder, area, if state.has(State::DISABLED) { ColorRole::TextDisabled } else { ColorRole::Placeholder });
             }
             None => {}
         }
-        // the whole button answers to the pointer, not its arrow
-        paint_drop(cx, b.boxed, if button { state.at_rest().without(State::OPEN) } else { state });
+        // the whole button answers to the pointer, not its arrow, which is only told of the open list where that moves it
+        let nods = Change { animation: Animation::Shape, part: Part::DropButton, state: State::PUSHED, on: true };
+        let told = if cx.env.style.moves(nods).is_some() { State::DISABLED.with(State::OPEN) } else { State::DISABLED };
+        paint_drop(cx, b.boxed, if button { state.only(told) } else { state });
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {

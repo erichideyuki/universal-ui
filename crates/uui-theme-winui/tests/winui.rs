@@ -10,8 +10,8 @@ use uui_testkit::every::{assert_last_header, assert_reach, assert_tiles_equal, e
 use uui_testkit::marks::{MARGIN, SCALES, extent, part_shot, weight_centre};
 use uui_testkit::{BlockText, Shot, check, shot};
 use uui_theme::{
-    Bevel, BorderKind, ButtonKind, CaptionAlign, CaptionButton, CardKind, ColorRole, Common, Corner, Drawn, Edge, FieldKind, GroupTitle,
-    IconButtonKind, Part, Place, ScrollPart, Side, Sides, Size, State, Style, TextRole, Theme, Token, Value, rgb,
+    Animation, Bevel, BorderKind, ButtonKind, CaptionAlign, CaptionButton, CardKind, Change, ColorRole, Common, Corner, Drawn, Edge, Fade, FieldKind, GroupTitle,
+    IconButtonKind, Mark, Move, Moving, ONE, Part, Passage, Place, ScrollPart, Side, Sides, Size, State, Style, TextRole, Theme, Token, Value, rgb,
 };
 use uui_theme_winui::{ACCENT, WinUi, measures, resources};
 
@@ -146,6 +146,16 @@ fn every_part_is_done_in_every_state() {
     let states = [NONE, HOT, PUSHED, FOCUSED, DISABLED, CHECKED, SELECTED, OPEN, ACTIVE, State::DEFAULT, State::MIXED, State::ERROR];
     for s in [light(), dark()] {
         for part in every_part() {
+            if matches!(part, Part::Common(c) if c.is_rare()) {
+                continue;
+            }
+            // the marks of tabs and segments are in their items
+            if let Part::Common(Common::Mark(mark)) = part {
+                assert_eq!(s.draws(Common::Mark(mark)), s.slides(mark));
+                if !s.slides(mark) {
+                    continue;
+                }
+            }
             assert!(!matches!(part, Part::Common(c) if !s.draws(c)));
             for state in states {
                 let mut pixels = vec![0; 64 * 48];
@@ -343,9 +353,9 @@ fn the_focus_rectangle_covers_nothing_of_a_control() {
 fn a_selected_row_has_the_pill() {
     for s in [light(), dark()] {
         let (back, accent) = (s.color(ColorRole::View), s.color(ColorRole::Accent));
-        for part in [Common::ListRow, Common::SideItem].map(Part::Common) {
+        for (part, item) in [(Common::ListRow, Common::ListRow), (Common::Mark(Mark::Side), Common::SideItem)].map(|(a, b)| (Part::Common(a), Part::Common(b))) {
             let pill = |state| extent(&part_shot(&s, part, (120, 40), state, back), |c| c == accent);
-            assert_eq!(pill(NONE), None);
+            assert_eq!(extent(&part_shot(&s, item, (120, 40), NONE, back), |c| c == accent), None);
             // 3 by 16, whose ends are round
             let e = pill(SELECTED).unwrap();
             assert_eq!((e[0], e[2]), (MARGIN, MARGIN + 3), "{part:?}");
@@ -353,7 +363,7 @@ fn a_selected_row_has_the_pill() {
             // only that of a list is shorter while pressed
             let pushed = pill(SELECTED.with(PUSHED)).unwrap();
             assert_eq!(pushed[3] - pushed[1] <= 10, part == Part::Common(Common::ListRow), "{pushed:?}");
-            let label = |st| rgb(s.label(part, st, s.default_colors()).color);
+            let label = |st| rgb(s.label(item, st, s.default_colors()).color);
             assert_eq!(label(SELECTED), s.color(ColorRole::Text));
         }
         // the current value of a list that drops
@@ -574,6 +584,102 @@ fn the_scroll_thumb_is_thin_until_it_is_used() {
         let shown = |st| extent(&part_shot(&s, track, (scale.px(12), scale.px(60)), st, 0x00FF_FFFF), |c| c != 0x00FF_FFFF).is_some();
         assert_eq!((shown(NONE), shown(State::NEAR)), (false, true));
     }
+}
+
+/// A translucent line is so in a large shape too, whose rows come in longer runs.
+#[test]
+fn the_line_of_a_large_thumb_is_translucent() {
+    let mut s = light();
+    s.set_scale(Scale::ratio(6, 1));
+    let shot = part_shot(&s, Part::Common(Common::SliderThumb), (140, 140), NONE, s.color(ColorRole::Window));
+    // away from the dot, which is the accent
+    let darkest = (0..shot.width * 40).map(|i| luma(shot.at(i % shot.width, i / shot.width))).min();
+    assert!(darkest > Some(150), "{darkest:?}");
+}
+
+// ----- movement -----
+
+fn moving_shot(s: &WinUi, part: Part, size: (i32, i32), fade: Fade, back: Rgb) -> Shot {
+    shot(size.0 + 2 * MARGIN, size.1 + 2 * MARGIN, back, |t| s.draw_moving(t, part, [MARGIN, MARGIN, MARGIN + size.0, MARGIN + size.1], &Moving { fade, inks: &[] }))
+}
+
+/// Every bit of the state, at the end of its way and at the start, paints what is painted at rest.
+#[test]
+fn a_movement_starts_and_ends_in_what_is_at_rest() {
+    let bits = [HOT, PUSHED, DISABLED, CHECKED, State::MIXED, SELECTED, OPEN, State::NEAR];
+    for (mut s, scale) in [(light(), Scale::ONE), (dark(), Scale::ONE), (light(), Scale::ratio(3, 2)), (dark(), Scale::ratio(5, 4))] {
+        s.set_scale(scale);
+        let back = s.color(ColorRole::Window);
+        for part in every_part().into_iter().filter(|p| !matches!(p, Part::Common(c) if !s.draws(*c))) {
+            // other shapes, or a square, for what is one
+            let size = (scale.px(48), scale.px(if matches!(part, Part::Scroll { .. }) { 12 } else { 32 }));
+            for bit in bits {
+                for with in [NONE, HOT, CHECKED, SELECTED].into_iter().filter(|w| *w != bit) {
+                    let (on, off) = (with.with(bit), with);
+                    let (at, end) = (|state, fade| (part_shot(&s, part, size, state, back).pixels, moving_shot(&s, part, size, fade, back).pixels), ONE);
+                    let there = |on: bool, state: State, share: i32| {
+                        let moves = |shape| s.moves(Change { animation: if shape { Animation::Shape } else { Animation::State }, part, state: bit, on }).is_some();
+                        let fade = Fade::rest(state);
+                        [false, true].into_iter().filter(|shape| moves(*shape)).fold(fade, |f, shape| f.with(bit, shape, share))
+                    };
+                    let (rest, moved) = at(on, there(true, on, end));
+                    assert!(rest == moved, "{part:?} {bit:?} with {with:?} at {scale:?}: it does not end in what is at rest");
+                    let (rest, moved) = at(off, there(false, off, 0));
+                    assert!(rest == moved, "{part:?} without {bit:?}, {with:?} at {scale:?}: it does not end in what is at rest");
+                }
+            }
+        }
+    }
+}
+
+/// `BrushTransition` of 83 ms in the buttons and none in the rows, the times of the switch, and two answers for the mark that
+/// stretches.
+#[test]
+fn the_times_are_those_of_the_source() {
+    let s = light();
+    let ask = |animation, part, state, on| s.moves(Change { animation, part, state, on });
+    let button = Part::Common(Common::Button(ButtonKind::Filled));
+    for bit in [HOT, PUSHED, DISABLED] {
+        assert_eq!(ask(Animation::State, button, bit, true), Some(Move::linear(83)));
+        for still in [FIELD, Part::MenuItem, Part::CheckBox, Part::RadioButton, Part::Common(Common::ListRow), Part::Common(Common::SideItem)] {
+            assert_eq!(ask(Animation::State, still, bit, true), None, "{still:?}");
+        }
+    }
+    let switch = Part::Common(Common::Switch { position: 0 });
+    assert_eq!(ask(Animation::Toggle, switch, NONE, true), Some(Move::bezier(367, [100, 900, 200, 1000])));
+    assert_eq!(ask(Animation::Shape, switch, PUSHED, true), Some(Move::bezier(83, [0, 0, 0, 1000])));
+    assert_eq!(ask(Animation::Toggle, Part::CheckBox, CHECKED, true).map(|m| m.length()), Some(317));
+    let thumb = Part::Scroll { part: ScrollPart::Thumb, vertical: true };
+    assert_eq!([true, false].map(|on| ask(Animation::Shape, thumb, State::NEAR, on).map(|m| (m.delay, m.ms))), [Some((400, 167)), Some((500, 167))]);
+    let mark = Part::Common(Common::Mark(Mark::Side));
+    let [front, back] = [true, false].map(|on| ask(Animation::Selection, mark, NONE, on).unwrap());
+    assert!(front.length() == 200 && back.delay == 200 && back.length() == 600);
+    let (open, shut) = (s.passage(Part::MenuPopup, true), s.passage(Part::MenuPopup, false));
+    assert!(open.grow.is_some_and(|g| g.how.ms == 250) && open.fade.is_none() && shut == Passage { fade: Some(Move::linear(83)), ..Passage::NONE });
+}
+
+/// Between two items the mark is one, from its place in the first to its place in the second.
+#[test]
+fn the_mark_of_a_side_bar_stretches() {
+    let s = light();
+    let (back, accent) = (s.color(ColorRole::Window), s.color(ColorRole::Accent));
+    let pill = |h| extent(&part_shot(&s, Part::Common(Common::Mark(Mark::Side)), (120, h), NONE, back), |c| c == accent).unwrap();
+    let (one, three) = (pill(40), pill(120));
+    assert_eq!((three[1], three[3]), (one[1], one[3] + 80));
+}
+
+#[test]
+fn a_check_mark_is_drawn_from_its_start() {
+    let s = light();
+    let paint = |share| moving_shot(&s, Part::CheckBox, (20, 20), Fade::rest(CHECKED).with(CHECKED, false, share), 0xFF00FF);
+    // the last column that the mark has reached
+    let empty = paint(0);
+    let right = |share| {
+        let now = paint(share);
+        (0..now.width).rev().find(|x| (0..now.height).any(|y| now.at(*x, y) != empty.at(*x, y))).unwrap_or(0)
+    };
+    let steps = [0, ONE / 4, ONE / 2, ONE * 3 / 4, ONE].map(right);
+    assert!(steps[0] == 0 && steps.windows(2).all(|w| w[0] < w[1]), "{steps:?}");
 }
 
 // ----- marks, at every scale -----
@@ -887,6 +993,16 @@ impl<'a> Sheet<'a> {
 
     fn common(&mut self, c: Common, r: Rect, state: State) {
         self.part(Part::Common(c), r, state);
+        // as the components do
+        let mark = match c {
+            Common::SideItem => Mark::Side,
+            Common::RailItem => Mark::Rail,
+            Common::NavigationItem => Mark::Navigation,
+            _ => return,
+        };
+        if state.has(SELECTED) {
+            self.part(Part::Common(Common::Mark(mark)), r, state);
+        }
     }
 
     fn text(&mut self, part: Part, r: Rect, state: State, text: &str, align: Align) {
@@ -981,8 +1097,8 @@ fn controls(s: &mut Sheet<'_>, theme: &WinUi) {
         (Common::Progress { value: 0 }, NONE),
         (Common::Progress { value: 650 }, NONE),
         (Common::Progress { value: 650 }, DISABLED),
-        (Common::ProgressBusy { phase: 90 }, NONE),
-        (Common::ProgressBusy { phase: 160 }, NONE),
+        (Common::ProgressBusy { clock: 720 }, NONE),
+        (Common::ProgressBusy { clock: 1280 }, NONE),
     ]
     .into_iter()
     .enumerate()
@@ -995,8 +1111,8 @@ fn controls(s: &mut Sheet<'_>, theme: &WinUi) {
         Common::ProgressRing { value: 300 },
         Common::ProgressRing { value: 750 },
         Common::ProgressRing { value: 1000 },
-        Common::ProgressRingBusy { phase: 40 },
-        Common::ProgressRingBusy { phase: 128 },
+        Common::ProgressRingBusy { clock: 320 },
+        Common::ProgressRingBusy { clock: 1024 },
     ]
     .into_iter()
     .enumerate()

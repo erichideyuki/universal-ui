@@ -3,11 +3,11 @@
 //! The drawing of every part. Rectangles come from the components; state is
 //! theirs, only the pixels are decided here.
 
-use uui_scene::shape::{Brush, Corners, Smoothing, arc16, disc16, inset, intersect, is_empty, line16, mix, ring16, shadow, square, stroke_round, fill_round};
+use uui_scene::shape::{Brush, Corners, Smoothing, arc16, disc16, inset, intersect, is_empty, isqrt, line16, mix, ring16, shadow, square, stroke_round, fill_round};
 use uui_scene::{Mask, MaskDepth, Scale, fit, mid};
 use uui_theme::{
-    BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Edge, Effect, FieldKind, IconButtonKind, Part,
-    Place, Rect, Rgb, ScrollPart, Size, State, Style, Target, Theme, Token, draw_edge, rgb,
+    BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Edge, Effect, Fade, FieldKind, IconButtonKind, Mark as PartMark, ONE, Part,
+    Place, Rect, Rgb, ScrollPart, Size, State, Style, Target, Theme, Token, draw_edge, rgb, along, busy_lines, part_of, quarter_turn, turn,
 };
 
 use crate::cupertino::{self as c, Argb, argb};
@@ -28,7 +28,9 @@ struct Pen<'a> {
     shadows: bool,
     accent: Rgb,
     t: &'a mut dyn Target,
+    /// Where the state goes, and how far it has come.
     state: State,
+    fade: Fade,
     colors: &'a [ColorRef],
 }
 
@@ -128,6 +130,16 @@ fn layers(bottom: Argb, top: Argb) -> Argb {
     argb(part(16) | part(8) | part(0), ((whole + 127) / 255) as u8)
 }
 
+/// A share as an opacity.
+fn opacity(share: i32) -> u8 {
+    part_of(255, share.clamp(0, ONE)) as u8
+}
+
+/// What opened a list or a menu is not held.
+fn settled(state: State) -> State {
+    if held(state) { state } else { state.without(State::PUSHED) }
+}
+
 /// `radius` less `d`; a capsule stays a capsule.
 fn inner(radius: i32, d: i32) -> i32 {
     Corners::all(radius).inner(d).tl
@@ -144,6 +156,36 @@ impl Pen<'_> {
 
     fn disabled(&self) -> bool {
         self.has(State::DISABLED)
+    }
+
+    // Each of these is, at rest, what `look` says of the state.
+
+    /// A colour on its way from that of one state to that of another.
+    fn mixed(&self, look: impl Fn(State) -> Rgb) -> Rgb {
+        self.fade.mix(|s| look(settled(s)))
+    }
+
+    /// The same for a number.
+    fn number(&self, look: impl Fn(State) -> i32) -> i32 {
+        self.fade.number(|s| look(settled(s)))
+    }
+
+    /// The same for a colour with an opacity: one that is not there gives the
+    /// other nothing of its colour.
+    fn veil(&self, look: impl Fn(State) -> Argb) -> Argb {
+        let look = |s| look(settled(s));
+        if self.fade.is_rest() {
+            return look(self.state);
+        }
+        let whole = self.fade.number(|s| i32::from(look(s).alpha()) * 16);
+        if whole < 8 {
+            return argb(0, 0);
+        }
+        let part = |shift: u32| {
+            let sum = self.fade.number(|s| (look(s).0 >> shift & 255) as i32 * i32::from(look(s).alpha()) * 16);
+            (((sum + whole / 2) / whole).clamp(0, 255) as u32) << shift
+        };
+        argb(part(16) | part(8) | part(0), ((whole + 8) / 16).min(255) as u8)
     }
 
     /// A measure of the theme in display pixels.
@@ -197,6 +239,9 @@ impl Pen<'_> {
 
     /// Fills with a colour that may let what is behind through.
     fn tint(&mut self, r: Rect, radius: i32, color: Argb) {
+        if color.alpha() == 0 {
+            return;
+        }
         match circle(r, radius) {
             Some((x, y, side)) => disc16(&mut Veil { target: self.t, alpha: color.alpha() }, x, y, side * 8, color.rgb(), self.smooth),
             None => squircle::fill(self.t, r, Corners::all(radius), Brush::Solid(color.rgb()), color.alpha(), self.smooth),
@@ -228,7 +273,7 @@ impl Pen<'_> {
 
     /// The shadow of `r`, outside it.
     fn cast(&mut self, r: Rect, radius: i32, (blur, dy, alpha): m::Shadow) {
-        if self.shadows {
+        if self.shadows && alpha > 0 {
             let radius = radius.min((r[3] - r[1]) / 2).min((r[2] - r[0]) / 2);
             let (blur, down) = (self.px(blur), self.px(dy));
             soft_shadow(self.t, r, radius, blur, down, alpha);
@@ -245,9 +290,9 @@ impl Pen<'_> {
 
     /// The hairline of what is told from its surroundings by a shadow, where the
     /// shadow is not seen: over a dark view, or without shadows.
-    fn raised_line(&mut self, r: Rect, radius: i32) {
-        if self.theme.dark || !self.shadows {
-            self.stroke(r, radius, 1, self.p.menu_line);
+    fn raised_line(&mut self, r: Rect, radius: i32, alpha: u8) {
+        if (self.theme.dark || !self.shadows) && alpha > 0 {
+            self.stroke(r, radius, 1, self.p.menu_line.times(alpha));
         }
     }
 
@@ -255,19 +300,31 @@ impl Pen<'_> {
 
     /// The pointer over, or a press on, what has no face at rest.
     fn feedback(&mut self, r: Rect, radius: i32) {
-        if self.disabled() {
-            return;
-        }
-        if self.has(State::PUSHED) {
-            self.tint(r, radius, self.p.fills[1]);
-        } else if self.has(State::HOT) {
-            self.tint(r, radius, self.p.fills[3]);
+        let face = self.veil(|s| self.answer(s));
+        self.tint(r, radius, face);
+    }
+
+    fn answer(&self, s: State) -> Argb {
+        if s.has(State::DISABLED) {
+            argb(0, 0)
+        } else if s.has(State::PUSHED) {
+            self.p.fills[1]
+        } else if s.has(State::HOT) {
+            self.p.fills[3]
+        } else {
+            argb(0, 0)
         }
     }
 
+    /// The layer of the pointer alone: a press shows in another way.
+    fn over(&mut self, r: Rect, radius: i32) {
+        let face = self.veil(|s| if s.has(State::PUSHED) { argb(0, 0) } else { self.answer(s) });
+        self.tint(r, radius, face);
+    }
+
     /// A face with the layer of the pointer over it.
-    fn hot(&self, face: Argb) -> Argb {
-        let over = self.has(State::HOT) && !self.has(State::PUSHED) && !self.disabled();
+    fn hot(&self, face: Argb, s: State) -> Argb {
+        let over = s.has(State::HOT) && !s.has(State::PUSHED) && !s.has(State::DISABLED);
         layers(face, argb(self.p.ink, if over { m::HOT_ALPHA } else { 0 }))
     }
 
@@ -296,15 +353,57 @@ impl Pen<'_> {
 
     /// The face of a button. Held, it fades to 0.4.
     fn face(&mut self, r: Rect, radius: i32, face: Argb) {
-        let face = if self.disabled() {
-            self.p.fills[2]
-        } else if self.has(State::PUSHED) {
-            face.times(c::PRESSED_OPACITY)
-        } else {
-            face
-        };
-        self.tint(r, radius, self.hot(face));
+        let face = self.veil(|s| {
+            let face = if s.has(State::DISABLED) {
+                self.p.fills[2]
+            } else if s.has(State::PUSHED) {
+                face.times(c::PRESSED_OPACITY)
+            } else {
+                face
+            };
+            self.hot(face, s)
+        });
+        self.tint(r, radius, face);
         self.halo(r, radius);
+    }
+
+    /// How much there is, of 255, of the shadow of a button. A held one has none.
+    fn raised(&self) -> u8 {
+        self.number(|s| if s.has(State::PUSHED) || s.has(State::DISABLED) { 0 } else { 255 }).clamp(0, 255) as u8
+    }
+
+    /// The shadow of a button.
+    fn cast_button(&mut self, r: Rect, radius: i32) {
+        let (blur, down, alpha) = m::CARD_SHADOW;
+        let raised = self.raised();
+        let cast = (blur, down, argb(0, alpha).times(raised).alpha());
+        if raised == 255 {
+            return self.cast(r, radius, cast);
+        }
+        // on its way the face lets through what is under it: only around it
+        let (old, far) = (self.t.clip(), inset(r, -self.px(blur + down)));
+        let mut around = |band: Rect| {
+            let clip = intersect(old, band);
+            if !is_empty(clip) {
+                self.t.set_clip(clip);
+                self.cast(r, radius, cast);
+            }
+        };
+        let radius = radius.min((r[3] - r[1]) / 2).min((r[2] - r[0]) / 2);
+        around([far[0], far[1], far[2], r[1]]);
+        around([far[0], r[3], far[2], far[3]]);
+        around([far[0], r[1] + radius, r[0], r[3] - radius]);
+        around([r[2], r[1] + radius, far[2], r[3] - radius]);
+        // and beside the round corners, row by row
+        for i in 0..radius {
+            let up = radius - i;
+            let x = radius - isqrt((radius * radius - up * up) as u32) as i32;
+            for y in [r[1] + i, r[3] - 1 - i] {
+                around([far[0], y, r[0] + x, y + 1]);
+                around([r[2] - x, y, far[2], y + 1]);
+            }
+        }
+        self.t.set_clip(old);
     }
 
     /// The accent at the opacity of a tinted button.
@@ -323,20 +422,13 @@ impl Pen<'_> {
                 if toggled(self.state) && !self.disabled() {
                     self.tint(r, radius, self.tinted());
                 }
-                if !self.has(State::PUSHED) {
-                    self.feedback(r, radius);
-                }
+                self.over(r, radius);
                 self.halo(r, radius);
             }
             ButtonKind::Elevated => {
-                // a face that lets the shadow through would show its middle
-                if !self.has(State::PUSHED) && !self.disabled() {
-                    self.cast(r, radius, m::CARD_SHADOW);
-                }
+                self.cast_button(r, radius);
                 self.face(r, radius, argb(self.p.view, 255));
-                if !self.has(State::PUSHED) && !self.disabled() {
-                    self.raised_line(r, radius);
-                }
+                self.raised_line(r, radius, self.raised());
             }
             _ => {
                 let on = kind == ButtonKind::Tonal || toggled(self.state);
@@ -354,9 +446,7 @@ impl Pen<'_> {
             _ if on && !self.disabled() => self.face(r, radius, self.tinted()),
             IconButtonKind::Outlined => self.face(r, radius, self.p.fills[2]),
             IconButtonKind::Standard => {
-                if !self.has(State::PUSHED) {
-                    self.feedback(r, radius);
-                }
+                self.over(r, radius);
                 self.halo(r, radius);
             }
         }
@@ -374,10 +464,12 @@ impl Pen<'_> {
         let b = square(r, self.px(self.theme.size(size)));
         let mark = Mark::new(b, i32::MAX);
         let mixed = !radio && self.has(State::MIXED);
-        let on = self.has(State::CHECKED) || mixed;
-        if on && !self.disabled() {
-            let face = self.check_fill();
-            self.fill(b, corner, face);
+        // how much of the mark there is; one mark that becomes the other is there all the time
+        let part = |bit| self.fade.of(bit).clamp(0, ONE);
+        let on = (part(State::CHECKED) + if radio { 0 } else { part(State::MIXED) }).min(ONE);
+        let dash = mixed || (!radio && !self.has(State::CHECKED) && part(State::MIXED) > 0);
+        if on == ONE && !self.disabled() {
+            // the face covers all
         } else if dark {
             let (top, bottom) = c::CHECK_DARK_FACE[usize::from(self.disabled())];
             let brush = Brush::Vertical(mix(self.p.view, m::KNOB, top), mix(self.p.view, m::KNOB, bottom));
@@ -386,7 +478,10 @@ impl Pen<'_> {
             // disabled, the white has half of its opacity
             self.tint(b, corner, argb(m::KNOB, if self.disabled() { 128 } else { 255 }));
         }
-        if !on || self.disabled() {
+        if on > 0 && !self.disabled() {
+            self.tint(b, corner, argb(self.check_fill(), opacity(on)));
+        }
+        if on < ONE || self.disabled() {
             let line = match (radio, self.disabled()) {
                 (false, false) => c::CHECK_LINE.get(dark),
                 (false, true) => c::CHECK_LINE_DISABLED,
@@ -395,16 +490,15 @@ impl Pen<'_> {
                 // than the line of a button that can be pressed
                 (true, true) => c::RADIO_LINE_DISABLED.times(77),
             };
-            let line = if self.has(State::HOT) && !self.disabled() { argb(self.p.ink, 90) } else { line };
-            self.stroke(b, corner, 1, line);
+            let line = self.veil(|s| if s.has(State::HOT) && !s.has(State::DISABLED) { argb(self.p.ink, 90) } else { line });
+            self.stroke(b, corner, 1, if self.disabled() { line } else { line.times(opacity(ONE - on)) });
         }
-        let held = self.has(State::PUSHED) && !self.disabled();
-        let overlay = argb(self.p.ink, c::CHECK_PRESSED);
+        let overlay = self.veil(|s| argb(self.p.ink, if s.has(State::PUSHED) && !s.has(State::DISABLED) { c::CHECK_PRESSED } else { 0 }));
         // under the dot of a radio button, over the tick of a check box
-        if held && radio {
+        if radio {
             self.tint(b, corner, overlay);
         }
-        if on {
+        if on > 0 {
             let ink = if self.disabled() {
                 c::CHECK_MARK_DISABLED.get(dark).over(mix(self.p.view, m::KNOB, if dark { 28 } else { 128 }))
             } else {
@@ -413,17 +507,25 @@ impl Pen<'_> {
                     None => c::CHECK_MARK.get(dark).rgb(),
                 }
             };
+            // the mark comes with its face
+            let ink = if on == ONE {
+                ink
+            } else {
+                let off = mix(self.p.view, m::KNOB, if dark { c::CHECK_DARK_FACE[0].1 } else { 255 });
+                let under = if self.disabled() { mix(self.p.view, m::KNOB, if dark { 28 } else { 128 }) } else { mix(off, self.check_fill(), opacity(on)) };
+                mix(under, ink, opacity(on))
+            };
             if radio {
                 disc16(self.t, mark.x, mark.y, mark.side * c::RADIO_DOT / 2000, ink, self.smooth);
             } else {
-                self.polyline(mark, if mixed { &c::CHECK_DASH } else { &c::CHECK_TICK }, c::CHECK_STROKE * 16 * self.theme.size(Size::Check) / c::CHECK, ink);
+                self.polyline(mark, if dash { &c::CHECK_DASH } else { &c::CHECK_TICK }, c::CHECK_STROKE * 16 * self.theme.size(Size::Check) / c::CHECK, ink);
             }
         }
-        if held && !radio {
+        if !radio {
             self.tint(b, corner, overlay);
-        } else {
-            self.tint(b, corner, self.hot(argb(0, 0)));
         }
+        let layer = self.veil(|s| self.hot(argb(0, 0), s));
+        self.tint(b, corner, layer);
         self.halo(b, corner);
     }
 
@@ -433,12 +535,14 @@ impl Pen<'_> {
         let whole = if self.disabled() { c::SWITCH_DISABLED_OPACITY } else { 255 };
         let part = |share: i32| (share * i32::from(whole) / 1000) as u8;
         let face = layers(self.p.fills[1].times(part(1000 - share)), argb(self.p.switch_on, part(share)));
-        self.tint(track, i32::MAX, self.hot(face));
+        let face = self.veil(|s| self.hot(face, s));
+        self.tint(track, i32::MAX, face);
         // all in sixteenths: the thumb is 1.5 from the track on every side
         let height = (track[3] - track[1]) * 16;
         let side = height * c::THUMB / c::SWITCH.1;
         let gap = (height - side) / 2;
-        let longer = if self.has(State::PUSHED) && !self.disabled() { self.scale.px16(c::THUMB_EXTENSION) } else { 0 };
+        let full = self.scale.px16(c::THUMB_EXTENSION);
+        let longer = self.fade.measure(|s| if held(s) && !s.has(State::DISABLED) { full } else { 0 });
         let travel = ((track[2] - track[0]) * 16 - 2 * gap - side - longer).max(0);
         let from = track[0] * 16 + gap + side / 2 + travel * share / 1000;
         let y = track[1] * 8 + track[3] * 8;
@@ -472,8 +576,8 @@ impl Pen<'_> {
             let down = self.scale.px16(c::SLIDER_SHADOWS[1].0);
             self.knob((x, x), y + down, side, argb(0, c::SLIDER_SHADOWS[1].2));
         }
-        let ink = if self.has(State::PUSHED) { 20 } else if self.has(State::HOT) { 10 } else { 0 };
-        self.knob((x, x), y, side, argb(mix(m::KNOB, 0, if self.disabled() { 0 } else { ink }), 255));
+        let ink = self.number(|s| if s.has(State::DISABLED) { 0 } else if s.has(State::PUSHED) { 20 } else if s.has(State::HOT) { 10 } else { 0 });
+        self.knob((x, x), y, side, argb(mix(m::KNOB, 0, ink.clamp(0, 255) as u8), 255));
         self.halo(b, i32::MAX);
     }
 
@@ -503,15 +607,22 @@ impl Pen<'_> {
         }
     }
 
-    fn busy(&mut self, r: Rect, phase: u8) {
+    fn busy(&mut self, r: Rect, clock: u32) {
         let line = self.band(r, self.theme.size(Size::Progress));
         self.tint(line, i32::MAX, self.p.fills[0]);
-        let (w, seg) = (line[2] - line[0], (line[2] - line[0]) * 3 / 10);
-        let x = line[0] - seg + (w + seg) * i32::from(phase) / 255;
-        let part = intersect([x, line[1], x + seg, line[3]], line);
-        if !is_empty(part) {
-            self.tint(part, i32::MAX, self.on_fill());
+        let color = if self.disabled() { mix(self.accent, self.p.view, 127) } else { self.accent };
+        let old = self.t.clip();
+        let (x, y, w, h) = (line[0] * 16, (line[1] + line[3]) * 8, line[2] - line[0], (line[3] - line[1]) * 16);
+        self.t.set_clip(intersect(old, line));
+        // in sixteenths of a pixel, so that a slow line does not go in jumps
+        let place = |share: i32| x + ((i64::from(w) * i64::from(share)) >> 12) as i32;
+        for (a, b) in busy_lines(clock).map(|(a, b)| (place(a), place(b))) {
+            let h = h.min(b - a);
+            if h > 0 {
+                line16(self.t, (a + h / 2, y), (b - h / 2, y), h, color, self.smooth);
+            }
         }
+        self.t.set_clip(old);
     }
 
     fn progress_ring(&mut self, r: Rect, value: u16) {
@@ -529,12 +640,12 @@ impl Pen<'_> {
 
     /// The activity indicator: eight ticks, from a third of the radius to the
     /// whole of it, a fifth of it wide.
-    fn ticks(&mut self, r: Rect, phase: u8) {
+    fn ticks(&mut self, r: Rect, clock: u32) {
         let Mark { x, y, side } = Mark::new(r, i32::MAX);
         let radius = side / 2;
         let half = radius / 10;
         let (near, far) = (radius / 3 + half, radius - half);
-        let ahead = usize::from(phase) * 8 / 256;
+        let ahead = along(8, turn(clock, 1000)) as usize;
         let color = c::TICK.get(self.theme.dark).rgb();
         // 181 / 256 is the sine of 45 degrees
         let turned = |v: i32, i: usize| {
@@ -594,16 +705,28 @@ impl Pen<'_> {
     /// The two chevrons of a button that opens a list.
     fn drop_arrows(&mut self, r: Rect) {
         let b = self.mark(r, 14);
-        let color = if self.disabled() { self.color(17) } else { self.theme.held(self.theme.color(ColorRole::Link), self.state) };
+        let color = if self.disabled() { self.color(17) } else { self.mixed(|s| self.theme.held(self.theme.color(ColorRole::Link), s)) };
         self.polyline(b, &[(27, 36), (50, 13), (73, 36)], 28, color);
         self.polyline(b, &[(27, 64), (50, 87), (73, 64)], 28, color);
     }
 
-    /// A chevron pointing right, or down when `down`.
-    fn chevron(&mut self, r: Rect, down: bool, color: Rgb) {
+    /// A chevron pointing right, or down when it is open; it turns between them.
+    fn chevron(&mut self, r: Rect, open: i32, color: Rgb) {
         let b = self.mark(r, 12);
-        let points: &[(i32, i32)] = if down { &[(10, 30), (50, 70), (90, 30)] } else { &[(30, 10), (70, 50), (30, 90)] };
-        self.polyline(b, points, 32, color);
+        match open {
+            0 => self.polyline(b, &[(30, 10), (70, 50), (30, 90)], 32, color),
+            ONE => self.polyline(b, &[(10, 30), (50, 70), (90, 30)], 32, color),
+            _ => {
+                let width = self.px(32);
+                let [from, tip, to] = [(30, 10), (70, 50), (30, 90)].map(|p| {
+                    let (x, y) = b.at(p);
+                    let (x, y) = quarter_turn((x - b.x, y - b.y), open);
+                    (b.x + x, b.y + y)
+                });
+                line16(self.t, from, tip, width, color, self.smooth);
+                line16(self.t, tip, to, width, color, self.smooth);
+            }
+        }
     }
 
     // ----- menus -----
@@ -639,12 +762,21 @@ impl Pen<'_> {
             return;
         }
         let b = square(r, self.px(m::BUTTON_SIZE));
-        let live = self.has(State::ACTIVE) || self.has(State::HOT) || self.has(State::PUSHED);
-        let look = if self.disabled() || !live { 0 } else if self.has(State::PUSHED) { 3 } else if self.has(State::HOT) { 2 } else { 1 };
-        let face = self.p.buttons[look];
+        let look = |s: State| {
+            if s.has(State::DISABLED) {
+                0
+            } else if s.has(State::PUSHED) {
+                3
+            } else if s.has(State::HOT) {
+                2
+            } else {
+                usize::from(s.has(State::ACTIVE))
+            }
+        };
+        let face = self.mixed(|s| self.p.buttons[look(s)]);
         self.fill(b, i32::MAX, face);
         let b = Mark::new(b, i32::MAX);
-        let ink = mix(face, self.p.text, if look == 0 { 90 } else if look == 1 { 170 } else { 230 });
+        let ink = mix(face, self.p.text, self.number(|s| [90, 170, 230, 230][look(s)]).clamp(0, 255) as u8);
         let w = 22;
         match button {
             CaptionButton::Close => {
@@ -700,8 +832,8 @@ impl Pen<'_> {
             // only the thumb shows
             ScrollPart::Track => {}
             ScrollPart::Thumb => {
-                let live = !self.disabled() && (self.has(State::PUSHED) || self.has(State::HOT));
-                let thick = self.px(if live { c::SCROLL_THUMB.1 } else { c::SCROLL_THUMB.0 });
+                let (rest, live) = (self.px(c::SCROLL_THUMB.0), self.px(c::SCROLL_THUMB.1));
+                let thick = self.fade.measure(|s| if !s.has(State::DISABLED) && (held(s) || s.has(State::HOT)) { live } else { rest });
                 let gap = self.px(c::SCROLL_MARGIN);
                 // it keeps to the far side and grows towards the contents
                 let b = if vertical {
@@ -739,42 +871,66 @@ impl Pen<'_> {
     /// An item of a side bar or of a rail.
     fn item(&mut self, r: Rect) {
         let radius = self.corner(Corner::SideItem);
-        if self.has(State::SELECTED) && !self.disabled() {
-            self.tint(r, radius, self.p.fills[0]);
-        } else {
-            self.feedback(r, radius);
-        }
+        let face = self.veil(|s| if s.has(State::SELECTED) && !s.has(State::DISABLED) { self.p.fills[0] } else { self.answer(s) });
+        self.tint(r, radius, face);
         self.ring(r, radius);
     }
 
-    /// A segment of a sliding control, or a tab (the same look).
-    fn segment(&mut self, r: Rect, place: Place) {
+    /// Where the thumb goes in its segment. Its corner is that of the track less
+    /// the gap.
+    fn thumb_of(&self, r: Rect) -> (Rect, i32) {
         let gap = self.px(c::SEGMENT_GAP);
-        // the corner of the thumb is that of the track less the gap
-        let (pill, radius) = (inset(r, gap), inner(self.corner(Corner::Segment), gap));
-        if self.has(State::SELECTED) || self.has(State::CHECKED) {
-            let old = self.t.clip();
-            // the shadow of the thumb does not leave its segment
-            self.t.set_clip(intersect(old, r));
-            self.cast(pill, radius, m::SEGMENT_SHADOW);
-            if self.shadows {
-                self.tint(inset(pill, -1), radius.saturating_add(1), argb(0, c::THUMB_BORDER));
-            }
-            self.t.set_clip(old);
-            let face = self.p.segment_on;
-            self.fill(pill, radius, if self.disabled() { mix(self.p.window, face, 128) } else { face });
-            self.ring(pill, radius);
-            return;
+        (inset(r, gap), inner(self.corner(Corner::Segment), gap))
+    }
+
+    /// The thumb of a sliding control, which is under the chosen segment `r`.
+    fn thumb(&mut self, r: Rect) {
+        let (pill, radius) = self.thumb_of(r);
+        let pill = self.pressed_thumb(pill);
+        let old = self.t.clip();
+        // the shadow of the thumb does not leave its segment
+        self.t.set_clip(intersect(old, r));
+        self.cast(pill, radius, m::SEGMENT_SHADOW);
+        if self.shadows {
+            self.tint(inset(pill, -1), radius.saturating_add(1), argb(0, c::THUMB_BORDER));
         }
+        self.t.set_clip(old);
+        let face = self.p.segment_on;
+        self.fill(pill, radius, if self.disabled() { mix(self.p.window, face, 128) } else { face });
+    }
+
+    /// The thumb under a press: 0.95 of its size, until it is let go.
+    fn pressed_thumb(&self, r: Rect) -> Rect {
+        let far = if self.disabled() { 0 } else { self.fade.shape(State::PUSHED).clamp(0, ONE) };
+        let less = |v: i32| part_of(v * c::SEGMENT_THUMB_LESS / 2000, far);
+        let (x, y) = (less(r[2] - r[0]), less(r[3] - r[1]));
+        [r[0] + x, r[1] + y, r[2] - x, r[3] - y]
+    }
+
+    /// A segment, or a tab (the same look), without the thumb.
+    fn segment(&mut self, r: Rect, place: Place) {
+        let (pill, radius) = self.thumb_of(r);
+        let chosen = |s: State| s.has(State::SELECTED) || s.has(State::CHECKED);
         // no line beside the chosen one, on either side
-        if matches!(place, Place::Middle | Place::Last) && !self.has(State::AFTER_SELECTED) {
-            let (d, width) = (gap + self.px(c::SEGMENT_LINE_INSET), self.line(1));
-            wash(self.t, [r[0], r[1] + d, r[0] + width, r[3] - d], c::SEGMENT_LINE.rgb(), c::SEGMENT_LINE.alpha());
+        let line = self.veil(|s| if chosen(s) || s.has(State::AFTER_SELECTED) { argb(0, 0) } else { c::SEGMENT_LINE });
+        if matches!(place, Place::Middle | Place::Last) && line.alpha() > 0 {
+            let (d, width) = (self.px(c::SEGMENT_GAP) + self.px(c::SEGMENT_LINE_INSET), self.line(1));
+            wash(self.t, [r[0], r[1] + d, r[0] + width, r[3] - d], line.rgb(), line.alpha());
         }
-        if self.has(State::HOT) && !self.has(State::PUSHED) {
-            self.feedback(pill, radius);
-        }
+        // a press only dims the label: what the pointer shows does not take its time to go
+        let over = if self.has(State::PUSHED) { argb(0, 0) } else { self.veil(|s| if chosen(s) || s.has(State::PUSHED) { argb(0, 0) } else { self.answer(s) }) };
+        self.tint(pill, radius, over);
         self.ring(pill, radius);
+    }
+
+    /// The body `r` of a panel as the foot of a taller shape, so that its corners are
+    /// whole when there is little of it: then it
+    /// also shows behind the header, whose foot is round. The shape, and what is seen of it.
+    fn slab(r: Rect, radius: i32) -> (Rect, Rect) {
+        let radius = radius.min((r[2] - r[0]) / 2);
+        // a corner takes up to one and a half of its radius
+        let over = radius + radius / 2;
+        if r[3] - r[1] >= over { (r, r) } else { ([r[0], r[3] - 3 * radius, r[2], r[3]], [r[0], r[1] - over, r[2], r[3]]) }
     }
 
     /// A band across the window with a hairline on the side of the contents.
@@ -787,12 +943,8 @@ impl Pen<'_> {
     fn day(&mut self, r: Rect) {
         // a little apart from its neighbours
         let b = inset(square(r, i32::MAX), self.px(3).min((r[2] - r[0]).min(r[3] - r[1]) / 8));
-        if self.has(State::SELECTED) {
-            let face = argb(self.accent, if self.disabled() { 100 } else { 255 });
-            self.tint(b, i32::MAX, self.hot(face));
-        } else {
-            self.feedback(b, i32::MAX);
-        }
+        let face = self.veil(|s| if s.has(State::SELECTED) { self.hot(argb(self.accent, if s.has(State::DISABLED) { 100 } else { 255 }), s) } else { self.answer(s) });
+        self.tint(b, i32::MAX, face);
         self.halo(b, i32::MAX);
     }
 
@@ -803,9 +955,7 @@ impl Pen<'_> {
             Common::IconButton(kind) => self.icon_button(r, kind),
             Common::Fab => {
                 let radius = self.corner(Corner::Fab);
-                if !self.has(State::PUSHED) && !self.disabled() {
-                    self.cast(r, radius, m::CARD_SHADOW);
-                }
+                self.cast_button(r, radius);
                 self.face(r, radius, argb(self.accent, 255));
             }
             // the buttons of a bar stand on the bar
@@ -814,15 +964,16 @@ impl Pen<'_> {
             Common::SliderTrack { value } => self.slider_track(r, value),
             Common::SliderThumb => self.slider_thumb(r),
             Common::Progress { value } => self.bar(self.band(r, self.theme.size(Size::Progress)), value),
-            Common::ProgressBusy { phase } => self.busy(r, phase),
+            Common::ProgressBusy { clock } => self.busy(r, clock),
             Common::ProgressRing { value } => self.progress_ring(r, value),
-            Common::ProgressRingBusy { phase } => self.ticks(r, phase),
+            Common::ProgressRingBusy { clock } => self.ticks(r, clock),
             Common::Field { kind, notch: _ } => self.field(r, kind),
             Common::WindowBack { caption, border } => self.window_back(r, caption, border),
             Common::CaptionGroup => {}
             Common::CaptionButton(button, _) => self.window_button(r, button),
             Common::TabStrip | Common::SegmentTrack => self.tint(r, self.corner(Corner::Segment), p.fills[2]),
             Common::Tab(place) | Common::Segment(place) => self.segment(r, place),
+            Common::Mark(PartMark::Segment) => self.thumb(r),
             Common::TabPanel | Common::TaskPaneBody => self.fill(r, self.corner(Corner::Card), p.view),
             Common::Chip => {
                 let face = if toggled(self.state) { self.tinted() } else { p.fills[2] };
@@ -837,7 +988,7 @@ impl Pen<'_> {
                 self.fill(r, radius, group);
                 match kind {
                     CardKind::Outlined => self.stroke(r, radius, 1, argb(p.line, 255)),
-                    CardKind::Elevated => self.raised_line(r, radius),
+                    CardKind::Elevated => self.raised_line(r, radius, 255),
                     _ => {}
                 }
                 self.feedback(r, radius);
@@ -853,11 +1004,9 @@ impl Pen<'_> {
             }
             Common::ListRow => {
                 let radius = self.corner(Corner::Row);
-                if self.has(State::SELECTED) || (self.has(State::PUSHED) && !self.disabled()) {
-                    self.fill(r, radius, p.row);
-                } else {
-                    self.feedback(r, radius);
-                }
+                let marked = |s: State| s.has(State::SELECTED) || (s.has(State::PUSHED) && !s.has(State::DISABLED));
+                let face = self.veil(|s| if marked(s) { argb(p.row, 255) } else { self.answer(s) });
+                self.tint(r, radius, face);
                 self.ring(r, radius);
             }
             Common::ColumnHeader(place) => {
@@ -904,7 +1053,8 @@ impl Pen<'_> {
             }
             Common::ExpanderHeader => {
                 let radius = self.corner(Corner::Card);
-                let corners = if self.has(State::OPEN) { Corners::top(radius) } else { Corners::all(radius) };
+                // on its way it is `MIXED` where the corners of the panel are all in its body
+                let corners = if self.has(State::MIXED) || self.fade.of(State::OPEN) >= ONE { Corners::top(radius) } else { Corners::all(radius) };
                 squircle::fill(self.t, r, corners, Brush::Solid(group), 255, self.smooth);
                 if self.has(State::HOT) && !self.disabled() {
                     // a press shows nothing in the original
@@ -913,10 +1063,16 @@ impl Pen<'_> {
                 self.ring(r, radius);
             }
             Common::ExpanderBody => {
-                let corners = Corners::bottom(self.corner(Corner::Card));
-                squircle::fill(self.t, r, corners, Brush::Solid(group), 255, self.smooth);
+                let radius = self.corner(Corner::Card);
+                let (shape, seen) = Self::slab(r, radius);
+                let old = self.t.clip();
+                self.t.set_clip(intersect(old, seen));
+                squircle::fill(self.t, shape, Corners::bottom(radius), Brush::Solid(group), 255, self.smooth);
+                self.t.set_clip(old);
                 let start = r[0] + self.px(self.theme.size(Size::CardPad)).min((r[2] - r[0]) / 2);
-                self.hairline([start, r[1], r[2], r[1] + 1], argb(p.line, 255));
+                // not past a corner that is as high as this line
+                let end = r[2] - if seen == r { 0 } else { (r[1] - seen[1]) - (r[3] - r[1]) };
+                self.hairline([start, r[1], end, r[1] + 1], argb(p.line, 255));
             }
             Common::TreeToggle => {
                 let color = if self.disabled() {
@@ -927,7 +1083,7 @@ impl Pen<'_> {
                 } else {
                     self.accent
                 };
-                self.chevron(r, self.has(State::OPEN), color);
+                self.chevron(r, self.fade.of(State::OPEN).clamp(0, ONE), color);
             }
             Common::CalendarDay => self.day(r),
             Common::TaskPaneHeader => {
@@ -953,10 +1109,11 @@ impl Pen<'_> {
     }
 }
 
-pub(crate) fn draw(theme: &Ios, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
+pub(crate) fn draw(theme: &Ios, t: &mut dyn Target, part: Part, r: Rect, fade: Fade, colors: &[ColorRef]) -> Drawn {
     if is_empty(r) {
         return Drawn::Done;
     }
+    let state = fade.state();
     let mut pen = Pen {
         theme,
         p: theme.palette(),
@@ -965,7 +1122,8 @@ pub(crate) fn draw(theme: &Ios, t: &mut dyn Target, part: Part, r: Rect, state: 
         shadows: theme.effect(Effect::Shadow) != 0,
         accent: theme.color(ColorRole::Accent),
         t,
-        state: if held(state) { state } else { state.without(State::PUSHED) },
+        state: settled(state),
+        fade,
         colors,
     };
     let p = pen.p;
@@ -1015,7 +1173,7 @@ pub(crate) fn draw(theme: &Ios, t: &mut dyn Target, part: Part, r: Rect, state: 
         }
         Part::MenuArrow => {
             let ink = rgb(theme.label(part, state, colors).color);
-            pen.chevron(r, false, ink);
+            pen.chevron(r, 0, ink);
         }
         Part::Common(common) => return pen.common(r, common),
         _ => return Drawn::NotDrawn,

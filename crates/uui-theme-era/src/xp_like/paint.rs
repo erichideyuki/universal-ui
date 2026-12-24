@@ -7,7 +7,7 @@
 use uui_scene::shape::{Brush, Corners, arc16, inset, intersect, is_empty, mix, ring16, square};
 use uui_scene::{fit, mid};
 use uui_theme::{
-    BorderKind, ButtonKind, CaptionButton, ColorRef, ColorRole, Common, Corner, Drawn, Edge, IconButtonKind, Part, Place, Rect, Rgb, ScrollPart, Sides, Size, State, Target,
+    BorderKind, ButtonKind, CaptionButton, ColorRef, ColorRole, Common, Corner, Drawn, Edge, IconButtonKind, Part, Place, Rect, Rgb, ScrollPart, Sides, Size, State, Target, along, turn,
 };
 
 use super::{XP_MEASURES, XpLike, XpMode, XpPalette, index};
@@ -527,17 +527,17 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
             let filled = (i[2] - i[0]) * i32::from(value.min(1000)) / 1000;
             progress_fill(c, [i[0], i[1], i[0] + filled, i[3]]);
         }
-        Common::ProgressBusy { phase } => {
+        Common::ProgressBusy { clock } => {
             groove(c, r, c.px(M.progress_radius));
             let i = inset(r, 2 * c.one);
             let w = (i[2] - i[0]).max(0);
             let block = w * 3 / 10;
             // enters on the left and leaves on the right
-            let x = i[0] - block + (w + block) * i32::from(phase) / 256;
+            let x = i[0] - block + along(w + block, turn(clock, 2048));
             progress_fill(c, [x.max(i[0]), i[1], (x + block).min(i[2]), i[3]]);
         }
         Common::ProgressRing { value } => progress_ring(c, r, 0, 256 * i32::from(value.min(1000)) / 1000),
-        Common::ProgressRingBusy { phase } => progress_ring(c, r, i32::from(phase), 80),
+        Common::ProgressRingBusy { clock } => progress_ring(c, r, along(256, turn(clock, 2048)), 80),
         Common::Field { .. } | Common::Breadcrumb => field(c, r),
         Common::WindowBack { caption, border } => window_back(c, r, caption, border),
         Common::CaptionButton(b, _) => caption_button(c, r, b),

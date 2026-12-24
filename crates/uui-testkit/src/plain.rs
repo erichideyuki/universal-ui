@@ -15,19 +15,26 @@ const TEXT: Rgb = 0x202020;
 const LINE: Rgb = 0x909090;
 const ACCENT: Rgb = 0x3060C0;
 
-impl Theme for Plain {
-    fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, s: State, _: &[ColorRef]) -> Drawn {
-        let on = s.has(State::SELECTED) || s.has(State::CHECKED) || s.has(State::DEFAULT);
-        let face = match () {
-            () if s.has(State::DISABLED) => 0xE8E8E8,
-            () if s.has(State::PUSHED) => 0xB0B0B0,
-            () if on => ACCENT,
-            () if s.has(State::HOT) => 0xD0E0FF,
-            () => 0xFFFFFF,
-        };
+fn face(s: State) -> Rgb {
+    let on = s.has(State::SELECTED) || s.has(State::CHECKED) || s.has(State::DEFAULT);
+    match () {
+        () if s.has(State::DISABLED) => 0xE8E8E8,
+        () if s.has(State::PUSHED) => 0xB0B0B0,
+        () if on => ACCENT,
+        () if s.has(State::HOT) => 0xD0E0FF,
+        () => 0xFFFFFF,
+    }
+}
+
+impl Plain {
+    /// Paints a part whose state may be on its way. A pressed one has corners
+    /// `round` larger. What `hides` has does not show.
+    pub(crate) fn paint(&self, t: &mut dyn Target, part: Part, r: Rect, fade: &Fade, round: i32, hides: State) {
+        let face = fade.mix(|s| face(s.without(hides)));
+        let corner = Corners::all(self.0.scale.px(self.corner(Corner::Button) + fade.measure(|s| if s.has(State::PUSHED) { round } else { 0 }).max(0)));
         let boxed = |t: &mut dyn Target, face| {
-            fill_round(t, r, Corners::all(self.0.scale.px(self.corner(Corner::Button))), Brush::Solid(face), Smoothing::Smooth);
-            stroke_round(t, r, Corners::all(self.0.scale.px(self.corner(Corner::Button))), 1, LINE, Smoothing::Smooth);
+            fill_round(t, r, corner, Brush::Solid(face), Smoothing::Smooth);
+            stroke_round(t, r, corner, 1, LINE, Smoothing::Smooth);
         };
         let filled = |v: u16| [r[0], r[1], r[0] + (r[2] - r[0]) * i32::from(v) / 1000, r[3]];
         match part {
@@ -47,12 +54,29 @@ impl Theme for Plain {
                     t.fill(r, face);
                 }
             }
-            Part::Common(Common::Divider) | Part::MenuSeparator => t.fill([r[0], (r[1] + r[3]) / 2, r[2], (r[1] + r[3]) / 2 + 1], LINE),
+            // what is behind it has to show
+            Part::Common(Common::Segment(_)) if hides != State::NONE => {
+                if face != 0xFFFFFF {
+                    t.fill(r, face);
+                }
+            }
+            Part::Common(Common::Divider) | Part::MenuSeparator => {
+                // also above the window, where the sides are negative
+                let y = r[1] + (r[3] - r[1]) / 2;
+                t.fill([r[0], y, r[2], y + 1], LINE);
+            },
             _ => boxed(t, face),
         }
-        if s.has(State::FOCUSED) {
-            stroke_round(t, r, Corners::all(self.0.scale.px(self.corner(Corner::Button))), 2, 0xE08020, Smoothing::Smooth);
+        let ring = fade.number(|s| if s.has(State::FOCUSED) { 2 } else { 0 });
+        if ring > 0 {
+            stroke_round(t, r, corner, ring, 0xE08020, Smoothing::Smooth);
         }
+    }
+}
+
+impl Theme for Plain {
+    fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, s: State, _: &[ColorRef]) -> Drawn {
+        self.paint(t, part, r, &Fade::rest(s), 0, State::NONE);
         Drawn::Done
     }
 
@@ -81,7 +105,7 @@ impl Theme for Plain {
 
 impl Style for Plain {
     fn draws(&self, part: Common) -> bool {
-        !matches!(part, Common::MenuTitle | Common::PopupList | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame | Common::SpinButton { .. })
+        !part.is_rare() && !matches!(part, Common::MenuTitle | Common::PopupList | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame | Common::SpinButton { .. })
     }
 
     fn name(&self) -> &'static str {

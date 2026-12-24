@@ -8,10 +8,10 @@ use uui_scene::{Rect, Rgb, Scale, Target, shape};
 use uui_testkit::marks::{MARGIN, SCALES, extent, part_shot, weight_centre};
 use uui_testkit::{BlockText, Shot, check, shot};
 use uui_theme::{
-    Bevel, BorderKind, ButtonKind, CaptionAlign, CaptionButton, CardKind, ColorRole, Common, Corner, Drawn, Edge, FieldKind,
-    IconButtonKind, Part, Place, ScrollPart, Side, Sides, Size, State, Style, TextRole, Theme, Token, Value, rgb,
+    Animation, Bevel, BorderKind, ButtonKind, CaptionAlign, CaptionButton, CardKind, Change, ColorRole, Common, Corner, Drawn, Edge, Fade, FieldKind,
+    IconButtonKind, Mark, Moving, ONE, Part, Place, ScrollPart, Side, Sides, Size, State, Style, TextRole, Theme, Token, Value, rgb,
 };
-use uui_theme_macos::{ACCENT_DARK, Macos, measures};
+use uui_theme_macos::{ACCENT_DARK, Macos, measures, motion};
 
 use uui_core::{Align, Env};
 
@@ -27,6 +27,8 @@ const ACTIVE: State = State::ACTIVE;
 const OPEN: State = State::OPEN;
 const EMPHASIZED: State = State::EMPHASIZED;
 const NONE: State = State::NONE;
+/// A colour no part paints.
+const KEY: Rgb = 0x00FF_00FF;
 
 fn light() -> Macos {
     Macos::new(false, Macos::ACCENT)
@@ -121,7 +123,7 @@ fn every_part_is_done_in_every_state() {
     for s in [light(), dark()] {
         for part in every_part() {
             if matches!(part, Part::Common(c) if !s.draws(c)) {
-                assert!(matches!(part, Part::Common(Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)));
+                assert!(matches!(part, Part::Common(c) if c.is_rare() || matches!(c, Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame | Common::Mark(_))));
                 continue;
             }
             for state in states {
@@ -674,12 +676,12 @@ fn controls(s: &mut Sheet<'_>, theme: &Macos) {
     s.common(Common::Progress { value: 0 }, [8, y + 8, 108, y + 14], NONE);
     s.common(Common::Progress { value: 650 }, [118, y + 8, 218, y + 14], NONE);
     s.common(Common::Progress { value: 650 }, [228, y + 8, 328, y + 14], DISABLED);
-    s.common(Common::ProgressBusy { phase: 90 }, [338, y + 8, 438, y + 14], NONE);
+    s.common(Common::ProgressBusy { clock: 720 }, [338, y + 8, 438, y + 14], NONE);
     for (i, v) in [0, 300, 750, 1000].into_iter().enumerate() {
         let x = 450 + i as i32 * 36;
         s.common(Common::ProgressRing { value: v }, [x, y, x + 24, y + 24], NONE);
     }
-    s.common(Common::ProgressRingBusy { phase: 40 }, [600, y, 624, y + 24], NONE);
+    s.common(Common::ProgressRingBusy { clock: 320 }, [600, y, 624, y + 24], NONE);
     s.common(Common::Divider, [640, y, 750, y + 24], NONE);
     y += 32;
     // fields
@@ -708,6 +710,7 @@ fn controls(s: &mut Sheet<'_>, theme: &Macos) {
     for (row, sel) in [(0, 0), (1, 1)] {
         let x0 = 8 + row * 250;
         s.common(Common::SegmentTrack, [x0, y, x0 + 240, y + 24], NONE);
+        s.common(Common::Mark(Mark::Segment), [x0 + sel * 80, y, x0 + sel * 80 + 80, y + 24], NONE);
         for i in 0..3 {
             let st = NONE.when(i == sel, SELECTED).when(row == 1 && i == 2, HOT);
             let r = [x0 + i * 80, y, x0 + i * 80 + 80, y + 24];
@@ -715,6 +718,7 @@ fn controls(s: &mut Sheet<'_>, theme: &Macos) {
         }
     }
     s.common(Common::TabStrip, [510, y, 750, y + 24], NONE);
+    s.common(Common::Mark(Mark::Segment), [516, y, 590, y + 24], NONE);
     for i in 0..3 {
         let r = [516 + i * 76, y, 590 + i * 76, y + 24];
         s.labelled(Part::Common(Common::Tab(Place::Only)), r, [SELECTED, HOT, DISABLED][i as usize], "Tab");
@@ -908,6 +912,103 @@ fn headers_and_the_action_of_a_snackbar() {
             assert!(theme.set_token("uui.color.text", text));
             let message = theme.label(Part::Common(Common::Snackbar), State::ACTIVE, theme.default_colors()).color;
             assert_eq!(theme.color(ColorRole::InverseLink), rgb(message), "{} {text:?}", theme.name());
+        }
+    }
+}
+
+// ----- movement -----
+
+/// Every movement of a part starts as the look of the state it leaves, ends as
+/// that of the state it goes to, and stays in its place on the way.
+#[test]
+fn a_part_moves_from_one_look_to_the_other() {
+    let bits = [HOT, PUSHED, FOCUSED, CHECKED, State::MIXED, SELECTED, OPEN, State::AFTER_SELECTED, State::EMPHASIZED, State::NEAR, State::ERROR];
+    let mut seen = 0;
+    for (mut s, scale) in [(light(), Scale::ONE), (dark(), Scale::ratio(3, 2))] {
+        s.set_scale(scale);
+        let parts = every_part().into_iter().chain([Part::Common(Common::Mark(Mark::Segment))]);
+        for part in parts.filter(|p| !matches!(p, Part::Common(c) if !s.draws(*c))) {
+            let d = scale.px(s.reach(part)) + 2;
+            let (w, h) = (d + scale.px(60), d + scale.px(32));
+            for bit in bits {
+                let moves = |animation| [true, false].iter().any(|on| s.moves(Change { animation, part, state: bit, on: *on }).is_some());
+                let (color, shape) = (moves(Animation::State), moves(Animation::Shape));
+                if !color && !shape {
+                    continue;
+                }
+                seen += 1;
+                for rest in [NONE, HOT, ACTIVE, CHECKED, DISABLED, OPEN, PUSHED].into_iter().filter(|r| *r != bit && *r != CHECKED.with(State::MIXED).without(bit)) {
+                    let at = |state: State, share: i32| {
+                        let fade = Fade::rest(state);
+                        let fade = if color { fade.with(bit, false, share) } else { fade };
+                        let fade = if shape { fade.with(bit, true, share) } else { fade };
+                        shot(w + d, h + d, KEY, |t| s.draw_moving(t, part, [d, d, w, h], &Moving { fade, inks: &[] }))
+                    };
+                    let still = |state| shot(w + d, h + d, KEY, |t| _ = s.draw(t, part, [d, d, w, h], state, s.default_colors()));
+                    let (off, on) = (rest, rest.with(bit));
+                    for to in [off, on] {
+                        assert!(at(to, 0).pixels == still(off).pixels, "{part:?} {bit:?} from {off:?}");
+                        assert!(at(to, ONE).pixels == still(on).pixels, "{part:?} {bit:?} to {on:?}");
+                    }
+                    let Some(e) = extent(&at(on, ONE / 3), |c| c != KEY) else { continue };
+                    let out = (d - e[0]).max(d - e[1]).max(e[2] - w).max(e[3] - h);
+                    assert!(out <= d - 2, "{part:?} {bit:?}: {out} pixels out on the way");
+                }
+            }
+        }
+    }
+    assert!(seen > 40, "{seen}");
+}
+
+#[test]
+fn what_answers_the_hand_is_there_at_once() {
+    let s = light();
+    let asks = |part, state, on| s.moves(Change { animation: Animation::State, part, state, on });
+    for part in [Part::PushButton, Part::CheckBox, Part::Common(Common::IconButton(IconButtonKind::Standard))] {
+        assert_eq!(asks(part, PUSHED, true), None, "{part:?}");
+        assert!(asks(part, PUSHED, false).is_some_and(|m| m.length() <= 200), "{part:?}");
+    }
+    for on in [true, false] {
+        for part in [Part::MenuItem, Part::Common(Common::ListRow), Part::Common(Common::SideItem)] {
+            assert_eq!([HOT, PUSHED, SELECTED].map(|b| asks(part, b, on)), [None; 3], "{part:?}");
+        }
+    }
+    // a menu is there at once, and goes little by little
+    assert!(s.passage(Part::MenuPopup, true).is_none());
+    assert!(s.passage(Part::MenuPopup, false).fade.is_some());
+    // nothing here keeps anybody waiting
+    let how = [motion::RELEASE, motion::HOVER, motion::FOCUS, motion::MARK, motion::SWITCH, motion::PILL, motion::EXPAND, motion::SCROLL, motion::PROGRESS, motion::MENU_CLOSE];
+    assert!(how.iter().chain([&motion::SHEET.0, &motion::SHEET.1, &motion::SIDE.0, &motion::SIDE.1]).all(|m| m.length() <= 250));
+}
+
+#[test]
+fn a_panel_that_closes_keeps_its_corners() {
+    for mut s in [light(), dark()] {
+        for scale in SCALES {
+            s.set_scale(scale);
+            let (w, head) = (scale.px(120), scale.px(44));
+            let whole = scale.px(52);
+            for body in 0..=whole {
+                let foot = 4 + head + body;
+                let image = shot(w + 8, foot + 4, KEY, |t| {
+                    let mut part = |p, r, state| {
+                        s.draw_moving(t, Part::Common(p), r, &Moving { fade: Fade::rest(state), inks: &[] });
+                    };
+                    if body > 0 {
+                        part(Common::ExpanderBody, [4, 4 + head, 4 + w, foot], NONE);
+                    }
+                    // as the component asks it
+                    let open = body >= scale.px(s.corner(Corner::Card)) * 3 / 2;
+                    part(Common::ExpanderHeader, [4, 4, 4 + w, 4 + head], NONE.when(open, State::MIXED));
+                });
+                // both feet are round, and nothing of the window shows above them
+                assert_eq!([image.at(4, foot - 1), image.at(3 + w, foot - 1)], [KEY; 2], "{scale:?} {body}");
+                let round = 2 * scale.px(s.corner(Corner::Card));
+                assert!((4 + round..foot - round).all(|y| image.at(4, y) != KEY && image.at(3 + w, y) != KEY), "{scale:?} {body}");
+                // each row is at most as wide as the one above it, down to the foot
+                let width = |y| (4..4 + w).filter(|x| image.at(*x, y) != KEY).count();
+                assert!((4 + head / 2..foot - 1).all(|y| width(y) >= width(y + 1)), "{scale:?} {body}");
+            }
         }
     }
 }

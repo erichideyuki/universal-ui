@@ -8,7 +8,7 @@ use alloc::string::String;
 use core::ops::Range;
 
 use uui_core::shape::{contains, intersect, is_empty};
-use uui_core::{Button, Env, Event, EventCx, Key, Rect, ScrollBar, State};
+use uui_core::{Animation, Button, Common, Env, Event, EventCx, Key, ONE, Paint, Part, Rect, ScrollBar, State, part_of};
 
 /// What a button-like component makes of an event: `Some(true)` activate,
 /// `Some(false)` the event is used but nothing happens yet, `None` not for it.
@@ -84,11 +84,16 @@ impl<T: Copy + PartialEq> Track<T> {
                 self.hot = None;
                 Pointer::Used
             }
-            Event::Up { x, y, .. } => match self.pressed.take() {
-                Some(i) if at(x, y) == Some(i) => Pointer::Activate(i),
-                Some(_) => Pointer::Used,
-                None => Pointer::Pass,
-            },
+            Event::Up { x, y, .. } => {
+                let over = at(x, y);
+                // during the press it was told of moves that it is told no more: what it was over last may not be under the pointer
+                self.hot = self.hot.filter(|_| self.hot == over);
+                match self.pressed.take() {
+                    Some(i) if over == Some(i) => Pointer::Activate(i),
+                    Some(_) => Pointer::Used,
+                    None => Pointer::Pass,
+                }
+            }
             _ => return None,
         };
         if before.hot != self.hot {
@@ -173,6 +178,58 @@ impl Typed {
     }
 }
 
+/// Rows that are being uncovered below another one, or covered again.
+#[derive(Clone, Copy, Debug)]
+pub struct Fold {
+    /// The first of them.
+    pub first: usize,
+    /// How many.
+    pub count: usize,
+    /// They come.
+    pub open: bool,
+}
+
+impl Fold {
+    const KEY: u8 = 220;
+    const PART: Part = Part::Common(Common::TreeToggle);
+
+    /// Starts it, in `area`: what is from the first of them down, or all when the rows above are in other places too.
+    /// `row` is that of the arrow, or all that is painted meanwhile when more than these changes, as a scroll bar
+    /// does. One that was on its way, with the same rows, goes back from where it is.
+    pub fn begin(self, cx: &mut EventCx<'_>, before: Option<Fold>, row: Rect, area: Rect) {
+        let from = before.filter(|b| (b.first, b.count, b.open) == (self.first, self.count, !self.open)).map(|b| b.share(cx.env));
+        cx.begin(Fold::KEY + 1, Animation::Expand, Fold::PART, self.open, from, row);
+        cx.begin(Fold::KEY, Animation::Expand, Fold::PART, self.open, from, area);
+        cx.shifted(area);
+    }
+
+    /// Keeps it going: in the paint of the component, before its rows.
+    pub fn step(self, cx: &mut Paint<'_>, row: Rect, area: Rect) {
+        // the arrow turns, and the rest of its row stays
+        cx.share(Fold::KEY + 1, Animation::Expand, Fold::PART, self.open, row);
+        cx.shift(Fold::KEY, Animation::Expand, Fold::PART, if self.open { ONE } else { 0 }, area);
+    }
+
+    /// How much of it there is, 0 to [`ONE`].
+    pub fn share(self, env: &Env) -> i32 {
+        env.moved(Fold::KEY).unwrap_or(if self.open { ONE } else { 0 }).clamp(0, ONE)
+    }
+
+    /// It is not where it will stay.
+    pub fn moves(self, env: &Env) -> bool {
+        self.share(env) != if self.open { ONE } else { 0 }
+    }
+
+    /// The height that is seen of rows `whole` high, in a view of `room`: of what is
+    /// higher than the view only as much as fits in it counts.
+    pub fn shown(self, env: &Env, whole: i32, room: i32) -> i32 {
+        match self.share(env) {
+            ONE => whole,
+            share => part_of(whole.min(room.max(0)), share),
+        }
+    }
+}
+
 /// Rows of one height in a view that scrolls. Only the rows in view are ever
 /// visited.
 #[derive(Clone, Copy, Debug)]
@@ -186,18 +243,48 @@ pub struct Rows {
     /// Space before the first row and after the last one.
     pub pad: i32,
     offset: i32,
+    /// Where it goes, when it glides.
+    goal: i32,
+    /// The rows from this one on are this much lower: a branch opens or closes above
+    /// them.
+    gap: (usize, i32),
+    glides: bool,
     bar: i32,
     /// How far around a row its theme or its letters may paint.
     reach: i32,
 }
 
 impl Rows {
-    /// The rows as `bar` scrolls them now.
+    /// The rows as they are seen now, while `bar` glides to where it was scrolled.
     pub fn new(env: &Env, bar: &ScrollBar, view: Rect, height: i32, count: usize, pad: i32) -> Rows {
-        let mut rows = Rows { view, height: height.max(1), count, pad, offset: 0, bar: 0, reach: env.px(2) };
-        rows.offset = bar.offset(view, rows.content());
+        Rows::with_gap(env, bar, view, height, count, pad, (0, 0))
+    }
+
+    /// The same with room above a row, `gap.1` high, or, when that is negative, with the row and
+    /// those after it over the ones before: a branch on its way.
+    pub fn with_gap(env: &Env, bar: &ScrollBar, view: Rect, height: i32, count: usize, pad: i32, gap: (usize, i32)) -> Rows {
+        let mut rows = Rows { view, height: height.max(1), count, pad, offset: 0, goal: 0, gap, glides: false, bar: 0, reach: env.px(2) };
+        rows.offset = bar.now(env).offset(view, rows.content_now());
+        rows.goal = bar.offset(view, rows.content());
+        rows.glides = bar.now(env).offset(view, rows.content()) != rows.goal;
         rows.bar = bar.thickness(env, view, rows.content());
         rows
+    }
+
+    /// The rows where they come to rest.
+    pub fn at_rest(self) -> Rows {
+        Rows { offset: self.goal, gap: (0, 0), glides: false, ..self }
+    }
+
+    /// They are on their way: what is under the pointer is not to be marked.
+    pub fn moves(&self) -> bool {
+        self.offset != self.goal || self.gap.1 != 0
+    }
+
+    /// They glide to where they were scrolled: none is lit until they are there, and then the tree tells
+    /// where the pointer is.
+    pub fn glides(&self) -> bool {
+        self.glides
     }
 
     /// Length of the content, for the scroll bar.
@@ -205,11 +292,21 @@ impl Rows {
         self.count as i32 * self.height + 2 * self.pad
     }
 
+    /// The same with the gap.
+    pub fn content_now(&self) -> i32 {
+        self.content() + self.gap.1
+    }
+
     /// Rectangle of row `i`, from side to side of the view and clear of the
     /// scroll bar. It may be out of view.
     pub fn rect(&self, i: usize) -> Rect {
-        let y = self.view[1] + self.pad + i as i32 * self.height - self.offset;
+        let y = self.view[1] + self.pad + i as i32 * self.height - self.offset + if i >= self.gap.0 { self.gap.1 } else { 0 };
         [self.view[0], y, self.view[2] - self.bar, y + self.height]
+    }
+
+    /// Where the rows are seen: the view, clear of the scroll bar.
+    pub fn area(&self) -> Rect {
+        [self.view[0], self.view[1], self.view[2] - self.bar, self.view[3]]
     }
 
     /// The rows that touch the view.
@@ -223,19 +320,31 @@ impl Rows {
         if is_empty(clip) {
             return 0..0;
         }
-        self.between((clip[1] - self.reach).max(self.view[1]), (clip[3] + self.reach).min(self.view[3]))
+        // also those out of the view that reach into it: what a row shows does not depend on
+        // where the view ends, or its pixels could not be moved
+        self.between(clip[1] - self.reach, clip[3] + self.reach)
     }
 
     fn between(&self, top: i32, bottom: i32) -> Range<usize> {
+        let span = |start: i32| {
+            let first = (top - start).max(0) / self.height;
+            let end = ((bottom - start).max(0) + self.height - 1) / self.height;
+            (first as usize).min(self.count)..(end as usize).min(self.count)
+        };
         let start = self.view[1] + self.pad - self.offset;
-        let first = (top - start).max(0) / self.height;
-        let end = ((bottom - start).max(0) + self.height - 1) / self.height;
-        (first as usize).min(self.count)..(end as usize).min(self.count)
+        let all = span(start);
+        if self.gap.1 == 0 {
+            return all;
+        }
+        // those before the gap, and those after it
+        let (low, high) = (span(start + self.gap.1), self.gap.0.min(self.count));
+        let (first, end) = (all.start.min(low.start.max(high)), all.end.min(high).max(low.end));
+        first..end.max(first)
     }
 
-    /// True when these are the same rows at the same places.
+    /// True when these are the same rows at the same places, or on the way to them.
     pub fn same_place(&self, other: &Rows) -> bool {
-        self.rect(0) == other.rect(0) && self.height == other.height
+        self.at_rest().rect(0) == other.at_rest().rect(0) && self.height == other.height
     }
 
     /// The row under a point.
@@ -243,7 +352,8 @@ impl Rows {
         if !contains(self.view, x, y) {
             return None;
         }
-        self.between(y, y + 1).find(|i| contains(self.rect(*i), x, y))
+        // those after a gap are over the ones before
+        self.between(y, y + 1).rev().find(|i| contains(self.rect(*i), x, y))
     }
 
     /// Scrolls `bar` the least needed to show row `i`; these rows stay as they

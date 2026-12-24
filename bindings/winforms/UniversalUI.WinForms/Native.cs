@@ -161,7 +161,7 @@ namespace UniversalUI.WinForms
     {
         Button = 1, IconButton, Fab, CheckBox, RadioGroup, Switch, Slider, Progress, Label, Badge, Divider, Avatar, TextField, SearchField, TextArea, NumberField, Select, ComboBox, Chip,
         ChipField, Segmented, List, Table, Tree, Tabs, Breadcrumb, DateField, Calendar, MenuButton, MenuBar, ToolBar, StatusBar, SideBar, NavigationBar, TaskPane, Card, GroupBox, Expander,
-        Column, Row, Slot,
+        Column, Row, Slot, LoadingIndicator,
     }
 
     /// <summary>Properties of a component; those from 100 on are of the surface (UUI_SURFACE_).</summary>

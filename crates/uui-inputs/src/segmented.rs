@@ -134,6 +134,19 @@ impl Widget for SegmentedButton {
         cx.common(Common::SegmentTrack, r, base);
         let n = self.labels.len();
         let edge = cx.px(2);
+        let mut on_way = None;
+        if self.multiple {
+            // each has its own, which goes nowhere
+            let apart = cx.env.style.slides(Mark::Segment);
+            for (i, q) in self.rects(r).into_iter().enumerate().filter(|(i, _)| apart && self.on[*i]) {
+                let state = self.track.state(cx.state, base, i);
+                cx.common(Common::Mark(Mark::Segment), q, state);
+            }
+        } else {
+            let rects = self.rects(r);
+            let state = self.chosen().map_or(base, |i| self.track.state(cx.state, base, i).when(cx.state.has(State::FOCUSED), State::FOCUSED));
+            on_way = cx.mark(Mark::Segment, self.chosen().map(|i| (i, rects[i])), state);
+        }
         for (i, q) in self.rects(r).into_iter().enumerate() {
             let st = base
                 .when(self.on[i], State::SELECTED)
@@ -141,7 +154,9 @@ impl Widget for SegmentedButton {
                 .when(cx.state.has(State::FOCUSED) && self.cursor == i, State::FOCUSED);
             let st = self.track.state(cx.state, st, i);
             let part = Common::Segment(Place::of(i, n));
-            cx.common(part, q, st);
+            // the line between two segments does not show over the mark that goes by
+            let over = on_way.is_some_and(|m| m[0] < q[0] && q[0] < m[2]);
+            cx.common(part, q, st.when(over, State::AFTER_SELECTED));
             match self.icons.get(i) {
                 Some(&icon) => {
                     let (side, gap) = (cx.size(Size::ButtonIcon), cx.size(Size::Gap));

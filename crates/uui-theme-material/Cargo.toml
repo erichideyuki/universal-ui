@@ -4,9 +4,9 @@
 name = "uui-theme-material"
 version = "0.0.0"
 edition = "2024"
-license = "MPL-2.0"
+license = "MPL-2.0 AND Apache-2.0 AND BSD-3-Clause"
 publish = false
-description = "Material 3 theme of universal-ui: Material and Material dense"
+description = "Material 3 theme of universal-ui: Material and Material 3 Expressive, each at several densities"
 
 [dependencies]
 uui-scene = { path = "../uui-scene" }

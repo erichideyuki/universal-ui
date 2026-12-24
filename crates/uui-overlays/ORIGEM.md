@@ -57,9 +57,11 @@
 - A snackbar without an action goes away by itself, which the "Alert" pattern advises against: `Snackbar::timeout(None)`
   keeps it.
 - Drawer: `Size::SideBar` wide, leaving at least two row heights of window.
+- Movement (2026-12-23): the list of a select says it is a `PopupList` and a popover a raised card, for the theme to open each in its way (`Widget::surface`).
 
 ## Prior knowledge, to be replaced
 
 - What `docs/temas.md` §4 marks as from memory.
 - `Words::context_menu` is "Context", the name context menus of Windows are commonly told by.
+- A menu or a list that drops moves its rows with their pixels when it scrolls; it does not glide (2026-12-24, ours).
 - PageUp and PageDown do nothing in a menu: they scrolled it without painting it (2026-12-23, ours).

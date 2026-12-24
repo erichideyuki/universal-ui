@@ -13,7 +13,7 @@ use uui_controls::{Icon, draw_icon};
 use uui_core::shape::{contains, inset, intersect, is_empty};
 use uui_core::*;
 
-use crate::rows::{frame_clips, Mark, Selection, SelectionMode, border, highlight, hover, marks, paint_frame, repaint, row_pad, row_state, target};
+use crate::rows::{Mark, Selection, SelectionMode, border, changed, frame_clips, highlight, hover, marks, paint_frame, row_pad, row_state, scrolled, target};
 
 /// A column.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,6 +100,13 @@ struct Places {
     extra: i32,
     /// Horizontal offset.
     x: i32,
+}
+
+impl Places {
+    /// What goes along from side to side, headers and rows, and the same with the bar.
+    fn sideways(&self) -> [Rect; 2] {
+        [self.body[3], self.across[3]].map(|bottom| [self.head[0], self.head[1], self.head[2], bottom])
+    }
 }
 
 /// What a cell is compared by: the numbers in their order, and after them the
@@ -305,7 +312,7 @@ impl Table {
         let room = (inner[2] - inner[0] - vertical).max(0);
         let extra = if sideways { 0 } else { room - total };
         let across = [inner[0], body[1], inner[0] + room, inner[3]];
-        let x = if sideways { self.across.offset(across, total) } else { 0 };
+        let x = if sideways { self.across.now(env).offset(across, total) } else { 0 };
         Places { head: [inner[0], inner[1], inner[0] + room, body[1]], body, across, total: total + extra, extra, x }
     }
 
@@ -366,8 +373,16 @@ impl Table {
     fn reveal_column(&mut self, cx: &mut EventCx<'_>, column: usize) {
         let p = self.places(cx.env, cx.rect);
         let Some((from, to)) = self.spans(cx.env, &p).nth(column) else { return };
-        let start = p.head[0] - p.x;
-        self.across.show(p.across, p.total, from - start, to - start);
+        let (start, before) = (p.head[0] - p.x, self.across);
+        if self.across.show(p.across, p.total, from - start, to - start) {
+            self.went_sideways(cx, &p, &before);
+        }
+    }
+
+    /// The bar at the bottom scrolled the columns from where `before` is.
+    fn went_sideways(&self, cx: &mut EventCx<'_>, p: &Places, before: &ScrollBar) {
+        let [rows, all] = p.sideways();
+        self.across.scrolled(cx, before, p.across, p.total, all, rows);
     }
 
     /// Rows first, then headers, cells row by row, and the row of the headers.
@@ -417,12 +432,13 @@ impl Table {
     /// paint of the rows that look different after it.
     fn change(&mut self, cx: &mut EventCx<'_>, f: impl FnOnce(&mut Table, &mut EventCx<'_>)) {
         let body = self.places(cx.env, cx.rect).body;
-        let before = self.rows_in(cx.env, body);
+        let (before, bar) = (self.rows_in(cx.env, body), self.down);
         let old = marks(&before, |i| self.mark(i));
         f(self, cx);
-        if repaint(cx, &before, &old, &self.rows_in(cx.env, body), |i| self.mark(i)) {
-            self.hot = None;
+        if !before.same_place(&self.rows_in(cx.env, body)) {
+            scrolled(cx, &self.down, &bar, &before, &mut self.hot);
         }
+        changed(cx, &before, &old, &self.rows_in(cx.env, body), |i| self.mark(i));
     }
 
     /// The row to be shown pressed or activated is painted again even when
@@ -445,6 +461,12 @@ impl Table {
 
     fn key_in_header(&mut self, cx: &mut EventCx<'_>, column: usize, key: Key, mods: Mods) -> bool {
         let last = self.columns.len().saturating_sub(1);
+        let p = self.places(cx.env, cx.rect);
+        // from one header to another only the two change
+        let goes = matches!(key, Key::Left | Key::Right | Key::Home | Key::End) && !(mods.shift && self.resizable);
+        if goes {
+            cx.redraw_in(self.header(cx.env, &p, column));
+        }
         match key {
             Key::Left | Key::Right if mods.shift && self.resizable => {
                 let step = if key == Key::Right { STEP } else { -STEP };
@@ -468,6 +490,10 @@ impl Table {
         }
         if let Some(c) = self.head {
             self.reveal_column(cx, c);
+            if goes {
+                cx.redraw_in(self.header(cx.env, &self.places(cx.env, cx.rect), c));
+                return true;
+            }
         }
         cx.redraw();
         true
@@ -486,10 +512,9 @@ impl Table {
                 true
             }
             Key::Left | Key::Right => {
-                let step = cx.px(5 * STEP);
+                let (step, before) = (cx.px(5 * STEP), self.across);
                 self.across.scroll_to((if key == Key::Right { p.x + step } else { p.x - step }).min(p.total - (p.head[2] - p.head[0])));
-                cx.no_ink();
-                cx.redraw();
+                self.went_sideways(cx, &p, &before);
                 true
             }
             Key::Space => {
@@ -564,13 +589,42 @@ impl Table {
     /// Paints what the frame holds, inside `inner`.
     fn paint_inside(&self, cx: &mut Paint<'_>, inner: Rect) {
         let p = self.places(cx.env, cx.rect);
-        // the first and the last cell keep the distance of a row to the ends of the fill
-        let (gap, end, count) = (cx.size(Size::Gap), cx.size(Size::ListInset) + cx.size(Size::RowPad), self.columns.len());
-        let inside = |c: usize, a: i32, b: i32| (a + if c == 0 { end } else { gap }, b - if c + 1 == count { end } else { gap });
+        let content = self.rows_in(cx.env, p.body).content();
+        self.down.glide_rows(cx, p.body, content, p.body, [p.head[0], p.body[1], p.head[2], p.body[3]]);
+        let [rows, all] = p.sideways();
+        self.across.glide_rows(cx, p.across, p.total, all, rows);
+        let p = self.places(cx.env, cx.rect);
         let whole = cx.target.clip();
         let old = intersect(whole, inner);
+        // the header is out of what goes up and down
+        cx.in_scroll(|cx| {
+            cx.target.set_clip(old);
+            self.paint_rows(cx, &p);
+            cx.target.set_clip(intersect(old, p.head));
+            self.paint_headers(cx, &p);
+        });
+        cx.target.set_clip(old);
+        // the header goes on above the vertical bar
+        if p.head[2] < p.body[2] {
+            let base = cx.state.only(State::ACTIVE.with(State::DISABLED).with(State::NESTED));
+            cx.common(Common::ColumnHeader(Place::Last), [p.head[2], p.head[1], p.body[2], p.head[3]], base);
+        }
+        self.down.paint(cx, p.body, content);
+        if p.across[3] > p.body[3] {
+            self.across.paint(cx, p.across, p.total);
+        }
+        cx.target.set_clip(whole);
+    }
 
-        let clip = intersect(old, [p.head[0], p.body[1], p.head[2], p.body[3]]);
+    /// Where what a cell holds starts and ends, in a column from `a` to `b`: the first and the last
+    /// keep the distance of a row to the ends of the fill.
+    fn inside(&self, env: &Env, c: usize, a: i32, b: i32) -> (i32, i32) {
+        let (gap, end) = (env.size(Size::Gap), env.size(Size::ListInset) + env.size(Size::RowPad));
+        (a + if c == 0 { end } else { gap }, b - if c + 1 == self.columns.len() { end } else { gap })
+    }
+
+    fn paint_rows(&self, cx: &mut Paint<'_>, p: &Places) {
+        let clip = intersect(cx.target.clip(), [p.head[0], p.body[1], p.head[2], p.body[3]]);
         cx.target.set_clip(clip);
         let rows = self.rows_in(cx.env, p.body);
         for at in rows.painted(clip) {
@@ -582,29 +636,29 @@ impl Table {
             let start = p.head[0] - p.x;
             let fill = highlight(cx.env, [start, q[1], start + p.total, q[3]]);
             cx.common(Common::ListRow, fill, st);
-            for (c, (a, b)) in self.spans(cx.env, &p).enumerate().filter(|(_, (a, b))| *a < clip[2] && *b > clip[0]) {
+            for (c, (a, b)) in self.spans(cx.env, p).enumerate().filter(|(_, (a, b))| *a < clip[2] && *b > clip[0]) {
                 let text = self.rows[data].get(c).map_or("", |s| s);
-                let (from, to) = inside(c, a, b);
+                let (from, to) = self.inside(cx.env, c, a, b);
                 cx.label_text(TextRole::Body, Common::ListRow, st, text, [from, q[1], to, q[3]], self.columns[c].align);
             }
         }
+    }
 
-        let clip = intersect(old, p.head);
-        cx.target.set_clip(clip);
+    fn paint_headers(&self, cx: &mut Paint<'_>, p: &Places) {
+        let clip = cx.target.clip();
         let base = cx.state.only(State::ACTIVE.with(State::DISABLED).with(State::NESTED));
         // one that has the focus may paint a little over its neighbours
         let reach = cx.px(2);
-        // the header goes on above the vertical bar
         let (above_bar, role) = (p.head[2] < p.body[2], cx.env.style.header_text());
-        for (c, (a, b)) in self.spans(cx.env, &p).enumerate().filter(|(_, (a, b))| !is_empty(clip) && *a < clip[2] + reach && *b > clip[0] - reach) {
+        for (c, (a, b)) in self.spans(cx.env, p).enumerate().filter(|(_, (a, b))| !is_empty(clip) && *a < clip[2] + reach && *b > clip[0] - reach) {
             let column = &self.columns[c];
             let st = base
                 .when(self.pressed == Some(c) && column.sortable, State::PUSHED)
                 .when(self.head == Some(c) && cx.state.has(State::FOCUSED), State::FOCUSED);
             let q = [a, p.head[1], b, p.head[3]];
-            let part = Common::ColumnHeader(Place::of(c, count + usize::from(above_bar)));
+            let part = Common::ColumnHeader(Place::of(c, self.columns.len() + usize::from(above_bar)));
             cx.common(part, q, st);
-            let (from, mut to) = inside(c, a, b);
+            let (from, mut to) = self.inside(cx.env, c, a, b);
             if let Some((sorted, ascending)) = self.sort
                 && sorted == c
             {
@@ -617,15 +671,6 @@ impl Table {
             }
             cx.label_text(role, part, st, &column.title, [from, q[1], to, q[3]], column.align);
         }
-        cx.target.set_clip(old);
-        if above_bar {
-            cx.common(Common::ColumnHeader(Place::Last), [p.head[2], p.head[1], p.body[2], p.head[3]], base);
-        }
-        self.down.paint(cx, p.body, rows.content());
-        if p.across[3] > p.body[3] {
-            self.across.paint(cx, p.across, p.total);
-        }
-        cx.target.set_clip(whole);
     }
 }
 
@@ -662,13 +707,12 @@ impl Widget for Table {
         if p.across[3] > p.body[3] {
             self.across.follow(cx, p.across, p.total, event);
         }
+        let (down, across) = (self.down, self.across);
         if !matches!(event, Event::Key(..)) {
             if let Some(used) = self.down.event(cx.env, p.body, rows.content(), event) {
                 // a wheel at the limit moves nothing
                 if used {
-                    self.hot = None;
-                    cx.no_ink();
-                    cx.redraw();
+                    scrolled(cx, &self.down, &down, &rows, &mut self.hot);
                 }
                 return used;
             }
@@ -676,8 +720,7 @@ impl Widget for Table {
                 && !matches!(event, Event::Wheel(_))
                 && let Some(used) = self.across.event(cx.env, p.across, p.total, event)
             {
-                cx.no_ink();
-                cx.redraw();
+                self.went_sideways(cx, &p, &across);
                 return used;
             }
         }
@@ -695,7 +738,8 @@ impl Widget for Table {
                     return true;
                 }
                 self.over_edge = self.edge_at(cx.env, &p, x, y).is_some();
-                hover(cx, &rows, &mut self.hot, rows.at(x, y));
+                let over = if rows.glides() { None } else { rows.at(x, y) };
+                hover(cx, &rows, &mut self.hot, over);
                 true
             }
             Event::Up { x, y, .. } => {
@@ -776,8 +820,6 @@ impl Widget for Table {
                 }
                 if let Named::Header(column) | Named::Cell(_, column) = named {
                     self.reveal_column(cx, column);
-                    cx.no_ink();
-                    cx.redraw();
                 }
                 true
             }
@@ -797,7 +839,11 @@ impl Widget for Table {
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
-        let p = self.places(env, r);
+        let mut p = self.places(env, r);
+        if p.across[3] > p.body[3] {
+            // where it comes to rest
+            p.x = self.across.offset(p.across, p.total);
+        }
         let mut out = Vec::new();
         // what is out of view has no place to tell; it takes Focus and Reveal by its index
         let mut add = |named, rect, view, depth, access| {
@@ -816,7 +862,7 @@ impl Widget for Table {
             access.cell = Some((0, c as u32 + 1));
             add(Named::Header(c), [*a, p.head[1], *b, p.head[3]], p.head, 1, access);
         }
-        let rows = self.rows_in(env, p.body);
+        let rows = self.rows_in(env, p.body).at_rest();
         // clear of the vertical bar
         let view = [p.head[0], p.body[1], p.head[2], p.body[3]];
         for at in rows.shown() {

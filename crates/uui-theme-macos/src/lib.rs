@@ -5,7 +5,7 @@
 //! Our own drawing of the general ideas in `docs/temas.md` §2.1 and §3.2:
 //! traffic lights on the left, flat grey buttons, capsules, a side bar of its
 //! own, no bitmap, font or icon of another vendor. Every number and colour is
-//! in [`measures`], tagged with its origin; `ORIGEM.md` lists what is still to
+//! in [`measures`] and [`motion`], tagged with its origin; `ORIGEM.md` lists what is still to
 //! be reviewed.
 //!
 //! The parts paint inside the rectangle they receive; only menus, dialogs,
@@ -16,13 +16,15 @@
 #![warn(missing_docs)]
 
 pub mod measures;
+pub mod motion;
 mod paint;
 
 pub use measures::{ACCENT_DARK, Palette};
 
 use uui_scene::shape::{inset, mix};
 use uui_theme::{
-    CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, FieldLabel, Label, Metric, Part, Rect, Rgb, Size, State, Style,
+    CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldLabel, Label, Mark, Metric, Move, Moving, Part, Passage, Rect, Rgb, Size,
+    State, Style,
     TabLayout, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
 
@@ -136,7 +138,7 @@ fn emphasized(state: State) -> bool {
 
 impl Theme for Macos {
     fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
-        paint::draw(self, t, part, r, state, colors)
+        paint::draw(self, t, part, r, Fade::rest(state), colors)
     }
 
     fn content(&self, part: Part, r: Rect, _: State) -> Rect {
@@ -241,7 +243,10 @@ impl Style for Macos {
     }
 
     fn draws(&self, part: Common) -> bool {
-        !matches!(part, Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
+        match part {
+            Common::Mark(mark) => self.slides(mark),
+            _ => !part.is_rare() && !matches!(part, Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame),
+        }
     }
 
     fn dark(&self) -> bool {
@@ -279,6 +284,24 @@ impl Style for Macos {
             ColorRole::SideBar => p.side_bar,
             _ => p.text,
         }
+    }
+
+    fn moves(&self, change: Change) -> Option<Move> {
+        motion::moves(change)
+    }
+
+    /// The pill goes from one segment to the other. In a side bar and in the other
+    /// bars the mark is at its place at once.
+    fn slides(&self, mark: Mark) -> bool {
+        mark == Mark::Segment
+    }
+
+    fn passage(&self, part: Part, on: bool) -> Passage {
+        motion::passage(part, on)
+    }
+
+    fn draw_moving(&self, t: &mut dyn Target, part: Part, r: Rect, moving: &Moving<'_>) {
+        paint::draw(self, t, part, r, moving.fade, &self.colors);
     }
 
     fn caption(&self) -> CaptionShape {

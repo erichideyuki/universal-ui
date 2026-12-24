@@ -92,7 +92,7 @@ impl Widget for StatusBar {
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        let (r, state) = (cx.rect, cx.state);
+        let (r, state) = (cx.rect, cx.state.at_rest());
         cx.common(Common::StatusBar, r, state);
         let (gap, line, short) = (cx.size(Size::Gap), cx.env.stroke(1), cx.px(3));
         for (i, (f, q)) in self.fields.iter().zip(self.rects(cx.env, r)).enumerate() {

@@ -5,7 +5,8 @@
 use alloc::vec::Vec;
 
 use crate::shape::{contains, is_empty};
-use crate::{Align, Arrange, Button, Env, Event, EventCx, Extent, Key, Measure, Paint, Part, Rect, ScrollPart, Size, State, UNBOUNDED, Widget, mid};
+use crate::motion::{Glide, Wish};
+use crate::{Align, Animation, Arrange, Button, Env, Event, EventCx, Extent, Key, Measure, Paint, Part, Rect, ScrollPart, Size, State, UNBOUNDED, Widget, mid};
 
 /// Where the children go along the main axis when nothing grows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -155,6 +156,10 @@ impl core::ops::DerefMut for Sizes {
 }
 
 impl Widget for Flex {
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let this = self.scaled(cx.env);
         let max = (this.width.unwrap_or(max.0), this.height.unwrap_or(max.1));
@@ -221,6 +226,10 @@ impl Flow {
 }
 
 impl Widget for Flow {
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         self.lines(cx, max.0).1
     }
@@ -238,6 +247,10 @@ impl Widget for Flow {
 pub struct Stack;
 
 impl Widget for Stack {
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         cx.kids().fold((0, 0), |(w, h), k| {
             let (cw, ch) = cx.child(k, max);
@@ -254,6 +267,10 @@ pub struct Spacer(
 );
 
 impl Widget for Spacer {
+    fn paints(&self) -> bool {
+        false
+    }
+
     fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
         (cx.px(self.0), cx.px(self.0))
     }
@@ -273,6 +290,16 @@ pub struct ScrollBar {
     grab: Option<i32>,
     /// The pointer is over the bar.
     near: bool,
+    /// The last change is one that a theme may show little by little.
+    glides: bool,
+    /// While it glides, how far what is seen is from `offset`; only in a copy made by
+    /// [`ScrollBar::now`].
+    behind: i32,
+}
+
+/// The thumb, which says how a scroll glides.
+const fn thumb(horizontal: bool) -> Part {
+    Part::Scroll { part: ScrollPart::Thumb, vertical: !horizontal }
 }
 
 /// Geometry along the axis.
@@ -299,22 +326,127 @@ impl ScrollBar {
         (content - self.length(view)).max(0)
     }
 
-    /// Pixels scrolled, inside the limits.
+    /// Pixels scrolled, inside the limits; where it goes, while it glides.
     pub fn offset(&self, view: Rect, content: i32) -> i32 {
+        (self.offset + self.behind).clamp(0, self.most(view, content))
+    }
+
+    fn goal(&self, view: Rect, content: i32) -> i32 {
         self.offset.clamp(0, self.most(view, content))
     }
 
     /// Scrolls to a position; it is limited when read.
     pub fn scroll_to(&mut self, offset: i32) {
-        self.offset = offset.max(0);
+        (self.offset, self.glides) = (offset.max(0), false);
+    }
+
+    const fn key(&self) -> u8 {
+        if self.horizontal { 211 } else { 210 }
+    }
+
+    /// The same as it is seen now, while it glides: for where things are, in an event
+    /// and in a paint. What it is to scroll stays with the one it is a copy of.
+    pub fn now(&self, env: &Env) -> ScrollBar {
+        let seen = if self.glides { env.moved(self.key()) } else { None };
+        ScrollBar { behind: seen.map_or(0, |v| v - self.offset), ..*self }
+    }
+
+    /// Lets it glide to where it was scrolled, in the paint of a component that places
+    /// its own rows: before anything else in it. A jump of the wheel, of the track and of a
+    /// page key glides, where the theme says how ([`Animation::Scroll`]); the rest is there at once.
+    /// `area` is what goes with it, bar included.
+    pub fn glide(&self, cx: &mut Paint<'_>, view: Rect, content: i32, area: Rect) {
+        let (key, part, to) = (self.key(), thumb(self.horizontal), self.goal(view, content));
+        if self.glides { cx.shift(key, Animation::Scroll, part, to, area) } else { cx.put(key, Animation::Scroll, part, to, area) };
+    }
+
+    /// As [`ScrollBar::glide`], for a component that tells when its rows scroll
+    /// ([`ScrollBar::scrolled`]): on the way their pixels are moved too. `rows` is where they are, clear
+    /// of the bar and of headers.
+    pub fn glide_rows(&self, cx: &mut Paint<'_>, view: Rect, content: i32, area: Rect, rows: Rect) {
+        cx.asks(self.wish(view, content, area, rows));
+    }
+
+    fn wish(&self, view: Rect, content: i32, area: Rect, rows: Rect) -> Wish {
+        let to = self.goal(view, content);
+        Wish { area, rows: Some(Glide { r: rows, across: self.horizontal, most: self.most(view, content) }), shifts: true, from: (!self.glides).then_some(to), ..Wish::new(self.key(), Animation::Scroll, thumb(self.horizontal), to) }
+    }
+
+    /// In an event that scrolled: only what comes into view is painted, and the pixels of
+    /// the rest are moved. `before` is a copy of the bar from before the event; the others
+    /// are as in [`ScrollBar::glide_rows`]. The bar is painted again, and a press that
+    /// was showing ends. What the component asks to paint after this call is where it is now.
+    ///
+    /// The paint says what goes along and what stands still:
+    ///
+    /// ```
+    /// # use uui_core::*;
+    /// # struct Lines { bar: ScrollBar, hot: Option<i32> }
+    /// # impl Lines {
+    /// # fn line(&self, env: &Env, view: Rect, i: i32) -> Rect { let y = view[1] + i * 20 - self.bar.now(env).offset(view, 2000); [view[0], y, view[2] - 16, y + 20] }
+    /// # }
+    /// impl Widget for Lines {
+    /// #   fn measure(&self, _: &mut Measure<'_>, max: Extent) -> Extent { max }
+    ///     fn paint(&self, cx: &mut Paint<'_>) {
+    ///         let (view, rows) = (cx.rect, self.line(cx.env, cx.rect, 0));
+    ///         let rows = [rows[0], view[1], rows[2], view[3]];
+    ///         cx.target.fill(view, 0xFFFFFF);
+    ///         self.bar.glide_rows(cx, view, 2000, view, rows);
+    ///         cx.in_scroll(|cx| for i in 0..100 {
+    ///             cx.common(Common::ListRow, self.line(cx.env, view, i), State::NONE.when(self.hot == Some(i), State::HOT));
+    ///         });
+    ///         self.bar.paint(cx, view, 2000);
+    ///     }
+    ///     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
+    ///         let (view, before) = (cx.rect, self.bar);
+    ///         let used = self.bar.event(cx.env, view, 2000, event);
+    ///         if used == Some(true) {
+    ///             // it is not lit where it goes: asked before, it goes along
+    ///             if let Some(i) = self.hot.take() {
+    ///                 cx.redraw_in([view[0], view[1] + i * 20 - before.now(cx.env).offset(view, 2000), view[2], view[1] + (i + 1) * 20 - before.now(cx.env).offset(view, 2000)]);
+    ///             }
+    ///             let rows = [view[0], view[1], view[2] - self.bar.thickness(cx.env, view, 2000), view[3]];
+    ///             self.bar.scrolled(cx, &before, view, 2000, view, rows);
+    ///         }
+    ///         used.unwrap_or(false)
+    ///     }
+    /// }
+    /// ```
+    pub fn scrolled(&self, cx: &mut EventCx<'_>, before: &ScrollBar, view: Rect, content: i32, area: Rect, rows: Rect) {
+        let was = before.now(cx.env).offset(view, content);
+        let now = cx.asks(&self.wish(view, content, area, rows)).clamp(0, self.most(view, content));
+        self.went(cx, was - now, view, content, area, rows);
+    }
+
+    /// The same for a component whose rows do not glide: `was` is how far they were scrolled
+    /// before, as [`ScrollBar::offset`] told it then. Its paint only needs [`Paint::in_scroll`].
+    pub fn jumped(&self, cx: &mut EventCx<'_>, was: i32, view: Rect, content: i32, rows: Rect) {
+        self.went(cx, was - self.offset(view, content), view, content, view, rows);
+    }
+
+    fn went(&self, cx: &mut EventCx<'_>, by: i32, view: Rect, content: i32, area: Rect, rows: Rect) {
+        cx.scrolled(area, rows, if self.horizontal { (by, 0) } else { (0, by) });
+        let strip = self.strip(cx.env, view, content);
+        if !is_empty(strip) {
+            cx.redraw_in(strip);
+        }
+    }
+
+    /// The same for a component that places its children where they are now: how far.
+    pub fn glide_to(&self, cx: &mut Measure<'_>, view: Rect, content: i32) -> i32 {
+        let (key, part, to) = (self.key(), thumb(self.horizontal), self.goal(view, content));
+        let now = if self.glides { cx.value(key, Animation::Scroll, part, to) } else { cx.put(key, Animation::Scroll, part, to) };
+        now.clamp(0, self.most(view, content))
     }
 
     /// Scrolls the least needed for `from..to`, in content pixels, to show.
     /// True when it moved.
     pub fn show(&mut self, view: Rect, content: i32, from: i32, to: i32) -> bool {
-        let now = self.offset(view, content);
+        let now = self.goal(view, content);
         let page = self.length(view);
         self.offset = if from < now || to - from > page { from } else { now.max(to - page) }.clamp(0, self.most(view, content));
+        // what is there, or on its way there, goes on
+        self.glides &= self.offset == now;
         self.offset != now
     }
 
@@ -340,7 +472,7 @@ impl ScrollBar {
     }
 
     /// Where the bar is; empty when the content fits.
-    fn strip(&self, env: &Env, view: Rect, content: i32) -> Rect {
+    pub fn strip(&self, env: &Env, view: Rect, content: i32) -> Rect {
         let thick = self.thickness(env, view, content);
         if thick == 0 {
             [0; 4]
@@ -372,8 +504,9 @@ impl ScrollBar {
     /// when the event is not for it. `Some(false)` is a wheel at the limit,
     /// which goes on to the area outside.
     pub fn event(&mut self, env: &Env, view: Rect, content: i32, event: Event) -> Option<bool> {
-        let bar = self.bar(env, view, content)?;
-        let (now, page) = (self.offset(view, content), self.length(view));
+        // the thumb is where it is seen, and what it moves by counts from where it goes
+        let bar = self.now(env).bar(env, view, content)?;
+        let (now, page) = (self.goal(view, content), self.length(view));
         let thick = env.size(Size::ScrollBar);
         let to = match event {
             Event::Wheel(dy) => now + dy,
@@ -392,7 +525,7 @@ impl ScrollBar {
                     p if p >= thumb_end => now + page,
                     p => {
                         self.grab = Some(p - bar.thumb.0);
-                        now
+                        self.now(env).offset(view, content)
                     }
                 }
             }
@@ -409,13 +542,14 @@ impl ScrollBar {
             _ => return None,
         };
         let to = to.clamp(0, bar.most);
+        self.glides = if to == now { self.glides && self.grab.is_none() } else { self.grab.is_none() };
         self.offset = to;
         Some(to != now || !matches!(event, Event::Wheel(_)))
     }
 
     /// Paints the bar at the end edge of the view, when it is needed.
     pub fn paint(&self, cx: &mut Paint<'_>, view: Rect, content: i32) {
-        let Some(bar) = self.bar(cx.env, view, content) else { return };
+        let Some(bar) = self.now(cx.env).bar(cx.env, view, content) else { return };
         let thick = cx.size(Size::ScrollBar);
         let horizontal = self.horizontal;
         let mut part = |part, from, to| {
@@ -468,13 +602,15 @@ impl Widget for Scroll {
                 h = cx.child(k, (width, UNBOUNDED)).1;
             }
             let h = h.max(r[3] - r[1]);
-            let y = r[1] - self.bar.offset(r, h);
+            let y = r[1] - self.bar.glide_to(cx, r, h);
             cx.place(k, [r[0], y, r[0] + width, y + h]);
         }
     }
 
     fn paint_over(&self, cx: &mut Paint<'_>) {
         let content = cx.child_rects.first().map_or(0, |c| c[3] - c[1]);
+        // the thumb goes along
+        self.bar.glide(cx, cx.rect, content, self.bar.strip(cx.env, cx.rect, content));
         self.bar.paint(cx, cx.rect, content);
     }
 
@@ -482,15 +618,18 @@ impl Widget for Scroll {
         let Some(child) = cx.child_rects.first() else { return false };
         let content = child[3] - child[1];
         if let Event::Reveal(r) = event {
+            // from the start of the content as it will be
             if self.bar.show(cx.rect, content, r[1] - child[1], r[3] - child[1]) {
-                cx.relayout();
+                cx.rearrange();
             }
             return true;
         }
         self.bar.follow(cx, cx.rect, content, event);
         let used = self.bar.event(cx.env, cx.rect, content, event);
         if used.is_some() {
-            cx.relayout();
+            cx.rearrange();
+            // the thumb may be held now, or not any more
+            cx.redraw_in(self.bar.strip(cx.env, cx.rect, content));
         }
         used.unwrap_or(false)
     }
@@ -506,6 +645,10 @@ impl Widget for Scroll {
     }
 
     fn clips(&self) -> bool {
+        true
+    }
+
+    fn scrolls(&self) -> bool {
         true
     }
 }

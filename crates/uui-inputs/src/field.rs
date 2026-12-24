@@ -36,6 +36,13 @@ pub(crate) struct Frame {
     pub required: bool,
 }
 
+/// What of a field moves, for the tree: the label, the line below and the colour of
+/// the label.
+const LABEL: u8 = 100;
+const FOOT: u8 = 101;
+const TINT: u8 = 102;
+const WRONG: u8 = 103;
+
 /// Where the pieces are.
 pub(crate) struct Boxes {
     /// Above the box; empty when the label is inside.
@@ -80,12 +87,38 @@ impl Frame {
         label + env.line(TextRole::Body)
     }
 
-    fn foot(&self, env: &Env) -> i32 {
-        if self.helper.is_empty() && self.error.is_none() { 0 } else { env.line(TextRole::Small) + env.px(2) }
+    fn has_foot(&self) -> bool {
+        !self.helper.is_empty() || self.error.is_some()
     }
 
-    pub fn measure(&self, env: &Env, max: Extent, boxed: i32) -> Extent {
-        (env.px(self.width).min(max.0), self.head(env) + boxed + self.foot(env))
+    fn whole_foot(env: &Env) -> i32 {
+        env.line(TextRole::Small) + env.px(2)
+    }
+
+    /// Height of the line below, as much of it as there is now.
+    fn foot(&self, env: &Env) -> i32 {
+        part_of(Frame::whole_foot(env), env.moved(FOOT).unwrap_or(if self.has_foot() { ONE } else { 0 }).clamp(0, ONE))
+    }
+
+    pub fn measure(&self, cx: &mut Measure<'_>, max: Extent, boxed: i32) -> Extent {
+        // the line of an error makes room for itself
+        let share = cx.share(FOOT, Animation::Expand, Part::Common(self.part(None)), self.has_foot()).clamp(0, ONE);
+        (cx.px(self.width).min(max.0), self.head(cx.env) + boxed + part_of(Frame::whole_foot(cx.env), share))
+    }
+
+    /// Paints what an empty field shows, once its label is not in that place: it comes
+    /// in the last steps of the label out of it.
+    pub fn paint_hint(cx: &mut Paint<'_>, text: &str, r: Rect, color: ColorRole) {
+        let share = cx.env.moved(LABEL).map_or(ONE, |share| (share - ONE / 4 * 3).clamp(0, ONE / 4) * 4);
+        if text.is_empty() || share == 0 {
+            return;
+        }
+        let (color, clip) = (cx.color(color), cx.target.clip());
+        let group = share < ONE && cx.target.begin_group(clip);
+        cx.text(TextRole::Body, text, r, Align::Start, color);
+        if group {
+            cx.target.end_group(((share * 255 + ONE / 2) >> 16) as u8);
+        }
     }
 
     /// The part of the box.
@@ -138,40 +171,41 @@ impl Frame {
     /// value; `start` is where the value begins.
     pub fn paint(&self, cx: &mut Paint<'_>, b: &Boxes, state: State, raised: bool, start: i32) {
         let dim = if state.has(State::DISABLED) { ColorRole::TextDisabled } else { ColorRole::TextDim };
-        let tint = match () {
-            () if state.has(State::DISABLED) => ColorRole::TextDisabled,
-            () if self.error.is_some() => ColorRole::Error,
-            () if state.has(State::FOCUSED) => ColorRole::Accent,
-            () => ColorRole::TextDim,
-        };
         let small = cx.env.line(TextRole::Small);
-        let floats = b.inside && raised && self.kind == FieldKind::Outlined;
+        let around = cx.px(4);
+        let share = if b.inside {
+            let area = [b.boxed[0], b.boxed[1] - small, b.boxed[2], b.boxed[3]];
+            cx.share(LABEL, Animation::Label, Part::Common(self.part(None)), raised, area).clamp(0, ONE)
+        } else {
+            0
+        };
+        let floats = share > 0 && self.kind == FieldKind::Outlined;
         let width = if floats { cx.env.width(TextRole::Small, &self.label) } else { 0 };
         let left = start - b.boxed[0];
-        let around = cx.px(4);
-        let notch = floats.then(|| ((left - around) as i16, (width + 2 * around) as i16));
+        // the border opens as the label comes, and is open a little before it is there
+        let notch = floats.then(|| ((left - around) as i16, part_of(width + 2 * around, (share + share / 4).min(ONE)) as i16));
         cx.common(self.part(notch), b.boxed, state);
         if !self.label.is_empty() && self.kind != FieldKind::Search {
-            let (role, r, color) = if !b.inside {
-                (TextRole::Body, b.label, if state.has(State::DISABLED) { ColorRole::TextDisabled } else { ColorRole::Text })
-            } else if floats {
-                {
-                let top = mid(b.boxed[1], b.boxed[1] + cx.env.stroke(1), small);
-                (TextRole::Small, [start, top, start + width, top + small], tint)
-            }
-            } else if raised {
-                {
-                // the label and the value together are in the middle of the box
-                let top = mid(b.boxed[1], b.boxed[1] + self.line_box(cx.env), self.lines(cx.env));
-                (TextRole::Small, [start, top, b.boxed[2] - around, top + small], tint)
-            }
-            } else {
+            if b.inside {
                 // in a tall box it rests on the first line
                 let bottom = b.boxed[3].min(b.boxed[1] + self.line_box(cx.env));
-                (TextRole::Body, [start, b.boxed[1], b.boxed[2] - around, bottom], dim)
-            };
-            let color = cx.color(color);
-            cx.text(role, &self.label, r, Align::Start, color);
+                let rest = (TextRole::Body, [start, b.boxed[1], b.boxed[2] - around, bottom]);
+                let up = if self.kind == FieldKind::Outlined {
+                    let top = mid(b.boxed[1], b.boxed[1] + cx.env.stroke(1), small);
+                    [start, top, start + width, top + small]
+                } else {
+                    // the label and the value together are in the middle of the box
+                    let top = mid(b.boxed[1], b.boxed[1] + self.line_box(cx.env), self.lines(cx.env));
+                    [start, top, b.boxed[2] - around, top + small]
+                };
+                // on its way it is not cut at the width of the small one
+                let up = if share < ONE { [up[0], up[1], b.boxed[2] - around, up[3]] } else { up };
+                let color = self.label_color(cx, state, share, [start, up[1], rest.1[2], bottom]);
+                cx.env.draw_between(cx.target, rest, (TextRole::Small, up), share, &self.label, color);
+            } else {
+                let color = cx.color(if state.has(State::DISABLED) { ColorRole::TextDisabled } else { ColorRole::Text });
+                cx.text(TextRole::Body, &self.label, b.label, Align::Start, color);
+            }
         }
         let (text, color) = match &self.error {
             Some(error) => (error, ColorRole::Error),
@@ -179,8 +213,35 @@ impl Frame {
         };
         if !text.is_empty() {
             let color = cx.color(color);
-            cx.text(TextRole::Small, text, b.helper, Align::Start, color);
+            let (r, clip) = (b.helper, cx.target.clip());
+            let whole = Frame::whole_foot(cx.env);
+            // while it makes room, it is uncovered from the top
+            let moves = cx.env.moved(FOOT).is_some_and(|share| share < ONE);
+            let r = if moves {
+                cx.target.set_clip(intersect(clip, [clip[0], r[1], clip[2], r[3]]));
+                [r[0], r[1], r[2], r[1] + whole]
+            } else {
+                r
+            };
+            cx.text(TextRole::Small, text, r, Align::Start, color);
+            cx.target.set_clip(clip);
         }
+    }
+
+    /// Colour of a label inside: that of the state when it is up. It is painted in `area`.
+    fn label_color(&self, cx: &mut Paint<'_>, state: State, share: i32, area: Rect) -> Rgb {
+        if state.has(State::DISABLED) {
+            return cx.color(ColorRole::TextDisabled);
+        }
+        let focus = cx.share(TINT, Animation::State, Part::Common(self.part(None)), state.has(State::FOCUSED), area).clamp(0, ONE);
+        let wrong = cx.share(WRONG, Animation::State, Part::Common(self.part(None)), state.has(State::ERROR), area).clamp(0, ONE);
+        let mix = |from: Rgb, to: Rgb, share: i32| match share {
+            0 => from,
+            ONE => to,
+            share => shape::mix(from, to, ((share * 255 + ONE / 2) >> 16) as u8),
+        };
+        let (dim, accent, error) = (cx.color(ColorRole::TextDim), cx.color(ColorRole::Accent), cx.color(ColorRole::Error));
+        mix(dim, mix(mix(dim, accent, focus), error, wrong), share)
     }
 
     /// What assistive technology is told: the name, the line below as the
@@ -305,7 +366,7 @@ impl Line<'_> {
     }
 }
 
-/// The blink of a caret; steady when motion is off.
+/// The blink of a caret; steady when it does not move ([`Animation::Caret`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Blink {
     off: bool,
@@ -328,7 +389,7 @@ impl Blink {
     /// The same, for a field that asks for the paint of its caret.
     pub fn show(&mut self, cx: &mut EventCx<'_>) {
         (self.off, self.running) = (false, true);
-        if cx.env.motion {
+        if cx.env.moves(Animation::Caret) {
             cx.wake_at(cx.env.clock.wrapping_add(BLINK));
         }
     }
@@ -339,8 +400,8 @@ impl Blink {
         if !self.running {
             return;
         }
-        self.off = !self.off && cx.env.motion;
-        if cx.env.motion {
+        self.off = !self.off && cx.env.moves(Animation::Caret);
+        if cx.env.moves(Animation::Caret) {
             cx.wake_at(cx.env.clock.wrapping_add(BLINK));
         }
         cx.redraw_in(caret);

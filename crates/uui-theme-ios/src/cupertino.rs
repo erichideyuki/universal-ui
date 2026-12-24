@@ -307,6 +307,9 @@ pub const SEGMENT: i32 = 32;
 pub const SEGMENT_GAP: i32 = 2;
 /// sliding_segmented_control.dart, `_kCornerRadius` and `_kThumbRadius`.
 pub const SEGMENT_CORNER: (i32, i32) = (9, 7);
+/// sliding_segmented_control.dart, `_kMinThumbScale`: a held thumb is 0.95 of
+/// its size, that is, this much less in thousandths.
+pub const SEGMENT_THUMB_LESS: i32 = 50;
 /// sliding_segmented_control.dart, `_kSeparatorInset`, from the thumb: 2 more
 /// from the track.
 pub const SEGMENT_LINE_INSET: i32 = 5;

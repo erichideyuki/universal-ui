@@ -16,7 +16,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use uui_core::{CaptionShape, ColorRole, Rect, Rgb, Scale, Side, mid};
+use uui_core::{CaptionShape, ColorRole, Rect, Rgb, Scale, Side, between, mid, part_of, shape};
 
 use crate::{CaptionButtons, caption_buttons, caption_room};
 
@@ -441,6 +441,49 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// This screen `share` of the way from `closed`, the same without its rail: every pane and
+    /// appbar between its two places. What is painted is that of this one. The appbar that takes the
+    /// toggle makes room for it on the way, `gap` past it.
+    /// `None` when they do not have the same things.
+    pub fn opening(&self, closed: &Layout, share: i32, gap: i32) -> Option<Layout> {
+        let same = self.panes.len() == closed.panes.len()
+            && self.panes.iter().zip(&closed.panes).all(|(a, b)| a.index == b.index && a.kind == b.kind)
+            && self.compact == closed.compact
+            && !shape::is_empty(self.rail_rect);
+        if !same {
+            return None;
+        }
+        let way = |a: Rect, b: Rect| -> Rect { core::array::from_fn(|i| between(a[i], b[i], share)) };
+        let mut l = self.clone();
+        for (p, q) in l.panes.iter_mut().zip(&closed.panes) {
+            (p.rect, p.content) = (way(q.rect, p.rect), way(q.content, p.content));
+        }
+        for bar in &mut l.bars {
+            let Some(q) = closed.bars.iter().find(|q| q.decl == bar.decl) else { continue };
+            let start = if q.toggle && !bar.toggle { closed.toggle_rect[2] + gap - q.rect[0] } else { q.pad[0] };
+            let pads = [start, q.pad[1]];
+            (bar.rect, bar.back) = (way(q.rect, bar.rect), way(q.back, bar.back));
+            bar.pad = core::array::from_fn(|i| between(pads[i], bar.pad[i], share));
+        }
+        if l.lines.len() == closed.lines.len() {
+            l.lines.iter_mut().zip(&closed.lines).for_each(|(a, b)| *a = way(*b, *a));
+        }
+        if !shape::is_empty(l.menu_rect) && !shape::is_empty(closed.menu_rect) {
+            l.menu_rect = way(closed.menu_rect, l.menu_rect);
+        }
+        if !shape::is_empty(l.toggle_rect) && !shape::is_empty(closed.toggle_rect) {
+            l.toggle_rect = way(closed.toggle_rect, l.toggle_rect);
+        }
+        // the rail comes from the side, whole
+        let by = part_of(l.rail_rect[2] - l.rail_rect[0], share) - (l.rail_rect[2] - l.rail_rect[0]);
+        for r in [&mut l.rail_rect, &mut l.rail_bar] {
+            if !shape::is_empty(*r) {
+                (r[0], r[2]) = (r[0] + by, r[2] + by);
+            }
+        }
+        Some(l)
+    }
+
     /// The pane with this index of the declaration, when shown.
     pub fn pane(&self, index: usize) -> Option<&Pane> {
         self.panes.iter().find(|p| p.index == index)

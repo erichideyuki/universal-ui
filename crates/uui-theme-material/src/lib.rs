@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Material 3 theme of universal-ui, in two flavours: Material and Material dense.
+//! Material 3 theme of universal-ui.
 //!
-//! [`Material::new`] takes the [`Seed`] (which of the precomputed palettes) and light or dark; [`Material::dense`] is
-//! the same with less height, for a desktop. The theme paints both the controls and, when chosen as the frame, the
-//! window frame.
+//! [`Material::new`] takes the [`Seed`] (which of the precomputed palettes) and light or dark. Two options change it, and go together:
+//! [`Material::density`] takes height away, for a desktop, and [`Material::expressive`] is the Expressive update of Material 3: other shapes, springs,
+//! waves in what is busy and the loading indicator. Neither is a theme of its own: each says only what is different. [`PRESETS`] gives names to the
+//! four combinations an app offers. The theme paints both the controls and, when chosen as the frame, the window frame.
 //!
 //! Every measure and colour is a token with the name Material gives it (`md.sys.color.primary`,
 //! `md.comp.button.small.container.height`), to be changed with [`Style::set_token`]; [`Style::own_tokens`] lists
@@ -20,6 +21,8 @@ extern crate alloc;
 mod chrome;
 mod common;
 mod draw;
+mod expressive;
+mod motion;
 mod ripple;
 mod scheme;
 mod tokens;
@@ -31,7 +34,7 @@ use alloc::vec::Vec;
 use tokens::{COUNT, Is, Kind, T, TABLE};
 use uui_scene::shape::{inset, intersect, is_empty, mix};
 use uui_theme::{
-    ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, FieldKind, FieldLabel, Ink, InkStep, Label, Metric, Part, Rect,
+    ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldKind, FieldLabel, Ink, InkStep, Label, Mark, Metric, Move, Moving, Part, Passage, Rect,
     Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
 
@@ -69,6 +72,8 @@ pub struct Material {
     /// The steps of density and the smooth curves the theme was built with: what those tokens are at rest.
     steps: i32,
     smooth: bool,
+    /// The Expressive update: the tokens of `expressive::OWN` and its drawings.
+    expressive: bool,
     /// What the app changed by the name of Material, by token: a change works out the whole table again, so finding
     /// one must not cost a search.
     named: [Option<i32>; COUNT],
@@ -81,6 +86,27 @@ pub struct Material {
     colors: [ColorRef; index::COUNT],
     spill: i32,
 }
+
+/// A combination of the options of [`Material`] with a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preset {
+    /// Stable name.
+    pub id: &'static str,
+    /// Name shown.
+    pub name: &'static str,
+    /// See [`Material::density`].
+    pub density: u8,
+    /// See [`Material::expressive`].
+    pub expressive: bool,
+}
+
+/// The combinations an app offers by name.
+pub const PRESETS: [Preset; 4] = [
+    Preset { id: "material", name: "Material 3", density: 0, expressive: false },
+    Preset { id: "material-dense", name: "Material 3, dense", density: 2, expressive: false },
+    Preset { id: "material-expressive", name: "Material 3 Expressive", density: 0, expressive: true },
+    Preset { id: "material-expressive-dense", name: "Material 3 Expressive, dense", density: 2, expressive: true },
+];
 
 /// The parts that leave their rectangle by more than the focus ring.
 const OUTSIDE: [Part; 9] = [
@@ -108,6 +134,7 @@ impl Material {
             dark,
             steps: 0,
             smooth: true,
+            expressive: false,
             named: [None; COUNT],
             general: [None; COUNT],
             values: [0; COUNT],
@@ -117,6 +144,20 @@ impl Material {
         };
         m.resolve();
         m
+    }
+
+    /// One of the [`PRESETS`], by its id.
+    pub fn preset(id: &str, seed: Seed, dark: bool) -> Option<Material> {
+        let p = PRESETS.iter().find(|p| p.id == id)?;
+        Some(Material::new(seed, dark).density(p.density).expressive(p.expressive))
+    }
+
+    /// Material 3 Expressive, at any density: corners that change with a press, springs that go past the end, progress in waves, the
+    /// loading indicator, and the menus and the button groups that take the place of the baseline ones.
+    pub fn expressive(mut self, on: bool) -> Material {
+        self.expressive = on;
+        self.resolve();
+        self
     }
 
     /// Material dense: two steps of density, and the published `xsmall` button (32) in place of the `small` one (40).
@@ -167,14 +208,15 @@ impl Material {
     fn value(&self, mut t: T, density: usize) -> i32 {
         loop {
             // the button in use has a common name only: the change of the published one it stands for goes first
-            let picked = match TABLE[t as usize].2 {
+            let is = self.is(t);
+            let picked = match is {
                 Is::Pick(small, xsmall) => Some(if density as i32 >= tokens::DENSE { xsmall } else { small }),
                 _ => None,
             };
             if let Some(v) = picked.and_then(|p| self.named[p as usize]).or(self.named[t as usize]).or(self.general[t as usize]) {
                 return v;
             }
-            t = match TABLE[t as usize].2 {
+            t = match is {
                 Is::Built => return if t == T::Density { self.steps } else { i32::from(self.smooth) },
                 Is::As(other) => other,
                 Is::Pick(small, _) => picked.unwrap_or(small),
@@ -188,6 +230,11 @@ impl Material {
                 Is::Steps(v) => return v[density],
             };
         }
+    }
+
+    /// Where a token takes its value from, before the app changes anything.
+    fn is(&self, t: T) -> Is {
+        expressive::own(t).filter(|_| self.expressive).unwrap_or(TABLE[t as usize].2)
     }
 
     /// The colour of a token.
@@ -295,18 +342,20 @@ impl Material {
         out.max(if ringed && focused { self.number(T::FocusOuter) + self.number(T::FocusThickness) } else { 0 })
     }
 
-    fn paint(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef], press: Option<&Ink>) {
+    fn paint(&self, t: &mut dyn Target, part: Part, r: Rect, m: &Moving<'_>, colors: &[ColorRef]) {
         if is_empty(r) {
             return;
         }
+        let state = m.state();
         let old = t.clip();
         // it also holds the handles and glyphs of rectangles too small for them
         let clip = intersect(old, inset(r, -self.dp(self.outside(part, state.has(State::FOCUSED)))));
         if !is_empty(clip) {
             t.set_clip(clip);
             match part {
-                Part::Common(part) => self.common(t, part, r, state, colors, press),
-                _ => self.chrome(t, part, r, state, colors, press),
+                Part::Common(part) if self.expressive && self.express(t, part, r, m) => {}
+                Part::Common(part) => self.common(t, part, r, m, colors),
+                _ => self.chrome(t, part, r, m, colors),
             }
             t.set_clip(old);
         }
@@ -315,7 +364,7 @@ impl Material {
 
 impl Theme for Material {
     fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
-        self.paint(t, part, r, state, colors, None);
+        self.paint(t, part, r, &Moving { fade: Fade::rest(state), inks: &[] }, colors);
         Drawn::Done
     }
 
@@ -386,6 +435,9 @@ impl Style for Material {
     }
 
     fn set_token(&mut self, name: &str, value: Option<Value>) -> bool {
+        if let Some(token) = Token::parse(name).filter(|t| t.is_motion()) {
+            return self.tune.set(token, value);
+        }
         let one;
         let (targets, general): (&[T], bool) = match (tokens::find(name), Token::parse(name)) {
             (Some(t), _) => {
@@ -407,6 +459,9 @@ impl Style for Material {
     }
 
     fn token(&self, name: &str) -> Option<Value> {
+        if let Some(token) = Token::parse(name).filter(|t| t.is_motion()) {
+            return Some(Value::Motion(self.tune.motion(token)));
+        }
         let t = tokens::find(name).or_else(|| tokens::same(Token::parse(name)?).first().copied())?;
         Some(tokens::show(t, self.number(t)))
     }
@@ -459,15 +514,38 @@ impl Style for Material {
         }
     }
 
-    fn draw_ink(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, ink: &Ink) -> InkStep {
-        let step = self.step(ink);
-        // the last frame is the one that stays: exactly what `draw` paints
-        self.paint(t, part, r, state, &self.colors, (step != InkStep::Done).then_some(ink));
-        step
+    fn ink_step(&self, _: Part, r: Rect, ink: &Ink) -> InkStep {
+        self.step(r, ink)
+    }
+
+    fn draw_ink(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, inks: &[Ink]) {
+        self.paint(t, part, r, &Moving { fade: Fade::rest(state), inks }, &self.colors);
+    }
+
+    fn draw_moving(&self, t: &mut dyn Target, part: Part, r: Rect, moving: &Moving<'_>) {
+        self.paint(t, part, r, moving, &self.colors);
+    }
+
+    fn label_moving(&self, part: Part, fade: &Fade, colors: &[ColorRef]) -> Label {
+        Label { color: colorref(self.ink_of(part, fade, colors)), emboss: None }
+    }
+
+    fn moves(&self, change: Change) -> Option<Move> {
+        self.motion(change)
+    }
+
+    fn passage(&self, part: Part, on: bool) -> Passage {
+        self.layer_passage(part, on)
+    }
+
+    fn slides(&self, mark: Mark) -> bool {
+        // the others of Material do not travel: each pill grows in its place
+        mark == Mark::Tab
     }
 
     fn draws(&self, part: Common) -> bool {
-        !matches!(part, Common::MenuTitle | Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
+        // progress in waves and the loading indicator are of Expressive
+        (self.expressive || !part.is_rare()) && !matches!(part, Common::MenuTitle | Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame | Common::Mark(Mark::Segment | Mark::Side | Mark::Rail | Mark::Navigation))
     }
 
     fn spill(&self) -> i32 {
@@ -483,7 +561,16 @@ impl Style for Material {
     }
 
     fn name(&self) -> &'static str {
-        if self.number(T::Density) == 0 { "Material" } else { "Material dense" }
+        match (self.expressive, self.number(T::Density) != 0) {
+            (false, false) => "Material",
+            (false, true) => "Material dense",
+            (true, false) => "Material Expressive",
+            (true, true) => "Material Expressive dense",
+        }
+    }
+
+    fn waves(&self) -> Option<(u16, u16)> {
+        self.expressive.then_some(expressive::WAVES)
     }
 
     fn dark(&self) -> bool {

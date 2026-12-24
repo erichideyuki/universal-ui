@@ -4,12 +4,24 @@
 //! memory, and what is kept is how much of each pixel it covers. The technique
 //! is that of `poc/janela` (`src/win32.rs`). One glyph per character: no
 //! shaping and no kerning. Advances are whole pixels, as GDI gives them.
+//!
+//! It works from Windows 95 on, where the wide functions that make and describe
+//! a font only fail, and those that measure and draw a text work
+//! (`poc/w95/README.md`). It needs no standard library.
 
 #![cfg(windows)]
+#![cfg_attr(not(test), no_std)]
 #![warn(missing_docs)]
 
-use std::collections::HashMap;
-use std::ptr::null_mut;
+extern crate alloc;
+
+use alloc::borrow::ToOwned;
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::ptr::null_mut;
 
 use uui_scene::{Mask, MaskDepth};
 use uui_text::{FontId, FontMetrics, FontSpec, Rgb, Smoothing, Target, Text, TextEngine};
@@ -63,7 +75,11 @@ struct Font {
     /// Room on both sides, for what a glyph paints outside its advance.
     margin: i32,
     metrics: FontMetrics,
-    glyphs: HashMap<char, Glyph>,
+    glyphs: Vec<Glyph>,
+    /// Where in `glyphs` each character is, plus one: those of ASCII, most of
+    /// what is measured, without a search; and the others.
+    quick: [u32; 128],
+    others: BTreeMap<char, u32>,
 }
 
 /// The engine.
@@ -99,26 +115,22 @@ impl Font {
             // with the substitute the system chooses
             let mut names = faces.iter();
             while let Some(face) = names.next() {
-                let name = wide(face);
-                if name.len() > 32 {
+                // the longest name a font may have, with the zero
+                if face.encode_utf16().count() > 31 {
                     continue;
                 }
-                font = CreateFontW(ask.height, 0, 0, 0, ask.weight, ask.italic.into(), ask.underline.into(), ask.strike.into(), 1, 0, 0, quality, 0x20 | if ask.fixed_pitch { 1 } else { 2 }, name.as_ptr());
+                font = create_font(face, ask, quality);
                 let previous = SelectObject(dc, font);
                 if old_font == 0 {
                     old_font = previous;
                 }
-                let mut got = [0u16; 32];
-                let len = GetTextFaceW(dc, 32, got.as_mut_ptr());
-                let got = String::from_utf16_lossy(&got[..(len.max(1) - 1) as usize]);
-                if got.eq_ignore_ascii_case(face) || names.len() == 0 {
+                if text_face(dc).eq_ignore_ascii_case(face) || names.len() == 0 {
                     break;
                 }
                 SelectObject(dc, old_font);
                 DeleteObject(font);
             }
-            let mut tm = [0i32; 16];
-            GetTextMetricsW(dc, &mut tm);
+            let tm = text_metrics(dc);
             let margin = tm[0].max(1);
             let cell = (tm[6].max(tm[0]) + 2 * margin, tm[0].max(1));
             let mut pixels = null_mut();
@@ -136,7 +148,7 @@ impl Font {
                 max_width: tm[6],
                 cap64: 0,
             };
-            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, margin, metrics, glyphs: HashMap::new() };
+            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, margin, metrics, glyphs: Vec::new(), quick: [0; 128], others: BTreeMap::new() };
             f.metrics.cap64 = f.rasterize('H').height * 64;
             // Unicode has no character with this number
             f.none = Some(f.rasterize('\u{FFFF}')).filter(|g| !g.bits.is_empty());
@@ -145,11 +157,15 @@ impl Font {
     }
 
     fn glyph(&mut self, c: char) -> &Glyph {
-        if !self.glyphs.contains_key(&c) {
+        let quick = c as usize;
+        let mut at = if quick < 128 { self.quick[quick] } else { self.others.get(&c).copied().unwrap_or(0) };
+        if at == 0 {
             let g = self.own(c).unwrap_or_else(|| self.elsewhere(c).unwrap_or_else(|| self.rasterize(c)));
-            self.glyphs.insert(c, g);
+            self.glyphs.push(g);
+            at = self.glyphs.len() as u32;
+            if quick < 128 { self.quick[quick] = at } else { _ = self.others.insert(c, at) }
         }
-        &self.glyphs[&c]
+        &self.glyphs[at as usize - 1]
     }
 
     /// The glyph of this font, when it has one.
@@ -163,7 +179,7 @@ impl Font {
     /// The glyph of the first of the other faces that has it.
     fn elsewhere(&mut self, c: char) -> Option<Glyph> {
         if self.next.is_none() && !self.faces.is_empty() {
-            self.next = Some(Box::new(Font::new(std::mem::take(&mut self.faces), self.ask.clone())));
+            self.next = Some(Box::new(Font::new(core::mem::take(&mut self.faces), self.ask.clone())));
         }
         let next = self.next.as_mut()?;
         next.own(c).or_else(|| next.elsewhere(c))
@@ -172,25 +188,34 @@ impl Font {
     fn rasterize(&self, c: char) -> Glyph {
         let mut units = [0u16; 2];
         let text = c.encode_utf16(&mut units);
-        let (w, h) = self.cell;
+        let (stride, h) = self.cell;
         let mut size = [0i32; 2];
-        let mut cover = vec![0u32; (w * h) as usize];
         if self.pixels.is_null() {
             return Glyph { left: 0, top: 0, width: 0, height: 0, advance: 0, bits: Vec::new() };
         }
-        // SAFETY: the bitmap has `w * h` pixels, and GDI is done with them
-        // before they are read: `GetTextExtentPoint32W` and the flush below.
+        // SAFETY: a text as long as told.
+        unsafe { GetTextExtentPoint32W(self.dc, text.as_ptr(), text.len() as i32, &mut size) };
+        // only what this character reaches is cleared and read
+        let w = (size[0].max(0) + 2 * self.margin).min(stride);
+        let mut cover = vec![0u32; (w * h) as usize];
+        // SAFETY: the bitmap has `stride * h` pixels, and GDI is done with them
+        // before they are read, by the flush.
         unsafe {
-            GetTextExtentPoint32W(self.dc, text.as_ptr(), text.len() as i32, &mut size);
+            let pixels = |y: i32| core::slice::from_raw_parts_mut(self.pixels.add((y * stride) as usize), w as usize);
             // smoothing is not the same with black on white and white on black:
             // the average of the two
             for (paper, ink) in [(0x00FF_FFFF, 0), (0, 0x00FF_FFFF)] {
-                std::slice::from_raw_parts_mut(self.pixels, (w * h) as usize).fill(paper);
+                (0..h).for_each(|y| pixels(y).fill(paper));
                 SetTextColor(self.dc, ink);
                 TextOutW(self.dc, self.margin, 0, text.as_ptr(), text.len() as i32);
                 GdiFlush();
-                for (sum, p) in cover.iter_mut().zip(std::slice::from_raw_parts(self.pixels, (w * h) as usize)) {
-                    *sum += [*p >> 16, *p >> 8, *p].iter().map(|v| (v & 0xFF).abs_diff(paper & 0xFF)).sum::<u32>();
+                for (y, row) in (0..h).zip(cover.chunks_mut(w as usize)) {
+                    for (sum, p) in row.iter_mut().zip(pixels(y)) {
+                        // most of a cell is paper
+                        if *p & 0x00FF_FFFF != paper {
+                            *sum += [*p >> 16, *p >> 8, *p].iter().map(|v| (v & 0xFF).abs_diff(paper & 0xFF)).sum::<u32>();
+                        }
+                    }
                 }
             }
         }
@@ -297,6 +322,28 @@ impl TextEngine for Gdi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_functions_of_windows_95_make_the_same_font() {
+        let ask = Ask { height: -14, weight: 700, italic: true, underline: false, strike: false, fixed_pitch: false, smooth: true };
+        // SAFETY: objects made here and given back.
+        unsafe {
+            let dc = CreateCompatibleDC(0);
+            let mut seen = Vec::new();
+            for font in [create_font("Tahoma", &ask, SMOOTH), create_font_a("Tahoma", &ask, SMOOTH)] {
+                assert!(font != 0);
+                let old = SelectObject(dc, font);
+                assert_eq!(text_face(dc), text_face_a(dc));
+                assert_eq!(text_metrics(dc)[..11], text_metrics_a(dc)[..11]);
+                seen.push((text_face(dc), text_metrics(dc)[..11].to_vec()));
+                SelectObject(dc, old);
+                DeleteObject(font);
+            }
+            DeleteDC(dc);
+            assert_eq!(seen[0], seen[1]);
+            assert_eq!(seen[0].0, "Tahoma");
+        }
+    }
 
     fn font(face: &str, height: i32, smooth: bool) -> Font {
         let faces = [face, "Microsoft Sans Serif", "Segoe UI", "MS Shell Dlg"].map(String::from).to_vec();

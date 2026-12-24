@@ -12,7 +12,7 @@ use uui_controls::{Icon, draw_icon};
 use uui_core::shape::{intersect, is_empty};
 use uui_core::*;
 
-use crate::kept::{Kept, lined, painted, place, repaint};
+use crate::kept::{Kept, cut, leave, lined, place, repaint};
 
 /// A command of a group.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,37 +186,35 @@ impl TaskPane {
     /// closes.
     fn show(&mut self, cx: &mut EventCx<'_>, k: usize) {
         let now = self.places(cx.env, cx.rect);
-        if let Some(l) = now.lines.get(k)
-            && self.bar.show(cx.rect, now.content, l.span.0, l.span.1)
-        {
-            self.places.clear();
-            cx.redraw();
+        if let Some(l) = now.lines.get(k) {
+            let before = self.bar;
+            if self.bar.show(cx.rect, now.content, l.span.0, l.span.1) {
+                self.scrolled(cx, &now, &before);
+            }
         }
+    }
+
+    /// The bar scrolled the lines from where they are in `places`: none is lit until the pointer is told again.
+    fn scrolled(&mut self, cx: &mut EventCx<'_>, places: &Places, before: &ScrollBar) {
+        let (r, content) = (cx.rect, places.content);
+        let area = [r[0], r[1], r[2] - self.bar.thickness(cx.env, r, content), r[3]];
+        if let Some(k) = self.track.hot.take() {
+            leave(cx, place(&places.rects, k), area);
+        }
+        self.places.clear();
+        self.bar.jumped(cx, before.offset(r, content), r, content, area);
     }
 
     fn name_of(&self, l: Line) -> &str {
         let g = &self.groups[l.group];
         l.item.map_or(&g.title, |i| &g.items[i].label)
     }
-}
 
-impl Widget for TaskPane {
-    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        (cx.size(Size::SideBar).min(max.0), self.lines(cx.env).1.min(max.1))
-    }
-
-    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
-        self.places.clear();
-        self.places(cx.env, r);
-    }
-
-    fn paint(&self, cx: &mut Paint<'_>) {
-        let r = cx.rect;
+    fn paint_lines(&self, cx: &mut Paint<'_>, Places { lines, rects, .. }: &Places) {
         let still = cx.state.at_rest();
-        cx.common(Common::TaskPane, r, still);
-        let Places { lines, rects, content } = &*self.places(cx.env, r);
         let old = cx.target.clip();
-        cx.target.set_clip(intersect(old, r));
+        let clip = intersect(old, cx.rect);
+        cx.target.set_clip(clip);
         let (gap, side) = (cx.size(Size::Gap), cx.size(Size::Icon));
         // the bodies go first, each behind the lines of its group
         for (k, l) in lines.iter().enumerate() {
@@ -226,7 +224,7 @@ impl Widget for TaskPane {
             }
         }
         for (k, (l, &q)) in lines.iter().zip(rects).enumerate() {
-            if !painted(cx, q) {
+            if !cut(cx, q, clip) {
                 continue;
             }
             let state = self.track.state(cx.state, still, k).when(cx.state.has(State::FOCUSED) && self.active == k, State::FOCUSED);
@@ -264,15 +262,38 @@ impl Widget for TaskPane {
             }
         }
         cx.target.set_clip(old);
-        self.bar.paint(cx, r, *content);
+    }
+}
+
+impl Widget for TaskPane {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        (cx.size(Size::SideBar).min(max.0), self.lines(cx.env).1.min(max.1))
+    }
+
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        self.places.clear();
+        self.places(cx.env, r);
+    }
+
+    fn paint(&self, cx: &mut Paint<'_>) {
+        let r = cx.rect;
+        let still = cx.state.at_rest();
+        cx.common(Common::TaskPane, r, still);
+        let places = self.places(cx.env, r);
+        cx.in_scroll(|cx| self.paint_lines(cx, &places));
+        self.bar.paint(cx, r, places.content);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let Places { lines, rects, content } = &*self.places(cx.env, cx.rect);
+        let places = self.places(cx.env, cx.rect);
+        let Places { lines, rects, content } = &*places;
         self.bar.follow(cx, cx.rect, *content, event);
+        let before = self.bar;
         if let Some(used) = self.bar.event(cx.env, cx.rect, *content, event) {
-            self.places.clear();
-            cx.redraw();
+            // a wheel at the limit moves nothing
+            if used {
+                self.scrolled(cx, &places, &before);
+            }
             return used;
         }
         let visible: Vec<Rect> = rects.iter().map(|q| intersect(*q, cx.rect)).collect();

@@ -45,17 +45,21 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | natural length of slider and progress bar | 160 |
 | default PageUp/PageDown of a slider | a tenth of the range |
 | a press on the slider track jumps to that value | |
-| switch slide, frame interval | 120 ms, 16 ms |
-| busy phase | one step each 8 ms |
-| progress ring side; ring without theme drawing | `Size::IconButton`; a bar |
+| moment at which busy progress stands still, with less motion (`STILL`) | 600 ms |
+| progress ring side; ring without theme drawing | `Size::ProgressRing`; a bar |
+| loading indicator without theme drawing | the busy ring |
 | Badge: dot side, side padding, height; the dot takes the room of a small line and is in its middle | `Size::Gap`, `Size::Gap / 2` each side, small line |
 | a control is never lower than its line of text | |
 | Divider thickness of the rectangle; length of a vertical one | `Size::MenuSeparator`; `Size::Button` |
 | vertical divider told to the theme by the shape of the rectangle | |
 | Avatar painted as a tonal icon button; initials of first and last word; side | `Size::IconButton` |
 | side of the icon in a button; in an icon button and a floating button | `Size::ButtonIcon`; `Size::Icon` |
+- Movement (2026-12-23): the slider asks for its value with `Animation::Selection` after a click or a key, and is with the pointer in a drag. The arrow of
+  something that folds goes from one drawing to the other point by point (`draw_turning`): a quarter of a turn from right to down, and over from down to up. Of a
+  branch higher than the view only as much as fits in it counts for the time (`Fold::shown`). All ours; how long it takes is of the theme.
 
 ## Prior knowledge, to be replaced
 
 None known.
+- An item that was under the pointer in a press is not after it goes up somewhere else (`Track`, 2026-12-24, ours).
 - `RadioGroup` moves the places it noted when the tree moves the group without arranging it again (2026-12-23, ours).

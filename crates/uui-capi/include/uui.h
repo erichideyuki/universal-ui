@@ -91,6 +91,7 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 #define UUI_KIND_COLUMN 39u /* PAD, GAP */
 #define UUI_KIND_ROW 40u /* PAD, GAP */
 #define UUI_KIND_SLOT 41u /* WIDTH, HEIGHT: room for content of the host, whose place uui_rect tells */
+#define UUI_KIND_LOADING_INDICATOR 42u /* busy until it has a VALUE in thousandths; BUSY, VARIANT 1 is on a container, WIDTH. Only Material 3 Expressive has a drawing for it: the others show their busy ring */
 
 /* ----- properties: texts ----- */
 
@@ -159,7 +160,7 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 #define UUI_SURFACE_BACKGROUND 104u /* 0x00RRGGBB behind the components; -1 is that of the theme */
 #define UUI_SURFACE_ACTIVE 105u /* the window around is the active one */
 #define UUI_SURFACE_INSET 106u /* margin around the components, for focus rings and shadows */
-#define UUI_SURFACE_MOTION 107u
+#define UUI_SURFACE_MOTION 107u /* whether things move: 0 no, 1 yes, 2 as the system says (the default) */
 #define UUI_SURFACE_POPUP_OPEN 108u /* read only */
 
 /* ----- flags of an item ----- */
@@ -231,6 +232,9 @@ int32_t __cdecl uui_get_int(UuiSurface surface, UuiComponent component, uint32_t
 int32_t __cdecl uui_set_text(UuiSurface surface, UuiComponent component, uint32_t property, const uint16_t *text, int32_t length);
 int32_t __cdecl uui_get_text(UuiSurface surface, UuiComponent component, uint32_t property, uint16_t *text, int32_t room);
 /* A token of docs/tokens.md: "12px", "#6750A4", "500"; null gives the theme's value back. 1 when a theme in use has it. */
+/* The sorts of movement are tokens too, each "auto", "on" or "off", in every theme: "uui.motion.ripple", ".state", ".toggle",
+   ".selection", ".shape", ".open", ".expand", ".label", ".progress", ".scroll", ".caret". Auto follows UUI_SURFACE_MOTION, which
+   is "uui.motion". They stay when the theme changes. */
 int32_t __cdecl uui_set_token(UuiSurface surface, const uint16_t *name, const uint16_t *value);
 
 /* Size it wants, in display pixels: width, height. A limit of 0 is none. */

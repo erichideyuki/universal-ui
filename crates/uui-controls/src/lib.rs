@@ -22,6 +22,7 @@ mod icon;
 mod item;
 pub mod items;
 mod label;
+mod loading;
 mod range;
 mod toggle;
 
@@ -30,5 +31,6 @@ pub use deco::{Avatar, Badge, Divider};
 pub use icon::*;
 pub use item::ListItem;
 pub use label::Label;
+pub use loading::LoadingIndicator;
 pub use range::{Progress, Slider};
 pub use toggle::{CheckBox, RadioGroup, Switch};

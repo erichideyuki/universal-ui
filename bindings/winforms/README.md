@@ -31,6 +31,8 @@ Controls.Add(save);
 
 - Themes: `UniversalTheme.Names`. A control may have its own `Theme`, `Dark` and `Accent`. `SetToken` changes a token
   (`docs/tokens.md`).
+- `UniversalTheme.Motion` is `Auto` (as Windows says), `On` or `Off`. Each sort of movement can be set alone, whatever `Motion` is:
+  `theme.SetToken("uui.motion.ripple", "off")`. The list is in `docs/motion.md`.
 - `AutoHeight`, on by default in fields and buttons, makes the height follow the theme.
 - `UniversalCard`, `UniversalGroupBox`, `UniversalExpander` and `UniversalTabControl` take ordinary controls.
 - A closed `UniversalExpander` is as high as its title. `ExpandedHeight` is the height it opens with.

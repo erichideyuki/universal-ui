@@ -7,7 +7,7 @@ without writing a theme. The Tokens page of `docs/site` lists the ones of each t
 
 | names | where they exist | example |
 |---|---|---|
-| `uui.size.*`, `uui.corner.*`, `uui.color.*`, `uui.text.<role>.{size,line,weight}`, `uui.effect.*` | every theme | `uui.size.button` |
+| `uui.size.*`, `uui.corner.*`, `uui.color.*`, `uui.text.<role>.{size,line,weight}`, `uui.effect.*`, `uui.motion`, `uui.motion.*` | every theme | `uui.size.button` |
 | `md.ref.*` (reference), `md.sys.*` (role), `md.comp.*` (component) | the Material theme, with the names and values Material publishes (version 42.1.24) | `md.sys.color.primary` |
 | `md.density`, `md.ripple.*` | the Material theme; the names are ours | `md.density` |
 
@@ -24,6 +24,7 @@ without writing a theme. The Tokens page of `docs/site` lists the ones of each t
 | colour | `#6750A4` or `#abc` |
 | number: a weight, a time in milliseconds, a step, on (1) or off (0) | `500` |
 | share | `8%` or `0.08` |
+| whether something moves | `auto`, `on` or `off` |
 
 A name the theme does not have, or a value of another kind, is refused and changes nothing. The theme converts
 measures to display pixels, so a token never has to know the scale.
@@ -35,7 +36,7 @@ ui.set_token("uui.size.button", Some(Value::Px(34)));
 ui.set_token("uui.size.button", None); // back to the value of the theme
 ```
 
-A new theme starts without changes: a host that keeps its tokens sets them again. `Style::token` reads one, and `Style::own_tokens` lists the names a theme has besides the `uui.*` ones. Tokens are
+A new theme starts without changes: a host that keeps its tokens sets them again. Those of movement stay by themselves: they are of the user and not of the look ([`motion.md`](motion.md)). `Style::token` reads one, and `Style::own_tokens` lists the names a theme has besides the `uui.*` ones. Tokens are
 resolved when something changes, never while painting.
 
 ## On the web
@@ -53,13 +54,23 @@ changes a class at run time has to ask for them to be read again; there is no pu
 
 - **`md.density`**, 0 to 3: each step takes 4 px of height from fields, menus and rows. Text, icons and corners stay.
   Material is 0 and Material dense is 2.
+- **Material 3 Expressive** is an option beside the density (`Material::expressive`), not a token: it gives other values to some thirty tokens, by the names in this
+  table, and draws a few things in its own way. The presets `material`, `material-dense`, `material-expressive` and `material-expressive-dense` are the four combinations.
+  `md.comp.progress-indicator.linear.active-indicator.wave.amplitude` at 0 makes its bars straight, and
+  `md.comp.progress-indicator.circular.active-indicator.wave.amplitude` (in thousandths of a pixel) its rings.
 - **Buttons do not shrink by steps.** They only change which published size is the default one: `small` (40), or
   `xsmall` (32) from step 2 on, with the padding, gap and icon Material publishes for it. `uui.size.button` changes the
   button in use, whichever it is; `md.comp.button.small.*` and `md.comp.button.xsmall.*` (and those of `icon-button`)
   change one size.
 - **`uui.effect.ripple`**: 0 leaves a flat pressed layer, for weak hardware. The times of the ripple are
-  `md.ripple.{grow,fade-in,least,fade-out}.duration`.
+  `md.ripple.{grow,fade-out}.duration`, with `md.ripple.opacity` and `md.ripple.softness`, the width of its soft edge.
+  Each press has a ripple of its own, up to six at a time.
 - **`uui.effect.shadow`** and **`uui.effect.smooth`**: 0 drops the shadows, and cuts the corners hard.
+
+- **`uui.motion`** and **`uui.motion.*`**: what moves, all of it or one sort: [`motion.md`](motion.md).
+- **`md.sys.motion.*`** say how fast in Material: `duration.{short,medium,long,extra-long}{1..4}`, in milliseconds, and
+  `spring.{fast,default,slow}.{spatial,effects}.{damping,stiffness}`. A damping ratio is a share: `0.9`, and `1.0` for one that never swings (a plain `1`
+  is one thousandth). `md.ripple.hover.duration` is how long the layer of the pointer takes.
 
 ## The `uui.*` tokens
 
@@ -93,6 +104,8 @@ The same texts are on the Tokens page, which also shows the values of each theme
 | `uui.size.slider-thumb-height` | Height of a slider thumb |
 | `uui.size.slider-track` | Height of the area of a slider track |
 | `uui.size.progress` | Height of a progress bar |
+| `uui.size.progress-ring` | Side of a progress ring |
+| `uui.size.loading` | Side of a loading indicator, with its container |
 | `uui.size.tab` | Height of a tab |
 | `uui.size.tab-pad` | Space on each side of a tab's label |
 | `uui.size.segment` | Height of a segment |
@@ -199,3 +212,15 @@ The same texts are on the Tokens page, which also shows the values of each theme
 | `uui.effect.shadow` | Shadows; 0 is off |
 | `uui.effect.ripple` | The ripple of a press; 0 is off |
 | `uui.effect.smooth` | Smooth corners, in place of hard ones; 0 is off |
+| `uui.motion` | Whether anything moves: on, off, or auto, as the system says |
+| `uui.motion.state` | What the pointer, the keyboard focus, an error or being disabled does to the colours of a control: on, off, or auto, as uui.motion says |
+| `uui.motion.toggle` | The mark of a check box, a radio button or a switch: on, off, or auto, as uui.motion says |
+| `uui.motion.selection` | The mark of what is chosen in a list, a row of tabs or segments, or a navigation: on, off, or auto, as uui.motion says |
+| `uui.motion.ripple` | The ripple of a press: on, off, or auto, as uui.motion says |
+| `uui.motion.shape` | A control that changes its shape or its size: on, off, or auto, as uui.motion says |
+| `uui.motion.open` | Menus, lists, dialogs, side panels, messages and tooltips that open and close: on, off, or auto, as uui.motion says |
+| `uui.motion.expand` | What unfolds in its place: an expander, a branch, a pane, the error of a field: on, off, or auto, as uui.motion says |
+| `uui.motion.label` | A label that floats out of a field, and the like: on, off, or auto, as uui.motion says |
+| `uui.motion.progress` | Progress: the bar that grows and what is busy: on, off, or auto, as uui.motion says |
+| `uui.motion.scroll` | A scroll that glides, and a scroll bar that comes and goes: on, off, or auto, as uui.motion says |
+| `uui.motion.caret` | The blink of a caret: on, off, or auto, as uui.motion says |

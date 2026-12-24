@@ -27,6 +27,7 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | the width of an expander does not change when it opens | |
 | focus that Tab would give to a hidden child opens the panel | |
 | no header-to-header arrow keys (optional in the accordion pattern) | |
+- Movement (2026-12-23): the body is laid out whole and uncovered from the top. While it closes it takes no pointer and no focus and is not told. Ours.
 
 ## Prior knowledge, to be replaced
 

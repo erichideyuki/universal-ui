@@ -66,6 +66,20 @@ namespace UniversalUI.WinForms
         public void Increment(int by) { Value = Math.Max(minimum, Math.Min(maximum, value + by)); }
     }
 
+    [ToolboxBitmap(typeof(ProgressBar)), DefaultProperty("Busy"), Description("The mark of a short wait: a shape that changes in Material 3 Expressive, and a ring in the other themes.")]
+    public class UniversalLoadingIndicator : UniversalStatic
+    {
+        int value;
+        public UniversalLoadingIndicator() : base(Kind.LoadingIndicator) { Set(Prop.Busy, true); Set(Prop.Value, 0); }
+        protected override Size DefaultSize { get { return new Size(48, 48); } }
+        [DefaultValue(true), Category("Behavior"), Description("Working. Without it, it shows the value: how far a list was pulled to be read again.")]
+        public bool Busy { get { return GetBool(Prop.Busy); } set { Set(Prop.Busy, value); } }
+        [DefaultValue(0), Category("Behavior"), Bindable(true), Description("From 0 to 100.")]
+        public int Value { get { return value; } set { if (value < 0 || value > 100) throw new ArgumentOutOfRangeException("value"); this.value = value; Set(Prop.Value, value * 10); } }
+        [DefaultValue(false), Category("Appearance"), Description("On a container of its own, to stand out from what is below it.")]
+        public bool Contained { get { return GetBool(Prop.Variant); } set { Set(Prop.Variant, value); } }
+    }
+
     [ToolboxBitmap(typeof(Label)), Description("Small mark with a count; without a text, a dot.")]
     public class UniversalBadge : UniversalStatic
     {

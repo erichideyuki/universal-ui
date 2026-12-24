@@ -12,8 +12,9 @@ const THEME_PAGES = [
   { id: 'xp-like', title: 'XP-like', text: ['Most dimensions follow the original: a button of 75 by 23, a tab of 20, a slider thumb of 11 by 22. The others come from the controls of the same version that Windows still has, or are ours. The drawing, the colours and the icons are ours; docs/tema-xp-like.md has every measure and where it comes from.', 'The modern mode is the default. The era mode uses flat bands and hard corners, for old hardware. In the browser its text is smoothed all the same.'], show: [['window', 'xp-like'], ['window', 'xp-like-era'], ['settings', 'xp-like'], ['window_editor', 'xp-like']] },
   { id: '7-like', title: '7-like', text: ['Most dimensions follow the published ones of the original, which was not measured here; the others, such as the heights of rows and menus, are ours. The drawing is ours too. docs/tema-7-like.md has every measure and where it comes from.', 'The glass frame has levels. These examples show the translucent, the opaque and the plain ones; the blurred one needs a GPU renderer, which does not exist yet.'], show: [['window', '7-like'], ['window', '7-like-opaque'], ['window', '7-like-plain'], ['settings', '7-like'], ['window_notes', '7-like']] },
   { id: 'macos', title: 'macOS-like', text: ['The three windows show how an app declares its screen. In Notes the panes are flat, with a line between them; the editor has an inspector that can be hidden; the last one puts the contents in cards, as Material does.', 'The arrangement belongs to the app: Material and the Windows themes give the same panes, with their own drawing. The window buttons belong to the frame.', 'The accents and most colours are still written from memory of the original and are to be replaced. A few measures and the colours of the window buttons come from screenshots and from measurements published by developers; whether they may stay is an open decision (P13). The text sizes are the published ones, and the rest is our own.'], show: [['window_notes', 'macos'], ['window_notes', 'macos', { dark: true }], ['window_editor', 'macos'], ['window_editor', 'macos', { dark: true }], ['window_cards', 'macos'], ['window_cards', 'macos', { dark: true }], ['settings', 'macos']] },
-  { id: 'material', title: 'Material', text: ['The names and values follow the published tokens of Material 3 (42.1.24), and an app changes them by the same names (see Tokens). The purple scheme is the published one; the others are computed from their seed. What Material has no token for is ours, under uui.*. Dense is the same theme with two steps of density: rows, menus and fields lose 8 px of height, and the default button is the published xsmall one (32) in place of the small one (40).', 'A press spreads from where the pointer is. With reduced motion only the pressed colour shows.'], show: [['settings', 'material'], ['settings', 'material-dense'], ['buttons', 'material'], ['menus', 'material'], ['menus', 'material-dense'], ['window_notes', 'material'], ['window_cards', 'material'], ['settings', 'material-dense', { dark: true }]] },
-  { id: 'winui', title: 'WinUI 3', text: ['Ported from the XAML of WinUI 3 (MIT, release 2.7.2): colours, measures and states come from there. The colours stay translucent, so a control is right over any surface.', 'The window background is the solid colour that WinUI falls back to; the translucent materials (Mica and acrylic) and the animations between states are not here yet.'], show: [['settings', 'winui'], ['settings', 'winui', { dark: true }], ['window_notes', 'winui'], ['window_files', 'winui'], ['window_cards', 'winui', { dark: true }], ['buttons', 'winui'], ['menus', 'winui'], ['dialogs', 'winui']] },
+  { id: 'material', title: 'Material', text: ['The names and values follow the published tokens of Material 3 (42.1.24), and an app changes them by the same names (see Tokens). The purple scheme is the published one; the others are computed from their seed. What Material has no token for is ours, under uui.*. Dense is the same theme with two steps of density: rows, menus and fields lose 8 px of height, and the default button is the published xsmall one (32) in place of the small one (40).', 'A press spreads from where the pointer is, the line under a tab stretches on its way to another, the label of a field floats to its border, and menus and dialogs fade and grow from where they open. The springs, times and curves follow what Material and its own libraries publish. Motion, above, follows the system or the browser, or turns all of it on or off; each sort has a token too (see Motion). Without it only the pressed colour of a press shows.'], show: [['settings', 'material'], ['settings', 'material-dense'], ['buttons', 'material'], ['menus', 'material'], ['menus', 'material-dense'], ['window_notes', 'material'], ['window_cards', 'material'], ['settings', 'material-dense', { dark: true }]] },
+  { id: 'material-expressive', title: 'Material Expressive', text: ['The same theme with one option more: springs that go past the end, corners that answer to a press, connected buttons, the newer menus, progress in waves and the loading indicator. The values are the published ones, and the shapes of the loading indicator are ported from androidx (Apache-2.0). It goes with dense, as Material does.', 'A bar with a value moves too, while it is a wave. With reduced motion the waves and the loading indicator stand still.'], show: [['loading', 'material-expressive'], ['progress', 'material-expressive'], ['buttons', 'material-expressive'], ['chips', 'material-expressive'], ['menus', 'material-expressive'], ['settings', 'material-expressive'], ['settings', 'material-expressive-dense', { dark: true }], ['window_notes', 'material-expressive']] },
+  { id: 'winui', title: 'WinUI 3', text: ['Ported from the XAML of WinUI 3 (MIT, release 2.7.2): colours, measures and states come from there. The colours stay translucent, so a control is right over any surface.', 'The window background is the solid colour that WinUI falls back to; the translucent materials (Mica and acrylic) are not here yet.', 'The times and curves come from the same sources: the mark of a side bar stretches from one item to the other, an expander unfolds under its header, and a scroll by the wheel glides. What WinUI changes at once, such as the colours of a check box, changes at once here too.'], show: [['settings', 'winui'], ['settings', 'winui', { dark: true }], ['window_notes', 'winui'], ['window_files', 'winui'], ['window_cards', 'winui', { dark: true }], ['buttons', 'winui'], ['menus', 'winui'], ['dialogs', 'winui']] },
   { id: 'ios', title: 'iOS', text: ['Ported from Cupertino, of Flutter (BSD-3): colours, measures and shadows come from there. Corners are continuous curves, a line is one pixel of the display, and a control that is held fades.', 'It is the look before Liquid Glass, which Cupertino does not have. iOS has no window frame, so the one around these examples is ours. In a narrow window each example shows one pane at a time, as on a phone.'], show: [['settings', 'ios'], ['settings', 'ios', { dark: true }], ['window_notes', 'ios'], ['window_files', 'ios'], ['window_cards', 'ios', { dark: true }], ['buttons', 'ios'], ['lists', 'ios'], ['dialogs', 'ios']] },
   { id: 'classic', title: 'Windows classic', text: ['Windows 3.11, 9x and 10/11 looks. 10/11 is one theme, with the common controls that Win32 programs have on both; WinUI is a theme of its own. Its dimensions and colours were read from the controls of a Windows 11 through public functions, and the shapes are drawn by us. Most dimensions of the 9x controls follow the original: they come from the vendor\'s guide and from the version 5 controls that Windows still has, not from a 95 or 98. Most of the measures of 3.11 are still our own.', 'From Windows 7 down the title bar is always separate from the contents. The browser only gives smoothed text, also where the original system did not smooth it.'], show: [['window', 'w311'], ['window', 'w9x'], ['window', 'w10'], ['settings', 'w9x'], ['settings', 'w10'], ['window_notes', 'w10'], ['window_notes', 'w9x']] },
 ];
@@ -21,7 +22,7 @@ const THEME_PAGES = [
 let ex = null; // exports of the engine
 let catalogue = null;
 let open = []; // stages on the page
-const look = { theme: 'xp-like', frame: '', scheme: 0, zoom: 0, dark: false, low: false, tokens: {} }; // tokens: what the panel changed, by theme and name
+const look = { theme: 'xp-like', frame: '', scheme: 0, zoom: 0, dark: false, low: false, tokens: {}, motion: {} }; // tokens: what the panel changed, by theme and name; motion: its tokens, of every theme
 
 // ----- text between the page and the engine -----
 
@@ -33,6 +34,23 @@ const out = (len) => read(ex.uui_out(), len);
 function send(stage, input, ...values) {
   ex.uui_tick(stage.id, performance.now() | 0, !still.matches);
   return ex[input](stage.id, ...values);
+}
+// The engine says which examples are painted in each picture of the browser: they share the time there is, and what
+// moves leaves half of it to the page.
+let beating = 0;
+function beat() {
+  if (!beating && ex.uui_request(performance.now())) beating = requestAnimationFrame(picture);
+}
+function picture() {
+  beating = 0;
+  if (ex.uui_picture(performance.now())) {
+    for (let id = ex.uui_next(); id >= 0; id = ex.uui_next()) {
+      const stage = open.find((s) => s.id === id);
+      if (stage) stage.draw();
+    }
+    ex.uui_end(performance.now());
+  }
+  beat();
 }
 function give(text) {
   const bytes = new TextEncoder().encode(text);
@@ -104,11 +122,31 @@ const text = {
 
 // ----- pixels: the module "page" -----
 
+const TRIES = 48; // steps of a scroll that find out what is faster
 let shown = null; // the canvas that is painting
+let moves = false, slid = false; // whether what scrolls in it is to be moved, and whether something scrolled
+const pad = document.createElement('canvas').getContext('2d'); // what is on its way from one place of a canvas to another
+let padded = 0;
 const strips = {
   // The engine paints a strip at a time in one small buffer, the same for every example: only the canvas has the image.
   put(at, x, y, width, height) {
     shown.putImageData(new ImageData(new Uint8ClampedArray(ex.memory.buffer, at, width * height * 4), width, height), x, y);
+  },
+  // What scrolled is moved in the canvas. Its pixels are opaque and go to whole places, so they stay as they are. They go
+  // through another canvas because one that draws itself is copied whole first: in memory that takes longer than painting.
+  slide(x, y, width, height, dx, dy) {
+    slid = true;
+    if (!moves) return false;
+    const { canvas } = pad;
+    if (canvas.width < width) canvas.width = width;
+    if (canvas.height < height) canvas.height = height;
+    pad.imageSmoothingEnabled = shown.imageSmoothingEnabled = false;
+    pad.globalCompositeOperation = 'copy';
+    pad.drawImage(shown.canvas, x, y, width, height, 0, 0, width, height);
+    shown.drawImage(canvas, 0, 0, width, height, x + dx, y + dy, width, height);
+    clearTimeout(padded);
+    padded = setTimeout(() => { canvas.width = canvas.height = 0; }, 1000); // its memory
+    return true;
   },
 };
 
@@ -229,6 +267,8 @@ class Stage {
     this.el.tabIndex = 0; // until it is made, it is where Tab enters
     this.canvas = this.el.appendChild(document.createElement('canvas'));
     this.canvas.setAttribute('aria-hidden', 'true');
+    // the card may go away, and the image with it
+    this.canvas.addEventListener('contextrestored', () => { if (this.id >= 0) { ex.uui_repaint(this.id); this.wake(); } });
     this.mirror = this.el.appendChild(document.createElement('div'));
     this.mirror.className = 'mirror';
     this.root = { el: this.mirror, rect: [0, 0], role: '' };
@@ -268,13 +308,15 @@ class Stage {
     this.mirror.style.font = cssFont(size, weight, faces);
     for (const node of this.nodes.values()) node.home = null;
     this.lines = '';
+    this.steps = this.lost = 0; // steps of a scroll in this size, and how many times moving lost to painting
     this.wake();
   }
 
   // The tokens of this example: the CSS variables of its element, and over them what the panel changed.
   tokens() {
     const theme = (this.pinned || look).theme;
-    const wanted = Object.assign(variables(this, theme), look.tokens[theme]);
+    // what moves is a choice of the user, and holds in every theme, also in the examples that keep theirs
+    const wanted = Object.assign(variables(this, theme), look.tokens[theme], look.motion);
     const key = JSON.stringify(wanted);
     if (key === this.given) return;
     ex.uui_tokens_reset(this.id);
@@ -289,8 +331,6 @@ class Stage {
     clearTimeout(this.timer);
     clearTimeout(this.telling);
     this.telling = 0;
-    cancelAnimationFrame(this.frame);
-    this.frame = 0;
     if (this.id >= 0) ex.uui_close(this.id);
     this.id = -1;
     this.given = '{}';
@@ -304,16 +344,28 @@ class Stage {
   }
 
   wake() {
-    if (!this.frame && this.seen && this.id >= 0) this.frame = requestAnimationFrame(() => this.draw());
+    if (this.id < 0) return;
+    ex.uui_moves(this.id, 1, this.seen);
+    beat();
   }
 
   draw() {
-    this.frame = 0;
     clearTimeout(this.timer);
     if (this.id < 0) return;
     if (ex.uui_tick(this.id, performance.now() | 0, !still.matches)) {
       shown = this.canvas.getContext('2d');
+      // Moving is faster than painting with the canvas in the card. In memory it depends on the browser and on the size,
+      // and nothing tells where it is: the first steps do one and the other in turns, and the one that wins more often stays.
+      // Not the one with the lowest sum: in Firefox the first moves in the card are slow.
+      moves = this.steps < TRIES ? this.steps % 2 > 0 : this.lost <= 0;
+      slid = false;
+      const start = performance.now();
       ex.uui_paint(this.id);
+      const took = performance.now() - start;
+      if (slid && this.steps++ < TRIES) {
+        if (moves) this.lost += Math.sign(took - this.took);
+        else this.took = took;
+      }
       this.tell();
     }
     const last = out(ex.uui_last(this.id));
@@ -970,6 +1022,9 @@ const meaning = (name) => {
   return meanings.get(name) || '';
 };
 
+// The tokens of movement: words, and not of a theme.
+const MOVES = /^uui\.motion/;
+
 // The list of tokens of the Tokens page; null on the others.
 let panel = null;
 
@@ -982,7 +1037,7 @@ function tokenPanel(main, stage) {
     '<span id="token-count" role="status"></span></div><div class="list" role="group" aria-label="Tokens" tabindex="0"></div>';
   const list = box.lastChild;
   let rows = new Map(), theme = '', frame = 0;
-  const changed = () => look.tokens[theme] || {};
+  const changed = () => Object.assign({}, look.tokens[theme], look.motion);
   const shown = () => Array.from(rows).filter(([, row]) => !row.el.hidden);
 
   const filter = () => {
@@ -993,26 +1048,29 @@ function tokenPanel(main, stage) {
   // One change of the examples for each frame, however fast the input is.
   const apply = () => { frame = frame || requestAnimationFrame(() => { frame = 0; saveLook(); refit(); }); };
   const set = (name, value) => {
-    const own = Object.assign({}, changed());
+    const own = Object.assign({}, MOVES.test(name) ? look.motion : look.tokens[theme]);
     if (value) own[name] = value;
     else delete own[name];
-    look.tokens[theme] = own;
+    if (MOVES.test(name)) look.motion = own;
+    else look.tokens[theme] = own;
+    showMotion();
     apply();
   };
   const make = (name, value) => {
-    const color = value[0] === '#';
+    const color = value[0] === '#', moves = MOVES.test(name);
     const el = document.createElement('div');
-    el.innerHTML = '<code></code><input><span></span><button type="button" title="Reset">&#x21ba;</button><small></small>';
+    el.innerHTML = '<code></code>' + (moves ? '<select><option>auto</option><option>on</option><option>off</option></select>' : '<input>') + '<span></span><button type="button" title="Reset">&#x21ba;</button><small></small>';
     const [code, input, unit, reset, small] = el.children;
     small.textContent = meaning(name);
     code.textContent = code.title = name;
-    input.type = color ? 'color' : 'number';
+    if (!moves) input.type = color ? 'color' : 'number';
     input.setAttribute('aria-label', name);
     const px = /px$|^full$/.test(value) ? 'px' : '';
     input.oninput = () => { if (input.value) set(name, color ? input.value.toUpperCase() : input.value + px); };
+    if (moves) input.oninput = () => set(name, input.value === 'auto' ? '' : input.value);
     reset.setAttribute('aria-label', 'Reset ' + name);
     reset.onclick = () => set(name, '');
-    return { el, input, unit, reset, color, px, about: small.textContent.toLowerCase() };
+    return { el, input, unit, reset, color, moves, px, about: small.textContent.toLowerCase() };
   };
 
   panel = {
@@ -1026,9 +1084,9 @@ function tokenPanel(main, stage) {
         for (const row of rows.values()) list.appendChild(row.el);
       }
       for (const [name, value] of tokens) {
-        const row = rows.get(name), text = row.color ? value.toLowerCase() : String(parseInt(value, 10) || (value === 'full' ? '' : 0));
+        const row = rows.get(name), text = row.moves ? value : row.color ? value.toLowerCase() : String(parseInt(value, 10) || (value === 'full' ? '' : 0));
         if (document.activeElement !== row.input && row.input.value !== text) row.input.value = text;
-        row.input.placeholder = value;
+        if (!row.moves) row.input.placeholder = value;
         row.unit.textContent = row.color ? value : row.px;
         row.reset.hidden = !(name in changed());
       }
@@ -1036,7 +1094,7 @@ function tokenPanel(main, stage) {
     },
   };
   $('token-filter').oninput = $('token-changed').onchange = filter;
-  $('token-reset').onclick = () => { delete look.tokens[theme]; apply(); };
+  $('token-reset').onclick = () => { delete look.tokens[theme]; look.motion = {}; showMotion(); apply(); };
   $('token-copy').onclick = () => {
     const css = tokensOf(stage).filter(([name]) => !rows.get(name).el.hidden).map(([name, value]) => '  ' + variable(name) + ': ' + value + ';\n');
     const done = (text) => { $('token-count').textContent = text; };
@@ -1083,7 +1141,12 @@ function showLook() {
   $('dark').checked = look.dark;
   $('low').checked = look.low;
   $('zoom').value = String(look.zoom);
+  showMotion();
   saveLook();
+}
+
+function showMotion() {
+  $('motion-of-all').value = look.motion['uui.motion'] || '';
 }
 
 function saveLook() {
@@ -1096,7 +1159,7 @@ function loadLook() {
   const now = (id) => (catalogue.themes.some((t) => t.id === id) ? id : /^material/.test(id) ? 'material' : '');
   look.theme = now(look.theme) || catalogue.themes[0].id;
   look.frame = now(look.frame);
-  if (!look.tokens || typeof look.tokens !== 'object') look.tokens = {};
+  for (const key of ['tokens', 'motion']) if (!look[key] || typeof look[key] !== 'object') look[key] = {};
 }
 
 // ----- pages -----
@@ -1237,13 +1300,21 @@ function start() {
   const options = catalogue.themes.map((t) => '<option value="' + t.id + '">' + escape(t.name) + '</option>').join('');
   $('theme').innerHTML = options;
   $('frame').innerHTML = '<option value="">Same as theme</option>' + options;
-  const change = (id, get) => $(id).addEventListener('change', (e) => { look[id] = get(e.target); showLook(); refit(); });
+  const change = (id, get, key = id) => $(id).addEventListener('change', (e) => { look[key] = get(e.target); showLook(); refit(); });
   change('theme', (el) => el.value);
   change('frame', (el) => el.value);
   change('scheme', (el) => Number(el.value));
   change('zoom', (el) => Number(el.value));
   change('dark', (el) => el.checked);
   change('low', (el) => el.checked);
+  change('motion-of-all', (el) => {
+    const own = Object.assign({}, look.motion);
+    if (el.value) own['uui.motion'] = el.value;
+    else delete own['uui.motion'];
+    return own;
+  }, 'motion');
+  // What is busy stands still or goes on at once; the rest is told with the next input.
+  still.addEventListener('change', () => open.forEach((s) => s.wake()));
   // Not when only the height changes: a phone does that to show its keyboard, and a new size closes open lists.
   const room = () => window.innerWidth + ' ' + window.devicePixelRatio;
   let timer = 0, before = room();

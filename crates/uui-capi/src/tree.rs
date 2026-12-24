@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
-use uui_core::{AccessAction, Action, Arrange, ColorRole, Env, Extent, Measure, NodeId, Rect, Rgb, Scale, UNBOUNDED, Ui, Value, Widget};
+use uui_core::{AccessAction, Action, Arrange, ColorRole, Env, Extent, Measure, Motion, NodeId, Rect, Rgb, Scale, UNBOUNDED, Ui, Value, Widget};
 use uui_platform_win32::Content;
 
 use crate::kinds::{self, Entry, KINDS};
@@ -201,7 +201,11 @@ impl Tree {
                     self.ui.activate(value != 0);
                 }
             }
-            MOTION => self.ui.env.motion = value != 0,
+            MOTION => self.ui.set_motion(match value {
+                0 => Motion::Off,
+                1 => Motion::On,
+                _ => Motion::Auto,
+            }),
             _ => return Err(Code::Property),
         }
         Ok(())
@@ -254,7 +258,11 @@ impl Tree {
                 BACKGROUND => color(self.back),
                 INSET => self.inset,
                 ACTIVE => self.ui.env.active.into(),
-                MOTION => self.ui.env.motion.into(),
+                MOTION => match self.ui.env.motion() {
+                    Motion::Off => 0,
+                    Motion::On => 1,
+                    Motion::Auto => 2,
+                },
                 POPUP_OPEN => (self.ui.layer_count() > 0).into(),
                 _ => return Err(Code::Property),
             });

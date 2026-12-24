@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-poc-w95"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Measures the engine on a real Windows 95 (README.md)"
+
+[[bin]]
+name = "w95"
+path = "src/main.rs"
+
+[dependencies]
+uui-controls = { path = "../../crates/uui-controls" }
+uui-core = { path = "../../crates/uui-core" }
+uui-inputs = { path = "../../crates/uui-inputs" }
+uui-lists = { path = "../../crates/uui-lists" }
+uui-navigation = { path = "../../crates/uui-navigation" }
+uui-overlays = { path = "../../crates/uui-overlays" }
+uui-render-soft = { path = "../../crates/uui-render-soft" }
+uui-surfaces = { path = "../../crates/uui-surfaces" }
+uui-text-gdi = { path = "../../crates/uui-text-gdi" }
+uui-theme-era = { path = "../../crates/uui-theme-era" }
+uui-theme-material = { path = "../../crates/uui-theme-material" }
+uui-theme-winui = { path = "../../crates/uui-theme-winui" }
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[workspace]

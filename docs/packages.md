@@ -122,8 +122,8 @@ Second round, with an API still to be reviewed by Eric. Root cargo workspace, no
 | layer | built | not built |
 |---|---|---|
 | foundation | `uui-scene`, `uui-theme`, `uui-text` | |
-| engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple), `uui-render-soft`, `uui-text-web`, `uui-text-gdi` (one glyph for each character, without shaping), `uui-platform-win32` (a tree in a window of a host), `uui-access-win32` (UI Automation and MSAA) | GPU and GDI renderers; text with DirectWrite, on Linux and on macOS, and complex scripts; hosts for X11, Wayland and macOS; accessibility on macOS and Linux, high contrast |
-| themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-winui` (WinUI 3), `uui-theme-ios`, `uui-theme-material` (Material and Material dense, from the published tokens) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
+| engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple, the movement and its settings, and the `Pacer`, which says when a frame is painted: `motion.md`), `uui-render-soft`, `uui-text-web`, `uui-text-gdi` (one glyph for each character, without shaping), `uui-platform-win32` (a tree in a window of a host), `uui-access-win32` (UI Automation and MSAA) | GPU and GDI renderers; text with DirectWrite, on Linux and on macOS, and complex scripts; hosts for X11, Wayland and macOS; accessibility on macOS and Linux, high contrast |
+| themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-winui` (WinUI 3), `uui-theme-ios`, `uui-theme-material` (Material, from the published tokens, with two options: dense and Material 3 Expressive) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
 | components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation`; `uui-view` (boxes styled in the code) | grid, list virtualizer, time and colour pickers |
 | bindings | `uui-capi` (`uui.dll`), `bindings/winforms` | web elements, React, Angular, Vue, Node, Java; the generator |
 | documents, facade | | all |
@@ -181,4 +181,4 @@ To settle in the API review:
 | PK9 | closed on 2026-12-22: the width follows only the display scale, as the bridge measured (w11/01 §2); only the height stretches |
 | PK10 | one light and one dark theme in a unified bar: the frame paints a block of its own colour behind the window buttons; keep it? |
 | PK11 | closed by Eric on 2026-12-22: density only picks the default button, the published `small` (40) or, in dense, `xsmall` (32); Material has no button of 28. Menu rows stay at step -2 (40) |
-| PK12 | ripple at the 10 % of the published pressed state, or stronger? It is a token of the state layer |
+| PK12 | closed by Eric on 2026-12-23: the ripple is that of universal-material, at 20 % (`md.ripple.opacity`), and each press has its own |

@@ -55,8 +55,13 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | Chip: a chosen filter shows a check mark in the place of its icon; padding `Size::Gap`, inner gap half of it | |
 | ChipField: Left at the start walks into the chips; smallest typing room | 60 |
 | SegmentedButton: equal widths; with `multiple`, arrows move and Space toggles; in a single choice, to give the focus to a segment is to choose it | |
+- Movement (2026-12-23): the label goes from the middle of the field to its place with its size in whole pixels, since text is not scaled; the gap in the border
+  opens a quarter faster than the label comes; the placeholder comes, with an opacity, in the last quarter of the way. The line of an error is uncovered from the top; one that goes is
+  not seen going, only its room. The room of the check mark of a filter grows from the start. All ours.
 
 ## Prior knowledge, to be replaced
 
 None known.
+- A text area that scrolls moves its lines with their pixels (2026-12-24, ours). For that a line looks the same wherever it is: the letters of the lines just
+  out of view that are higher or lower than their line show in it.
 - The text of a field is measured for a caret or a selection only when there is one, and is not copied to be painted (2026-12-23, ours).

@@ -20,6 +20,9 @@ struct Pieces {
     remove: Option<Rect>,
 }
 
+/// The check mark of a filter that makes room for itself, for the tree that moves it.
+const LEAD: u8 = 0;
+
 /// Width of a chip.
 fn chip_width(env: &mut Env, text: &str, icon: bool, removable: bool) -> i32 {
     let side = env.size(Size::ButtonIcon);
@@ -133,6 +136,26 @@ impl Chip {
         if self.is_checked() { Some(Icon::Check) } else { self.icon }
     }
 
+    /// The mark is uncovered from the start, and the text goes to its side.
+    fn paint_moving(&self, cx: &mut Paint<'_>, state: State, share: i32) {
+        let (r, side) = (cx.rect, cx.size(Size::ButtonIcon));
+        cx.common(Common::Chip, r, state);
+        let color = cx.label(Common::Chip, state);
+        let (with, without) = (pieces(cx.env, r, true, self.removable), pieces(cx.env, r, false, self.removable));
+        let left = between(without.text[0], with.text[0], share);
+        let clip = cx.target.clip();
+        if let Some(q) = with.icon {
+            cx.target.set_clip(intersect(clip, [q[0], q[1], q[0] + part_of(side, share), q[3]]));
+            draw_icon(cx.target, self.lead().unwrap_or(Icon::Check), q, q[2] - q[0], color, false);
+            cx.target.set_clip(clip);
+        }
+        cx.label_text(TextRole::Body, Common::Chip, state, &self.text, [left, r[1], with.text[2], r[3]], Align::Start);
+        if let Some(q) = with.remove {
+            let size = q[2] - q[0] - cx.px(2);
+            draw_icon(cx.target, Icon::Close, q, size, color, false);
+        }
+    }
+
     fn activate(&mut self, cx: &mut EventCx<'_>) {
         match &mut self.checked {
             Some(on) => {
@@ -147,8 +170,10 @@ impl Chip {
 
 impl Widget for Chip {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let w = chip_width(cx.env, &self.text, self.lead().is_some(), self.removable);
-        (w.min(max.0), chip_height(cx.env))
+        let share = cx.share(LEAD, Animation::Expand, Part::Common(Common::Chip), self.lead().is_some()).clamp(0, ONE);
+        let bare = chip_width(cx.env, &self.text, false, self.removable);
+        let whole = chip_width(cx.env, &self.text, true, self.removable);
+        ((bare + part_of(whole - bare, share)).min(max.0), chip_height(cx.env))
     }
 
     fn focusable(&self) -> bool {
@@ -157,6 +182,10 @@ impl Widget for Chip {
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let state = cx.state.when(self.is_checked(), State::CHECKED);
+        let share = cx.share(LEAD, Animation::Expand, Part::Common(Common::Chip), self.lead().is_some(), cx.rect).clamp(0, ONE);
+        if share != if self.lead().is_some() { ONE } else { 0 } {
+            return self.paint_moving(cx, state, share);
+        }
         paint_chip(cx, cx.rect, state, &self.text, self.lead(), self.removable);
     }
 
@@ -381,7 +410,7 @@ impl Widget for ChipField {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let width = cx.px(self.frame.width).min(max.0);
         let height = self.box_height(cx.env, width).0;
-        self.frame.measure(cx.env, max, height)
+        self.frame.measure(cx, max, height)
     }
 
     fn focusable(&self) -> bool {

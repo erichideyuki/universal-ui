@@ -7,7 +7,7 @@
 //! Coordinates are in half units of the box, from -18 to 18.
 
 use uui_core::shape::{Smoothing, disc16, intersect, is_empty, line16, polygon16, ring16};
-use uui_core::{Rect, Rgb, Scale, Target};
+use uui_core::{ONE, Rect, Rgb, Scale, Target, between};
 
 /// An icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,6 +281,31 @@ pub fn draw_icon(t: &mut dyn Target, icon: Icon, r: Rect, size: i32, color: Rgb,
     for &[x, y, radius] in shape.dots {
         // whole pixels apart, to be all alike
         disc16(t, centre.0 + nearest(x, size), centre.1 + nearest(y, size), exact(radius).max(width * 8), color, Smoothing::Smooth);
+    }
+}
+
+/// Draws the arrow of something that folds, `share` of the way from `from` to `to`: from
+/// [`Icon::Right`] to [`Icon::Chevron`] it turns, and from there to [`Icon::Up`] it turns over.
+/// At both ends it is the icon.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_turning(t: &mut dyn Target, from: Icon, to: Icon, share: i32, r: Rect, size: i32, color: Rgb) {
+    let (a, b) = (SHAPES[from as usize].lines, SHAPES[to as usize].lines);
+    let same = a.len() == 1 && b.len() == 1 && a[0].len() == b[0].len();
+    if share <= 0 || share >= ONE || !same {
+        return draw_icon(t, if share < ONE / 2 { from } else { to }, r, size, color, false);
+    }
+    let (a, b, last) = (a[0], b[0], a[0].len() - 1);
+    // the top of the one is the end of the other when it turns
+    let turns = from == Icon::Right || to == Icon::Right;
+    let middle = ((r[0] + r[2]) * 8, (r[1] + r[3]) * 8);
+    let at = |i: usize| {
+        let q = b[if turns { last - i } else { i }];
+        let on = |k: usize| between(i32::from(a[i][k]) * 64, i32::from(q[k]) * 64, share) * size / 144;
+        (middle.0 + on(0), middle.1 + on(1))
+    };
+    let width = stroke(t.scale(), size) * 16;
+    for i in 1..=last {
+        line16(t, at(i - 1), at(i), width, color, Smoothing::Smooth);
     }
 }
 

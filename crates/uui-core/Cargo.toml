@@ -14,4 +14,5 @@ uui-theme = { path = "../uui-theme" }
 uui-text = { path = "../uui-text" }
 
 [dev-dependencies]
+uui-render-soft = { path = "../uui-render-soft" }
 uui-testkit = { path = "../uui-testkit" }

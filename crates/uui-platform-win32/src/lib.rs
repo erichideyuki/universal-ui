@@ -20,7 +20,9 @@
 #![cfg(windows)]
 #![warn(missing_docs)]
 
+mod pace;
 mod popup;
+mod slide;
 mod win;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -29,7 +31,7 @@ use std::ptr::null;
 use std::rc::{Rc, Weak};
 
 use uui_access_win32::{Bridge, Host, WindowAction};
-use uui_core::{AccessAction, AccessNode, AccessText, Button, ColorRole, Cursor, Key, Mods, NodeId, Offset, Rect, Rgb, Role, Scale, Target, Ui};
+use uui_core::{AccessAction, AccessNode, AccessText, Ask, Button, ColorRole, Cursor, Key, Mods, NodeId, Offset, Rect, Rgb, Role, Scale, Slide, Target, Ui};
 use uui_render_soft::{Bands, Pixels};
 
 pub use uui_access_win32::Mode;
@@ -65,8 +67,6 @@ const WM_MOUSELEAVE: u32 = 0x2A3;
 const WM_DPICHANGED: u32 = 0x2E0;
 const WM_DPICHANGED_AFTERPARENT: u32 = 0x2E3;
 
-/// How often what moves is painted, in milliseconds.
-const FRAME: u32 = 16;
 /// Our timer: a number that the owner of the window would not use.
 const TIMER: usize = 0x5555_0001;
 /// How far from a window that is on no monitor its popups may go.
@@ -143,11 +143,21 @@ struct Window {
     before: Cell<Option<NodeId>>,
     caret: Cell<Option<Rect>>,
     popups: RefCell<Vec<popup::Popup>>,
+    /// What moves and what is painted, whose memory is used again at each frame.
+    changed: RefCell<(Vec<Slide>, Vec<Rect>)>,
     /// Something is open that a press elsewhere closes.
     watching: Cell<bool>,
+    /// Something that closed is still seen.
+    going: Cell<bool>,
+    /// When the system was last asked whether things move.
+    motion: Cell<u32>,
     /// The message to follow a change is on its way.
     later: Cell<bool>,
     settle_message: u32,
+    /// Tells the window that the display goes to its next frame.
+    frame_message: u32,
+    /// How the timer was last set.
+    timer: Cell<Option<u32>>,
     closed: Cell<bool>,
     broken: Cell<bool>,
     /// Calls of [`Window::guarded`] that are running, one inside the other.
@@ -157,11 +167,6 @@ struct Window {
 thread_local! {
     /// The strip where every window of the thread is painted.
     static BANDS: RefCell<Bands> = const { RefCell::new(Bands::new()) };
-}
-
-fn now() -> u32 {
-    // SAFETY: no parameters.
-    unsafe { GetTickCount() }
 }
 
 fn point(l: isize) -> (i32, i32) {
@@ -248,10 +253,16 @@ impl Surface {
             before: Cell::default(),
             caret: Cell::default(),
             popups: RefCell::default(),
+            changed: RefCell::default(),
             watching: Cell::default(),
+            going: Cell::default(),
+            motion: Cell::new(now()),
             later: Cell::default(),
             // SAFETY: a name that ends in zero.
             settle_message: unsafe { RegisterWindowMessageW(name.as_ptr()) },
+            // SAFETY: the same.
+            frame_message: unsafe { RegisterWindowMessageW(wide("UniversalUiFrame").as_ptr()) },
+            timer: Cell::default(),
             closed: Cell::default(),
             broken: Cell::default(),
             inside: Cell::default(),
@@ -260,7 +271,7 @@ impl Surface {
         window.guarded(|w| {
             let content = &mut *w.content.borrow_mut();
             let ui = content.ui();
-            ui.env.motion = motion();
+            ui.set_system_motion(motion());
             ui.tick(now());
             content.rescale(w.scale());
             let (width, height) = w.size();
@@ -405,6 +416,7 @@ impl Window {
             return;
         }
         popup::close(self);
+        pace::gone(self.handle);
         if let Some(bridge) = self.bridge.get() {
             bridge.close();
         }
@@ -431,11 +443,26 @@ impl Window {
         });
         let ui = content.ui();
         ui.set_layer_room(room);
-        ui.tick(now());
+        let clock = now();
+        // only a window with a frame is told that a setting changed, so a control asks, now
+        // and then: nothing moves in it without coming here first
+        if self.options.child && clock.wrapping_sub(self.motion.get()) >= 1000 {
+            self.motion.set(clock);
+            ui.set_system_motion(motion());
+        }
+        ui.tick(clock);
+        ui.hurry(pace::is_slow());
     }
 
-    /// Gives an input to the tree; the screen and the clients follow.
+    /// Gives an input to the tree; the screen, the clients and the owner follow.
     fn input<R>(self: &Rc<Window>, f: impl FnOnce(&mut dyn Content) -> R) -> Option<R> {
+        let result = self.give(f)?;
+        self.tell();
+        Some(result)
+    }
+
+    /// The same, and the owner is not told yet.
+    fn give<R>(self: &Rc<Window>, f: impl FnOnce(&mut dyn Content) -> R) -> Option<R> {
         let result = {
             let mut content = self.content.try_borrow_mut().ok()?;
             self.prepare(&mut **content);
@@ -470,8 +497,16 @@ impl Window {
         Mods { shift: down(0x10), ctrl: down(0x11), alt: down(0x12), meta: down(0x5B) || down(0x5C) }
     }
 
+    /// Tells the owner, with the tree free for it to use. The last thing of all: it
+    /// may destroy the window.
+    fn tell(&self) {
+        if let Some(told) = &self.options.told {
+            told();
+        }
+    }
+
     /// Clipboard, pixels, popups, caret and timer after a change, then the
-    /// clients and the owner, with the tree free for them to use.
+    /// clients, with the tree free for them to use.
     fn settle(self: &Rc<Window>) {
         self.later.set(false);
         let (copied, wants) = match self.content.try_borrow_mut() {
@@ -495,26 +530,29 @@ impl Window {
         if let Some(bridge) = self.bridge.get() {
             bridge.update();
         }
-        // last: it may destroy the window
-        if let Some(told) = &self.options.told {
-            told();
-        }
     }
 
-    /// Paints what changed.
+    /// Moves what scrolled and paints what changed.
     fn show(&self) {
-        let Ok(mut content) = self.content.try_borrow_mut() else { return };
-        let content = &mut **content;
-        let damage = content.ui().take_damage();
-        if !damage.is_empty() {
+        let (Ok(mut content), Ok(mut changed)) = (self.content.try_borrow_mut(), self.changed.try_borrow_mut()) else { return };
+        let (content, (slides, damage)) = (&mut **content, &mut *changed);
+        // our pixels have 32 bits, and what the system makes of a colour does not depend on its place
+        content.ui().take_slides(1, slides, damage);
+        let told = damage.len();
+        if !damage.is_empty() || !slides.is_empty() {
             // SAFETY: the DC of our window, given back.
             unsafe {
                 let dc = GetDC(self.handle);
-                self.paint(content, dc, &damage);
+                for s in slides.iter().filter(|s| s.root.is_none()) {
+                    slide::slide(self.handle, dc, s, (0, 0), damage);
+                }
+                self.paint(content, dc, damage);
                 ReleaseDC(self.handle, dc);
             }
         }
-        popup::follow(self, content, &damage);
+        // what this window could not move is nothing to the popups
+        damage.truncate(told);
+        popup::follow(self, content, slides, damage);
     }
 
     /// Answers `WM_PAINT`.
@@ -532,10 +570,12 @@ impl Window {
             let dc = BeginPaint(self.handle, &mut paint);
             if let Ok(mut content) = self.content.try_borrow_mut() {
                 self.paint(&mut **content, dc, &[paint.rect]);
-                popup::follow(self, &mut **content, &damage);
+                popup::follow(self, &mut **content, &[], &damage);
             }
             EndPaint(self.handle, &paint);
         }
+        // the first picture comes this way, with no input before it
+        self.wait();
     }
 
     /// Paints parts of the window on a DC.
@@ -576,7 +616,21 @@ impl Window {
         let Ok(mut content) = self.content.try_borrow_mut() else { return };
         let ui = content.ui();
         let next = ui.next_wake().map(|t| t.wrapping_sub(now()).cast_signed().max(1).cast_unsigned());
-        let next = if ui.needs_paint() { Some(FRAME) } else { next };
+        let moves = ui.needs_paint();
+        // SAFETY: only asks.
+        let hidden = moves && unsafe { IsWindowVisible(self.handle) == 0 || IsIconic(root_of(self.handle)) != 0 };
+        if hidden {
+            // nobody sees it go: when the window shows, it is there
+            ui.settle();
+        }
+        let next = match pace::wait(self, moves, hidden) {
+            Ask::Sleep => next,
+            // the timer stays behind the frames, for when they do not come. It goes on
+            // by itself: set again after each paint, it would count from the end of it
+            Ask::Picture { late: ms } | Ask::Timer { ms } if self.timer.get() == Some(ms) => return,
+            Ask::Picture { late: ms } | Ask::Timer { ms } => Some(ms),
+        };
+        self.timer.set(next);
         // SAFETY: a timer of our window.
         unsafe {
             match next {
@@ -741,6 +795,10 @@ impl Window {
     }
 
     fn message(self: &Rc<Window>, hwnd: Handle, message: u32, w: usize, l: isize) -> Option<isize> {
+        if message == self.frame_message {
+            pace::picture();
+            return Some(0);
+        }
         if message == self.settle_message {
             // the time of what waited is seen here too
             self.input(|_| {});
@@ -774,7 +832,7 @@ impl Window {
             }
             WM_ERASEBKGND => return Some(1),
             WM_SETTINGCHANGE => {
-                self.input(|c| c.ui().env.motion = motion());
+                self.input(|c| c.ui().set_system_motion(motion()));
                 return None;
             }
             // `HTCLIENT`
@@ -831,7 +889,9 @@ impl Window {
                 return None;
             }
             WM_TIMER if w == TIMER => {
-                self.input(|_| {});
+                if !pace::timer(self) {
+                    self.input(|_| {});
+                }
             }
             // a popup gives its own, in the same coordinates
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDBLCLK => {

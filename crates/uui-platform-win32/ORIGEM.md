@@ -25,14 +25,54 @@ Our choices, to be reviewed:
 - A control loses the focus of its tree with the keyboard, and gets it back in the same component.
 - Without layered windows, a popup is opaque, without shadow and with square corners.
 
+- What moves by itself follows the display: a thread waits in `DwmFlush` (published: it waits until the display is composed) and posts a
+  message to each window that asked. It lives only while something moves, and holds the module while it runs (`GetModuleHandleExW`,
+  `FreeLibraryAndExitThread`). Without it (Windows XP and before) a timer does it, about 64 times a second. A hidden window stands still.
+- Hidden is what `IsWindowVisible` says, or a window inside one that `IsIconic` says is minimised (published reference of both; test
+  "a_minimised_window_stands_still_and_so_does_what_is_in_it").
+- What moves takes at most half of the thread: all its windows are painted in one frame, and the next waits as long as that took. A window
+  takes only the pictures its monitor shows (`EnumDisplaySettingsW`, published), when the display is composed faster than that.
+  Since 2026-12-23 these decisions are in `uui-core` (`Pacer`), for every host; here is only what tells it the facts of Windows.
+- What is on its way in a window that is not shown goes to its end.
+
+Measured here on 2026-12-23, on Windows 11, with a display of 165 Hz: a timer of 16 ms set again after each paint gave a frame every
+30.7 ms; with `DwmFlush`, every 6.1 ms. Four windows that take 20 ms each to paint
+took 46 % of the thread, and every other message came; before the limit nothing else was answered. One busy bar takes 5.5 % of a core, four take 9 %, and hidden ones nothing.
+
 Measured here on 2026-12-23, on Windows 11: `ScrollWindowEx` with `SW_SCROLLCHILDREN` sends only `WM_MOVE` to the children it moves.
 
 Prior knowledge: which functions Windows 95 lacks (`TrackMouseEvent`, `MonitorFromWindow`, `GetMonitorInfoW`, `UpdateLayeredWindow`,
-`GetDpiForWindow`), which is why they are looked up at run time. It was not run on Windows 95, and the popups without layered
+`GetDpiForWindow`, `DwmFlush`, `GetModuleHandleExW`, `EnumDisplaySettingsW`), which is why they are looked up at run time. It was not run on Windows 95, and the popups without layered
 windows were not run at all.
+
+Also prior knowledge: that `DwmFlush` fails on a Windows 7 without effects (then the thread sleeps 15 ms), that `GetTickCount` moves in steps of about 16 ms, that Windows Forms
+gives its controls `WS_CLIPSIBLINGS`, that its usual transparent panel has `WS_EX_TRANSPARENT`, and that `WS_EX_COMPOSITED` is a usual way to have less flicker there. The code looks at
+the answers and at the styles when it runs. The two constants of the random numbers of the tests are those of a common linear congruential generator.
 
 Also prior knowledge, not tested on those systems: that `SetDIBitsToDevice` does not count the first row of an image from the top
 in the same way in every version, which is why only whole rows from the first are given to it, and that an old system has no hand
 cursor.
 
 A client of accessibility that asks for the window of a popup gets only a pane: its content is in the tree of the control.
+
+Movement (2026-12-23). A popup on its way gets its opacity and its place from the same `UpdateLayeredWindow` that shows it, with the image it already has. Published (learn.microsoft.com,
+read on 2026-12-23): in "Window Features", that a layered window with `WS_EX_TRANSPARENT` lets the mouse through to the windows below, which one that
+leaves does; in "WM_SETTINGCHANGE", that it goes to top-level windows. A control therefore asks `SPI_GETCLIENTAREAANIMATION` by itself; that it does it at most once a second, and
+only when something happens in it, is ours. So is ending a movement at once when the window it belongs to moves or hides.
+
+What scrolls (2026-12-24). The pixels that stay are moved with `ScrollDC`, and not with `ScrollWindowEx`: it works on the DC that is painted next, with the same clip, and says nothing of
+carets, child windows or invalid parts. Published (learn.microsoft.com, read on 2026-12-24): `ScrollDC`, `ScrollWindowEx`, `GetUpdateRect`, `GetWindow`,
+`GetWindowLongW`, `GetWindowRect`, `IsWindowVisible`, "Window Styles" (`WS_CHILD`, `WS_CLIPSIBLINGS`) and "Extended Window Styles" (`WS_EX_TRANSPARENT`, `WS_EX_LAYOUTRTL`, `WS_EX_COMPOSITED`). The pages give a later system as the first; that `ScrollDC` is in
+Windows 95 was prior knowledge, and was seen in `poc/w95` on 2026-12-24. The contract does not say what `ScrollDC` does with a part the system still has to ask for, so that is asked too, with `GetUpdateRect`.
+
+Measured here on Windows 11 (tests in `src/slide.rs`, `src/popup.rs` and `tests/scrolls.rs`, which read the window back):
+
+- `lprcUpdate` has the bounds of what came in, of what came from under another window and of what still waits to be painted. In a window out of every screen it is empty, and nothing of it shows.
+- The pixels are right in a window half out of the screen, in one with a DC of its own (`CS_OWNDC`, `CS_CLASSDC`, `CS_PARENTDC`) and in a control cut by what it is in.
+- A window mirrored from right to left gets bounds that cannot be used: there all is painted.
+- The pixels of a window that is over the list go along, and nothing tells it, when that window has `WS_EX_TRANSPARENT`, or when the list has no `WS_CLIPSIBLINGS`. It is the same one level up, with a window over the
+  panel the list is in. So all is painted when a visible one of these covers a part of the list, at any level up to the top-level window.
+- Inside `WS_EX_COMPOSITED` the pixels and the bounds are right, so they are moved there too. The system asks again for what was drawn when the DC is given back, so a `WM_PAINT` of the
+  area comes after each step all the same: what is saved there is one of two paints.
+- With a child window in it, all is painted: it is on the DC too.
+- `SetDIBitsToDevice` gives a colour of 32 bits the same value at every place of an image of 16 or 8 bits, so any step may be moved. It was not measured on a real screen of so few colours.

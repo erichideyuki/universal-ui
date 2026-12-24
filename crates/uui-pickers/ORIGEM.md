@@ -27,6 +27,7 @@ No code, value or drawing of another product.
 | the two buttons and the title are in the grid, before its rows: the calendar is one component | |
 | the dialog of a DateField has the name of the field and is not modal: a press outside or Escape closes it | |
 | a date is taken on pick, Enter or focus leaving; bad text stays with an error | |
+- Movement (2026-12-23): the months are side by side, in every theme, and only the days go; the title changes at once. Ours.
 
 ## Prior knowledge, to be replaced
 

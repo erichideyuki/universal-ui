@@ -9,7 +9,7 @@ use uui_scene::shape::Corners;
 use alloc::vec::Vec;
 
 use crate::token::listed;
-use crate::{CaptionButton, Corner, Drawn, Effect, Part, Rect, Rgb, Scale, State, Target, Theme, Token, Tuning, Value};
+use crate::{Animation, CaptionButton, Change, ColorRef, Corner, Drawn, Effect, Fade, Label, Moving, Move, Part, Passage, Rect, Rgb, Scale, State, Target, Theme, Token, Tuning, Value, rgb};
 
 /// Emphasis of a button. A system theme maps it to its own buttons
 /// (`docs/temas.md` §3.2).
@@ -110,8 +110,8 @@ impl Place {
     }
 }
 
-/// Parts of the common components. Values are in thousandths; phases are
-/// 0 to 255 and wrap around.
+/// Parts of the common components. Values are in thousandths. What is
+/// busy gets the time, and the theme says how it moves ([`turn`]).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Common {
@@ -142,8 +142,8 @@ pub enum Common {
     },
     /// Progress bar with no known end.
     ProgressBusy {
-        /// Animation phase.
-        phase: u8,
+        /// The time, in milliseconds.
+        clock: u32,
     },
     /// Circular progress.
     ProgressRing {
@@ -152,8 +152,42 @@ pub enum Common {
     },
     /// Circular progress with no known end.
     ProgressRingBusy {
-        /// Animation phase.
-        phase: u8,
+        /// The time, in milliseconds.
+        clock: u32,
+    },
+    /// The done part of a bar as a wave, which moves; the rest of the bar as
+    /// in [`Common::Progress`], which is what a theme without waves draws.
+    ProgressWave {
+        /// Filled part.
+        value: u16,
+        /// How much of a wave it is: 0 is a straight line.
+        swing: u16,
+        /// The time, in milliseconds.
+        clock: u32,
+    },
+    /// The same around a ring.
+    ProgressRingWave {
+        /// Filled part.
+        value: u16,
+        /// How much of a wave it is.
+        swing: u16,
+        /// The time, in milliseconds.
+        clock: u32,
+    },
+    /// The mark of a short wait: a shape that turns into others. Without a
+    /// drawing of its own it is the busy ring.
+    LoadingBusy {
+        /// On a container of its own.
+        contained: bool,
+        /// The time, in milliseconds.
+        clock: u32,
+    },
+    /// The same with a value: how far a pull to refresh has gone.
+    Loading {
+        /// On a container of its own.
+        contained: bool,
+        /// How far.
+        value: u16,
     },
     /// One of the two buttons that step a number, one above the other inside a
     /// field. A theme that draws it draws its arrow too, as in the drop button;
@@ -255,7 +289,8 @@ pub enum Common {
     Snackbar,
     /// Dims what is behind a modal layer.
     Scrim,
-    /// Header of an expansion panel; `OPEN` when expanded.
+    /// Header of an expansion panel; `OPEN` when expanded, and `MIXED` too while
+    /// the body is on its way and high enough to have the corners of the foot in it.
     ExpanderHeader,
     /// Body of an expansion panel.
     ExpanderBody,
@@ -281,6 +316,37 @@ pub enum Common {
     MenuTitle,
     /// The list that drops from a select or a combo box.
     PopupList,
+    /// The mark of the chosen item as a thing of its own; the rectangle is that of
+    /// the item. It is asked only of a theme that says so in [`Style::slides`].
+    Mark(Mark),
+}
+
+impl Common {
+    /// Only a few themes have it; the others leave it to the [`nearest`] part.
+    pub const fn is_rare(self) -> bool {
+        matches!(self, Common::ProgressWave { .. } | Common::ProgressRingWave { .. } | Common::Loading { .. } | Common::LoadingBusy { .. })
+    }
+}
+
+/// Whose chosen item a [`Common::Mark`] is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// A tab. It is painted after the tabs and their labels.
+    Tab,
+    /// A segment, or a tab in a theme with [`TabLayout::Segmented`]. It is painted after the
+    /// track and before the segments.
+    Segment,
+    /// An item of an open side bar. It is painted after the items.
+    Side,
+    /// An item of a rail. It is painted after the items.
+    Rail,
+    /// An item of a navigation bar. It is painted after the items.
+    Navigation,
+}
+
+impl Mark {
+    /// Every one of them.
+    pub const ALL: [Mark; 5] = [Mark::Tab, Mark::Segment, Mark::Side, Mark::Rail, Mark::Navigation];
 }
 
 listed! {
@@ -394,6 +460,10 @@ listed! {
         SliderTrack = "slider-track",
         /// Height of a progress bar.
         Progress = "progress",
+        /// Side of a progress ring.
+        ProgressRing = "progress-ring",
+        /// Side of a loading indicator, with its container.
+        Loading = "loading",
         /// Height of a tab.
         Tab = "tab",
         /// Space on each side of a tab's label.
@@ -483,6 +553,8 @@ impl Size {
         Some(match self {
             Size::ButtonIcon | Size::IconButtonIcon | Size::NavigationIcon => Size::Icon,
             Size::IconButtonWidth => Size::IconButton,
+            Size::ProgressRing => Size::IconButton,
+            Size::Loading => Size::ProgressRing,
             Size::FabPad => Size::ButtonPad,
             Size::FabGap => Size::ButtonGap,
             Size::Select => Size::Field,
@@ -734,8 +806,7 @@ pub trait Style: Theme {
     /// Whether the theme has a drawing for this part. When false, the
     /// [`nearest`] part is drawn and gives the label its colour.
     fn draws(&self, part: Common) -> bool {
-        let _ = part;
-        true
+        !part.is_rare()
     }
 
     /// Name shown to the user.
@@ -770,6 +841,7 @@ pub trait Style: Theme {
             Token::TextLine(r) => Value::Px(self.text(r).line),
             Token::TextWeight(r) => Value::Number(i32::from(self.text(r).weight)),
             Token::Effect(e) => Value::Number(self.effect(e)),
+            t @ (Token::Motion | Token::Animation(_)) => Value::Motion(self.tuning().motion(t)),
         })
     }
 
@@ -840,20 +912,73 @@ pub trait Style: Theme {
         self.tuning().or(Token::Effect(effect), self.own_effect(effect))
     }
 
+    /// How a change is shown, or `None` when it is there at once. It is asked at
+    /// every frame, so it only answers from tables. A theme of an old system
+    /// answers `None` for all; the slide of a switch is the one every theme has
+    /// had.
+    fn moves(&self, change: Change) -> Option<Move> {
+        const SLIDE: Move = Move::linear(120);
+        matches!(change.part, Part::Common(Common::Switch { .. })).then_some(SLIDE).filter(|_| change.animation == Animation::Toggle && change.state == State::NONE)
+    }
+
+    /// Whether the mark of the chosen item is a part of its own, [`Common::Mark`], that
+    /// goes from one item to the other. A theme that says so leaves it out of the
+    /// `SELECTED` look of the item, also at rest, and says how it goes in
+    /// [`Style::moves`], with [`Animation::Selection`]: asked with `on` for the sides that go
+    /// in front, and without it for those that come behind, so that it can stretch.
+    fn slides(&self, mark: Mark) -> bool {
+        let _ = mark;
+        false
+    }
+
+    /// How a layer whose surface is `part` comes (`on`) and goes.
+    fn passage(&self, part: Part, on: bool) -> Passage {
+        let _ = (part, on);
+        Passage::NONE
+    }
+
+    /// Paints a part while something of it moves, in place of [`Theme::draw`]:
+    /// its state changes ([`Moving::fade`]), a press moves over it
+    /// ([`Moving::inks`]), or both. The engine calls it only then, so at rest a
+    /// part is always what `draw` paints; [`Fade::mix`] helps the frame before
+    /// that to be the same. The rules of [`Style::draw_ink`] hold.
+    fn draw_moving(&self, t: &mut dyn Target, part: Part, r: Rect, moving: &Moving<'_>) {
+        if moving.inks.is_empty() {
+            let drawn = self.draw(t, part, r, moving.state(), self.default_colors());
+            debug_assert!(drawn == Drawn::Done);
+        } else {
+            self.draw_ink(t, part, r, moving.state(), moving.inks);
+        }
+    }
+
+    /// The label of a part whose state changes. Here the colour goes from that
+    /// of one state to that of the other, with the part.
+    fn label_moving(&self, part: Part, fade: &Fade, colors: &[ColorRef]) -> Label {
+        let look = self.label(part, fade.state(), colors);
+        // the order of the components does not matter to a mix
+        Label { color: rgb(fade.mix(|s| rgb(self.label(part, s, colors).color))), ..look }
+    }
+
     /// Whether a press on this part is drawn moving, by [`Style::draw_ink`].
     fn takes_ink(&self, part: Part, state: State) -> bool {
         let _ = (part, state);
         false
     }
 
-    /// Paints a part with a press moving over it, in place of
-    /// [`Theme::draw`]: the container, the ink clipped to its shape, and not the
-    /// label. It never paints outside of what the part itself does.
-    fn draw_ink(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, ink: &Ink) -> InkStep {
+    /// What a press on this part still has to show.
+    fn ink_step(&self, part: Part, r: Rect, ink: &Ink) -> InkStep {
+        let _ = (part, r, ink);
+        InkStep::Done
+    }
+
+    /// Paints a part with presses moving over it, the oldest first, in place of
+    /// [`Theme::draw`]: the container, the inks clipped to its shape, and not the
+    /// label. It never paints outside of what the part itself does. A press that
+    /// is over is not given.
+    fn draw_ink(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, inks: &[Ink]) {
         let drawn = self.draw(t, part, r, state, self.default_colors());
         debug_assert!(drawn == Drawn::Done);
-        let _ = ink;
-        InkStep::Done
+        let _ = inks;
     }
 
     /// Thickness, in logical pixels, of the line around the card of a pane: what
@@ -929,6 +1054,13 @@ pub trait Style: Theme {
         true
     }
 
+    /// The done part of a progress indicator is a wave from one value to
+    /// another, in thousandths; straight before and after them. `None` in a
+    /// theme without waves.
+    fn waves(&self) -> Option<(u16, u16)> {
+        None
+    }
+
     /// Colour of the icon of a side-bar item in this state; `None` is the colour
     /// of the label.
     fn side_icon(&self, state: State) -> Option<Rgb> {
@@ -975,6 +1107,9 @@ pub fn nearest(part: Part, state: State) -> Option<(Part, State)> {
         | Common::ColumnHeader(_) => (Part::PushButton, state.when(state.has(State::SELECTED) || state.has(State::CHECKED), State::PUSHED)),
         Common::SpinButton { .. } => (Part::Common(Common::IconButton(IconButtonKind::Standard)), state),
         Common::CaptionButton(button, _) => (Part::CaptionButton(button), state),
+        Common::ProgressWave { value, .. } => (Part::Common(Common::Progress { value }), state),
+        Common::ProgressRingWave { value, .. } | Common::Loading { value, .. } => (Part::Common(Common::ProgressRing { value }), state),
+        Common::LoadingBusy { clock, .. } => (Part::Common(Common::ProgressRingBusy { clock }), state),
         Common::Switch { position } => (Part::CheckBox, state.when(position >= 500, State::CHECKED)),
         Common::Select { kind, notch } | Common::Combo { kind, notch } => (Part::Common(Common::Field { kind, notch }), state),
         Common::ListFrame => (Part::Common(Common::Field { kind: FieldKind::Outlined, notch: None }), state),

@@ -27,12 +27,13 @@
 #![warn(missing_docs)]
 
 pub mod measures;
+pub mod motion;
 mod paint;
 pub mod resources;
 
 use uui_scene::shape::{inset, mix};
 use uui_theme::{
-    ButtonKind, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, GroupTitle, IconButtonKind, Label, Metric, Part, Rect, Rgb, Size,
+    ButtonKind, CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, GroupTitle, IconButtonKind, Label, Mark, Metric, Move, Moving, Part, Passage, Rect, Rgb, Size,
     State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
 
@@ -220,7 +221,7 @@ impl WinUi {
 
 impl Theme for WinUi {
     fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
-        paint::draw(self, t, part, r, state, colors)
+        paint::draw(self, t, part, r, &Fade::rest(state), colors)
     }
 
     fn content(&self, part: Part, r: Rect, _: State) -> Rect {
@@ -381,6 +382,31 @@ impl Style for WinUi {
             ColorRole::OnError => own.on_accent & 0xFF_FFFF,
             _ => over(base, own.text),
         }
+    }
+
+    fn draws(&self, part: Common) -> bool {
+        match part {
+            Common::Mark(mark) => self.slides(mark),
+            _ => !part.is_rare(),
+        }
+    }
+
+    fn moves(&self, change: Change) -> Option<Move> {
+        motion::moves(change)
+    }
+
+    fn passage(&self, part: Part, on: bool) -> Passage {
+        motion::passage(part, on)
+    }
+
+    fn draw_moving(&self, t: &mut dyn Target, part: Part, r: Rect, moving: &Moving<'_>) {
+        let drawn = paint::draw(self, t, part, r, &moving.fade, &self.colors);
+        debug_assert!(drawn == Drawn::Done);
+    }
+
+    /// The indicator of a navigation view goes from item to item; that of a selector bar comes and goes in each.
+    fn slides(&self, mark: Mark) -> bool {
+        matches!(mark, Mark::Side | Mark::Rail | Mark::Navigation)
     }
 
     fn caption(&self) -> CaptionShape {

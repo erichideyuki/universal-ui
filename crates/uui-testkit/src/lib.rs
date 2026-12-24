@@ -13,10 +13,12 @@
 
 mod access;
 pub mod every;
+mod lively;
 pub mod marks;
 mod plain;
 mod recorder;
 pub use access::{access_problems, assert_accessible};
+pub use lively::Lively;
 pub use plain::Plain;
 pub use recorder::Recorder;
 

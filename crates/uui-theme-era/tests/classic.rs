@@ -1253,11 +1253,11 @@ fn controls(sheet: &mut Sheet<'_>) {
         let (x, top) = (track[0] + 40, (track[1] + track[3] - h).div_euclid(2));
         sheet.part(Part::Common(Common::SliderThumb), [x, top, x + w, top + h], s);
         let bar = at(i, y + 34, 112, theme.size(Size::Progress));
-        let part = if i == 4 { Common::ProgressBusy { phase: 128 } } else { Common::Progress { value: 650 } };
+        let part = if i == 4 { Common::ProgressBusy { clock: 1024 } } else { Common::Progress { value: 650 } };
         sheet.part(Part::Common(part), bar, s);
         let x = at(i, y + 48, 0, 0)[0];
         sheet.part(Part::Common(Common::ProgressRing { value: 700 }), [x, y + 54, x + 28, y + 82], s);
-        sheet.part(Part::Common(Common::ProgressRingBusy { phase: 40 }), [x + 34, y + 54, x + 62, y + 82], s);
+        sheet.part(Part::Common(Common::ProgressRingBusy { clock: 320 }), [x + 34, y + 54, x + 62, y + 82], s);
         sheet.part(Part::Common(Common::Badge), [x + 68, y + 58, x + 86, y + 74], s);
         sheet.part(Part::Common(Common::TreeToggle), [x + 88, y + 56, x + 99, y + 76], s);
         sheet.part(Part::Common(Common::TreeToggle), [x + 101, y + 56, x + 112, y + 76], s.with(State::OPEN));

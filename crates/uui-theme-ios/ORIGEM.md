@@ -36,8 +36,22 @@ constant beside each value.
 | menu: colour, corner 13 | `MENU`, `MENU_CORNER` | `context_menu.dart`, `menu_anchor.dart` |
 | menu: item of 44, layers 0.1, 0.075 and 0.05, band of 8 between groups, lead | `MENU_*` | `menu_anchor.dart` |
 | scroll bar: colour, 3 and 8 wide, margins of 3 | `SCROLL_*` | `scrollbar.dart` |
-| activity: eight ticks, their opacities and proportions; line of 4.5 taken as 5 | `TICK*`, `PROGRESS` | `activity_indicator.dart` |
+| activity: eight ticks, their opacities and proportions, a turn in a second; line of 4.5 taken as 5 | `TICK*`, `PROGRESS` | `activity_indicator.dart` |
 | sizes and weights of the text: 17/400, 17/600, 13, 34/700; segments 13/500; labels of a tab bar 10/500 | `measures::font` | `text_theme.dart`, `list_section.dart`, `sliding_segmented_control.dart` |
+
+Movement, in `src/motion.rs`, from the same commit, read 2026-12-23 (paths from `packages/flutter/lib/src`; curves of `animation/curves.dart`):
+
+| what | source |
+|---|---|
+| a button fades in 120 ms (`easeInOutCubicEmphasized`) and comes back in 180 (`easeOutCubic`), both through `decelerate` | `cupertino/button.dart` |
+| switch: 200 ms (`ease`) for the thumb and the track, 300 (`fastOutSlowIn`) for the longer thumb | `cupertino/switch.dart`, `widgets/toggleable.dart` |
+| thumb of the segments: spring of stiffness 503.551 (504 here) and damping 44.8799, which is critical; the line between two, 412 ms; a held label, 470 ms; the thumb at 0.95 while it is held | `cupertino/sliding_segmented_control.dart` |
+| expander and its mark: 250 ms, `easeInOut` | `cupertino/expansion_tile.dart` |
+| thumb of a scroll bar: 100 ms to get thicker; a press on the track, 100 ms, `easeInOut` | `cupertino/scrollbar.dart`, `widgets/scrollbar.dart` |
+| slider: 500 ms, `fastOutSlowIn`, when it is not dragged | `cupertino/slider.dart` |
+| dialogs, sheets and the scrim: critical spring of stiffness 522.35 (522 here) | `cupertino/route.dart` |
+| menus: springs of 337 ms with a bounce of 0.2, and of 409 ms with none; opacity through `easeIn` | `cupertino/menu_anchor.dart`, `physics/spring_simulation.dart` |
+| at once in the original, and here: focus, being disabled, menu items, a row under the finger, tab bar, text field | the files of each |
 
 Apple, Human Interface Guidelines (<https://developer.apple.com/design/human-interface-guidelines/>), text and tables only,
 read 2026-12-22:
@@ -78,7 +92,19 @@ the colour table (the public `COLOR_*` constants); `Part::Edge` (the host test n
 - **Selected row**: the grey of a pressed row stays for the chosen one.
 - **Focus on a grey accent** is grey; the formula of the original gives a red.
 
+- **Curves in one**: a button and a menu go along one curve inside another; here each pair is a few cubics, fitted by us.
+  `the_fitted_curves_are_those_of_the_original` holds how far they are: 0.013 at most, and 0.032 for the size of a menu that closes,
+  which ends when nothing of it is seen.
+- **No scaling of a whole layer**, because text is not scaled: a menu unrolls from its anchor (it does not grow past its size), and a
+  dialog only fades (it also comes down from 1.3 in the original). The scrim leaves out the `ease` of the original over the spring.
+- **The line between two segments** goes at once and only comes back slowly.
+- **A press can be turned back** before its 120 ms are over; the original always ends them.
+
 ## Our choices, to be reviewed
+
+- Movement: the mark of a check box and of a radio button fades (200 ms, `easeIn`: the time `toggleable.dart` keeps for them, and that
+  the original does not show); the pointer over a control has the times of a press; rows and items fade when they are let go (180 ms); a
+  bar of progress gets to its value in 250 ms; a month goes by in 250, as an expander; tooltip, 150 ms; messages and side bars come as an action sheet.
 
 - Everything a pointer needs: hover as a layer of 6 % over a face, or the quaternary fill where there is none.
 - The frame: title bar of 36, three neutral discs of 16 with a gap of 8 and their signs always visible, window corner 14,
@@ -99,7 +125,8 @@ the colour table (the public `COLOR_*` constants); `Part::Edge` (the host test n
 - White on every accent, as `primaryContrastingColor` of the original. On mint, cyan, green and orange it has from 2.1 to 2.5
   to 1 in the light scheme; an app that uses them can change `uui.color.on-accent`.
 - The size grip: 14, 3 from the corner of the window, which is round.
-- The determinate ring, the moving segment of a busy line, the pushed knob of a slider a little darker.
+- The busy line is `uui_theme::busy_lines`, from Flutter (`../uui-theme/ORIGEM.md`); that this theme uses it is our choice.
+- The determinate ring, the pushed knob of a slider a little darker.
 - Every entry of `measures.rs` marked `[our choice]`.
 
 `-apple-system` as a face name comes from `docs/temas.md` §7.

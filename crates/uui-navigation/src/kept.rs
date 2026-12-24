@@ -60,6 +60,14 @@ pub(crate) fn repaint(cx: &mut EventCx<'_>, item: Rect) {
     }
 }
 
+/// The same for the item that was lit, before the items, seen in `area`, scroll away from under the pointer.
+pub(crate) fn leave(cx: &mut EventCx<'_>, item: Rect, area: Rect) {
+    let around = intersect(inset(item, -cx.env.spill()), area);
+    if !is_empty(item) && !is_empty(around) {
+        cx.redraw_in(around);
+    }
+}
+
 /// Height of a row whose theme draws lines at its top and bottom: larger letters
 /// stay clear of them.
 pub(crate) fn lined(env: &Env, size: Size, role: TextRole) -> i32 {
@@ -69,4 +77,11 @@ pub(crate) fn lined(env: &Env, size: Size, role: TextRole) -> i32 {
 /// Whether an item, or the mark around it, is in what is being painted.
 pub(crate) fn painted(cx: &Paint<'_>, item: Rect) -> bool {
     !is_empty(item) && !is_empty(intersect(cx.target.clip(), inset(item, -cx.env.spill())))
+}
+
+/// The same for an item in a component that may be narrower than its icon: what is painted of it is cut to where
+/// [`painted`] looks for it, inside `clip`, so that a part of the window shows what a paint of all of it does.
+pub(crate) fn cut(cx: &mut Paint<'_>, item: Rect, clip: Rect) -> bool {
+    cx.target.set_clip(intersect(clip, inset(item, -cx.env.spill())));
+    painted(cx, item)
 }

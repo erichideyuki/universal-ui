@@ -188,6 +188,11 @@ impl Widget for PickerDialog {
         cx.children().first().map_or((0, 0), |c| cx.child(*c, max))
     }
 
+    /// That of the calendar, which fills it.
+    fn surface(&self) -> Option<Part> {
+        Some(Part::Common(Common::Card(CardKind::Elevated)))
+    }
+
     fn access(&self) -> Access {
         Access::new(Role::Dialog, &self.0)
     }

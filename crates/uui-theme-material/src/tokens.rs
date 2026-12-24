@@ -74,7 +74,7 @@ macro_rules! tokens {
 pub(crate) const DENSE: i32 = 2;
 
 /// 4 px less at each step, `n` steps at most.
-const fn dense(base: i32, n: i32) -> Is {
+pub(crate) const fn dense(base: i32, n: i32) -> Is {
     const fn at(base: i32, step: i32, n: i32) -> i32 {
         base - 4 * if step < n { step } else { n }
     }
@@ -200,6 +200,8 @@ tokens! {
     HeadlineSmallSize = "md.sys.typescale.headline-small.size": Px(24),
     HeadlineSmallLine = "md.sys.typescale.headline-small.line-height": Px(32),
     HeadlineSmallWeight = "md.sys.typescale.headline-small.weight": Num(400),
+    TitleLargeStrong = "md.sys.typescale.emphasized.title-large.weight": Num(500),
+    HeadlineSmallStrong = "md.sys.typescale.emphasized.headline-small.weight": Num(500),
     TitleSmallSize = "md.sys.typescale.title-small.size": Px(14),
     TitleSmallLine = "md.sys.typescale.title-small.line-height": Px(20),
     TitleSmallWeight = "md.sys.typescale.title-small.weight": Num(500),
@@ -213,7 +215,10 @@ tokens! {
     CornerSmall = "md.sys.shape.corner.small": Round(8),
     CornerMedium = "md.sys.shape.corner.medium": Round(12),
     CornerLarge = "md.sys.shape.corner.large": Round(16),
+    CornerLargeIncreased = "md.sys.shape.corner.large-increased": Round(20),
     CornerExtraLarge = "md.sys.shape.corner.extra-large": Round(28),
+    CornerExtraLargeIncreased = "md.sys.shape.corner.extra-large-increased": Round(32),
+    CornerExtraExtraLarge = "md.sys.shape.corner.extra-extra-large": Round(48),
     CornerFull = "md.sys.shape.corner.full": Round(FULL),
     Hovered = "md.sys.state.hover.state-layer-opacity": Num(80),
     Focused = "md.sys.state.focus.state-layer-opacity": Num(100),
@@ -227,20 +232,52 @@ tokens! {
     Level2 = "md.sys.elevation.level2": Px(3),
     Level3 = "md.sys.elevation.level3": Px(6),
     Level4 = "md.sys.elevation.level4": Px(8),
+    // the names of the durations and of the springs are those of the published table; damping ratios are in thousandths
+    Short1 = "md.sys.motion.duration.short1": Num(50),
+    Short2 = "md.sys.motion.duration.short2": Num(100),
+    Short3 = "md.sys.motion.duration.short3": Num(150),
+    Short4 = "md.sys.motion.duration.short4": Num(200),
+    Medium1 = "md.sys.motion.duration.medium1": Num(250),
+    Medium2 = "md.sys.motion.duration.medium2": Num(300),
+    Medium3 = "md.sys.motion.duration.medium3": Num(350),
+    Medium4 = "md.sys.motion.duration.medium4": Num(400),
     Long1 = "md.sys.motion.duration.long1": Num(450),
+    Long2 = "md.sys.motion.duration.long2": Num(500),
+    Long3 = "md.sys.motion.duration.long3": Num(550),
+    Long4 = "md.sys.motion.duration.long4": Num(600),
+    ExtraLong1 = "md.sys.motion.duration.extra-long1": Num(700),
+    ExtraLong2 = "md.sys.motion.duration.extra-long2": Num(800),
+    ExtraLong3 = "md.sys.motion.duration.extra-long3": Num(900),
+    ExtraLong4 = "md.sys.motion.duration.extra-long4": Num(1000),
+    FastSpatialDamping = "md.sys.motion.spring.fast.spatial.damping": Num(900),
+    FastSpatialStiffness = "md.sys.motion.spring.fast.spatial.stiffness": Num(1400),
+    FastEffectsDamping = "md.sys.motion.spring.fast.effects.damping": Num(1000),
+    FastEffectsStiffness = "md.sys.motion.spring.fast.effects.stiffness": Num(3800),
+    DefaultSpatialDamping = "md.sys.motion.spring.default.spatial.damping": Num(900),
+    DefaultSpatialStiffness = "md.sys.motion.spring.default.spatial.stiffness": Num(700),
+    DefaultEffectsDamping = "md.sys.motion.spring.default.effects.damping": Num(1000),
+    DefaultEffectsStiffness = "md.sys.motion.spring.default.effects.stiffness": Num(1600),
+    SlowSpatialDamping = "md.sys.motion.spring.slow.spatial.damping": Num(900),
+    SlowSpatialStiffness = "md.sys.motion.spring.slow.spatial.stiffness": Num(300),
+    SlowEffectsDamping = "md.sys.motion.spring.slow.effects.damping": Num(1000),
+    SlowEffectsStiffness = "md.sys.motion.spring.slow.effects.stiffness": Num(800),
 
     // ----- ours: Material has no token for them -----
     Density = "md.density": Built,
-    RippleGrow = "md.ripple.grow.duration": As(Long1),
-    RippleIn = "md.ripple.fade-in.duration": Num(105),
-    RippleLeast = "md.ripple.least.duration": Num(225),
-    RippleOut = "md.ripple.fade-out.duration": Num(375),
+    // how slowly the disc grows: this times the 0.3 power of twice the longer side of the part.
+    RippleGrow = "md.ripple.grow.duration": Num(1080),
+    RippleOut = "md.ripple.fade-out.duration": Num(750),
+    RippleOpacity = "md.ripple.opacity": Num(200),
+    RippleSoft = "md.ripple.softness": Px(64),
+    // the layer of the pointer and of the focus, coming and going
+    LayerTime = "md.ripple.hover.duration": As(Short4),
 
     // ----- md.comp -----
     // the sizes of a button that the theme uses: small, and xsmall when dense
     SmallHeight = "md.comp.button.small.container.height": Px(40),
     SmallShape = "md.comp.button.small.container.shape.round": As(CornerFull),
     SmallOnShape = "md.comp.button.small.selected.container.shape.round": As(CornerMedium),
+    SmallPressed = "md.comp.button.small.pressed.container.shape": As(CornerSmall),
     SmallIconSize = "md.comp.button.small.icon.size": Px(20),
     SmallGap = "md.comp.button.small.icon-label-space": Px(8),
     SmallPad = "md.comp.button.small.leading-space": Px(16),
@@ -251,6 +288,7 @@ tokens! {
     XSmallHeight = "md.comp.button.xsmall.container.height": Px(32),
     XSmallShape = "md.comp.button.xsmall.container.shape.round": As(CornerFull),
     XSmallOnShape = "md.comp.button.xsmall.selected.container.shape.round": As(CornerMedium),
+    XSmallPressed = "md.comp.button.xsmall.pressed.container.shape": As(CornerSmall),
     XSmallIconSize = "md.comp.button.xsmall.icon.size": Px(20),
     XSmallGap = "md.comp.button.xsmall.icon-label-space": Px(4),
     XSmallPad = "md.comp.button.xsmall.leading-space": Px(12),
@@ -268,6 +306,8 @@ tokens! {
     FilledInk = "md.comp.button.filled.label-text.color": As(SysOnPrimary),
     FilledOnFace = "md.comp.button.filled.selected.container.color": As(SysPrimary),
     FilledOnInk = "md.comp.button.filled.selected.label-text.color": As(SysOnPrimary),
+    FilledRestFace = "md.comp.button.filled.unselected.container.color": As(SysSurfaceContainer),
+    FilledRestInk = "md.comp.button.filled.unselected.label-text.color": As(SysOnSurfaceVariant),
     FilledOff = "md.comp.button.filled.disabled.container.opacity": Num(100),
     TonalFace = "md.comp.button.tonal.container.color": As(SysSecondaryContainer),
     TonalInk = "md.comp.button.tonal.label-text.color": As(SysOnSecondaryContainer),
@@ -284,11 +324,13 @@ tokens! {
     SmallIconHeight = "md.comp.icon-button.small.container.height": Px(40),
     SmallIconShape = "md.comp.icon-button.small.container.shape.round": As(CornerFull),
     SmallIconOnShape = "md.comp.icon-button.small.selected.container.shape.round": As(CornerMedium),
+    SmallIconPressed = "md.comp.icon-button.small.pressed.container.shape": As(CornerSmall),
     SmallIconSide = "md.comp.icon-button.small.icon.size": Px(24),
     SmallIconLine = "md.comp.icon-button.small.outlined.outline.width": Line(1),
     XSmallIconHeight = "md.comp.icon-button.xsmall.container.height": Px(32),
     XSmallIconShape = "md.comp.icon-button.xsmall.container.shape.round": As(CornerFull),
     XSmallIconOnShape = "md.comp.icon-button.xsmall.selected.container.shape.round": As(CornerMedium),
+    XSmallIconPressed = "md.comp.icon-button.xsmall.pressed.container.shape": As(CornerSmall),
     XSmallIconSide = "md.comp.icon-button.xsmall.icon.size": Px(20),
     XSmallIconLine = "md.comp.icon-button.xsmall.outlined.outline.width": Line(1),
     IconInk = "md.comp.icon-button.standard.icon.color": As(SysOnSurfaceVariant),
@@ -326,6 +368,11 @@ tokens! {
     SegmentInk = "md.comp.outlined-segmented-button.unselected.label-text.color": As(SysOnSurface),
     SegmentOnFace = "md.comp.outlined-segmented-button.selected.container.color": As(SysSecondaryContainer),
     SegmentOnInk = "md.comp.outlined-segmented-button.selected.label-text.color": As(SysOnSecondaryContainer),
+
+    // the same two values at both sizes in use, small and xsmall
+    GroupSpace = "md.comp.button-group.connected.small.between-space": Px(2),
+    GroupInner = "md.comp.button-group.connected.small.inner-corner.corner-size": As(CornerSmall),
+    GroupPressed = "md.comp.button-group.connected.small.pressed.inner-corner.corner-size": As(CornerExtraSmall),
 
     ChipHeight = "md.comp.filter-chip.container.height": dense(32, 2),
     ChipShape = "md.comp.filter-chip.container.shape": As(CornerSmall),
@@ -370,8 +417,10 @@ tokens! {
     SwitchHandle = "md.comp.switch.unselected.handle.color": As(SysOutline),
     SwitchHotHandle = "md.comp.switch.unselected.hover.handle.color": As(SysOnSurfaceVariant),
     SwitchSize = "md.comp.switch.unselected.handle.width": Px(16),
+    SwitchPressed = "md.comp.switch.pressed.handle.width": Px(28),
 
     SliderHandleWidth = "md.comp.slider.active.handle.width": Px(4),
+    SliderPressed = "md.comp.slider.pressed.handle.width": Px(2),
     SliderHandleHeight = "md.comp.slider.active.handle.height": Px(44),
     SliderHandle = "md.comp.slider.active.handle.color": As(SysPrimary),
     SliderGap = "md.comp.slider.active.handle.leading-space": Px(6),
@@ -390,8 +439,25 @@ tokens! {
     ProgressStopSize = "md.comp.progress-indicator.linear.stop-indicator.size": Px(4),
     ProgressHeight = "md.comp.progress-indicator.linear.height": Px(4),
     ProgressGap = "md.comp.progress-indicator.linear.track-active-indicator-space": Px(4),
+    ProgressThick = "md.comp.progress-indicator.linear.active-indicator.thickness": Px(4),
+    WaveHeight = "md.comp.progress-indicator.linear.with-wave.height": Px(10),
+    WaveSwing = "md.comp.progress-indicator.linear.active-indicator.wave.amplitude": Px(3),
+    WaveLength = "md.comp.progress-indicator.linear.active-indicator.wave.wavelength": Px(40),
+    BusyWaveLength = "md.comp.progress-indicator.linear.indeterminate.active-indicator.wave.wavelength": Px(20),
+    RingSize = "md.comp.progress-indicator.circular.size": Px(40),
+    RingWaveSize = "md.comp.progress-indicator.circular.with-wave.size": Px(48),
+    // published as 1.6: in thousandths
+    RingWaveSwing = "md.comp.progress-indicator.circular.active-indicator.wave.amplitude": Num(1600),
+    RingWaveLength = "md.comp.progress-indicator.circular.active-indicator.wave.wavelength": Px(15),
     RingWidth = "md.comp.progress-indicator.circular.active-indicator.thickness": Px(4),
     RingGap = "md.comp.progress-indicator.circular.track-active-indicator-space": Px(4),
+
+    LoadingInk = "md.comp.loading-indicator.active-indicator.color": As(SysPrimary),
+    LoadingSize = "md.comp.loading-indicator.active-indicator.size": Px(38),
+    LoadingBox = "md.comp.loading-indicator.container.height": Px(48),
+    LoadingShape = "md.comp.loading-indicator.container.shape": As(CornerFull),
+    LoadingFace = "md.comp.loading-indicator.contained.container.color": As(SysPrimaryContainer),
+    LoadingOnInk = "md.comp.loading-indicator.contained.active-indicator.color": As(SysOnPrimaryContainer),
 
     FieldHeight = "md.comp.text-fields.container.min-height": dense(56, 3),
     FieldPad = "md.comp.text-fields.padding.horizontal": Px(16),
@@ -432,6 +498,15 @@ tokens! {
     MenuMark = "md.comp.menu.list-item.with-leading-icon.leading-icon.size": Px(24),
     MenuArrow = "md.comp.menu.cascading-menu-indicator.icon.size": Px(24),
 
+    MenusFace = "md.comp.menus.standard.container.color": As(SysSurfaceContainerLow),
+    MenusShape = "md.comp.menus.container.shape": As(CornerLarge),
+    MenusPad = "md.comp.menus.group.padding": Px(2),
+    MenusItemHeight = "md.comp.menus.menu-item.height": dense(44, 3),
+    MenusItemShape = "md.comp.menus.menu-item.selected.shape": As(CornerMedium),
+    MenusOnFace = "md.comp.menus.standard.menu-item.selected.container.color": As(SysTertiaryContainer),
+    MenusOnInk = "md.comp.menus.standard.menu-item.selected.label-text.color": As(SysOnTertiaryContainer),
+    MenusIcon = "md.comp.menus.menu-item.leading-icon.size": Px(20),
+
     // 40 and 36 are the second and third steps of Angular Material, where the plain rule would give 48 and 44; the 48
     // before them and the rows of two and three lines are ours
     RowHeight = "md.comp.list.list-item.one-line.container.height": Steps([56, 48, 40, 36]),
@@ -440,6 +515,9 @@ tokens! {
     // the published space after a row is the same 16: one value for both sides
     RowPad = "md.comp.list.list-item.leading-space": Px(16),
     RowShape = "md.comp.list.list-item.container.shape": As(CornerNone),
+    RowRestShape = "md.comp.list.list-item.container.expressive.shape": As(CornerExtraSmall),
+    RowHotShape = "md.comp.list.list-item.hovered.container.expressive.shape": As(CornerMedium),
+    RowOnShape = "md.comp.list.list-item.selected.container.expressive.shape": As(CornerLarge),
     RowInk = "md.comp.list.list-item.label-text.color": As(SysOnSurface),
     RowOnFace = "md.comp.list.list-item.selected.container.color": As(SysSecondaryContainer),
     RowOnInk = "md.comp.list.list-item.selected.label-text.color": As(SysOnSecondaryContainer),
@@ -479,6 +557,7 @@ tokens! {
     BadgeInk = "md.comp.badge.large.label-text.color": As(SysOnError),
 
     RailWidth = "md.comp.nav-rail.collapsed.narrow.container.width": Px(80),
+    RailWide = "md.comp.nav-rail.collapsed.container.width": Px(96),
     SideBarWidth = "md.comp.nav-rail.expanded.container.width.minimum": Px(220),
     RailItemHeight = "md.comp.nav-rail.item.container.height": dense(64, 2),
     SideItemHeight = "md.comp.nav-rail.item.horizontal.active-indicator.height": dense(56, 3),
@@ -517,6 +596,7 @@ tokens! {
     ButtonHeight = "uui.size.button": Pick(SmallHeight, XSmallHeight),
     ButtonShape = "uui.corner.button": Pick(SmallShape, XSmallShape),
     ButtonOnShape = "uui.corner.button-selected": Pick(SmallOnShape, XSmallOnShape),
+    ButtonPressed = "uui.corner.button-pressed": Pick(SmallPressed, XSmallPressed),
     ButtonIconSize = "uui.size.button-icon": Pick(SmallIconSize, XSmallIconSize),
     ButtonGap = "uui.size.button-gap": Pick(SmallGap, XSmallGap),
     ButtonPad = "uui.size.button-pad": Pick(SmallPad, XSmallPad),
@@ -527,6 +607,7 @@ tokens! {
     IconButtonHeight = "uui.size.icon-button": Pick(SmallIconHeight, XSmallIconHeight),
     IconButtonShape = "uui.corner.icon-button": Pick(SmallIconShape, XSmallIconShape),
     IconButtonOnShape = "uui.corner.icon-button-selected": Pick(SmallIconOnShape, XSmallIconOnShape),
+    IconButtonPressed = "uui.corner.icon-button-pressed": Pick(SmallIconPressed, XSmallIconPressed),
     IconButtonIcon = "uui.size.icon-button-icon": Pick(SmallIconSide, XSmallIconSide),
     IconButtonLine = "uui.icon-button.line": Pick(SmallIconLine, XSmallIconLine),
     IconSize = "uui.size.icon": Px(24),
@@ -535,6 +616,10 @@ tokens! {
     UCheckRow = "uui.size.check-row": As(CheckLayer),
     ULabelGap = "uui.size.label-gap": Px(12),
     USliderTrack = "uui.size.slider-track": As(SliderHandleHeight),
+    UProgress = "uui.size.progress": As(ProgressHeight),
+    UProgressRing = "uui.size.progress-ring": As(IconButtonHeight),
+    ULoading = "uui.size.loading": As(UProgressRing),
+    URail = "uui.size.rail": As(RailWidth),
     UTabPad = "uui.size.tab-pad": Px(16),
     UTreeRow = "uui.size.tree-row": dense(48, 3),
     UTableRow = "uui.size.table-row": dense(52, 3),
@@ -581,7 +666,7 @@ tokens! {
     USmooth = "uui.effect.smooth": Built,
 }
 
-/// The tokens a common one stands for; the first is the one read back. Each token of [`Token::all`] has at least one.
+/// The tokens a common one stands for; the first is the one read back. Each token of [`Token::all`] has at least one, but for those of movement.
 pub(crate) const fn same(token: Token) -> &'static [T] {
     match token {
         Token::Size(size) => match size {
@@ -611,7 +696,9 @@ pub(crate) const fn same(token: Token) -> &'static [T] {
             Size::SliderThumb => &[SliderHandleWidth],
             Size::SliderThumbHeight => &[SliderHandleHeight],
             Size::SliderTrack => &[USliderTrack],
-            Size::Progress => &[ProgressHeight],
+            Size::Progress => &[UProgress],
+            Size::ProgressRing => &[UProgressRing],
+            Size::Loading => &[ULoading],
             Size::Tab => &[TabHeight],
             Size::TabPad => &[UTabPad],
             Size::Segment => &[SegmentHeight],
@@ -639,7 +726,7 @@ pub(crate) const fn same(token: Token) -> &'static [T] {
             Size::SideInset => &[USideInset],
             Size::SideIndent => &[USideIndent],
             Size::RailItem => &[RailItemHeight],
-            Size::Rail => &[RailWidth],
+            Size::Rail => &[URail],
             Size::SideBar => &[SideBarWidth],
             Size::NavigationBar => &[NavBarHeight],
             Size::ScrollBar => &[UScrollBar],
@@ -735,6 +822,8 @@ pub(crate) const fn same(token: Token) -> &'static [T] {
             Effect::Smooth => &[USmooth],
             _ => &[],
         },
+        // of the user and not of the look: they are not in the table
+        Token::Motion | Token::Animation(_) => &[],
     }
 }
 

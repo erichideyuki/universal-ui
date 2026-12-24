@@ -14,10 +14,10 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 use uui_controls::items::press;
-use uui_core::shape::{Brush, Corners, Smoothing, blend_round, blend_stroke, fill_round, inset, intersect, is_empty, shadow, stroke_round};
+use uui_core::shape::{Brush, Corners, Smoothing, blend_round, blend_stroke, fill_round, inset, intersect, is_empty, mix, shadow, stroke_round};
 use uui_core::{
-    Access, Action, Arrange, Checked, ColorRole, Cursor, Effect, Env, Event, EventCx, Extent, Inherited, Measure, NodeId, Paint, Part, Rect, Role, ScrollBar, State,
-    UNBOUNDED, Widget,
+    Access, Action, Animation, Arrange, Checked, ColorRole, Cursor, Effect, Env, Event, EventCx, Extent, Inherited, Measure, Move, NodeId, ONE, Paint, Part, Rect, Rgb, Role, ScrollBar, State,
+    UNBOUNDED, Widget, between,
 };
 
 use crate::color::Color;
@@ -35,6 +35,18 @@ pub(crate) enum When {
     Disabled,
 }
 
+impl When {
+    fn holds(self, state: State, group: State) -> bool {
+        match self {
+            When::Focus => state.has(State::FOCUSED),
+            When::GroupHover => group.has(State::HOT) && !state.has(State::DISABLED),
+            When::Hover => state.has(State::HOT),
+            When::Active => state.has(State::PUSHED),
+            When::Disabled => state.has(State::DISABLED),
+        }
+    }
+}
+
 /// What only some boxes have.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
@@ -48,6 +60,8 @@ pub(crate) struct Extra {
     pub tip: String,
     pub role: Role,
     pub level: Option<u32>,
+    /// How its colours go from one state to another; at once without it.
+    pub transition: Option<Move>,
     pub checked: Option<bool>,
     focused: bool,
     bar: ScrollBar,
@@ -113,16 +127,35 @@ impl Styled {
 
     fn look_at(&self, state: State, group: State) -> Look {
         let group = if self.is_group() { state } else { group };
-        self.looks().iter().fold(self.look, |below, (when, look)| {
-            let on = match when {
-                When::Focus => state.has(State::FOCUSED),
-                When::GroupHover => group.has(State::HOT) && !state.has(State::DISABLED),
-                When::Hover => state.has(State::HOT),
-                When::Active => state.has(State::PUSHED),
-                When::Disabled => state.has(State::DISABLED),
-            };
-            if on { look.over(below) } else { below }
-        })
+        self.looks().iter().fold(self.look, |below, (when, look)| if when.holds(state, group) { look.over(below) } else { below })
+    }
+
+    /// The background, the veil over it and the line as they are now, each a colour
+    /// and how much of it there is.
+    fn colors(&self, cx: &mut Paint<'_>, look: &Look) -> [(Rgb, u8); 3] {
+        let of = |env: &Env, look: &Look| {
+            let one = |c: Color| if c.is_set() { c.get(env) } else { (0, 0) };
+            [one(look.back), one(look.tint), if look.line.is_set() { look.line.get(env) } else { (env.style.color(ColorRole::Line), 255) }]
+        };
+        let end = of(cx.env, look);
+        let Some(how) = self.extra.as_ref().and_then(|e| e.transition) else { return end };
+        let group = if self.is_group() { cx.state } else { cx.inherited.group };
+        let (mut below, mut now) = (self.look, of(cx.env, &self.look));
+        for (when, look) in self.looks() {
+            let share = cx.share_along(how, *when as u8, Animation::State, when.holds(cx.state, group), cx.rect).clamp(0, ONE);
+            if share == 0 {
+                continue;
+            }
+            let over = look.over(below);
+            let to = of(cx.env, &over);
+            for (now, to) in now.iter_mut().zip(to) {
+                *now = blend(*now, to, share);
+            }
+            if share == ONE {
+                below = over;
+            }
+        }
+        now
     }
 
     /// Nothing of it shows or answers, and its container is of another kind and
@@ -149,14 +182,13 @@ impl Styled {
         [r[0] + b[0], r[1] + b[1], (r[2] - b[2]).max(r[0] + b[0]), (r[3] - b[3]).max(r[1] + b[1])]
     }
 
-    fn paint_border(&self, cx: &mut Paint<'_>, look: &Look, corners: Corners, smooth: Smoothing) {
+    fn paint_border(&self, cx: &mut Paint<'_>, (color, alpha): (Rgb, u8), corners: Corners, smooth: Smoothing) {
         // not that of the width of the window: a border drawn is a border arranged
         let b = self.layout(cx.env).borders(cx.env);
         if b == [0; 4] {
             return;
         }
         let r = cx.rect;
-        let (color, alpha) = if look.line.is_set() { look.line.get(cx.env) } else { (cx.color(ColorRole::Line), 255) };
         if b[1..].iter().all(|v| *v == b[0]) && (alpha == 255 || !is_square(corners)) {
             return blend_stroke(cx.target, r, corners, b[0], color, alpha, smooth);
         }
@@ -227,6 +259,19 @@ impl Styled {
     }
 }
 
+/// From one colour to another; one that is not there takes the colour of the other.
+fn blend(a: (Rgb, u8), b: (Rgb, u8), share: i32) -> (Rgb, u8) {
+    if share == ONE || a == b {
+        return b;
+    }
+    let color = match (a.1, b.1) {
+        (0, _) => b.0,
+        (_, 0) => a.0,
+        _ => mix(a.0, b.0, ((share * 255 + ONE / 2) >> 16) as u8),
+    };
+    (color, between(a.1.into(), b.1.into(), share) as u8)
+}
+
 fn is_square(corners: Corners) -> bool {
     [corners.tl, corners.tr, corners.br, corners.bl] == [0; 4]
 }
@@ -291,7 +336,7 @@ impl Widget for Styled {
             }
             let content = solved.extent() + around;
             extra.content.set(content);
-            up = extra.bar.offset(view, content);
+            up = extra.bar.glide_to(cx, view, content);
         }
         for (id, c, known) in solved.placed() {
             if cx.widget::<Styled>(id).is_some_and(|v| v.known.replace(known) != known) {
@@ -322,14 +367,16 @@ impl Widget for Styled {
             let state = if self.own_focus(cx, &look) { state } else { state.without(State::FOCUSED) };
             cx.common(surface.part(), r, state);
         }
-        for veil in [look.back, look.tint].into_iter().filter(|c| c.is_set()) {
-            match veil.get(cx.env) {
+        let [back, tint, line] = self.colors(cx, &look);
+        for veil in [back, tint] {
+            match veil {
+                (_, 0) => {}
                 (color, 255) => fill_round(cx.target, r, corners, Brush::Solid(color), smooth),
                 (color, alpha) => blend_round(cx.target, r, corners, color, alpha, smooth),
             }
         }
         if !self.clips() {
-            self.paint_border(cx, &look, corners, smooth);
+            self.paint_border(cx, line, corners, smooth);
         }
     }
 
@@ -349,12 +396,15 @@ impl Widget for Styled {
             // a box narrower than the bar
             let clip = cx.target.clip();
             cx.target.set_clip(intersect(clip, view));
+            // the thumb goes along
+            extra.bar.glide(cx, view, extra.content.get(), extra.bar.strip(cx.env, view, extra.content.get()));
             extra.bar.paint(cx, view, extra.content.get());
             cx.target.set_clip(clip);
         }
         if self.clips() {
             // what is inside is cut at the outer edge
-            self.paint_border(cx, &look, corners, smooth);
+            let line = self.colors(cx, &look)[2];
+            self.paint_border(cx, line, corners, smooth);
         }
         if focus && !self.own_focus(cx, &look) {
             self.paint_focus(cx, &look, corners, smooth);
@@ -373,13 +423,16 @@ impl Widget for Styled {
             if let Event::Reveal(r) = event {
                 let top = view[1] - extra.bar.offset(view, content);
                 if extra.bar.show(view, content, r[1] - top, r[3] - top) {
-                    cx.relayout();
+                    cx.rearrange();
+                    cx.redraw_in(extra.bar.strip(cx.env, view, content));
                 }
                 return true;
             }
             extra.bar.follow(cx, view, content, event);
             if let Some(used) = extra.bar.event(cx.env, view, content, event) {
-                cx.relayout();
+                cx.rearrange();
+                // the thumb may be held now, or not any more
+                cx.redraw_in(extra.bar.strip(cx.env, view, content));
                 return used;
             }
         }
@@ -414,6 +467,10 @@ impl Widget for Styled {
 
     fn clips(&self) -> bool {
         matches!(self.overflow.get(), HIDDEN | SCROLL)
+    }
+
+    fn scrolls(&self) -> bool {
+        self.overflow.get() == SCROLL
     }
 
     fn card_under(&self, _: &Env, _: Rect, _: NodeId) -> bool {

@@ -54,6 +54,11 @@ struct Grid {
 }
 
 impl Grid {
+    /// Room of six weeks.
+    fn area(self) -> Rect {
+        [self.left, self.top, self.left + 7 * self.width, self.top + 6 * self.height]
+    }
+
     /// The cell of a day, counted from 0.
     fn rect(self, day: i32) -> Rect {
         let slot = self.lead + day;
@@ -117,7 +122,13 @@ pub struct Calendar {
     names: CalendarNames,
     track: Track<Hit>,
     popup: bool,
+    /// The month shown before, and whether this one is later.
+    turned: Option<(Date, bool)>,
 }
+
+/// The page that turns, for the tree that moves it.
+const PAGE: u8 = 0;
+const PAGE_OF: Part = Part::Common(Common::CalendarDay);
 
 impl Calendar {
     /// Showing the month of `shown`, with nothing chosen.
@@ -132,6 +143,7 @@ impl Calendar {
             names: CalendarNames::ENGLISH,
             track: Track::default(),
             popup: false,
+            turned: None,
         }
     }
 
@@ -211,9 +223,14 @@ impl Calendar {
     }
 
     fn grid(&self, env: &Env, r: Rect) -> Grid {
+        self.grid_of(env, r, self.cursor)
+    }
+
+    /// That of the month of a day.
+    fn grid_of(&self, env: &Env, r: Rect, day: Date) -> Grid {
         let (width, height) = (env.size(Size::CalendarDayWidth), env.size(Size::CalendarDay));
         let (head, week) = Self::rows(env);
-        let (first, lead, days) = self.month();
+        let (first, lead, days) = self.month_of(day);
         Grid {
             steps: self.step_rects(env, r),
             min: self.min,
@@ -229,8 +246,15 @@ impl Calendar {
     }
 
     fn go(&mut self, cx: &mut EventCx<'_>, to: Date) {
-        self.cursor = to.clamp(self.min, self.max);
+        let (from, to) = (self.cursor, to.clamp(self.min, self.max));
+        self.cursor = to;
         cx.redraw();
+        if (from.year(), from.month()) != (to.year(), to.month()) {
+            self.turned = Some((from, to > from));
+            let area = self.grid(cx.env, cx.rect).area();
+            cx.begin(PAGE, Animation::Scroll, PAGE_OF, to > from, None, area);
+            cx.shifted(area);
+        }
     }
 
     fn choose(&mut self, cx: &mut EventCx<'_>, day: Date) {
@@ -249,12 +273,34 @@ impl Calendar {
     /// First day of the month shown, the empty cells before it, and how many
     /// days it has.
     fn month(&self) -> (Date, i32, i32) {
-        let first = Date::new(self.cursor.year(), self.cursor.month(), 1).unwrap_or(self.cursor);
+        self.month_of(self.cursor)
+    }
+
+    fn month_of(&self, day: Date) -> (Date, i32, i32) {
+        let first = Date::new(day.year(), day.month(), 1).unwrap_or(day);
         (first, ((first.weekday() + 7 - self.first) % 7) as i32, Date::length(first.year(), first.month()) as i32)
     }
 
     fn title(&self) -> alloc::string::String {
         format!("{} {}", self.names.months[self.cursor.month() as usize - 1], self.cursor.year())
+    }
+}
+
+impl Calendar {
+    /// The days of a month; the pointer marks them only when they stay where they are.
+    fn paint_days(&self, cx: &mut Paint<'_>, grid: Grid, still: bool) {
+        let base = cx.state.at_rest();
+        let clip = shape::inset(cx.target.clip(), -cx.env.spill());
+        for (day, q) in grid.days().filter(|(_, q)| !shape::is_empty(shape::intersect(clip, *q))) {
+            let st = base
+                .when(!self.allowed(day), State::DISABLED)
+                .when(self.selected == Some(day), State::SELECTED)
+                .when(self.today == Some(day), State::DEFAULT)
+                .when(cx.state.has(State::FOCUSED) && self.cursor == day, State::FOCUSED);
+            let st = if still { self.track.state(cx.state, st, Hit::Day(day)) } else { st };
+            cx.common(Common::CalendarDay, q, st);
+            cx.label_text(TextRole::Body, Common::CalendarDay, st, NUMBERS[day.day() as usize - 1], q, Align::Centre);
+        }
     }
 }
 
@@ -272,6 +318,10 @@ impl Widget for Calendar {
 
     fn hoverable(&self) -> bool {
         true
+    }
+
+    fn surface(&self) -> Option<Part> {
+        self.popup.then_some(Part::Common(Common::Card(CardKind::Elevated)))
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
@@ -309,16 +359,23 @@ impl Widget for Calendar {
             let name = self.names.weekdays[((self.first + i as u32) % 7) as usize];
             cx.text(TextRole::Small, name, q, Align::Centre, dim);
         }
-        for (day, q) in grid.days().filter(|(_, q)| seen(*q)) {
-            let st = base
-                .when(!self.allowed(day), State::DISABLED)
-                .when(self.selected == Some(day), State::SELECTED)
-                .when(self.today == Some(day), State::DEFAULT)
-                .when(cx.state.has(State::FOCUSED) && self.cursor == day, State::FOCUSED);
-            let st = self.track.state(cx.state, st, Hit::Day(day));
-            cx.common(Common::CalendarDay, q, st);
-            cx.label_text(TextRole::Body, Common::CalendarDay, st, NUMBERS[day.day() as usize - 1], q, Align::Centre);
+        let area = grid.area();
+        if let Some((other, later)) = self.turned {
+            let share = cx.shift(PAGE, Animation::Scroll, PAGE_OF, if later { ONE } else { 0 }, area);
+            if share != if later { ONE } else { 0 } {
+                // the page of the month before goes to the left of the other
+                let (gone, wide) = (part_of(area[2] - area[0], share), area[2] - area[0]);
+                let at = |first: bool| if first { -gone } else { wide - gone };
+                let old = cx.target.clip();
+                cx.target.set_clip(shape::intersect(old, area));
+                let before = Grid { left: grid.left + at(later), ..self.grid_of(cx.env, r, other) };
+                self.paint_days(cx, before, false);
+                self.paint_days(cx, Grid { left: grid.left + at(!later), ..grid }, false);
+                cx.target.set_clip(old);
+                return;
+            }
         }
+        self.paint_days(cx, grid, true);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {

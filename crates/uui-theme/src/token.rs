@@ -11,7 +11,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::{ColorRole, Rgb, Scale, Size, TextRole};
+use crate::{ColorRole, Motion, Rgb, Scale, Size, TextRole};
 
 /// The value of a token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,14 +23,19 @@ pub enum Value {
     /// A plain number: a weight, a time in milliseconds, a share in
     /// thousandths, a step, on (1) or off (0).
     Number(i32),
+    /// Whether something moves.
+    Motion(Motion),
 }
 
 impl Value {
-    /// Reads `12px`, `full`, `#6750A4`, `500`, or a share as `0.08` or `8%`
-    /// (80 thousandths; the whole numbers stay as they are). `None` when it is
-    /// none of them.
+    /// Reads `12px`, `full`, `#6750A4`, `500`, `auto`, `on`, `off`, or a share
+    /// as `0.08` or `8%` (80 thousandths; the whole numbers stay as they are).
+    /// `None` when it is none of them.
     pub fn parse(text: &str) -> Option<Value> {
         let text = text.trim();
+        if let Some(motion) = [Motion::Auto, Motion::On, Motion::Off].into_iter().find(|m| m.name() == text) {
+            return Some(Value::Motion(motion));
+        }
         if text == "full" {
             return Some(Value::Px(i32::MAX));
         }
@@ -67,6 +72,7 @@ impl core::fmt::Display for Value {
             Value::Px(v) => write!(f, "{v}px"),
             Value::Color(c) => write!(f, "#{c:06X}"),
             Value::Number(v) => write!(f, "{v}"),
+            Value::Motion(m) => f.write_str(m.name()),
         }
     }
 }
@@ -141,6 +147,36 @@ listed! {
     }
 }
 
+listed! {
+    #[non_exhaustive]
+    /// The sorts of movement, each with a [`Motion`] of its own. What each is
+    /// without movement is in `docs/motion.md`.
+    Animation {
+        /// What the pointer, the keyboard focus, an error or being disabled does to the colours of a control
+        State = "state",
+        /// The mark of a check box, a radio button or a switch
+        Toggle = "toggle",
+        /// The mark of what is chosen in a list, a row of tabs or segments, or a navigation
+        Selection = "selection",
+        /// The ripple of a press
+        Ripple = "ripple",
+        /// A control that changes its shape or its size
+        Shape = "shape",
+        /// Menus, lists, dialogs, side panels, messages and tooltips that open and close
+        Open = "open",
+        /// What unfolds in its place: an expander, a branch, a pane, the error of a field
+        Expand = "expand",
+        /// A label that floats out of a field, and the like
+        Label = "label",
+        /// Progress: the bar that grows and what is busy
+        Progress = "progress",
+        /// A scroll that glides, and a scroll bar that comes and goes
+        Scroll = "scroll",
+        /// The blink of a caret
+        Caret = "caret",
+    }
+}
+
 /// A token every theme has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Token {
@@ -158,6 +194,10 @@ pub enum Token {
     TextWeight(TextRole),
     /// `uui.effect.*`: how much of an effect.
     Effect(Effect),
+    /// `uui.motion`: whether anything moves.
+    Motion,
+    /// `uui.motion.*`: whether one sort of movement does.
+    Animation(Animation),
 }
 
 impl Token {
@@ -169,6 +209,8 @@ impl Token {
             .chain(ColorRole::ALL.iter().map(|c| Token::Color(*c)))
             .chain(text)
             .chain(Effect::ALL.iter().map(|e| Token::Effect(*e)))
+            .chain([Token::Motion])
+            .chain(Animation::ALL.iter().map(|a| Token::Animation(*a)))
     }
 
     /// Its name: group, item and, for text, property.
@@ -181,6 +223,8 @@ impl Token {
             Token::TextLine(r) => ["text.", r.name(), ".line"],
             Token::TextWeight(r) => ["text.", r.name(), ".weight"],
             Token::Effect(e) => ["effect.", e.name(), ""],
+            Token::Motion => ["motion", "", ""],
+            Token::Animation(a) => ["motion.", a.name(), ""],
         }
     }
 
@@ -199,6 +243,11 @@ impl Token {
         })
     }
 
+    /// It says whether something moves, and nothing of the look.
+    pub const fn is_motion(self) -> bool {
+        matches!(self, Token::Motion | Token::Animation(_))
+    }
+
     /// Whether a value is of the kind of this token and in its limits.
     pub fn accepts(self, value: Value) -> bool {
         match (self, value) {
@@ -207,7 +256,7 @@ impl Token {
             (Token::TextSize(_) | Token::TextLine(_), Value::Px(v)) => (1..=512).contains(&v),
             (Token::TextWeight(_), Value::Number(v)) => (1..=1000).contains(&v),
             (Token::Effect(_), Value::Number(v)) => v >= 0,
-            (Token::Color(_), Value::Color(_)) => true,
+            (Token::Color(_), Value::Color(_)) | (Token::Motion | Token::Animation(_), Value::Motion(_)) => true,
             _ => false,
         }
     }
@@ -243,6 +292,8 @@ impl Tuning {
         // as in CSS, a measure of zero needs no unit
         let value = match value {
             Some(Value::Number(0)) if matches!(token, Token::Size(_) | Token::Corner(_)) => Some(Value::Px(0)),
+            // on and off as the other tokens have them
+            Some(Value::Number(v @ 0..=1)) if token.is_motion() => Some(Value::Motion(if v == 1 { Motion::On } else { Motion::Off })),
             v => v,
         };
         match (at, value) {
@@ -268,6 +319,30 @@ impl Tuning {
         match self.get(Token::Color(role)) {
             Some(Value::Color(c)) => c,
             _ => own,
+        }
+    }
+
+    /// What the app said of a token of movement.
+    pub fn motion(&self, token: Token) -> Motion {
+        match self.get(token) {
+            Some(Value::Motion(m)) => m,
+            _ => Motion::Auto,
+        }
+    }
+
+    /// Whether a sort of movement moves, when the system says `system`.
+    pub fn moves(&self, animation: Animation, system: bool) -> bool {
+        // asked for every part that is painted
+        if self.set.is_empty() { system } else { self.motion(Token::Animation(animation)).or(self.motion(Token::Motion).or(system)) }
+    }
+
+    /// Takes the tokens of movement of another, where it has none: they are of
+    /// the user, and stay when the theme changes.
+    pub fn keep_motion(&mut self, old: &Tuning) {
+        for (token, value) in old.set.iter().filter(|(t, _)| t.is_motion()) {
+            if self.get(*token).is_none() {
+                self.set(*token, Some(*value));
+            }
         }
     }
 
@@ -311,7 +386,7 @@ mod tests {
 
     #[test]
     fn a_value_is_read_back() {
-        for v in [Value::Px(12), Value::Px(i32::MAX), Value::Color(0x6750A4), Value::Number(500)] {
+        for v in [Value::Px(12), Value::Px(i32::MAX), Value::Color(0x6750A4), Value::Number(500), Value::Motion(Motion::Auto), Value::Motion(Motion::On), Value::Motion(Motion::Off)] {
             assert_eq!(Value::parse(&alloc::format!("{v}")), Some(v));
         }
         assert_eq!(Value::parse("#fa0"), Some(Value::Color(0xFFAA00)));
@@ -335,6 +410,33 @@ mod tests {
         // zero needs no unit in a measure
         assert!(t.set(button, Value::parse("0")) && t.get(button) == Some(Value::Px(0)));
         assert!(!t.set(button, Value::parse("1")) && !t.set(Token::TextSize(TextRole::Body), Value::parse("0")));
+    }
+
+    #[test]
+    fn the_nearest_setting_of_movement_wins() {
+        let (all, one) = (Token::parse("uui.motion").unwrap(), Token::parse("uui.motion.ripple").unwrap());
+        let moves = |t: &Tuning, system| (t.moves(Animation::Ripple, system), t.moves(Animation::Open, system));
+        let mut t = Tuning::NEW;
+        assert_eq!((moves(&t, true), moves(&t, false)), ((true, true), (false, false)));
+        // a token that has nothing to do with it
+        t.set(Token::Size(Size::Gap), Some(Value::Px(3)));
+        assert_eq!((moves(&t, true), moves(&t, false)), ((true, true), (false, false)));
+        assert!(t.set(all, Value::parse("off")));
+        assert_eq!(moves(&t, true), (false, false));
+        assert!(t.set(one, Value::parse("on")));
+        assert_eq!((moves(&t, true), moves(&t, false)), ((true, false), (true, false)));
+        assert!(t.set(all, Value::parse("on")) && t.set(one, Value::parse("off")));
+        assert_eq!((moves(&t, true), moves(&t, false)), ((false, true), (false, true)));
+        assert!(t.set(one, Value::parse("auto")) && t.set(all, Value::parse("auto")));
+        assert_eq!((moves(&t, true), moves(&t, false)), ((true, true), (false, false)));
+        // as a number, and nothing else
+        assert!(t.set(all, Value::parse("0")) && t.motion(all) == Motion::Off);
+        assert!(t.set(all, Value::parse("1")) && t.motion(all) == Motion::On);
+        assert!(!t.set(all, Value::parse("2")) && !t.set(all, Value::parse("1px")) && !t.set(Token::Size(Size::Gap), Value::parse("on")));
+        let mut next = Tuning::NEW;
+        next.set(one, Value::parse("on"));
+        next.keep_motion(&t);
+        assert_eq!((next.motion(all), next.motion(one), next.get(Token::Size(Size::Gap))), (Motion::On, Motion::On, None));
     }
 
     #[test]

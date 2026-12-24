@@ -9,7 +9,7 @@ use uui_scene::shape::{Shape, Smoothing, intersect, is_empty, polygon_bounds, po
 use uui_scene::{Axis, Image, ImageAlpha, Mask, MaskDepth, Pattern8, Rect, Rgb, Target};
 
 use crate::pixel::Pixel;
-use crate::pixels::Pixels;
+use crate::pixels::{GROUPS, Pixels};
 
 /// What a [`Prim`] is; the comment says what `data` is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,6 +33,10 @@ enum Kind {
     /// First of its points in `points`; `stride` is how many, and `bit` is 1
     /// when it is smooth.
     Polygon,
+    /// What is there is kept.
+    Begin,
+    /// And comes back, less the opacity.
+    End,
 }
 
 /// Something drawn, already cut by the clip. 20 bytes: a window with hundreds of
@@ -45,7 +49,8 @@ struct Prim {
     /// Bytes from one row of the coverage to the next.
     stride: u16,
     kind: Kind,
-    /// First bit of a row in [`Kind::Bits`].
+    /// First bit of a row in [`Kind::Bits`]. In what hides all below it, 1 when
+    /// it is in a group, where it does not.
     bit: u8,
 }
 
@@ -71,6 +76,9 @@ pub(crate) struct Scene {
     shapes: Vec<Shape>,
     points: Vec<(i32, i32)>,
     more: Vec<More>,
+    /// Where the groups open are.
+    groups: Vec<Rect>,
+    grouped: bool,
     bytes: Vec<u8>,
     words: Vec<u32>,
     /// Where the coverage of a glyph is in `bytes`, by its address and size in
@@ -109,6 +117,8 @@ impl Scene {
             shapes: Vec::new(),
             points: Vec::new(),
             more: Vec::new(),
+            groups: Vec::new(),
+            grouped: false,
             bytes: Vec::new(),
             words: Vec::new(),
             glyphs: None,
@@ -121,7 +131,8 @@ impl Scene {
 
     /// Starts the drawing of the rectangle `r` of a window.
     pub fn start(&mut self, bounds: Rect, r: Rect) {
-        (self.bounds, self.whole, self.clip) = (bounds, r, r);
+        (self.bounds, self.whole, self.clip, self.grouped) = (bounds, r, r, false);
+        self.groups.clear();
         self.clear();
     }
 
@@ -145,6 +156,11 @@ impl Scene {
             + if self.glyphs.is_some() { GLYPHS * 4 } else { 0 }
     }
 
+    /// There is a group in it.
+    pub fn grouped(&self) -> bool {
+        self.grouped
+    }
+
     /// Keeps `r`, when some of it is inside the clip. `hides` says that nothing
     /// below it is seen.
     fn add(&mut self, r: Rect, hides: bool, kind: Kind, color: Rgb, data: impl FnOnce(&mut Scene, Rect) -> (u32, u16, u8)) {
@@ -152,10 +168,14 @@ impl Scene {
         if is_empty(r) {
             return;
         }
+        let hides = hides && self.groups.is_empty();
         if hides && r == self.whole {
             self.clear();
         }
-        let (data, stride, bit) = data(self, r);
+        let (data, stride, mut bit) = data(self, r);
+        if matches!(kind, Kind::Fill | Kind::Gradient) {
+            bit = (!self.groups.is_empty()).into();
+        }
         self.prims.push(Prim { r: small(r), color, data, stride, kind, bit });
     }
 
@@ -223,7 +243,7 @@ impl Scene {
 
     fn strip<P: Pixel>(&self, target: &mut Pixels<'_, P>, strip: Rect, live: &[u32]) {
         // nothing is seen below a fill of the whole strip
-        let hides = |p: &Prim| matches!(p.kind, Kind::Fill | Kind::Gradient) && intersect(large(p.r), strip) == strip;
+        let hides = |p: &Prim| matches!(p.kind, Kind::Fill | Kind::Gradient) && p.bit == 0 && intersect(large(p.r), strip) == strip;
         let start = live.iter().rposition(|p| hides(&self.prims[*p as usize])).unwrap_or(0);
         for p in &live[start..] {
             self.prim(target, &self.prims[*p as usize], strip);
@@ -235,6 +255,8 @@ impl Scene {
         match p.kind {
             Kind::Fill => t.fill(r, p.color),
             Kind::Invert => t.invert(r),
+            Kind::Begin => _ = t.begin_group(r),
+            Kind::End => t.end_group(p.data as u8),
             Kind::Veil => t.veil(r, p.color, p.data as u8),
             Kind::Cover | Kind::Bits => {
                 let (depth, x) = if p.kind == Kind::Cover { (MaskDepth::A8, 0) } else { (MaskDepth::A1, i32::from(p.bit)) };
@@ -318,6 +340,25 @@ impl Target for Scene {
 
     fn veil(&mut self, r: Rect, color: Rgb, alpha: u8) {
         self.add(r, false, Kind::Veil, color, |_, _| (alpha.into(), 0, 0));
+    }
+
+    fn begin_group(&mut self, r: Rect) -> bool {
+        if self.groups.len() == GROUPS {
+            return false;
+        }
+        let r = intersect(r, self.clip);
+        self.add(r, false, Kind::Begin, 0, |_, _| (0, 0, 0));
+        self.groups.push(r);
+        self.grouped = true;
+        true
+    }
+
+    fn end_group(&mut self, alpha: u8) {
+        let Some(r) = self.groups.pop() else { return };
+        // on the same strips as its start, whatever the clip is now
+        let clip = core::mem::replace(&mut self.clip, r);
+        self.add(r, false, Kind::End, 0, |_, _| (alpha.into(), 0, 0));
+        self.clip = clip;
     }
 
     fn shape(&mut self, shape: &Shape) -> bool {

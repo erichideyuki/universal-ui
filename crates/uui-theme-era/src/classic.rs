@@ -494,6 +494,7 @@ impl Style for Classic {
             | Common::CommandBar
             | Common::TaskPane
             | Common::PopupList => false,
+            part if part.is_rare() => false,
             // in 10/11 only the text box has a line of its own at the foot
             Common::Select { .. } | Common::Combo { .. } | Common::ListFrame => self.flat(),
             _ => true,

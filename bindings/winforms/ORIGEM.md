@@ -17,6 +17,9 @@ library, and that source was not opened for the choices of 2026-12-23 below. Wha
 
 | what | where | source |
 |---|---|---|
+| `UniversalTheme.Motion` and its three values; it is the token `uui.motion`, so a control of its own theme follows it too | `UniversalTheme` | ours, after the setting of the engine; test "motion" |
+| `UniversalLoadingIndicator`: busy from the start, `Value` from 0 to 100 without it, 48 by 48 | `Status.cs` | ours, after `LoadingIndicator` of the engine; test "motion" |
+| `SetToken` refuses a value that no token takes and keeps nothing of it; spaces around it do not count | `UniversalTheme` | ours, as `uui_set_token` reads it; test "motion" |
 | a click brings the focus, `ActiveControl` changes and the other field gets `Leave` | `UniversalControl.WndProc` | HOST beside `Button`, test "click focus"; `Control.Focus` in REF |
 | when a field refuses in `Validating`, the press does nothing | `UniversalControl.WndProc` | HOST beside `Button`, test "validation" |
 | a menu bar and a tool bar do not take the focus from a click | `FocusOnPress` | HOST beside `ToolStrip`, test "click focus" |

@@ -4,7 +4,7 @@
 name = "uui-theme-ios"
 version = "0.0.0"
 edition = "2024"
-license = "MPL-2.0"
+license = "MPL-2.0 AND BSD-3-Clause"
 publish = false
 description = "iOS-like theme of universal-ui, light and dark"
 

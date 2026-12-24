@@ -11,7 +11,7 @@ use uui_controls::{ListItem, draw_icon};
 use uui_core::shape::{inset, intersect};
 use uui_core::*;
 
-use crate::rows::{frame_clips, Mark, Selection, SelectionMode, border, dim, highlight, hover, marks, paint_frame, repaint, row_pad, row_state, target};
+use crate::rows::{frame_clips, Mark, Selection, SelectionMode, border, changed, dim, highlight, hover, marks, paint_frame, row_pad, row_state, scrolled, target};
 
 /// A virtualized list. Emits `Select(i)` when the selection changes (read all
 /// of it with [`List::selection`]) and `Click` when a row is activated by
@@ -158,12 +158,13 @@ impl List {
     /// Makes a change of the selection or of the current row, and asks for the
     /// paint of the rows that look different after it.
     fn change(&mut self, cx: &mut EventCx<'_>, f: impl FnOnce(&mut List, &mut EventCx<'_>)) {
-        let before = self.rows(cx.env, cx.rect);
+        let (before, bar) = (self.rows(cx.env, cx.rect), self.bar);
         let old = marks(&before, |i| self.mark(i));
         f(self, cx);
-        if repaint(cx, &before, &old, &self.rows(cx.env, cx.rect), |i| self.mark(i)) {
-            self.hot = None;
+        if !before.same_place(&self.rows(cx.env, cx.rect)) {
+            scrolled(cx, &self.bar, &bar, &before, &mut self.hot);
         }
+        changed(cx, &before, &old, &self.rows(cx.env, cx.rect), |i| self.mark(i));
     }
 
     /// The row to be shown pressed or activated is painted again even when
@@ -236,21 +237,37 @@ impl List {
     fn paint_inside(&self, cx: &mut Paint<'_>, view: Rect) {
         let old = cx.target.clip();
         cx.target.set_clip(intersect(old, view));
+        let content = self.rows(cx.env, cx.rect).content();
         let rows = self.rows(cx.env, cx.rect);
-        let lit = |i: usize| self.hot == Some(i) || self.selection.set.contains(&i);
+        self.bar.glide_rows(cx, view, content, view, rows.area());
+        cx.in_scroll(|cx| self.paint_rows(cx));
+        cx.target.set_clip(old);
+        self.bar.paint(cx, view, content);
+    }
+
+    fn paint_rows(&self, cx: &mut Paint<'_>) {
+        let rows = self.rows(cx.env, cx.rect);
+        let hot = self.hot;
+        let lit = |i: usize| hot == Some(i) || self.selection.set.contains(&i);
+        let mut lines = Vec::new();
         for i in rows.painted(cx.target.clip()) {
             let (item, q) = (&self.items[i], rows.rect(i));
-            let st = row_state(cx, self.selection.set.contains(&i), self.hot == Some(i), self.active == Some(i), item.enabled);
+            let st = row_state(cx, self.selection.set.contains(&i), hot == Some(i), self.active == Some(i), item.enabled);
             let fill = highlight(cx.env, q);
             cx.common(Common::ListRow, fill, st);
             let start = self.paint_item(cx, item, fill, st);
             // the fill of a lit row stays clean
             if self.separators && i + 1 < self.items.len() && !lit(i) && !lit(i + 1) {
-                cx.common(Common::Divider, [start, q[3] - cx.env.stroke(1), fill[2], q[3]], State::NONE);
+                lines.push((i, [start, q[3] - cx.env.stroke(1), fill[2], q[3]]));
             }
         }
-        cx.target.set_clip(old);
-        self.bar.paint(cx, view, rows.content());
+        // and so does one that still goes away, which is known once the rows are painted
+        let fill = State::HOT.with(State::SELECTED).with(State::EMPHASIZED);
+        for (i, line) in lines {
+            if ![i, i + 1].iter().any(|i| cx.is_fading(Common::ListRow, highlight(cx.env, rows.rect(*i)), fill)) {
+                cx.common(Common::Divider, line, State::NONE);
+            }
+        }
     }
 }
 
@@ -278,14 +295,13 @@ impl Widget for List {
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let rows = self.rows(cx.env, cx.rect);
         self.bar.follow(cx, rows.view, rows.content(), event);
+        let before = self.bar;
         if !matches!(event, Event::Key(..))
             && let Some(used) = self.bar.event(cx.env, rows.view, rows.content(), event)
         {
             // a wheel at the limit moves nothing
             if used {
-                self.hot = None;
-                cx.no_ink();
-                cx.redraw();
+                scrolled(cx, &self.bar, &before, &rows, &mut self.hot);
             }
             return used;
         }
@@ -308,7 +324,9 @@ impl Widget for List {
                 true
             }
             Event::Move { x, y } => {
-                hover(cx, &rows, &mut self.hot, rows.at(x, y));
+                // while they glide none is lit; at the end the tree tells where the pointer is
+                let over = if rows.glides() { None } else { rows.at(x, y) };
+                hover(cx, &rows, &mut self.hot, over);
                 true
             }
             Event::Leave => {
@@ -398,7 +416,7 @@ impl Widget for List {
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
         let total = self.items.len() as u32;
-        let rows = self.rows(env, r);
+        let rows = self.rows(env, r).at_rest();
         // one out of view has no place to tell; it takes Focus and Reveal by its index
         rows.shown()
             .map(|index| {

@@ -4,7 +4,7 @@
 //! bars, the window frame.
 
 use uui_scene::{mid, shape::{Corners, blend_round, inset, mix}};
-use uui_theme::{BorderKind, ButtonKind, CaptionButton, ColorRef, Edge, Ink, Part, Rect, Rgb, ScrollPart, State, Target, draw_edge};
+use uui_theme::{BorderKind, ButtonKind, CaptionButton, ColorRef, Edge, Fade, Moving, ONE, Part, Rect, Rgb, ScrollPart, State, Target, draw_edge};
 
 use crate::draw::Glyph;
 use crate::ripple::Layer;
@@ -12,21 +12,26 @@ use crate::tokens::T;
 use crate::{Material, index};
 
 impl Material {
-    pub(crate) fn chrome(&self, t: &mut dyn Target, part: Part, r: Rect, s: State, colors: &[ColorRef], press: Option<&Ink>) {
+    pub(crate) fn chrome(&self, t: &mut dyn Target, part: Part, r: Rect, m: &Moving<'_>, colors: &[ColorRef]) {
+        let (s, fade) = (m.state(), &m.fade);
         let line = self.px(T::DividerLine);
         match part {
             Part::DialogFace => t.fill(r, self.system(colors, index::BTNFACE)),
-            Part::PushButton => self.button(t, if s.has(State::DEFAULT) { ButtonKind::Filled } else { ButtonKind::Outlined }, r, s, press),
-            Part::CheckBox => self.check_box(t, r, s),
-            Part::RadioButton => self.radio(t, r, s),
+            Part::PushButton => self.button(t, if s.has(State::DEFAULT) { ButtonKind::Filled } else { ButtonKind::Outlined }, r, m),
+            Part::CheckBox => self.check_box(t, r, m),
+            Part::RadioButton => self.radio(t, r, m),
             Part::GroupBox => self.stroke(t, r, Corners::all(self.px(T::OutlinedCardShape)), line, self.rgb(T::DividerColor)),
-            Part::FieldFrame => self.outline(t, r, s),
+            Part::FieldFrame => self.outline(t, r, fade),
             Part::DropButton => {
-                let ink = self.ink(part, s, colors);
-                self.layer(t, Layer { r, shape: Corners::all(self.px(T::IconButtonShape)), face: None, ink }, s, press);
-                self.glyph(t, if s.has(State::OPEN) { Glyph::Up } else { Glyph::Down }, r, self.px(T::ButtonIconSize), ink);
+                let ink = self.ink_of(part, fade, colors);
+                self.layer(t, Layer { r, shape: Corners::all(self.px(T::IconButtonShape)), face: None, ink, sees: Layer::ALL }, m);
+                match fade.of(State::OPEN) {
+                    0 => self.glyph(t, Glyph::Down, r, self.px(T::ButtonIconSize), ink),
+                    ONE => self.glyph(t, Glyph::Up, r, self.px(T::ButtonIconSize), ink),
+                    turned => self.arrow(t, Glyph::Down, r, self.px(T::ButtonIconSize), ink, 2 * turned),
+                }
             }
-            Part::Scroll { part: which, vertical } => self.scroll(t, which, vertical, r, s, colors),
+            Part::Scroll { part: which, vertical } => self.scroll(t, which, vertical, r, m, colors),
             Part::SizeGrip => {
                 // three diagonal rows of dots towards the corner
                 let (dot, step, color) = (self.dp(2), self.dp(4), self.dim(self.rgb(T::SysOutline), s));
@@ -49,7 +54,7 @@ impl Material {
             }
             // the contour of the window is around it
             Part::Caption => self.fill(t, r, Corners::top(self.dp(crate::WINDOW_RADIUS) - line), self.caption_back(s, colors)),
-            Part::CaptionButton(button) => self.caption_button(t, button, r, s, colors),
+            Part::CaptionButton(button) => self.caption_button(t, button, r, m, colors),
             Part::MenuBar => {
                 t.fill(r, self.system(colors, index::MENUBAR));
                 t.fill([r[0], r[3] - line, r[2], r[3]], self.rgb(T::DividerColor));
@@ -57,48 +62,48 @@ impl Material {
             Part::MenuItem => {
                 let shape = Corners::all(self.px(T::UMenuItemCorner));
                 // selected is where the pointer or the keyboard is
-                let chosen = !s.has(State::DISABLED) && (s.has(State::CHECKED) || s.has(State::OPEN));
-                let over = s.when(s.has(State::SELECTED), State::HOT);
-                let face = chosen.then(|| self.rgb(T::MenuOnFace));
-                self.layer(t, Layer { r, shape, face, ink: self.ink(part, s, colors) }, over, press);
-                self.focus(t, r, shape, s, true);
+                let face = self.cover(fade, |s| (!s.has(State::DISABLED) && (s.has(State::CHECKED) || s.has(State::OPEN))).then_some(T::MenuOnFace));
+                self.layer(t, Layer { r, shape, face, ink: self.ink_of(part, fade, colors), sees: |s| s.when(s.has(State::SELECTED), State::HOT) }, m);
+                self.focus(t, r, shape, m, true);
             }
             Part::MenuPopup => self.surface(t, r, self.px(T::MenuShape), self.system(colors, index::MENU), T::MenuLevel),
             Part::MenuSeparator => self.line(t, r, T::MenuLine, T::MenuLineColor),
-            Part::MenuCheck => self.glyph(t, Glyph::Check, r, self.px(T::MenuMark), self.ink(part, s, colors)),
-            Part::MenuArrow => self.glyph(t, Glyph::Right, r, self.px(T::MenuArrow), self.ink(part, s, colors)),
+            Part::MenuCheck => self.glyph(t, Glyph::Check, r, self.px(T::MenuMark), self.ink_of(part, fade, colors)),
+            Part::MenuArrow => self.glyph(t, Glyph::Right, r, self.px(T::MenuArrow), self.ink_of(part, fade, colors)),
             // `Common` is handled by the caller; `Part` may grow
             _ => {}
         }
     }
 
     /// The border of an outlined field.
-    pub(crate) fn outline(&self, t: &mut dyn Target, r: Rect, s: State) {
+    pub(crate) fn outline(&self, t: &mut dyn Target, r: Rect, fade: &Fade) {
         let shape = Corners::all(self.px(T::OutlinedFieldShape));
-        if s.has(State::DISABLED) {
+        if fade.state().has(State::DISABLED) {
             // blended as a whole, so that it does not get darker where two sides meet
             let color = mix(self.rgb(T::SysSurface), self.rgb(T::SysOnSurface), self.alpha(T::FieldLineOff));
             return self.stroke(t, r, shape, self.px(T::FieldLine), color);
         }
-        let focus = s.has(State::FOCUSED) || s.has(State::OPEN);
-        let color = if s.has(State::ERROR) {
-            T::FieldLineError
-        } else if focus {
-            T::FieldLineFocusColor
-        } else if s.has(State::HOT) {
-            T::FieldLineHot
-        } else {
-            T::FieldLineColor
+        let color = |s: State| {
+            self.rgb(if s.has(State::ERROR) {
+                T::FieldLineError
+            } else if s.has(State::FOCUSED) || s.has(State::OPEN) {
+                T::FieldLineFocusColor
+            } else if s.has(State::HOT) {
+                T::FieldLineHot
+            } else {
+                T::FieldLineColor
+            })
         };
-        self.stroke(t, r, shape, self.outline_width(s), self.rgb(color));
+        self.stroke(t, r, shape, self.outline_width(fade), fade.mix(color));
     }
 
-    pub(crate) fn outline_width(&self, s: State) -> i32 {
-        let focus = (s.has(State::FOCUSED) || s.has(State::OPEN)) && !s.has(State::DISABLED);
-        self.px(if focus { T::FieldLineFocus } else { T::FieldLine })
+    pub(crate) fn outline_width(&self, fade: &Fade) -> i32 {
+        let focus = |s: State| (s.has(State::FOCUSED) || s.has(State::OPEN)) && !s.has(State::DISABLED);
+        fade.measure(|s| self.px(if focus(s) { T::FieldLineFocus } else { T::FieldLine })).max(1)
     }
 
-    fn scroll(&self, t: &mut dyn Target, which: ScrollPart, vertical: bool, r: Rect, s: State, colors: &[ColorRef]) {
+    fn scroll(&self, t: &mut dyn Target, which: ScrollPart, vertical: bool, r: Rect, m: &Moving<'_>, colors: &[ColorRef]) {
+        let s = m.state();
         let quiet = self.rgb(T::SysOnSurfaceVariant);
         // What is behind shows, such as the highlight of a menu row, which goes to the edge; a consumer with a colour of
         // its own gets it whole. The thumb is painted over the track.
@@ -109,22 +114,24 @@ impl Material {
             blend_round(t, r, Corners::NONE, quiet, self.alpha(T::Hovered), self.smoothing());
         }
         match which {
-            ScrollPart::Track => self.layer(t, Layer { r, shape: Corners::NONE, face: None, ink: quiet }, s.without(State::HOT), None),
+            ScrollPart::Track => self.layer(t, Layer { r, shape: Corners::NONE, face: None, ink: quiet, sees: |s| s.without(State::HOT) }, m),
             ScrollPart::Thumb => {
                 let (margin, room) = (self.dp(2), if vertical { r[2] - r[0] } else { r[3] - r[1] });
                 let r = if room > 2 * margin { inset(r, margin) } else { r };
                 let rest = self.rgb(T::SysOutline);
-                let color = if s.has(State::PUSHED) {
-                    quiet
-                } else if s.has(State::HOT) {
-                    mix(rest, quiet, 160)
-                } else {
-                    rest
-                };
+                let color = m.fade.mix(|s| {
+                    if s.has(State::PUSHED) {
+                        quiet
+                    } else if s.has(State::HOT) {
+                        mix(rest, quiet, 160)
+                    } else {
+                        rest
+                    }
+                });
                 self.fill(t, r, Corners::FULL, self.dim(color, s));
             }
             ScrollPart::ArrowStart | ScrollPart::ArrowEnd => {
-                self.layer(t, Layer { r, shape: Corners::NONE, face: None, ink: quiet }, s, None);
+                self.layer(t, Layer { r, shape: Corners::NONE, face: None, ink: quiet, sees: Layer::ALL }, m);
                 let glyph = match (which, vertical) {
                     (ScrollPart::ArrowStart, true) => Glyph::Up,
                     (ScrollPart::ArrowStart, false) => Glyph::Left,
@@ -154,13 +161,13 @@ impl Material {
         self.system(colors, if s.has(State::ACTIVE) { index::CAPTIONTEXT } else { index::INACTIVECAPTIONTEXT })
     }
 
-    pub(crate) fn caption_button(&self, t: &mut dyn Target, button: CaptionButton, r: Rect, s: State, colors: &[ColorRef]) {
-        let ink = self.ink(Part::CaptionButton(button), s, colors);
+    pub(crate) fn caption_button(&self, t: &mut dyn Target, button: CaptionButton, r: Rect, m: &Moving<'_>, colors: &[ColorRef]) {
+        let ink = self.ink_of(Part::CaptionButton(button), &m.fade, colors);
         // a circle, with room to its neighbours
         let side = self.dp(32).min(r[2] - r[0]).min(r[3] - r[1]);
         let (x, y) = (mid(r[0], r[2], side), mid(r[1], r[3], side));
         let round = [x, y, x + side, y + side];
-        self.layer(t, Layer { r: round, shape: Corners::FULL, face: None, ink }, s, None);
+        self.layer(t, Layer { r: round, shape: Corners::FULL, face: None, ink, sees: Layer::ALL }, m);
         let glyph = match button {
             CaptionButton::SystemMenu => Glyph::System,
             CaptionButton::Minimize => Glyph::Minimize,
@@ -170,6 +177,6 @@ impl Material {
             CaptionButton::Help => Glyph::Help,
         };
         self.glyph(t, glyph, r, self.dp(14), ink);
-        self.focus(t, round, Corners::FULL, s, true);
+        self.focus(t, round, Corners::FULL, m, true);
     }
 }

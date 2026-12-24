@@ -5,7 +5,7 @@
 
 use uui_scene::shape::{Corners, arc16, centred, inset, mix, ring16};
 use uui_scene::{fit, mid};
-use uui_theme::{ButtonKind, CardKind, ColorRef, ColorRole, Common, Corner, IconButtonKind, Place, Rect, State, Style, Target};
+use uui_theme::{ButtonKind, CardKind, ColorRef, ColorRole, Common, Corner, IconButtonKind, Place, Rect, State, Style, Target, along, turn};
 
 use super::draw::{Point, dent, layer, outline};
 use super::{Classic, ClassicEra, index::*, win32};
@@ -339,16 +339,16 @@ impl Classic {
                 let room = self.progress_room(r);
                 self.progress(t, r, 0, part_of(room[2] - room[0], value), state, colors);
             }
-            Common::ProgressBusy { phase } => {
+            Common::ProgressBusy { clock } => {
                 // a quarter of the bar running to the end
                 let room = self.progress_room(r);
                 let all = room[2] - room[0];
                 let len = all / 4;
-                let at = (all + len) * i32::from(phase) / 256 - len;
+                let at = along(all + len, turn(clock, 2048)) - len;
                 self.progress(t, r, at.max(0), (at + len).min(all), state, colors);
             }
             Common::ProgressRing { value } => self.ring(t, r, 0, part_of(256, value), state, colors),
-            Common::ProgressRingBusy { phase } => self.ring(t, r, i32::from(phase), 64, state, colors),
+            Common::ProgressRingBusy { clock } => self.ring(t, r, along(256, turn(clock, 2048)), 64, state, colors),
             Common::Field { .. } | Common::Combo { .. } | Common::ListFrame => self.field(t, part, r, state, colors),
             Common::Select { .. } => {
                 self.select10(t, r, state, colors);

@@ -6,7 +6,7 @@ use uui_core::shape::{self, Brush, Smoothing};
 use uui_navigation::WindowFrame;
 use uui_scene::{Axis, Mask, MaskDepth};
 use uui_text::TextEngine;
-use uui_core::{AccessNode, Action, ColorRole, Env, Flex, NodeId, Rect, Scroll, Target, Token, Ui, Value};
+use uui_core::{AccessNode, Action, Arrange, ColorRole, Env, Extent, Flex, Measure, NodeId, Paint, Rect, Scroll, Slide, Target, Token, Ui, UiEvent, Value, Widget};
 use uui_render_soft::{Bands, Pixel, Pixels};
 use uui_text_web::WebText;
 
@@ -15,6 +15,35 @@ use crate::themes::{Choice, make};
 
 /// Space around the components of an example.
 const PAD: i32 = 16;
+
+/// Where a stage is shown: it keeps the image, and [`Stage::paint`] changes it.
+pub trait Screen<P> {
+    /// Moves pixels of the image, before anything is put. False when it cannot, or
+    /// painting is faster: then all of the area is painted.
+    fn slide(&mut self, slide: &Slide) -> bool;
+
+    /// Puts a strip in the image: where it goes, its pixels, and how many from one
+    /// row to the next.
+    fn put(&mut self, r: Rect, pixels: &[P], stride: usize);
+}
+
+/// The root of a window example: the desktop is part of the tree, which then knows
+/// that it does not go along with what scrolls over it.
+struct Desktop(Flex);
+
+impl Widget for Desktop {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        self.0.measure(cx, max)
+    }
+
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        self.0.arrange(cx, r);
+    }
+
+    fn paint(&self, cx: &mut Paint<'_>) {
+        wallpaper(cx.target, cx.rect);
+    }
+}
 
 /// A running example.
 pub struct Stage {
@@ -47,8 +76,7 @@ impl Stage {
         let (style, frame) = make(choice);
         let env = Env::new(style, frame, text);
         // A window sits on a desktop; everything else, on the window colour.
-        let pad = if example.desktop { 20 } else { PAD };
-        let mut ui = Ui::new(env, Flex::column().pad(pad).gap(12));
+        let mut ui = if example.desktop { Ui::new(env, Desktop(Flex::column().pad(20).gap(12))) } else { Ui::new(env, Flex::column().pad(PAD).gap(12)) };
         let root = ui.root();
         let handler = (example.build)(&mut ui, root);
         Stage::start(ui, handler, choice, example.desktop, width, height)
@@ -114,13 +142,25 @@ impl Stage {
     pub fn set_token(&mut self, name: &str, value: Option<Value>) -> bool {
         self.tokens.retain(|t| t.0 != name);
         self.tokens.extend(value.map(|v| (name.to_owned(), v)));
-        self.ui.set_token(name, value)
+        let known = self.ui.set_token(name, value);
+        self.tell_token(name);
+        known
     }
 
     /// Gives every token back.
     pub fn reset_tokens(&mut self) {
         for (name, _) in std::mem::take(&mut self.tokens) {
             self.ui.set_token(&name, None);
+            self.tell_token(&name);
+        }
+    }
+
+    /// An example with the settings of movement shows those in force: it is told when the page changes them, by an event of
+    /// the root, which no example has as its own.
+    fn tell_token(&mut self, name: &str) {
+        if Token::parse(name).is_some_and(Token::is_motion) {
+            let source = self.ui.root();
+            (self.handler)(&mut self.ui, UiEvent { source, action: Action::Edit });
         }
     }
 
@@ -148,13 +188,16 @@ impl Stage {
         }
     }
 
-    /// Paints again what changed since the last time, by strips that `put` takes
-    /// to the screen, which keeps the image: nothing of it is kept here. The
-    /// answer is the rectangles painted.
-    pub fn paint<P: Pixel>(&mut self, bands: &mut Bands<P>, put: impl FnMut(Rect, &[P], usize)) -> Vec<Rect> {
-        let changed = self.ui.take_damage();
+    /// Moves what scrolled and paints what changed since the last time, by strips.
+    /// The screen keeps the image: nothing of it is kept here. The answer is the
+    /// rectangles painted.
+    pub fn paint<P: Pixel>(&mut self, bands: &mut Bands<P>, screen: &mut impl Screen<P>) -> Vec<Rect> {
+        let (mut slides, mut changed) = (Vec::new(), Vec::new());
+        self.ui.take_slides(P::TILE, &mut slides, &mut changed);
+        // the corners cut below do not go along: the frame paints its border there, over the content
+        changed.extend(slides.iter().filter(|s| !screen.slide(s)).map(|s| s.area));
         let back = self.ui.env.style.color(ColorRole::Window);
-        bands.paint(self.size, &changed, back, |t| self.draw(t), put);
+        bands.paint(self.size, &changed, back, |t| self.draw(t), |r, pixels, stride| screen.put(r, pixels, stride));
         changed
     }
 
@@ -162,9 +205,6 @@ impl Stage {
     /// own way to the screen and asks the tree what changed
     /// ([`Ui::take_damage`]). The window colour is already there.
     pub fn draw(&mut self, t: &mut dyn Target) {
-        if self.desktop {
-            wallpaper(t, [0, 0, self.size.0, self.size.1]);
-        }
         self.ui.paint(t);
         self.cut_corners(t);
     }

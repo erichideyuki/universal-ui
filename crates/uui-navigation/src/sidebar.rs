@@ -7,13 +7,14 @@
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
-use uui_controls::items::{Pointer, Track, Typed, key_step, step};
-use uui_controls::{Badge, Icon, draw_icon};
+use uui_controls::items::{Fold, Pointer, Track, Typed, key_step, step};
+use uui_controls::{Badge, Icon, draw_icon, draw_turning};
 use uui_core::shape::{centred, contains, intersect, is_empty};
 use uui_core::*;
 
-use crate::kept::{Kept, painted, repaint};
+use crate::kept::{Kept, cut, leave, painted, repaint};
 
 /// Colour of the icon of a destination.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -220,6 +221,12 @@ impl Nav {
             .when(marked == Some(i), State::FOCUSED)
     }
 
+    /// The mark of the chosen one, in a theme that has it apart.
+    fn paint_mark(&self, cx: &mut Paint<'_>, mark: Mark, chosen: Option<(usize, Rect)>, focus: Option<usize>) {
+        let state = chosen.map_or(State::NONE, |(i, _)| self.state(cx, i, focus).without(State::SELECTED));
+        cx.mark(mark, chosen, state);
+    }
+
     fn tint(cx: &Paint<'_>, item: &NavItem, state: State, label: Rgb) -> Rgb {
         match item.tint {
             _ if state.has(State::DISABLED) => label,
@@ -261,8 +268,9 @@ impl Nav {
     }
 
     /// Icon beside label. `r` is the highlight; the marks keep `Gap` from its
-    /// ends. `fold` is the column of the disclosure marks.
-    fn paint_row(&self, cx: &mut Paint<'_>, i: usize, r: Rect, state: State, depth: i32, fold: i32) {
+    /// ends. `fold` is the column of the disclosure marks, and `turn` how far the one of this
+    /// item has turned, while it does.
+    fn paint_row(&self, cx: &mut Paint<'_>, i: usize, r: Rect, state: State, (depth, fold): (i32, i32), turn: Option<i32>) {
         let item = &self.items[i];
         let gap = cx.size(Size::Gap);
         if item.is_title() {
@@ -280,7 +288,7 @@ impl Nav {
         if let (true, Some(open)) = (item.section, item.expanded) {
             // at the end, so that the title starts where the icons do
             let side = cx.size(Size::SideIndent);
-            fold_mark(cx, [end - side, inner[1], end, inner[3]], state, open, dim);
+            fold_mark(cx, [end - side, inner[1], end, inner[3]], state, open, turn, dim);
             cx.text(TextRole::Small, &item.label, [inner[0] + gap, inner[1], end - side, inner[3]], Align::Start, dim);
             return;
         }
@@ -289,7 +297,7 @@ impl Nav {
             // the theme draws the mark for a row of a tree: a chosen item whose
             // face is not that of a chosen row takes the mark of any other
             let state = if cx.label(Common::ListRow, state) == color { state } else { state.without(State::SELECTED) };
-            fold_mark(cx, [x, inner[1], x + fold, inner[3]], state, open, dim);
+            fold_mark(cx, [x, inner[1], x + fold, inner[3]], state, open, turn, dim);
         }
         x += fold;
         let side = cx.size(Size::Icon);
@@ -357,11 +365,11 @@ fn badge_in(cx: &mut Paint<'_>, text: &str, rect: Rect) {
 
 /// The mark of an item that folds, in the middle of a place: the expand mark of
 /// the theme's trees, or an arrow.
-fn fold_mark(cx: &mut Paint<'_>, place: Rect, state: State, open: bool, color: Rgb) {
+fn fold_mark(cx: &mut Paint<'_>, place: Rect, state: State, open: bool, turn: Option<i32>, color: Rgb) {
     let side = place[2] - place[0];
     let place = centred(place, side, side);
     if !cx.try_part(Part::Common(Common::TreeToggle), place, state.without(State::FOCUSED).when(open, State::OPEN)) {
-        draw_icon(cx.target, if open { Icon::Chevron } else { Icon::Right }, place, side, color, false);
+        draw_turning(cx.target, Icon::Right, Icon::Chevron, turn.unwrap_or(if open { ONE } else { 0 }), place, side, color);
     }
 }
 
@@ -390,6 +398,49 @@ pub struct SideBar {
     toggled: Option<usize>,
     bar: ScrollBar,
     plan: Kept<Plan>,
+    folding: Option<Folding>,
+    /// Where the rows ended when they were last painted.
+    right: Cell<i32>,
+}
+
+/// What an item uncovers, or covers again.
+#[derive(Clone, Debug)]
+struct Folding {
+    fold: Fold,
+    /// Height of all of it.
+    whole: i32,
+    /// With it all the items are in other places, and not only those below; and all of it is painted again, for that
+    /// or for the scroll bar.
+    all: (bool, bool),
+    /// Where the items were before it closed.
+    old: Option<Rc<Plan>>,
+}
+
+impl Folding {
+    /// What is painted and what is in other places meanwhile, in a side bar at `r`; `row` is that of the arrow.
+    fn areas(&self, r: Rect, row: Rect) -> (Rect, Rect) {
+        let below = [r[0], row[3].clamp(r[1], r[3]), r[2], r[3]];
+        (if self.all.1 { r } else { row }, if self.all.0 { r } else { below })
+    }
+}
+
+/// The items as they are seen now, while some of them glide or fold.
+struct Seen {
+    plan: Rc<Plan>,
+    top: i32,
+    /// From this item on they are this much lower.
+    gap: (usize, i32),
+    /// Those that are uncovered up to where the gap begins.
+    cut: usize,
+    /// Those from this one on are not where they stay: the pointer does not mark them.
+    moves: usize,
+}
+
+impl Seen {
+    fn rect(&self, i: usize) -> Rect {
+        let r = self.plan.rect(self.top, i);
+        if i < self.gap.0 || is_empty(r) { r } else { [r[0], r[1] + self.gap.1, r[2], r[3] + self.gap.1] }
+    }
 }
 
 /// Where an item is in the content, before it scrolls.
@@ -487,6 +538,7 @@ impl SideBar {
     /// The destinations, to change badges, counts and enabled states.
     pub fn items_mut(&mut self) -> &mut Vec<NavItem> {
         self.plan.clear();
+        self.folding = None;
         &mut self.nav.items
     }
 
@@ -561,9 +613,42 @@ impl SideBar {
     fn show(&mut self, cx: &mut EventCx<'_>, plan: &Plan, i: usize) {
         let (from, to) = plan.lines[i].span;
         let pad = cx.size(Size::Gap) / 2;
+        let before = self.bar;
         if self.bar.show(cx.rect, plan.content, from - pad, to + pad) {
-            cx.redraw();
+            self.scrolled(cx, plan, &before);
         }
+    }
+
+    /// Where the items are seen: clear of the scroll bar.
+    fn area(&self, env: &Env, r: Rect, content: i32) -> Rect {
+        [r[0], r[1], r[2] - self.bar.thickness(env, r, content), r[3]]
+    }
+
+    /// The bar scrolled the items from where `before` is: none is lit until the pointer is told again.
+    fn scrolled(&mut self, cx: &mut EventCx<'_>, plan: &Plan, before: &ScrollBar) {
+        let r = cx.rect;
+        let area = self.area(cx.env, r, plan.content);
+        if let Some(i) = self.nav.track.hot.take() {
+            leave(cx, plan.rect(r[1] - before.now(cx.env).offset(r, plan.content), i), area);
+        }
+        self.bar.scrolled(cx, before, r, plan.content, r, area);
+    }
+
+    /// Where the items are seen.
+    fn seen(&self, env: &Env, r: Rect, plan: Rc<Plan>) -> Seen {
+        let folding = self.folding.as_ref().filter(|f| f.fold.moves(env) && !plan.rail);
+        let (plan, gap, cut) = match folding {
+            Some(f) => {
+                let shown = f.fold.shown(env, f.whole, r[3] - r[1]);
+                (f.old.clone().unwrap_or(plan), (f.fold.first + f.fold.count, shown - f.whole), f.fold.first)
+            }
+            None => (plan, (usize::MAX, 0), usize::MAX),
+        };
+        let bar = self.bar.now(env);
+        let top = r[1] - bar.offset(r, plan.content + gap.1);
+        // with a branch on its way the others may be too
+        let moves = if cut != usize::MAX && top != r[1] - self.bar.offset(r, self.plan(env, r).content) { 0 } else { cut };
+        Seen { plan, top, gap, cut, moves }
     }
 
     /// The item under a point whose fold mark is there.
@@ -576,6 +661,7 @@ impl SideBar {
 
     /// Folds or unfolds an item.
     fn fold(&mut self, cx: &mut EventCx<'_>, i: usize) {
+        let before = self.plan(cx.env, cx.rect);
         let items = &mut self.nav.items;
         let Some(open) = &mut items[i].expanded else { return };
         *open = !*open;
@@ -589,10 +675,22 @@ impl SideBar {
         if !open && !items[i].section && self.nav.selected.is_some_and(inside) {
             self.nav.selected = Some(i);
             cx.emit(Action::Select(i));
+            // the item it was on is being covered: on its way the mark would be over others
+            cx.drop_mark(Mark::Side);
         }
         self.nav.active = Some(i);
         self.nav.track = Track::default();
         self.plan.clear();
+        let now = self.plan(cx.env, cx.rect);
+        let count = self.nav.items[i + 1..].iter().take_while(|t| t.level > level).count();
+        let fold = Fold { first: i + 1, count, open };
+        // what is above goes too when it is scrolled in another way, or a scroll bar comes or is there: its thumb changes
+        let (from, to) = (self.top(cx.rect, &before), self.top(cx.rect, &now));
+        let all = (from != to, (from, before.right) != (to, now.right) || self.bar.thickness(cx.env, cx.rect, now.content) > 0);
+        let folding = Folding { fold, all, whole: (now.content - before.content).abs(), old: (!open).then_some(before) };
+        let (row, area) = folding.areas(cx.rect, now.rect(to, i));
+        let last = self.folding.replace(folding);
+        fold.begin(cx, last.map(|f| f.fold), row, area);
         cx.redraw();
         // it may ask for another height
         cx.relayout();
@@ -611,6 +709,39 @@ impl SideBar {
             self.nav.go(cx, rect, to);
             self.show(cx, plan, to);
         }
+    }
+
+    /// The items and the mark of the chosen one.
+    fn paint_items(&self, cx: &mut Paint<'_>, seen: &Seen, fold: Option<Fold>, marked: Option<usize>) {
+        let plan = &seen.plan;
+        if self.right.replace(plan.right) != plan.right {
+            // the marks of the sections go with the end of the rows
+            cx.renew(cx.rect);
+        }
+        let old = cx.target.clip();
+        let clip = intersect(old, cx.rect);
+        // a branch is uncovered up to what comes after it
+        let end = (seen.gap.0..plan.lines.len()).map(|i| seen.rect(i)).find(|q| !is_empty(*q)).map_or(seen.top + plan.content + seen.gap.1, |q| q[1]);
+        let clip_of = |i: usize| if (seen.cut..seen.gap.0).contains(&i) { [clip[0], clip[1], clip[2], clip[3].min(end).max(clip[1])] } else { clip };
+        for (i, line) in plan.lines.iter().enumerate() {
+            let q = seen.rect(i);
+            if !cut(cx, q, clip_of(i)) {
+                continue;
+            }
+            let state = self.nav.state(cx, i, marked);
+            let state = if i >= seen.moves { state.without(State::HOT) } else { state };
+            if plan.rail {
+                self.nav.paint_stacked(cx, Common::RailItem, i, q, state);
+            } else {
+                let turn = fold.filter(|f| f.first == i + 1).map(|f| f.share(cx.env));
+                self.nav.paint_row(cx, i, q, state, (line.depth, plan.fold), turn);
+            }
+        }
+        let mark = if plan.rail { Mark::Rail } else { Mark::Side };
+        let chosen = self.nav.selected.map(|i| (i, seen.rect(i))).filter(|c| !is_empty(c.1));
+        cx.target.set_clip(chosen.map_or(clip, |c| clip_of(c.0)));
+        self.nav.paint_mark(cx, mark, chosen, marked);
+        cx.target.set_clip(old);
     }
 }
 
@@ -632,37 +763,41 @@ impl Widget for SideBar {
             let state = cx.state.at_rest();
             cx.common(Common::SideBar, r, state);
         }
-        let plan = self.plan(cx.env, r);
-        let top = self.top(r, &plan);
-        let rect = |i: usize| plan.rect(top, i);
-        let marked = self.nav.marked(cx, &rect);
-        let old = cx.target.clip();
-        cx.target.set_clip(intersect(old, r));
-        for (i, line) in plan.lines.iter().enumerate() {
-            let q = rect(i);
-            if !painted(cx, q) {
-                continue;
-            }
-            let state = self.nav.state(cx, i, marked);
-            if plan.rail {
-                self.nav.paint_stacked(cx, Common::RailItem, i, q, state);
-            } else {
-                self.nav.paint_row(cx, i, q, state, line.depth, plan.fold);
-            }
+        let now = self.plan(cx.env, r);
+        let folding = self.folding.as_ref().filter(|_| !now.rail);
+        let fold = folding.map(|f| f.fold);
+        if let Some(f) = folding {
+            let (row, area) = f.areas(r, now.rect(self.top(r, &now), f.fold.first - 1));
+            f.fold.step(cx, row, area);
         }
-        cx.target.set_clip(old);
-        self.bar.paint(cx, r, plan.content);
+        self.bar.glide_rows(cx, r, now.content, r, self.area(cx.env, r, now.content));
+        let marked = self.nav.marked(cx, &|i| now.rect(0, i));
+        let seen = self.seen(cx.env, r, now);
+        let plan = &seen.plan;
+        cx.in_scroll(|cx| self.paint_items(cx, &seen, fold, marked));
+        // a bar as high as its items has its new height already: what is cut on the way does not scroll
+        if seen.cut == usize::MAX || self.folding.as_ref().is_some_and(|f| f.all.1) {
+            self.bar.paint(cx, r, plan.content + seen.gap.1);
+        }
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let r = cx.rect;
         let plan = self.plan(cx.env, r);
         self.bar.follow(cx, r, plan.content, event);
+        let before = self.bar;
         if let Some(used) = self.bar.event(cx.env, r, plan.content, event) {
-            cx.redraw();
+            // a wheel at the limit moves nothing
+            if used {
+                self.scrolled(cx, &plan, &before);
+            }
             return used;
         }
-        let top = self.top(r, &plan);
+        let top = r[1] - self.bar.now(cx.env).offset(r, plan.content);
+        if matches!(event, Event::Move { .. }) && top != self.top(r, &plan) {
+            // while they glide none is lit; at the end the tree tells where the pointer is
+            return true;
+        }
         let rect = |i: usize| plan.rect(top, i);
         match event {
             Event::Down { x, y, button: Button::Main, .. } => {
@@ -793,6 +928,8 @@ impl Widget for NavigationBar {
                 self.nav.paint_stacked(cx, Common::NavigationItem, i, rect(i), state);
             }
         }
+        let chosen = self.nav.selected.map(|i| (i, rect(i))).filter(|c| !is_empty(c.1));
+        self.nav.paint_mark(cx, Mark::Navigation, chosen, marked);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {

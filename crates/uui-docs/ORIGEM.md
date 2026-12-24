@@ -42,8 +42,17 @@ Prior knowledge, to be replaced:
 - the shares of the font size used for the ascent (0.93) and the descent (0.24) where the browser does not have
   `fontBoundingBoxAscent` and `fontBoundingBoxDescent` (`docs/site/site.js`).
 
-The random numbers of `tests/kept_layout.rs` are a common linear congruential generator; its two constants are prior knowledge.
+The random numbers of `tests/kept_layout.rs` and `tests/motion.rs` are of a common linear congruential generator; its two constants are prior knowledge.
 
 Pixels (2026-12-23): the page keeps no image in the engine. `uui_paint` hands strips of one buffer, shared by all the
 examples, to `page.put`, which puts them on the canvas (`putImageData`, HTML standard). The desktop behind a window is
 drawn again for each paint, and put back pixel by pixel outside the rounded corners.
+
+Movement (2026-12-23): `prefers-reduced-motion` is read with `matchMedia` and followed by its `change` event (Media Queries 5, CSSOM View). The example "What moves", the picker and the
+list of switches are ours.
+
+Moving what scrolls (2026-12-24): `drawImage` with a canvas, `globalCompositeOperation`, `imageSmoothingEnabled` and the events `contextlost` and `contextrestored` of the canvas are of the HTML standard,
+written from knowledge of it. That Chrome copies the whole canvas when it draws itself in memory is what the times suggest (`docs/tecnica-de-desenho.md`, section 7.1); only the times are used. That some browsers change
+what `getImageData` answers is prior knowledge, and only a reason not to use it. The two constants of the random numbers of `test.mjs` are
+those of a common linear congruential generator, prior knowledge. `Browser.crashGpuProcess`, in
+the test, is of the DevTools protocol.

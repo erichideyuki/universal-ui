@@ -283,7 +283,8 @@ impl TextField {
 
 impl Widget for TextField {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        self.frame.measure(cx.env, max, self.frame.line_box(cx.env))
+        let height = self.frame.line_box(cx.env);
+        self.frame.measure(cx, max, height)
     }
 
     fn focusable(&self) -> bool {
@@ -314,9 +315,8 @@ impl Widget for TextField {
         }
         // a label resting in the box takes the place of the placeholder
         let resting = b.inside && !raised;
-        if empty && !resting && !self.placeholder.is_empty() {
-            let hint = cx.color(ColorRole::Placeholder);
-            cx.text(TextRole::Body, &self.placeholder, area, Align::Start, hint);
+        if empty && !resting {
+            Frame::paint_hint(cx, &self.placeholder, area, ColorRole::Placeholder);
         }
         if !resting {
             let shown = self.shown();

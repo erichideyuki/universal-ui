@@ -8,8 +8,8 @@ use alloc::vec::Vec;
 use core::cell::{Ref, RefCell};
 
 use uui_core::{
-    Access, AccessAction, AccessItem, Action, Align, Arrange, Checked, ColorRole, Common, Env, Event, EventCx, Extent, Key, Measure, Paint,
-    Part, Rect, Role, Size, State, TextRole, Widget, mid, shape,
+    Access, AccessAction, AccessItem, Action, Align, Animation, Arrange, Checked, ColorRole, Common, Env, Event, EventCx, Extent, Key, Measure, Paint,
+    Part, Rect, Role, Size, State, TextRole, Widget, mid, part_of, shape,
 };
 
 use crate::common::middle;
@@ -354,10 +354,9 @@ impl Widget for RadioGroup {
     }
 }
 
-/// How long the thumb of a switch takes to cross, in milliseconds.
-const SLIDE: u32 = 120;
-/// Time between two frames of the slide.
-const FRAME: u32 = 16;
+/// The place of the thumb, for the tree that moves it.
+const THUMB: u8 = 0;
+const THUMB_OF: Part = Part::Common(Common::Switch { position: 0 });
 
 /// An on/off switch. A theme without switches shows a check box.
 #[derive(Clone, Debug)]
@@ -365,14 +364,12 @@ pub struct Switch {
     text: String,
     name: String,
     on: bool,
-    /// Where the thumb was and when it started moving.
-    slide: Option<(u16, u32)>,
 }
 
 impl Switch {
     /// A switch that is off.
     pub fn new(text: &str) -> Switch {
-        Switch { text: text.into(), name: String::new(), on: false, slide: None }
+        Switch { text: text.into(), name: String::new(), on: false }
     }
 
     /// What a screen reader says when there is no text, or not enough of it.
@@ -392,18 +389,10 @@ impl Switch {
         self.on
     }
 
-    /// Turns it on or off, without the slide.
+    /// Turns it on or off. Where it is seen, the thumb slides as when the user
+    /// does it.
     pub fn set_on(&mut self, on: bool) {
         self.on = on;
-        self.slide = None;
-    }
-
-    /// Thumb position, 0 to 1000.
-    fn position(&self, clock: u32) -> u16 {
-        let to: u16 = if self.on { 1000 } else { 0 };
-        let Some((from, start)) = self.slide else { return to };
-        let t = clock.wrapping_sub(start).min(SLIDE) as i32;
-        (i32::from(from) + (i32::from(to) - i32::from(from)) * t / SLIDE as i32) as u16
     }
 
     fn mark(env: &Env) -> Mark {
@@ -424,31 +413,25 @@ impl Widget for Switch {
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let mark = Switch::mark(cx.env);
-        let position = self.position(cx.env.clock);
+        let place = mark.place(cx.rect);
+        let share = cx.share(THUMB, Animation::Toggle, THUMB_OF, self.on, place);
+        // a spring may take it a little past the end
+        let position = part_of(1000, share).clamp(0, 1000) as u16;
         let state = cx.state.when(self.on, State::CHECKED);
-        cx.common(Common::Switch { position }, mark.place(cx.rect), state);
+        // in less room than its track it is cut where a paint of a part looks for it
+        let old = cx.target.clip();
+        cx.target.set_clip(shape::intersect(old, shape::inset(cx.rect, -cx.env.spill())));
+        cx.common(Common::Switch { position }, place, state);
+        cx.target.set_clip(old);
         paint_label(cx, Part::CheckBox, cx.rect, mark, &self.text, state.has(State::FOCUSED));
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        if event == Event::Tick {
-            if self.slide.is_some_and(|(_, start)| cx.env.clock.wrapping_sub(start) < SLIDE) {
-                cx.wake_at(cx.env.clock.wrapping_add(FRAME));
-            } else {
-                self.slide = None;
-            }
-            let mark = Switch::mark(cx.env).place(cx.rect);
-            cx.redraw_in(shape::inset(mark, -cx.spill()));
-            return true;
-        }
         let Some(activate) = press(cx, event) else { return false };
         if activate {
-            let from = self.position(cx.env.clock);
             self.on = !self.on;
-            self.slide = cx.env.motion.then_some((from, cx.env.clock));
-            if cx.env.motion {
-                cx.wake_at(cx.env.clock.wrapping_add(FRAME));
-            }
+            let place = Switch::mark(cx.env).place(cx.rect);
+            cx.share(THUMB, Animation::Toggle, THUMB_OF, self.on, place);
             cx.emit(Action::Toggle(self.on));
         }
         true

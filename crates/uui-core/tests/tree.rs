@@ -66,14 +66,20 @@ impl Style for Plain {
     }
     /// A bar that grows 1 pixel in 10 ms up to 10, and goes 100 ms after the
     /// release.
-    fn draw_ink(&self, t: &mut dyn Target, _: Part, r: Rect, _: State, ink: &Ink) -> InkStep {
-        t.fill(r, 0xFFFFFF);
-        if ink.left.is_some_and(|l| l >= 100) {
-            return InkStep::Done;
+    fn ink_step(&self, _: Part, _: Rect, ink: &Ink) -> InkStep {
+        match ink.left {
+            Some(l) if l >= 100 => InkStep::Done,
+            None if ink.age >= 100 => InkStep::Held,
+            _ => InkStep::Moving,
         }
-        let grown = (ink.age / 10).min(10) as i32;
-        t.fill([r[0], r[1], r[0] + grown, r[3]], 0x00FF00);
-        if grown == 10 && ink.left.is_none() { InkStep::Held } else { InkStep::Moving }
+    }
+    /// Each press in a line of its own, from the top.
+    fn draw_ink(&self, t: &mut dyn Target, _: Part, r: Rect, _: State, inks: &[Ink]) {
+        t.fill(r, 0xFFFFFF);
+        for (i, ink) in inks.iter().enumerate() {
+            let y = if inks.len() == 1 { (r[1], r[3]) } else { (r[1] + i as i32, r[1] + i as i32 + 1) };
+            t.fill([r[0], y.0, r[0] + (ink.age / 10).min(10) as i32, y.1], 0x00FF00);
+        }
     }
     fn own_corner(&self, _: Corner) -> i32 {
         4
@@ -136,7 +142,10 @@ fn down(ui: &mut Ui, x: i32, y: i32) {
 }
 
 fn tree(root: impl Widget) -> Ui {
-    ui(Box::new(Plain::default()), Box::new(Plain::default()), (200, 100), root)
+    let mut ui = ui(Box::new(Plain::default()), Box::new(Plain::default()), (200, 100), root);
+    // without a clock no press is shown moving
+    ui.tick(0);
+    ui
 }
 
 #[test]
@@ -467,9 +476,57 @@ fn a_press_is_shown_until_its_theme_ends_it() {
     green(&mut ui);
     assert!(!ui.needs_paint());
     // from the keyboard it is released at once; with less motion there is none
-    ui.env.motion = false;
+    ui.set_system_motion(false);
     down(&mut ui, 30, 10);
     assert_eq!(green(&mut ui).0, 0);
+}
+
+/// A press goes on to its end when another comes, on the same component or on another.
+#[test]
+fn several_presses_are_shown_at_a_time() {
+    let mut ui = tree(Flex::column());
+    let one = ui.add(ui.root(), Press);
+    ui.add(ui.root(), Press);
+    let _ = one;
+    let shown = |ui: &mut Ui, y: i32| {
+        let s = shot(200, 100, 0, |t| ui.paint(t));
+        (0..200).filter(|x| s.at(*x, y) == 0x00FF00).count()
+    };
+    ui.tick(1000);
+    shown(&mut ui, 0);
+    down(&mut ui, 30, 10);
+    shown(&mut ui, 0);
+    ui.tick(1050);
+    ui.pointer_up(30, 10);
+    // the same one again, 20 ms after: the lines of both
+    ui.tick(1070);
+    down(&mut ui, 30, 10);
+    ui.tick(1090);
+    assert_eq!([shown(&mut ui, 0), shown(&mut ui, 1), shown(&mut ui, 2)], [9, 2, 0]);
+    ui.pointer_up(30, 10);
+    // and the other component
+    down(&mut ui, 30, 30);
+    ui.tick(1140);
+    assert_eq!([shown(&mut ui, 0), shown(&mut ui, 1), shown(&mut ui, 30)], [10, 7, 5]);
+    // the first ends 100 ms after it was released, and the second goes on
+    ui.tick(1150);
+    assert_eq!([shown(&mut ui, 0), shown(&mut ui, 30)], [8, 6]);
+    ui.pointer_up(30, 30);
+    ui.tick(1300);
+    ui.take_damage();
+    assert_eq!([shown(&mut ui, 0), shown(&mut ui, 30)], [0, 0]);
+    ui.take_damage();
+    assert_eq!(shown(&mut ui, 0), 0);
+    assert!(!ui.needs_paint());
+    // more than are kept: the oldest leaves its place
+    for i in 0..20 {
+        ui.tick(2000 + i);
+        down(&mut ui, 30, 10);
+        shown(&mut ui, 0);
+        ui.pointer_up(30, 10);
+    }
+    ui.tick(2060);
+    assert!(shown(&mut ui, 0) > 0);
 }
 
 #[test]
@@ -951,4 +1008,34 @@ fn a_parent_is_painted_again_once_for_all_that_moved() {
     asked.set(0);
     ui.layout();
     assert_eq!((asked.get(), ui.rect(rows[2])[1]), (1, 20));
+}
+
+#[test]
+fn a_press_is_not_shown_little_by_little_in_a_hurry() {
+    let mut ui = tree(Held::default());
+    ui.tick(10);
+    let before = shot_ui(&mut ui, (200, 100));
+    let press = |ui: &mut Ui| {
+        down(ui, 30, 10);
+        ui.pointer_up(30, 10);
+    };
+    // it is on its way, and the window is not seen any more, or the machine is slow
+    for end in [Ui::settle, |ui: &mut Ui| ui.hurry(true)] {
+        press(&mut ui);
+        ui.tick(60);
+        assert!(shot_ui(&mut ui, (200, 100)) != before && ui.needs_paint());
+        end(&mut ui);
+        let _ = ui.take_damage();
+        ui.pointer_leave();
+        assert!(shot_ui(&mut ui, (200, 100)) == before && !ui.needs_paint());
+    }
+    // none starts
+    press(&mut ui);
+    let _ = shot_ui(&mut ui, (200, 100));
+    ui.take_damage();
+    assert!(!ui.needs_paint());
+    ui.hurry(false);
+    press(&mut ui);
+    let _ = shot_ui(&mut ui, (200, 100));
+    assert!(ui.needs_paint());
 }

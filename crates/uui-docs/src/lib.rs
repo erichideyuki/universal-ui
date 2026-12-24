@@ -16,5 +16,5 @@ mod web;
 
 pub use examples::{EXAMPLES, Example};
 pub use meanings::{UNDRAWN, meanings};
-pub use stage::Stage;
+pub use stage::{Screen, Stage};
 pub use themes::{Choice, THEMES, make};

@@ -154,24 +154,28 @@ fn radio_group_items_are_clickable_and_exposed() {
 fn switch_slides_unless_motion_is_off() {
     let (mut ui, id) = one(Switch::new("Wi-Fi"));
     ui.tick(1000);
+    let _ = shot_ui(&mut ui, (400, 300));
     click(&mut ui, id);
     assert_eq!(events(&mut ui), [Action::Toggle(true)]);
     let start = shot_ui(&mut ui, (400, 300));
-    assert!(ui.next_wake().is_some());
+    ui.take_damage();
+    // at the pace of the display and not of a timer
+    assert!(ui.needs_paint() && ui.next_wake().is_none());
     ui.tick(1060);
     let middle = shot_ui(&mut ui, (400, 300));
     ui.tick(1200);
-    ui.tick(1300);
+    ui.take_damage();
     let end = shot_ui(&mut ui, (400, 300));
     assert_ne!(start, middle);
     assert_ne!(middle, end);
-    assert_eq!(ui.next_wake(), None);
+    assert!(!ui.needs_paint() && ui.next_wake().is_none());
 
     let (mut ui, id) = one(Switch::new("Wi-Fi").on(true));
-    ui.env.motion = false;
+    ui.set_system_motion(false);
     ui.focus_on(Some(id));
     press(&mut ui, Key::Enter);
-    assert_eq!(ui.next_wake(), None);
+    ui.take_damage();
+    assert!(!ui.needs_paint() && ui.next_wake().is_none());
     let node = ui.access().into_iter().find(|n| n.id == id).unwrap();
     assert_eq!((node.access.role, node.access.checked), (Role::Switch, Some(Checked::Off)));
 }
@@ -219,8 +223,9 @@ fn progress_animates_only_when_busy() {
     ui.get_mut::<Progress>(id).unwrap().set_value(None);
     let _ = shot_ui(&mut ui, (400, 300));
     assert!(ui.needs_paint());
-    ui.env.motion = false;
-    assert!(!ui.needs_paint());
+    ui.set_system_motion(false);
+    // once more, for the still look
+    assert!(!ui.take_damage().is_empty() && !ui.needs_paint());
 }
 
 #[test]

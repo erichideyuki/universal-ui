@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use uui_scene::{Axis, Image, Mask, Pattern8};
 
-use crate::shape::{Corners, intersect, is_empty};
+use crate::shape::{Corners, Shape, intersect, is_empty};
 use crate::{Rect, Rgb, Scale, Target};
 
 /// Pixels a corner leaves out of the row `from` rows away from the edge. A
@@ -67,6 +67,10 @@ impl Cut<'_> {
 }
 
 impl Target for Cut<'_> {
+    fn anchored(&mut self) -> Option<&mut u8> {
+        self.target.anchored()
+    }
+
     fn bounds(&self) -> Rect {
         self.target.bounds()
     }
@@ -105,5 +109,96 @@ impl Target for Cut<'_> {
 
     fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis) {
         self.each(r, |t| t.gradient(r, from, to, axis));
+    }
+
+    // what is out of the clips does not change, so it mixes with itself
+    fn begin_group(&mut self, r: Rect) -> bool {
+        self.target.begin_group(r)
+    }
+
+    fn end_group(&mut self, alpha: u8) {
+        self.target.end_group(alpha);
+    }
+}
+
+/// A target that paints a veil of one colour with less opacity: a scrim that
+/// comes. All of the window is painted at each frame of it, and a group
+/// ([`Target::begin_group`]) would keep and mix every pixel once more. What is
+/// not a veil or a fill shows from half of the way on.
+pub(crate) struct Thin<'a> {
+    pub target: &'a mut dyn Target,
+    pub alpha: u8,
+}
+
+impl Thin<'_> {
+    fn of(&self, alpha: u8) -> u8 {
+        ((u32::from(alpha) * u32::from(self.alpha) + 127) / 255) as u8
+    }
+
+    fn whole(&mut self) -> Option<&mut dyn Target> {
+        if self.alpha >= 128 { Some(self.target) } else { None }
+    }
+}
+
+impl Target for Thin<'_> {
+    fn bounds(&self) -> Rect {
+        self.target.bounds()
+    }
+
+    fn scale(&self) -> Scale {
+        self.target.scale()
+    }
+
+    fn clip(&self) -> Rect {
+        self.target.clip()
+    }
+
+    fn set_clip(&mut self, clip: Rect) {
+        self.target.set_clip(clip);
+    }
+
+    fn fill(&mut self, r: Rect, color: Rgb) {
+        self.target.veil(r, color, self.alpha);
+    }
+
+    fn veil(&mut self, r: Rect, color: Rgb, alpha: u8) {
+        self.target.veil(r, color, self.of(alpha));
+    }
+
+    fn shape(&mut self, shape: &Shape) -> bool {
+        match *shape {
+            Shape::Blend(r, corners, color, alpha, s) => self.target.shape(&Shape::Blend(r, corners, color, self.of(alpha), s)),
+            _ => false,
+        }
+    }
+
+    fn pattern(&mut self, r: Rect, pattern: &Pattern8, origin: (i32, i32), fg: Rgb, bg: Option<Rgb>) {
+        if let Some(t) = self.whole() {
+            t.pattern(r, pattern, origin, fg, bg);
+        }
+    }
+
+    fn invert(&mut self, r: Rect) {
+        if let Some(t) = self.whole() {
+            t.invert(r);
+        }
+    }
+
+    fn mask(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
+        if let Some(t) = self.whole() {
+            t.mask(x, y, mask, color);
+        }
+    }
+
+    fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
+        if let Some(t) = self.whole() {
+            t.image(x, y, image);
+        }
+    }
+
+    fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis) {
+        if let Some(t) = self.whole() {
+            t.gradient(r, from, to, axis);
+        }
     }
 }

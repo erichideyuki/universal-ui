@@ -53,6 +53,11 @@ W3C pages read on 2026-12-22.
 - After scrolling, the row under the pointer is hot, without a move of the pointer.
 - A row is never lower than its line of text, whatever the theme or the app gives for its height.
 - Type-ahead (`uui_controls::items`) skips disabled rows; a list asks for 8 rows (tree 10) and 240 pixels when unbounded.
+- Movement (2026-12-23): a branch is uncovered in its place, from its first row, and the rows below go with its end; a second branch opened meanwhile leaves the first one
+  at its end. A list scrolled by the wheel or by its bar glides where the theme says so; a row that the keyboard brings into view is there at once, for the
+  answer to a key not to wait. While rows glide none is lit under the pointer. All ours.
+- Scrolling (2026-12-24): the rows of a table or of a tree go along with their pixels as those of a list; from side to side the headers go with the rows. While a
+  branch opens or closes all is painted. From one header to another by the keyboard only the two are painted. All ours.
 
 ## Prior knowledge, to be replaced
 

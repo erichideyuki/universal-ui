@@ -21,6 +21,8 @@ pub const THEMES: &[(&str, &str, bool, bool)] = &[
     ("ios", "iOS-like", true, true),
     ("material", "Material 3", true, true),
     ("material-dense", "Material 3, dense", true, true),
+    ("material-expressive", "Material 3 Expressive", true, true),
+    ("material-expressive-dense", "Material 3 Expressive, dense", true, true),
     ("winui", "WinUI 3", true, true),
     ("w10", "Windows 10/11", false, false),
     ("w9x", "Windows 9x", false, false),
@@ -28,7 +30,7 @@ pub const THEMES: &[(&str, &str, bool, bool)] = &[
 ];
 
 /// What a control starts with: the look of the system most of them run on.
-pub const DEFAULT: usize = 9;
+pub const DEFAULT: usize = 11;
 
 pub fn find(name: &str) -> Option<usize> {
     THEMES.iter().position(|t| t.0 == name)
@@ -50,8 +52,7 @@ pub fn make(index: usize, dark: bool, accent: Option<Rgb>) -> Box<dyn Style> {
         "7-like-plain" => Box::new(SevenLike::new(Glass::Plain)),
         "macos" => Box::new(Macos::new(dark, accent.unwrap_or(Macos::ACCENT))),
         "ios" => Box::new(Ios::new(dark, accent.unwrap_or(uui_theme_ios::ACCENTS[0].1.light.rgb()))),
-        "material" => Box::new(Material::new(seed(accent), dark)),
-        "material-dense" => Box::new(Material::dense(seed(accent), dark)),
+        id if id.starts_with("material") => Box::new(Material::preset(id, seed(accent), dark).unwrap_or_else(|| Material::new(seed(accent), dark))),
         "winui" => Box::new(WinUi::new(dark, accent.unwrap_or(uui_theme_winui::ACCENT))),
         "w10" => Box::new(Classic::w10()),
         "w9x" => Box::new(Classic::w9x()),

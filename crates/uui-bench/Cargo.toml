@@ -13,6 +13,8 @@ uui-controls = { path = "../uui-controls" }
 uui-core = { path = "../uui-core" }
 uui-docs = { path = "../uui-docs" }
 uui-inputs = { path = "../uui-inputs" }
+uui-lists = { path = "../uui-lists" }
+uui-navigation = { path = "../uui-navigation" }
 uui-render-soft = { path = "../uui-render-soft" }
 uui-surfaces = { path = "../uui-surfaces" }
 uui-text = { path = "../uui-text" }

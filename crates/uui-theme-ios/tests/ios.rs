@@ -10,10 +10,10 @@ use uui_testkit::every::{assert_edges, assert_last_header, assert_reach, assert_
 use uui_testkit::marks::{MARGIN, SCALES, extent, part_shot, weight_centre};
 use uui_testkit::{BlockText, Shot, check, shot};
 use uui_theme::{
-    ButtonKind, CaptionButton, CardKind, ColorRole, Common, Corner, Drawn, FieldKind, GroupTitle, IconButtonKind, Part, Place, ScrollPart, Side, Size, State,
-    Style, TabLayout, TextRole, Theme, Token, Value, rgb,
+    Animation, ButtonKind, CaptionButton, CardKind, Change, ColorRole, Common, Corner, Curve, Drawn, Fade, FieldKind, GroupTitle, IconButtonKind, Mark, Move, Moving,
+    ONE, Part, Place, ScrollPart, Side, Size, State, Style, TabLayout, TextRole, Theme, Token, Value, rgb,
 };
-use uui_theme_ios::{ACCENTS, Ios, cupertino as c, measures};
+use uui_theme_ios::{ACCENTS, Ios, cupertino as c, measures, motion};
 
 const HOT: State = State::HOT;
 const PUSHED: State = State::PUSHED;
@@ -106,7 +106,7 @@ fn every_part_is_done_in_every_state() {
     for s in [light(), dark()] {
         for part in every_part() {
             if matches!(part, Part::Common(c) if !s.draws(c)) {
-                assert!(matches!(part, Part::Common(Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. })));
+                assert!(matches!(part, Part::Common(c) if c.is_rare() || matches!(c, Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::Mark(_))));
                 continue;
             }
             for state in states {
@@ -436,7 +436,7 @@ fn round_marks_are_in_the_middle() {
             for state in [NONE, HOT, PUSHED, FOCUSED] {
                 assert_middle(&blank(thumb), &part_shot(&s, Part::Common(Common::SliderThumb), thumb, state, back), &format!("thumb {state:?} {scale:?}"));
             }
-            for (part, (w, h)) in [(Part::DropButton, (24, 28)), (Part::Common(Common::ProgressRingBusy { phase: 0 }), (20, 20)), (Part::Common(Common::ProgressRing { value: 1000 }), (20, 20))] {
+            for (part, (w, h)) in [(Part::DropButton, (24, 28)), (Part::Common(Common::ProgressRingBusy { clock: 0 }), (20, 20)), (Part::Common(Common::ProgressRing { value: 1000 }), (20, 20))] {
                 let r = (size(w), size(h));
                 let shot = part_shot(&s, part, r, NONE, back);
                 if matches!(part, Part::Common(Common::ProgressRingBusy { .. })) {
@@ -617,10 +617,10 @@ fn controls(s: &mut Sheet<'_>, theme: &Ios) {
         let x = 14 + i as i32 * 120;
         s.common(Common::Progress { value }, [x, y + 8, x + 110, y + 12], NONE);
     }
-    s.common(Common::ProgressBusy { phase: 100 }, [254, y + 8, 364, y + 12], NONE);
+    s.common(Common::ProgressBusy { clock: 800 }, [254, y + 8, 364, y + 12], NONE);
     for i in 0..3 {
         let x = 390 + i * 50;
-        s.common(Common::ProgressRingBusy { phase: (i * 80) as u8 }, [x, y - 4, x + 28, y + 24], NONE);
+        s.common(Common::ProgressRingBusy { clock: i as u32 * 640 }, [x, y - 4, x + 28, y + 24], NONE);
         s.common(Common::ProgressRing { value: 300 * i as u16 + 100 }, [x + 160, y - 4, x + 188, y + 24], NONE);
     }
     s.common(Common::Badge, [720, y, 742, y + 20], NONE);
@@ -644,6 +644,7 @@ fn controls(s: &mut Sheet<'_>, theme: &Ios) {
     for (column, selected) in [0, 1, 2].into_iter().enumerate() {
         let x0 = 10 + column as i32 * 262;
         s.common(Common::SegmentTrack, [x0, y, x0 + 252, y + 32], NONE);
+        s.common(Common::Mark(Mark::Segment), [x0 + selected * 84, y, x0 + selected * 84 + 84, y + 32], NONE);
         for i in 0..3 {
             let st = NONE.when(i == selected, SELECTED).when(i == selected + 1, State::AFTER_SELECTED).when(column == 0 && i == 2, HOT).when(column == 1 && i == 2, PUSHED);
             let r = [x0 + i * 84, y, x0 + i * 84 + 84, y + 32];
@@ -937,4 +938,208 @@ fn the_size_grip_keeps_to_the_corner() {
         assert_eq!((e[2], e[2] - e[0]), (e[3], e[3] - e[1]), "{scale:?}");
         assert!((e[2] - e[0]) * 3 >= grip * 2, "{scale:?} {e:?}");
     }
+}
+
+// ----- movement -----
+
+/// Every movement of a part starts as the look of the state it leaves, ends as
+/// that of the state it goes to, and stays in its place on the way.
+#[test]
+fn a_part_moves_from_one_look_to_the_other() {
+    let bits = [HOT, PUSHED, FOCUSED, CHECKED, State::MIXED, SELECTED, OPEN, State::AFTER_SELECTED, State::EMPHASIZED, State::NEAR, State::ERROR];
+    let mut seen = 0;
+    for (mut s, scale) in [(light(), Scale::ONE), (dark(), Scale::ratio(3, 2))] {
+        s.set_scale(scale);
+        let parts = every_part().into_iter().chain([Part::Common(Common::Mark(Mark::Segment))]);
+        for part in parts.filter(|p| !matches!(p, Part::Common(c) if !s.draws(*c))) {
+            let d = scale.px(s.reach(part)) + 2;
+            let (w, h) = (d + scale.px(60), d + scale.px(32));
+            for bit in bits {
+                let moves = |animation| [true, false].iter().any(|on| s.moves(Change { animation, part, state: bit, on: *on }).is_some());
+                let (color, shape) = (moves(Animation::State), moves(Animation::Shape));
+                if !color && !shape {
+                    continue;
+                }
+                seen += 1;
+                for rest in [NONE, HOT, ACTIVE, CHECKED, DISABLED, OPEN, PUSHED].into_iter().filter(|r| *r != bit && *r != CHECKED.with(State::MIXED).without(bit)) {
+                    // what the pointer shows on a segment is gone at once when it is pressed
+                    if rest == HOT && bit == PUSHED && matches!(part, Part::Common(Common::Segment(_) | Common::Tab(_))) {
+                        continue;
+                    }
+                    let at = |state: State, share: i32| {
+                        let fade = Fade::rest(state);
+                        let fade = if color { fade.with(bit, false, share) } else { fade };
+                        let fade = if shape { fade.with(bit, true, share) } else { fade };
+                        shot(w + d, h + d, KEY, |t| s.draw_moving(t, part, [d, d, w, h], &Moving { fade, inks: &[] }))
+                    };
+                    let still = |state| shot(w + d, h + d, KEY, |t| _ = s.draw(t, part, [d, d, w, h], state, s.default_colors()));
+                    let (off, on) = (rest, rest.with(bit));
+                    for to in [off, on] {
+                        assert!(at(to, 0).pixels == still(off).pixels, "{part:?} {bit:?} from {off:?}");
+                        assert!(at(to, ONE).pixels == still(on).pixels, "{part:?} {bit:?} to {on:?}");
+                    }
+                    let Some(e) = extent(&at(on, ONE / 3), |c| c != KEY) else { continue };
+                    let out = (d - e[0]).max(d - e[1]).max(e[2] - w).max(e[3] - h);
+                    assert!(out <= d - 2, "{part:?} {bit:?}: {out} pixels out on the way");
+                }
+            }
+        }
+    }
+    assert!(seen > 40, "{seen}");
+}
+
+#[test]
+fn the_fitted_curves_are_those_of_the_original() {
+    // cubics of curves.dart, one after the other
+    type Path<'a> = &'a [[f64; 6]];
+    let cubic = |path: Path<'_>, t: f64| {
+        let mut from = (0.0, 0.0);
+        for c in path {
+            if t < c[4] {
+                let at = |a: f64, b: f64, c: f64, d: f64, u: f64| {
+                    let v = 1.0 - u;
+                    v * v * v * a + 3.0 * u * v * v * b + 3.0 * u * u * v * c + u * u * u * d
+                };
+                let (mut low, mut high) = (0.0, 1.0);
+                for _ in 0..50 {
+                    let m = (low + high) / 2.0;
+                    if at(from.0, c[0], c[2], c[4], m) < t { low = m } else { high = m }
+                }
+                return at(from.1, c[1], c[3], c[5], low);
+            }
+            from = (c[4], c[5]);
+        }
+        1.0
+    };
+    let emphasized: Path<'_> = &[[0.05, 0.0, 0.133333, 0.06, 0.166666, 0.4], [0.208333, 0.82, 0.25, 1.0, 1.0, 1.0]];
+    let ease_out: Path<'_> = &[[0.215, 0.61, 0.355, 1.0, 1.0, 1.0]];
+    let ease_in: Path<'_> = &[[0.42, 0.0, 1.0, 1.0, 1.0, 1.0]];
+    // spring_simulation.dart, `withDurationAndBounce`
+    let turn = std::f64::consts::TAU;
+    let open = |t: f64| {
+        let own = turn / 0.337;
+        let (decay, swing) = (0.8 * own, 0.6 * own);
+        (1.0 - (-decay * t).exp() * ((swing * t).cos() + decay / swing * (swing * t).sin())).min(1.0)
+    };
+    let close = |t: f64| {
+        let own = turn / 0.409;
+        1.0 - (-own * t).exp() * (1.0 + own * t)
+    };
+    let near = |m: Move, by: f64, what: &str, want: &dyn Fn(f64) -> f64| {
+        assert!(matches!(m.curve, Curve::Path(_)));
+        for ms in 0..m.ms {
+            let far = (f64::from(m.at(ms)) / f64::from(ONE) - want(f64::from(ms) / 1000.0)).abs();
+            assert!(far < by, "{what} at {ms}: {far}");
+        }
+    };
+    near(motion::PRESS, 0.013, "press", &|t| 1.0 - (1.0 - cubic(emphasized, t / 0.12)).powi(2));
+    near(motion::RELEASE, 0.003, "release", &|t| cubic(ease_out, t / 0.18).powi(2));
+    near(motion::MENU_OPEN.0, 0.005, "menu", &open);
+    near(motion::MENU_OPEN.1, 0.009, "menu opacity", &|t| cubic(ease_in, open(t)));
+    // these end where nothing is seen any more, a little before the end of the spring
+    near(motion::MENU_CLOSE.0, 0.032, "menu closing", &close);
+    near(motion::MENU_CLOSE.1, 0.007, "menu opacity closing", &|t| 1.0 - cubic(ease_in, 1.0 - close(t)));
+}
+
+#[test]
+fn what_the_original_changes_at_once_does_so_here() {
+    let s = light();
+    let asks = |animation, part, state, on| s.moves(Change { animation, part, state, on });
+    // a menu, the focus and a row under the finger
+    for on in [true, false] {
+        assert_eq!(asks(Animation::State, Part::MenuItem, HOT, on), None);
+        assert_eq!(asks(Animation::State, Part::MenuItem, SELECTED, on), None);
+        assert_eq!(asks(Animation::State, Part::PushButton, FOCUSED, on), None);
+        assert_eq!(asks(Animation::State, Part::PushButton, DISABLED, on), None);
+    }
+    let row = Part::Common(Common::ListRow);
+    assert_eq!((asks(Animation::State, row, PUSHED, true), asks(Animation::State, row, PUSHED, false)), (None, Some(motion::RELEASE)));
+    // and the springs are those of the files
+    assert_eq!(asks(Animation::Selection, Part::Common(Common::Mark(Mark::Segment)), NONE, true), Some(Move::spring(1000, 504)));
+    assert!((380..=420).contains(&motion::SHEET.length()), "{}", motion::SHEET.length());
+}
+
+#[test]
+fn the_thumb_is_smaller_while_it_is_held() {
+    let s = light();
+    let mark = Part::Common(Common::Mark(Mark::Segment));
+    let width = |share: i32| {
+        let fade = Fade::rest(PUSHED).with(PUSHED, true, share);
+        let image = shot(120, 48, KEY, |t| s.draw_moving(t, mark, [10, 8, 110, 40], &Moving { fade, inks: &[] }));
+        let e = extent(&image, |c| c == measures::LIGHT.segment_on).unwrap();
+        assert!((e[0] - 10 - (110 - e[2])).abs() <= 0, "{e:?} is not in the middle");
+        e[2] - e[0]
+    };
+    let whole = width(0);
+    assert_eq!((whole - width(ONE / 2), whole - width(ONE)), (2, 4));
+    let moves = |on| s.moves(Change { animation: Animation::Shape, part: mark, state: PUSHED, on });
+    assert_eq!((moves(true), moves(false)), (Some(motion::SEGMENT), Some(motion::SEGMENT)));
+}
+
+#[test]
+fn a_press_on_another_segment_shows_no_box() {
+    let s = light();
+    let part = Part::Common(Common::Segment(Place::First));
+    let image = |state: State, fade: Fade| shot(120, 48, KEY, |t| {
+        s.draw_moving(t, part, [10, 8, 110, 40], &Moving { fade: fade.to(state), inks: &[] });
+    });
+    let held = HOT.with(PUSHED);
+    let still = image(NONE, Fade::rest(NONE));
+    for share in [0, ONE / 3, ONE] {
+        assert!(image(held, Fade::rest(held).with(PUSHED, false, share)).pixels == still.pixels, "{share}");
+    }
+}
+
+#[test]
+fn a_month_takes_longer_than_a_page() {
+    let s = light();
+    let asks = |part| s.moves(Change { animation: Animation::Scroll, part, state: NONE, on: true });
+    assert_eq!(asks(Part::Common(Common::CalendarDay)), Some(motion::EXPAND));
+    assert_eq!(asks(Part::Common(Common::ListRow)), Some(motion::SCROLL_PAGE));
+}
+
+#[test]
+fn a_panel_that_closes_keeps_its_corners() {
+    for mut s in [light(), dark()] {
+        for scale in SCALES {
+            s.set_scale(scale);
+            let (w, head) = (scale.px(120), scale.px(44));
+            let whole = scale.px(52);
+            for body in 0..=whole {
+                let foot = 4 + head + body;
+                let image = shot(w + 8, foot + 4, KEY, |t| {
+                    let mut part = |p, r, state| {
+                        s.draw_moving(t, Part::Common(p), r, &Moving { fade: Fade::rest(state), inks: &[] });
+                    };
+                    if body > 0 {
+                        part(Common::ExpanderBody, [4, 4 + head, 4 + w, foot], NONE);
+                    }
+                    // as the component asks it
+                    let open = body >= scale.px(s.corner(Corner::Card)) * 3 / 2;
+                    part(Common::ExpanderHeader, [4, 4, 4 + w, 4 + head], NONE.when(open, State::MIXED));
+                });
+                // both feet are round, and nothing of the window shows above them
+                assert_eq!([image.at(4, foot - 1), image.at(3 + w, foot - 1)], [KEY; 2], "{scale:?} {body}");
+                let round = 2 * scale.px(s.corner(Corner::Card));
+                assert!((4 + round..foot - round).all(|y| image.at(4, y) != KEY && image.at(3 + w, y) != KEY), "{scale:?} {body}");
+                // each row is at most as wide as the one above it, down to the foot
+                let width = |y| (4..4 + w).filter(|x| image.at(*x, y) != KEY).count();
+                assert!((4 + head / 2..foot - 1).all(|y| width(y) >= width(y + 1)), "{scale:?} {body}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_thumb_of_a_switch_gets_longer() {
+    let s = light();
+    let part = Part::Common(Common::Switch { position: 0 });
+    let length = |share: i32| {
+        let fade = Fade::rest(PUSHED).with(PUSHED, true, share);
+        let image = shot(71, 51, KEY, |t| s.draw_moving(t, part, [10, 10, 61, 41], &Moving { fade, inks: &[] }));
+        (0..71).filter(|x| image.at(*x, 25) == measures::KNOB).count() as i32
+    };
+    let (round, long) = (length(0), length(ONE));
+    assert!((long - round - c::THUMB_EXTENSION).abs() <= 1, "{round} {long}");
+    assert!((length(ONE / 2) - (round + long) / 2).abs() <= 1);
 }

@@ -2,10 +2,12 @@
 
 //! A buffer that is a [`Target`].
 
+use alloc::vec::Vec;
+
 use uui_scene::shape::{Brush, Shape, intersect, is_empty, mix};
 use uui_scene::{Axis, Image, Mask, MaskDepth, Pattern8, Rect, Rgb, Target};
 
-use crate::pixel::{Pixel, part};
+use crate::pixel::{Pixel, fill, part};
 
 /// A buffer of pixels with a clip rectangle: a whole window ([`Pixels::new`])
 /// or a part of one ([`Pixels::part`]). Rows go top first.
@@ -17,7 +19,17 @@ pub struct Pixels<'a, P: Pixel = u32> {
     clip: Rect,
     /// What is filled is a row of a gradient.
     shading: bool,
+    /// The groups open, each with where it is and where in `kept` is what was
+    /// there before it.
+    groups: [(Rect, usize); GROUPS],
+    open: usize,
+    /// There was one.
+    grouped: bool,
+    kept: Vec<P>,
 }
+
+/// Most groups one inside the other.
+pub(crate) const GROUPS: usize = 4;
 
 impl<'a, P: Pixel> Pixels<'a, P> {
     /// Wraps a buffer of `width * height` pixels.
@@ -38,7 +50,20 @@ impl<'a, P: Pixel> Pixels<'a, P> {
         let bounds = [0, 0, size.0, size.1];
         assert!(intersect(area, bounds) == area && area[0] <= area[2] && area[1] <= area[3], "{area:?} in a window of {size:?}");
         assert_eq!(data.len(), (area[2] - area[0]) as usize * (area[3] - area[1]) as usize, "buffer length");
-        Pixels { data, area, bounds, clip: area, shading: false }
+        Pixels { data, area, bounds, clip: area, shading: false, groups: [([0; 4], 0); GROUPS], open: 0, grouped: false, kept: Vec::new() }
+    }
+
+    /// The same with memory for the groups, which [`Pixels::done`] gives back.
+    pub(crate) fn with(self, kept: Vec<P>) -> Pixels<'a, P> {
+        Pixels { kept, ..self }
+    }
+
+    pub(crate) fn grouped(&self) -> bool {
+        self.grouped
+    }
+
+    pub(crate) fn done(self) -> Vec<P> {
+        self.kept
     }
 
     /// The pixels painted so far.
@@ -47,7 +72,7 @@ impl<'a, P: Pixel> Pixels<'a, P> {
     }
 
     /// Calls `f` with each row of `r` inside the clip, and where it starts.
-    #[inline]
+    #[inline(always)]
     fn rows(&mut self, r: Rect, mut f: impl FnMut(i32, i32, &mut [P])) {
         let c = intersect(r, self.clip);
         if is_empty(c) {
@@ -86,7 +111,7 @@ impl<P: Pixel> Target for Pixels<'_, P> {
             return self.rows(r, |x, y, row| P::shade(row, x, y, color));
         }
         let color = P::new(color);
-        self.rows(r, |_, _, row| row.fill(color));
+        self.rows(r, |_, _, row| fill(row, color));
     }
 
     fn pattern(&mut self, r: Rect, pattern: &Pattern8, origin: (i32, i32), fg: Rgb, bg: Option<Rgb>) {
@@ -147,8 +172,39 @@ impl<P: Pixel> Target for Pixels<'_, P> {
         self.rows(r, |_, _, row| P::veil(row, color, alpha));
     }
 
+    fn begin_group(&mut self, r: Rect) -> bool {
+        if self.open == GROUPS {
+            return false;
+        }
+        let r = intersect(r, self.clip);
+        let r = if is_empty(r) { [0; 4] } else { r };
+        let mut kept = core::mem::take(&mut self.kept);
+        self.groups[self.open] = (r, kept.len());
+        (self.open, self.grouped) = (self.open + 1, true);
+        self.rows(r, |_, _, row| kept.extend_from_slice(row));
+        self.kept = kept;
+        true
+    }
+
+    fn end_group(&mut self, alpha: u8) {
+        let Some(open) = self.open.checked_sub(1) else { return };
+        self.open = open;
+        let (r, from) = self.groups[open];
+        let mut kept = core::mem::take(&mut self.kept);
+        let clip = core::mem::replace(&mut self.clip, r);
+        let mut old = kept[from..].chunks_exact(((r[2] - r[0]) as usize).max(1));
+        self.rows(r, |_, _, row| {
+            if let Some(old) = old.next().filter(|_| alpha < 255) {
+                P::unveil(row, old, alpha);
+            }
+        });
+        self.clip = clip;
+        kept.truncate(from);
+        self.kept = kept;
+    }
+
     fn shape(&mut self, shape: &Shape) -> bool {
-        if !P::COARSE || self.shading || !matches!(shape, Shape::Fill(_, _, brush, _) if !matches!(brush, Brush::Solid(_))) {
+        if P::TILE == 1 || self.shading || !matches!(shape, Shape::Fill(_, _, brush, _) if !matches!(brush, Brush::Solid(_))) {
             return false;
         }
         self.shading = true;

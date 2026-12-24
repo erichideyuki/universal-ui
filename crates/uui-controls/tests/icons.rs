@@ -14,7 +14,7 @@ const SIDES: [i32; 4] = [16, 18, 20, 24];
 
 /// `side` and `room` are in display pixels.
 fn icon(scale: Scale, icon: Icon, side: i32, room: i32) -> Shot {
-    shot(room, room, BACK, |t| draw_icon(&mut Scaled { target: t, scale }, icon, [0, 0, room, room], side, 0, false))
+    shot(room, room, BACK, |t| draw_icon(&mut Scaled::new(t, scale), icon, [0, 0, room, room], side, 0, false))
 }
 
 /// Every icon side with every side of the button around it.
@@ -152,7 +152,7 @@ fn reference_sheet() {
             for icons in Icon::ALL.chunks(half) {
                 for (i, icon) in icons.iter().enumerate() {
                     let x = 2 + i as i32 * 40;
-                    draw_icon(&mut Scaled { target: &mut *t, scale }, *icon, [x, y, x + side, y + side], side, 0x20_20_20, false);
+                    draw_icon(&mut Scaled::new(&mut *t, scale), *icon, [x, y, x + side, y + side], side, 0x20_20_20, false);
                 }
                 y += side + 4;
             }

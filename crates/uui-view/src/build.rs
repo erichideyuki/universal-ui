@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use core::any::Any;
 
 use uui_controls::Icon;
-use uui_core::{Action, NodeId, Role, Ui, Widget};
+use uui_core::{Action, Move, NodeId, Role, Ui, Widget};
 
 use crate::icon::{Glyph, icon};
 use crate::layout::{NO_DISPLAY, SCROLL, at};
@@ -303,6 +303,20 @@ impl Div {
     /// Its look when the pointer is over the nearest [`Div::group`] around it.
     pub fn group_hover(self, f: impl FnOnce(Look) -> Look) -> Div {
         self.look_when(When::GroupHover, f)
+    }
+
+    /// The colours of the background, of the tint and of the border go from one state to another in
+    /// 150 ms, in place of changing at once: the name and the values are those of Tailwind. The rest of a
+    /// look, the colour of the texts included, is there at once.
+    pub fn transition(self) -> Div {
+        self.transition_with(Move::bezier(150, [400, 0, 200, 1000]))
+    }
+
+    /// The same in a time and along a curve of the app. The settings of movement of the user
+    /// hold for it: `uui.motion` and `uui.motion.state`.
+    pub fn transition_with(mut self, how: Move) -> Div {
+        self.view.extra().transition = Some(how);
+        self
     }
 
     fn look_when(mut self, when: When, f: impl FnOnce(Look) -> Look) -> Div {

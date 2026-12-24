@@ -191,7 +191,7 @@ fn disabled_is_dead_and_the_caret_blinks() {
     ui.tick(due);
     assert_ne!(lit, shot_ui(&mut ui, (400, 400)));
     // without motion the caret stays
-    ui.env.motion = false;
+    ui.set_system_motion(false);
     ui.tick(due + 500);
     let steady = shot_ui(&mut ui, (400, 400));
     ui.tick(due + 1000);

@@ -5,12 +5,13 @@
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 
 use uui_text::{FontId, FontMetrics, FontSpec, Smoothing, Text, TextEngine};
 
 use crate::shape::{contains, inset, intersect, is_empty};
-use crate::{CaptionShape, ColorRef, Drawn, Ink, InkStep, Part, Rect, Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Value, Words, mid, nearest, rgb};
+use crate::motion::{NodeMotion, same_kind};
+use crate::{Animation, CaptionShape, ColorRef, Drawn, Fade, Ink, InkStep, Moving, NodeId, Part, Rect, Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Token, Value, Words, ONE, between, mid, nearest, rgb};
 
 /// Horizontal alignment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,6 +25,9 @@ pub enum Align {
     Stretch,
 }
 
+/// Most presses shown at a time.
+pub(crate) const INKS: usize = 6;
+
 /// A press being shown (see [`Style::draw_ink`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LiveInk {
@@ -34,6 +38,15 @@ pub(crate) struct LiveInk {
     pub area: Option<(Part, Rect)>,
     /// `None` until it is painted.
     pub step: Option<InkStep>,
+    /// Where its node was before the layout.
+    pub place: Rect,
+}
+
+impl LiveInk {
+    /// What was pressed is `by` pixels away.
+    pub fn follow(&mut self, by: (i32, i32)) {
+        self.at = self.at.map(|(x, y)| (x + by.0, y + by.1));
+    }
 }
 
 /// How far something is painted outside its place, in display pixels.
@@ -63,7 +76,8 @@ pub struct Env {
     pub frame: Box<dyn Style>,
     scale: Scale,
     /// The press of the node being painted; `None` when it has none.
-    pub(crate) ink: Cell<Option<LiveInk>>,
+    /// Those of the node being painted, the oldest first.
+    pub(crate) inks: RefCell<Vec<LiveInk>>,
     /// Rectangle of the node being painted, and how far its parts went.
     watched: Cell<(Rect, Reach)>,
     text: Box<dyn TextEngine>,
@@ -71,10 +85,37 @@ pub struct Env {
     spare: (Vec<i32>, String),
     /// Those of the controls, and then those of the frame.
     fonts: [Option<FontId>; 2 * TextRole::ALL.len()],
+    /// Those of a text on its way from the size of a role to that of another, with
+    /// the role it has the face of and the height in pixels.
+    between: Vec<(TextRole, i32, FontId)>,
     /// Milliseconds, for animations.
     pub clock: u32,
-    /// False when the user asked for less motion.
-    pub motion: bool,
+    /// The system wants things to move ([`crate::Ui::set_system_motion`]).
+    pub(crate) system_motion: bool,
+    /// The clock was given once: a host that never does sees everything at its
+    /// end.
+    pub(crate) ticked: bool,
+    /// The machine cannot show a movement ([`crate::Ui::hurry`]).
+    pub(crate) hurried: bool,
+    /// Number of the frame.
+    pub(crate) frames: u32,
+    /// What moves in the node being painted, or that handles an event.
+    pub(crate) motion: RefCell<Option<Box<NodeMotion>>>,
+    /// While a node is painted: its corner, and whether what is in it may be
+    /// there for the first time.
+    pub(crate) painting: Cell<Option<((i32, i32), bool)>>,
+    /// The last parts painted there that are on their way, for their labels: a row and
+    /// the mark in it.
+    faded: Cell<[Option<(Part, Fade)>; 2]>,
+    /// Nodes with something on its way.
+    pub(crate) moving: RefCell<Vec<NodeId>>,
+    /// What stands still is only looked for ([`crate::still`]): nothing that moves changes.
+    pub(crate) probing: Cell<bool>,
+    /// What the node being painted scrolls has these ([`Target::anchored`]).
+    pub(crate) anchored: Cell<u8>,
+    /// The container of a layer that grows: where it will be, where it is, and
+    /// the clip around it.
+    pub(crate) grown: Cell<Option<(Rect, Rect, Rect)>>,
     /// The window is the active one.
     pub active: bool,
     /// While a window frame places its content: what it did with its buttons.
@@ -104,20 +145,23 @@ pub struct JoinedCaption {
 impl Env {
     /// The controls and the frame may use different themes.
     pub fn new(style: Box<dyn Style>, frame: Box<dyn Style>, text: Box<dyn TextEngine>) -> Env {
-        Env { style, frame, scale: Scale::ONE, ink: Cell::new(None), watched: Cell::default(), text, spare: Default::default(), fonts: [None; 2 * TextRole::ALL.len()], clock: 0, motion: true, active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
+        Env { style, frame, scale: Scale::ONE, inks: RefCell::default(), watched: Cell::default(), text, spare: Default::default(), fonts: [None; 2 * TextRole::ALL.len()], between: Vec::new(), clock: 0, system_motion: true, ticked: false, hurried: false, frames: 1, motion: RefCell::default(), painting: Cell::default(), faded: Cell::default(), moving: RefCell::default(), probing: Cell::default(), anchored: Cell::default(), grown: Cell::default(), active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
     }
 
     /// Replaces both themes; fonts are opened again when used.
+    /// What the app or the user said of movement stays, where the new ones say
+    /// nothing.
     pub fn set_styles(&mut self, style: Box<dyn Style>, frame: Box<dyn Style>) {
         self.close_fonts();
-        self.style = style;
-        self.frame = frame;
+        let old = [core::mem::replace(&mut self.style, style), core::mem::replace(&mut self.frame, frame)];
+        self.style.tuning_mut().keep_motion(old[0].tuning());
+        self.frame.tuning_mut().keep_motion(old[1].tuning());
         self.style.set_scale(self.scale);
         self.frame.set_scale(self.scale);
     }
 
     fn close_fonts(&mut self) {
-        for font in self.fonts.iter_mut().filter_map(Option::take) {
+        for font in self.fonts.iter_mut().filter_map(Option::take).chain(self.between.drain(..).map(|f| f.2)) {
             self.text.close(font);
         }
     }
@@ -140,6 +184,27 @@ impl Env {
         self.close_fonts();
         let (style, frame) = (self.style.set_token(name, value), self.frame.set_token(name, value));
         style || frame
+    }
+
+    /// Whether a sort of movement moves: as the app or the user said of it, or
+    /// of all, or as the system says (`uui.motion.*`, `uui.motion`). What a
+    /// component moves with [`crate::Paint::share`] and the like asks it by
+    /// itself.
+    pub fn moves(&self, animation: Animation) -> bool {
+        self.style.tuning().moves(animation, self.system_motion)
+    }
+
+    /// The setting of all, which the system decides when it is auto.
+    pub fn motion(&self) -> crate::Motion {
+        self.style.tuning().motion(Token::Motion)
+    }
+
+    /// Where a value that this component moves is now, by the key it gave to
+    /// [`crate::Paint::share`] and the like: for an event, or for what it tells
+    /// assistive technology. `None` when it was never asked, or does not move
+    /// in this theme.
+    pub fn moved(&self, key: u8) -> Option<i32> {
+        self.motion.borrow().as_ref().and_then(|m| m.now(self, key))
     }
 
     /// Logical pixels in display pixels: a size, a gap or a padding.
@@ -177,20 +242,42 @@ impl Env {
             return font;
         }
         let look = self.look(role, frame);
+        let font = self.open_font(&look, self.scale.px64(look.size));
+        self.fonts[slot] = Some(font);
+        font
+    }
+
+    /// The font of a role in another height, whole pixels: as many sizes as can be told apart.
+    fn font_between(&mut self, role: TextRole, height: i32) -> FontId {
+        if let Some(f) = self.between.iter().find(|f| (f.0, f.1) == (role, height)) {
+            return f.2;
+        }
+        if self.between.len() == Env::BETWEEN {
+            let old = self.between.remove(0).2;
+            self.text.close(old);
+        }
+        let look = self.look(role, false);
+        let font = self.open_font(&look, height * 64);
+        self.between.push((role, height, font));
+        font
+    }
+
+    /// Most sizes kept for [`Env::draw_between`].
+    const BETWEEN: usize = 16;
+
+    fn open_font(&mut self, look: &TextStyle, height64: i32) -> FontId {
         // the engine receives the whole preference list, separated by commas
         let faces = look.faces.join(",");
-        let font = self.text.open(&FontSpec {
+        self.text.open(&FontSpec {
             face: Text::Utf8(&faces),
-            height64: -self.scale.px64(look.size),
+            height64: -height64,
             weight: look.weight,
             italic: false,
             underline: false,
             strike: false,
             fixed_pitch: false,
             smoothing: if look.smooth { Smoothing::Gray } else { Smoothing::Mono },
-        });
-        self.fonts[slot] = Some(font);
-        font
+        })
     }
 
     /// How far a component may paint outside its rectangle.
@@ -200,6 +287,7 @@ impl Env {
 
     /// Starts to note how far the parts of a node go.
     pub(crate) fn watch(&self, r: Rect) {
+        self.faded.set([None; 2]);
         self.watched.set((r, Reach::default()));
     }
 
@@ -241,6 +329,10 @@ impl Env {
     /// moment.
     fn advances(&mut self, role: TextRole, text: &str, frame: bool) -> Vec<i32> {
         let font = self.font(role, frame);
+        self.advances_of(font, text)
+    }
+
+    fn advances_of(&mut self, font: FontId, text: &str) -> Vec<i32> {
         let mut out = core::mem::take(&mut self.spare.0);
         out.clear();
         out.resize(text.len(), 0);
@@ -362,16 +454,37 @@ impl Env {
     #[allow(clippy::too_many_arguments)]
     fn draw_in(&mut self, t: &mut dyn Target, role: TextRole, text: &str, r: Rect, align: Align, color: Rgb, frame: bool) {
         let font = self.font(role, frame);
+        let baseline = self.baseline_in(role, r, frame);
+        self.draw_font(t, font, baseline, text, r, align, color);
+    }
+
+    /// Draws a label on its way from one place and role to another, `share` of it, both at the
+    /// start of their rectangles: its size goes in whole pixels, and its place with it. At the ends it is
+    /// [`Env::draw_text`].
+    pub fn draw_between(&mut self, t: &mut dyn Target, from: (TextRole, Rect), to: (TextRole, Rect), share: i32, text: &str, color: Rgb) {
+        if share <= 0 || share >= ONE {
+            let (role, r) = if share <= 0 { from } else { to };
+            return self.draw_text(t, role, text, r, Align::Start, color);
+        }
+        let height = |env: &Env, role| env.scale.px64(env.look(role, false).size);
+        let height = (between(height(self, from.0), height(self, to.0), share) + 32) >> 6;
+        let baseline = between(self.baseline(from.0, from.1), self.baseline(to.0, to.1), share);
+        let r = core::array::from_fn(|i| between(from.1[i], to.1[i], share));
+        let font = self.font_between(if share < ONE / 2 { from.0 } else { to.0 }, height.max(1));
+        self.draw_font(t, font, baseline, text, r, Align::Start, color);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_font(&mut self, t: &mut dyn Target, font: FontId, baseline: i32, text: &str, r: Rect, align: Align, color: Rgb) {
         let m = self.text.metrics(font);
         let old = t.clip();
-        let baseline = self.baseline_in(role, r, frame);
         // accents and descenders may leave a tight rectangle, and still show
         let clip = intersect(old, [r[0], r[1].min(baseline - m.ascent), r[2], r[3].max(baseline + m.descent)]);
         if is_empty(r) || is_empty(clip) || text.is_empty() {
             return;
         }
         let room = r[2] - r[0];
-        let adv = self.advances(role, text, frame);
+        let adv = self.advances_of(font, text);
         let mut width = width64(&adv);
         let mut cut = core::mem::take(&mut self.spare.1);
         cut.clear();
@@ -401,38 +514,122 @@ impl Env {
         self.spare = (adv, cut);
     }
 
-    /// Paints a part of the control theme, or the nearest one it has.
+    /// Paints a part of the control theme, or the nearest one it has. One whose
+    /// state changed goes to the new look little by little, as the theme says.
     pub fn part(&self, t: &mut dyn Target, part: Part, r: Rect, state: State) {
+        if let Some((_, r, old)) = self.grows(t, r) {
+            paint_part(&*self.style, t, part, r, state);
+            return t.set_clip(old);
+        }
         self.note_reach(&*self.style, resolve(&*self.style, part, state).0, r, t.clip());
-        if let Some(mut ink) = self.ink.get() {
-            let (own, at) = resolve(&*self.style, part, state);
-            let here = match ink.area {
-                Some((part, area)) => area == r && same_kind(part, own),
-                // from the keyboard it goes to the item with the focus
-                None => ink.at.map_or(at.has(State::FOCUSED), |(x, y)| contains(intersect(r, t.clip()), x, y)) && self.style.takes_ink(own, at),
-            };
-            if here {
-                let show = Ink { at: ink.at, age: self.clock.wrapping_sub(ink.down), left: ink.up.map(|up| self.clock.wrapping_sub(up)) };
-                ink.area = Some((own, r));
-                ink.step = Some(self.style.draw_ink(t, own, r, at, &show));
-                self.ink.set(Some(ink));
-                return;
+        let (own, at) = resolve(&*self.style, part, state);
+        let fade = self.fade_of(own, r, at, false);
+        let mut inks = self.inks.borrow_mut();
+        if !inks.is_empty() {
+            let mut show = [Ink { at: None, age: 0, left: None }; INKS];
+            let mut n = 0;
+            for ink in inks.iter_mut() {
+                let here = match ink.area {
+                    // it may have another size than when it was pressed
+                    Some((part, area)) => area[..2] == r[..2] && same_kind(part, own),
+                    // from the keyboard it goes to the item with the focus
+                    None => ink.at.map_or(at.has(State::FOCUSED), |(x, y)| contains(intersect(r, t.clip()), x, y)) && self.style.takes_ink(own, at),
+                };
+                if here {
+                    let one = Ink { at: ink.at, age: self.clock.wrapping_sub(ink.down), left: ink.up.map(|up| self.clock.wrapping_sub(up)) };
+                    let step = self.style.ink_step(own, r, &one);
+                    (ink.area, ink.step) = (Some((own, r)), Some(step));
+                    // the last frame is the one that stays: exactly what the part is without it
+                    if step != InkStep::Done {
+                        show[n] = one;
+                        n += 1;
+                    }
+                }
+            }
+            if n > 0 {
+                return self.style.draw_moving(t, own, r, &Moving { fade, inks: &show[..n] });
             }
         }
+        drop(inks);
+        if !fade.is_rest() {
+            return self.style.draw_moving(t, own, r, &Moving { fade, inks: &[] });
+        }
         paint_part(&*self.style, t, part, r, state);
+    }
+
+    /// The container of a layer that grows is painted where it is now. The
+    /// answer has the clip to put back.
+    fn grows(&self, t: &mut dyn Target, r: Rect) -> Option<(Rect, Rect, Rect)> {
+        let (whole, now, around) = self.grown.get().filter(|g| g.0 == r)?;
+        let old = t.clip();
+        t.set_clip(around);
+        Some((whole, now, old))
+    }
+
+    /// How far the state of a part has come, which its label asks next.
+    fn fade_of(&self, part: Part, r: Rect, state: State, frame: bool) -> Fade {
+        let fade = self.fade(part, r, state, frame);
+        let [a, b] = self.faded.get();
+        let other = |f: &(Part, Fade)| !same_kind(f.0, part);
+        if !fade.is_rest() {
+            self.faded.set([Some((part, fade)), a.filter(other).or(b.filter(other))]);
+        } else if a.is_some() || b.is_some() {
+            self.faded.set([a.filter(other), b.filter(other)]);
+        }
+        fade
+    }
+
+    /// A part that the theme draws in place of an icon; false when it does not.
+    pub(crate) fn own_part(&self, t: &mut dyn Target, part: Part, r: Rect, state: State) -> bool {
+        let style = &*self.style;
+        if matches!(part, Part::Common(c) if !style.draws(c)) {
+            return false;
+        }
+        let fade = self.fade_of(part, r, state, false);
+        let drawn = if fade.is_rest() {
+            style.draw(t, part, r, state, style.default_colors()) == Drawn::Done
+        } else {
+            // it said how it moves
+            style.draw_moving(t, part, r, &Moving { fade, inks: &[] });
+            true
+        };
+        if drawn {
+            self.note_reach(style, part, r, t.clip());
+        }
+        drawn
+    }
+
+    /// The label of a part, on its way when the part is.
+    fn look_of(&self, part: Part, state: State) -> (crate::Label, bool) {
+        let (part, state) = resolve(&*self.style, part, state);
+        let colors = self.style.default_colors();
+        match self.faded.get().into_iter().flatten().find(|f| same_kind(f.0, part)).map(|f| f.1.to(state)).filter(|f| !f.is_rest()) {
+            Some(fade) => (self.style.label_moving(part, &fade, colors), true),
+            None => (self.style.label(part, state, colors), false),
+        }
     }
 
     /// Paints a part of the frame theme, with the background colours of the
     /// frame theme.
     pub fn frame_part(&self, t: &mut dyn Target, part: Part, r: Rect, state: State) {
-        self.note_reach(&*self.frame, resolve(&*self.frame, part, state).0, r, t.clip());
+        if let Some((_, r, old)) = self.grows(t, r) {
+            paint_part(&*self.frame, t, part, r, state);
+            return t.set_clip(old);
+        }
+        let (own, at) = resolve(&*self.frame, part, state);
+        self.note_reach(&*self.frame, own, r, t.clip());
+        let fade = self.fade(own, r, at, true);
+        if !fade.is_rest() {
+            return self.frame.draw_moving(t, own, r, &Moving { fade, inks: &[] });
+        }
         paint_part(&*self.frame, t, part, r, state);
     }
 
-    /// Colour of the label of a part.
+    /// Colour of the label of a part. Right after the part was painted, and
+    /// while its state is on its way, so is the colour: use it for what is
+    /// inside the rectangle of the part, which is what is painted again.
     pub fn label(&self, part: Part, state: State) -> Rgb {
-        let (part, state) = resolve(&*self.style, part, state);
-        rgb(self.style.label(part, state, self.style.default_colors()).color)
+        rgb(self.look_of(part, state).0.color)
     }
 
     /// Where the content of a part goes in `r` (a pushed button may shift it).
@@ -453,23 +650,17 @@ impl Env {
     #[allow(clippy::too_many_arguments)]
     pub fn label_text(&mut self, t: &mut dyn Target, role: TextRole, part: Part, state: State, text: &str, r: Rect, align: Align) {
         let (dx, dy) = self.label_shift(part, r, state);
-        let (part, state) = resolve(&*self.style, part, state);
-        let look = self.style.label(part, state, self.style.default_colors());
+        let (look, moves) = self.look_of(part, state);
         let r = [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy];
+        if moves {
+            let (top, bottom) = self.letters(role, r);
+            self.note_label([r[0], r[1].min(top), r[2], r[3].max(bottom)]);
+        }
         if let Some(light) = look.emboss {
             let d = self.scale.stroke(1);
             self.draw_text(t, role, text, [r[0] + d, r[1] + d, r[2] + d, r[3] + d], align, rgb(light));
         }
         self.draw_text(t, role, text, r, align, rgb(look.color));
-    }
-}
-
-/// The same part, whatever its value or position.
-fn same_kind(a: Part, b: Part) -> bool {
-    use core::mem::discriminant;
-    match (a, b) {
-        (Part::Common(a), Part::Common(b)) => discriminant(&a) == discriminant(&b),
-        _ => discriminant(&a) == discriminant(&b),
     }
 }
 

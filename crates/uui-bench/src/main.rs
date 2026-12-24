@@ -3,9 +3,12 @@
 //! Measures the engine without a window.
 //!
 //!   uui-bench time [WAY...] [THEME...]    times, pixels written and memory of
-//!                                         a dialog
+//!                                         a dialog, and of a turn of the wheel in
+//!                                         each component that scrolls
 //!   uui-bench hash FILE [WAY...]          a hash of the pixels of every example,
 //!                                         in every theme, after the same input
+//!
+//! What scrolls is moved on the screen, as a window can; with `paints` it is all painted.
 //!
 //! `WAY` is how a window is painted: `whole` (a buffer of the window is kept),
 //! `bands` (strips) or `walk` (strips, with the tree gone through for each);
@@ -24,10 +27,12 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-use uui_controls::{Button, CheckBox, Label, Switch};
-use uui_core::{Button as Pointer, ColorRole, Env, Flex, Key, Mods, NodeId, Rect, Scale, Scroll, Ui};
+use uui_controls::{Button, CheckBox, Icon, Label, ListItem, Switch};
+use uui_core::{Button as Pointer, ColorRole, Env, Flex, Key, Mods, NodeId, Rect, Scale, Scroll, Ui, Widget};
 use uui_docs::{Choice, EXAMPLES, THEMES, make};
-use uui_inputs::TextField;
+use uui_inputs::{TextArea, TextField};
+use uui_lists::{Column, List, Table, Tree, TreeNode};
+use uui_navigation::{NavItem, SideBar};
 use uui_render_soft::{Bands, Pixel, Rgb565, Rgba};
 use uui_text::TextEngine;
 
@@ -65,14 +70,28 @@ static COUNTING: Counting = Counting;
 struct Options {
     way: Way,
     strip: (i32, usize),
+    /// With less motion: only what stays is seen.
+    still: bool,
+    /// The host cannot move pixels.
+    paints: bool,
+}
+
+impl Options {
+    fn host<P: Pixel>(self, width: i32, height: i32) -> Host<P> {
+        let mut host = Host::new(width, height, self.way, self.strip);
+        host.paints = self.paints;
+        host
+    }
 }
 
 fn main() {
-    let mut options = Options { way: Way::Bands, strip: (Bands::<u32>::ROWS, Bands::<u32>::BYTES) };
+    let mut options = Options { way: Way::Bands, strip: (Bands::<u32>::ROWS, Bands::<u32>::BYTES), still: false, paints: false };
     let mut format = "32".to_owned();
     let mut rest = Vec::new();
     for arg in std::env::args().skip(1) {
         match (arg.as_str(), arg.split_once('=')) {
+            ("still", _) => options.still = true,
+            ("paints", _) => options.paints = true,
             ("whole", _) => options.way = Way::Whole,
             ("walk", _) => options.way = Way::Walk,
             ("bands", _) => options.way = Way::Bands,
@@ -96,7 +115,7 @@ fn run<P: Pixel>(options: Options, args: &[String]) {
             let all = ["w9x", "xp-like-era", "w10", "material"].map(String::from);
             time::<P>(options, if args.len() > 1 { &args[1..] } else { &all[..] });
         }
-        _ => eprintln!("uui-bench time [WAY...] [THEME...] | uui-bench hash FILE [WAY...]"),
+        _ => eprintln!("uui-bench time [WAY...] [THEME...] | uui-bench hash FILE [WAY...] [still]"),
     }
 }
 
@@ -112,10 +131,11 @@ fn walk<P: Pixel>(options: Options, example: usize, theme: usize, dark: bool, sc
     let mut ui = Ui::new(Env::new(style, frame, Box::<uui_text_web::WebText>::default()), Flex::column().pad(16).gap(12));
     let root = ui.root();
     let mut handler = (e.build)(&mut ui, root);
+    ui.set_system_motion(!options.still);
     ui.set_scale(scale);
     let (w, h) = (scale.px(e.size.0.min(720)), scale.px(if e.size.1 == 0 { 420 } else { e.size.1 }));
     ui.resize(w, h);
-    let mut host = Host::<P>::new(w, h, options.way, options.strip);
+    let mut host = options.host::<P>(w, h);
     let mut line = format!("{} {}{} {}", e.id, THEMES[theme].id, if dark { " dark" } else { "" }, scale.px(100));
     let mut clock = 0;
     let mut step = |ui: &mut Ui, host: &mut Host<P>| {
@@ -243,17 +263,47 @@ fn dialog(theme: usize, n: usize) -> Dialog {
     Dialog { ui, boxes, field: field.expect("a field"), row: first.expect("a row") }
 }
 
+/// The same window with nothing but one component, that scrolls.
+fn alone(theme: usize, what: impl Widget, motion: bool) -> Dialog {
+    let (style, frame) = make(&Choice { style: theme, frame: theme, ..Choice::default() });
+    let mut ui = Ui::new(Env::new(style, frame, text()), Flex::column());
+    let root = ui.root();
+    let row = ui.add(root, what);
+    ui.set_grow(row, 1);
+    ui.set_system_motion(motion);
+    ui.resize(800, 600);
+    Dialog { ui, boxes: Vec::new(), field: row, row }
+}
+
+/// Each component that paints its own rows, with `n` of them.
+fn components(theme: usize, n: usize, motion: bool) -> [(&'static str, Dialog); 5] {
+    let list = List::new((0..n).map(|i| ListItem::new(&format!("Row number {i}")))).selected(3);
+    let columns = (0..4).map(|c| Column::new(&format!("Column {c}"), 180)).collect();
+    let table = (0..n).fold(Table::new(columns), |t, i| t.row((0..4).map(|c| format!("Cell {i} {c}"))));
+    let tree = Tree::new((0..n as u32).map(|i| TreeNode::new(i, &format!("Node number {i}"))).collect());
+    let bar = SideBar::new("Places", (0..n).map(|i| NavItem::new(Icon::Folder, &format!("Place number {i}"))).collect()).expanded();
+    let story: String = (0..n).map(|i| format!("Line number {i} of a text that is there to be scrolled\n")).collect();
+    [("list ", alone(theme, list, motion)), ("table ", alone(theme, table, motion)), ("tree ", alone(theme, tree, motion)), ("side ", alone(theme, bar, motion)), ("text ", alone(theme, TextArea::new("Story").text(&story).rows(200), motion))]
+}
+
 struct Sample {
     micros: Vec<f64>,
     written: u64,
     copied: u64,
+    slid: u64,
     allocs: usize,
 }
 
 /// Runs `act` and paints, `times` times.
-fn measure<P: Pixel>(d: &mut Dialog, host: &mut Host<P>, times: usize, mut act: impl FnMut(&mut Dialog, usize)) -> Sample {
-    let mut s = Sample { micros: Vec::new(), written: 0, copied: 0, allocs: 0 };
+fn measure<P: Pixel>(d: &mut Dialog, host: &mut Host<P>, times: usize, act: impl FnMut(&mut Dialog, usize)) -> Sample {
+    measure_after(d, host, times, |_, _, _| {}, act)
+}
+
+/// The same, with something before each time that does not count.
+fn measure_after<P: Pixel>(d: &mut Dialog, host: &mut Host<P>, times: usize, mut before: impl FnMut(&mut Dialog, &mut Host<P>, usize), mut act: impl FnMut(&mut Dialog, usize)) -> Sample {
+    let mut s = Sample { micros: Vec::new(), written: 0, copied: 0, slid: 0, allocs: 0 };
     for i in 0..times {
+        before(d, host, i);
         let calls = CALLS.load(Relaxed);
         let start = Instant::now();
         act(d, i);
@@ -261,9 +311,11 @@ fn measure<P: Pixel>(d: &mut Dialog, host: &mut Host<P>, times: usize, mut act: 
         s.micros.push(start.elapsed().as_secs_f64() * 1e6);
         s.allocs += CALLS.load(Relaxed) - calls;
         s.copied += host.copied();
+        s.slid += host.slid();
     }
     // the same again, counting pixels
     for i in 0..times {
+        before(d, host, i + times);
         act(d, i + times);
         s.written += host.count(&mut d.ui);
     }
@@ -273,20 +325,21 @@ fn measure<P: Pixel>(d: &mut Dialog, host: &mut Host<P>, times: usize, mut act: 
 fn report(theme: &str, n: usize, name: &str, mut s: Sample) {
     s.micros.sort_by(f64::total_cmp);
     let k = s.micros.len();
-    println!("{theme:12} {n:4} {name:14} {:9.1} {:9.1} {:9} {:9} {:7}", s.micros[k / 2], s.micros[k * 9 / 10], s.written / k as u64, s.copied / k as u64, s.allocs / k);
+    println!("{theme:12} {n:4} {name:16} {:9.1} {:9.1} {:9} {:9} {:9} {:7}", s.micros[k / 2], s.micros[k * 9 / 10], s.written / k as u64, s.copied / k as u64, s.slid / k as u64, s.allocs / k);
 }
 
 fn time<P: Pixel>(options: Options, names: &[String]) {
-    println!("{:12} {:>4} {:14} {:>9} {:>9} {:>9} {:>9} {:>7}", "theme", "n", "operation", "median us", "p90 us", "written", "copied", "allocs");
+    println!("{:12} {:>4} {:16} {:>9} {:>9} {:>9} {:>9} {:>9} {:>7}", "theme", "n", "operation", "median us", "p90 us", "written", "copied", "moved", "allocs");
     for name in names {
         let theme = THEMES.iter().position(|t| t.id == name).expect("a theme of the page");
         for n in [50, 500] {
-            let mut firsts = Sample { micros: Vec::new(), written: 0, copied: 0, allocs: 0 };
+            let mut firsts = Sample { micros: Vec::new(), written: 0, copied: 0, slid: 0, allocs: 0 };
             for _ in 0..10 {
                 let calls = CALLS.load(Relaxed);
                 let start = Instant::now();
                 let mut d = dialog(theme, n);
-                let mut host = Host::<P>::new(800, 600, options.way, options.strip);
+                d.ui.set_system_motion(!options.still);
+                let mut host = options.host::<P>(800, 600);
                 host.present(&mut d.ui);
                 firsts.micros.push(start.elapsed().as_secs_f64() * 1e6);
                 firsts.allocs += CALLS.load(Relaxed) - calls;
@@ -294,7 +347,8 @@ fn time<P: Pixel>(options: Options, names: &[String]) {
             report(name, n, "create", firsts);
             let base = LIVE.load(Relaxed);
             let mut d = dialog(theme, n);
-            let mut host = Host::<P>::new(800, 600, options.way, options.strip);
+            d.ui.set_system_motion(!options.still);
+            let mut host = options.host::<P>(800, 600);
             host.present(&mut d.ui);
             let live = LIVE.load(Relaxed) - base - host.screen_bytes();
             PEAK.store(LIVE.load(Relaxed), Relaxed);
@@ -327,11 +381,34 @@ fn time<P: Pixel>(options: Options, names: &[String]) {
                 while d.ui.poll().is_some() {}
             });
             report(name, n, "toggle", s);
-            let s = measure(&mut d, &mut host, 200, |d, i| {
+            // the first frame of it, when what was on its way before is over
+            let mut clock = 1_000_000;
+            let hover = |d: &mut Dialog, i: usize| {
                 let r = d.ui.rect(d.boxes[(i / 2) % 8]);
-                d.ui.pointer_move(if i % 2 == 0 { r[0] + 4 } else { 2 }, (r[1] + r[3]) / 2);
-            });
+                d.ui.pointer_move(if i.is_multiple_of(2) { r[0] + 4 } else { 2 }, (r[1] + r[3]) / 2);
+            };
+            let mut rest = |d: &mut Dialog, host: &mut Host<P>| {
+                clock += 1000;
+                d.ui.tick(clock);
+                host.present(&mut d.ui);
+            };
+            let s = measure_after(&mut d, &mut host, 200, |d, host, _| rest(d, host), hover);
             report(name, n, "hover", s);
+            // each of the frames after it, of a component that fades
+            let s = measure_after(
+                &mut d,
+                &mut host,
+                200,
+                |d, host, i| {
+                    if i.is_multiple_of(5) {
+                        rest(d, host);
+                        hover(d, i / 5);
+                        host.present(&mut d.ui);
+                    }
+                },
+                |d, _| d.ui.tick(d.ui.env.clock + 16),
+            );
+            report(name, n, "hover, fading", s);
             let field = d.field;
             d.ui.focus_on(Some(field));
             let s = measure(&mut d, &mut host, 60, |d, i| {
@@ -344,15 +421,35 @@ fn time<P: Pixel>(options: Options, names: &[String]) {
             });
             report(name, n, "tab", s);
             if n > 50 {
-                let s = measure(&mut d, &mut host, 60, |d, i| {
-                    d.ui.wheel(400, 300, if i % 40 < 20 { 48 } else { -48 });
-                });
-                report(name, n, "scroll", s);
+                let mut others = components(theme, n, !options.still);
+                for (what, d) in [("", &mut d)].into_iter().chain(others.iter_mut().map(|(what, d)| (*what, d))) {
+                    // a turn of the wheel, and the frame where it has come to its place
+                    let step = |d: &mut Dialog, i: usize| {
+                        d.ui.wheel(400, 300, if i % 40 < 20 { 48 } else { -48 });
+                        d.ui.tick(d.ui.env.clock + 1000);
+                    };
+                    d.ui.tick(3_000_000);
+                    d.ui.relayout();
+                    host.present(&mut d.ui);
+                    let s = measure(d, &mut host, 60, step);
+                    report(name, n, &format!("{what}scroll"), s);
+                    // each frame of a glide, in a theme that has one
+                    let frame = |d: &mut Dialog, _: usize| d.ui.tick(d.ui.env.clock + 16);
+                    let start = |d: &mut Dialog, host: &mut Host<P>, i: usize| {
+                        if i.is_multiple_of(5) {
+                            d.ui.tick(d.ui.env.clock + 1000);
+                            d.ui.wheel(400, 300, if i % 40 < 20 { 48 } else { -48 });
+                            host.present(&mut d.ui);
+                        }
+                    };
+                    let s = measure_after(d, &mut host, 60, start, frame);
+                    report(name, n, &format!("{what}glide"), s);
+                }
             }
             // the clock with nothing to do
             let start = Instant::now();
             for i in 0..2000u32 {
-                d.ui.tick(1_000_000 + i);
+                d.ui.tick(2_000_000 + i);
                 std::hint::black_box((d.ui.needs_paint(), d.ui.next_wake()));
             }
             let idle = start.elapsed().as_secs_f64() * 1e6 / 2000.0;

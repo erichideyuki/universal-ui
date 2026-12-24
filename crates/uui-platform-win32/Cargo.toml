@@ -14,5 +14,7 @@ uui-core = { path = "../uui-core" }
 uui-render-soft = { path = "../uui-render-soft" }
 
 [dev-dependencies]
+uui-docs = { path = "../uui-docs" }
 uui-scene = { path = "../uui-scene" }
 uui-testkit = { path = "../uui-testkit" }
+uui-text-web = { path = "../uui-text-web" }

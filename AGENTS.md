@@ -86,6 +86,7 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 | `docs\temas.md` (this repository) | host, control theme and frame as separate choices; the common components; each platform's conventions and host mode |
 | `docs\accessibility.md` (this repository) | how accessibility works on the web and on Windows, what NVDA reads, what an app has to do, and the known gaps |
 | `docs\tokens.md` (this repository) | the tokens an app can change: names, values, priority, CSS variables, density and ripple |
+| `docs\motion.md` (this repository) | how things move: the settings and their order, how a component moves something, how a theme says how, the pace of the frames, cost |
 | `docs\styling.md` (this repository) | boxes styled in the code with chained methods (`uui-view`): what there is, states, accessibility, cost and what is left out |
 | `docs\scaffold.md` (this repository) | the scaffold model: panes, `scaffold-spacing`, appbars in rows and columns, title bar and rail toggle; examples and open questions |
 | `docs\site\` (this repository) | documentation page with live examples of every component in every theme; how to build, serve and test it: `docs\packages.md` §6 |
@@ -96,6 +97,7 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 | `poc\temas-desktop\` (this repository) | canvas mockup of the same app in each system theme, with a separate frame and a simulated or detected host; the screen is built by the scaffold engine (page at `/temas-desktop/`, the server serves `poc`) |
 | `poc\material-desktop\` (this repository) | canvas mockup of "Material for desktop" (reference Material 3, Lite and super-dense); the compiled version is `material.exe` in `poc\janela` |
 | `poc\web-integracao\` (this repository) | POC of the canvas with Vue, React, Angular, server HTML and floor browsers; results in its `README.md` |
+| `poc\w95\` (this repository) | the engine in a real Windows 95, in an emulator at the speed of a 486, a Pentium 100, 166 and 233: what may move there, who tells the frames, what costs the most, and what a host for 9x has to do; its `README.md` has the measures |
 | `poc\signals\` (this repository) | POC of a signals runtime in Rust: time and memory on a heavy screen, and the survey of GCs in Rust |
 | `poc\janela\` (this repository) | POC of our own desktop window (Win32 with the 95 API), with the visuals and frame ported from the box; `material.exe` builds the screen with the scaffold engine in Rust (`src\layout.rs`) and, on Windows 11, can ask WinUI 3 for the common controls (`src\winui.rs`); `configurator.exe` is the UniversalBox configurator built on this engine; its `README.md` says what came from where |
 | `D:\Projects\poc-flutter-canvas` | POC of the canvas + Wasm engine against HTML and Flutter; measurements in `CLAUDE.md` and in `docs\` |
@@ -162,6 +164,8 @@ documentation and code.
 ## Material for desktop [D] (2026-12-03, changed on 2026-12-22)
 
 - There are only two levels: **Material** and **Material dense**. The lite version is gone.
+- **Material 3 Expressive** (2026-12-23) is an option of the same theme, with or without dense: what it changes is a table of the tokens that differ and the
+  drawings only it has. Neither it nor dense may become a theme of its own.
 - For buttons, density only picks which published size is the default: `small` (40), or `xsmall` (32) in dense. No size
   that Material does not publish, such as 28.
 - Buttons have the M3 variants (filled, tonal, outlined, text). [P] They have the published full corner, replacing the
@@ -264,6 +268,14 @@ documentation and code.
 - **Rendering for weak hardware:** no buffer of the size of the window, and no layout or paint of what did not change. Slint
   is looked at only through its published documentation. Measures: `docs\tecnica-de-desenho.md` §7.1 and `uui-bench`.
 - **Windows Forms** is the first wrapper: `bindings\winforms`, over the C interface of `crates\uui-capi`.
+
+## Motion [D] (2026-12-23)
+
+- The macOS, iOS, Material and WinUI themes have the animations of their components. Each kind of animation, and all of them, can
+  be turned on or off; the default is "auto", which follows the motion preference of the operating system or browser.
+- **One engine:** the pace of the frames (rate of each monitor, limit of cost on a slow machine, hidden windows) is decided by the
+  same engine that animates (`Pacer`, in `uui-core`), for every animation and every host. A host only tells it facts.
+- Model, tokens and cost: `docs\motion.md`.
 
 ## Open
 

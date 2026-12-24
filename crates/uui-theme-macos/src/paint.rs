@@ -4,12 +4,12 @@
 //! theirs, only the pixels are decided here.
 
 use uui_scene::shape::{
-    Brush, Corners, Smoothing, arc16, blend_round, disc16, fill_round, inset, intersect, is_empty, line16, mix, ring16, shadow, square, stroke_round,
+    Brush, Corners, Smoothing, arc16, blend, blend_round, blend_stroke, disc16, fill_round, inset, intersect, is_empty, line16, mix, ring16, sweep16, shadow, square, stroke_round,
 };
 use uui_scene::{Mask, MaskDepth, Scale, fit, mid};
 use uui_theme::{
-    BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Edge, Effect, FieldKind, IconButtonKind,
-    Part, Place, Rect, Rgb, ScrollPart, Size, State, Style, Target, Token, draw_edge, rgb,
+    BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Edge, Effect, Fade, FieldKind, IconButtonKind, Mark as PartMark, ONE,
+    Part, Place, Rect, Rgb, ScrollPart, Size, State, Style, Target, Token, draw_edge, rgb, busy_lines, busy_ring, part_of, quarter_turn,
 };
 
 use crate::measures as m;
@@ -38,7 +38,9 @@ struct Pen<'a> {
     accent: Rgb,
     on_accent: Rgb,
     t: &'a mut dyn Target,
+    /// Where the state goes, and how far it has come.
     state: State,
+    fade: Fade,
     colors: &'a [ColorRef],
 }
 
@@ -68,6 +70,11 @@ impl Mark {
 fn circle(r: Rect, radius: i32) -> Option<(i32, i32, i32)> {
     let side = r[2] - r[0];
     (side == r[3] - r[1] && radius >= side - side / 2).then_some(((r[0] + r[2]) * 8, (r[1] + r[3]) * 8, side))
+}
+
+/// A share as an opacity.
+fn opacity(share: i32) -> u8 {
+    part_of(255, share.clamp(0, ONE)) as u8
 }
 
 /// `radius` less `d`; a capsule stays a capsule.
@@ -188,6 +195,16 @@ impl Pen<'_> {
         }
     }
 
+    /// The body `r` of a panel as the foot of a taller shape, so that its corners are
+    /// whole when there is little of it: then it
+    /// also shows behind the header, whose foot is round. The shape, and what is seen of it.
+    fn slab(r: Rect, radius: i32) -> (Rect, Rect) {
+        let radius = radius.min((r[2] - r[0]) / 2);
+        // a corner takes up to one and a half of its radius
+        let over = radius + radius / 2;
+        if r[3] - r[1] >= over { (r, r) } else { ([r[0], r[3] - 3 * radius, r[2], r[3]], [r[0], r[1] - over, r[2], r[3]]) }
+    }
+
     fn fill(&mut self, r: Rect, radius: i32, color: Rgb) {
         match circle(r, radius) {
             Some((x, y, side)) => disc16(self.t, x, y, side * 8, color, self.smooth),
@@ -235,13 +252,33 @@ impl Pen<'_> {
         }
     }
 
+    /// An opacity on its way from that of one state to that of another; at rest,
+    /// that of the state.
+    fn alpha(&self, look: impl Fn(State) -> u8) -> u8 {
+        self.fade.number(|s| i32::from(look(s))).clamp(0, 255) as u8
+    }
+
     /// The hover and press layer.
     fn feedback(&mut self, r: Rect, radius: i32) {
-        if self.disabled() {
-            return;
+        self.feedback_but(r, radius, |_| false);
+    }
+
+    /// The same for what shows none in some states.
+    fn feedback_but(&mut self, r: Rect, radius: i32, none: impl Fn(State) -> bool) {
+        let alpha = self.alpha(|s| {
+            if none(s) || s.has(State::DISABLED) {
+                0
+            } else if s.has(State::PUSHED) {
+                31
+            } else if s.has(State::HOT) {
+                15
+            } else {
+                0
+            }
+        });
+        if alpha > 0 {
+            self.layer(r, radius, alpha);
         }
-        let alpha = if self.has(State::PUSHED) { 31 } else if self.has(State::HOT) { 15 } else { return };
-        self.layer(r, radius, alpha);
     }
 
     /// The focus ring of a row, a tab or a segment, inside `r`, over a face of
@@ -265,9 +302,15 @@ impl Pen<'_> {
     /// it. What fills a list or a bar from side to side has no room there and
     /// takes [`Pen::ring`].
     fn halo(&mut self, r: Rect, radius: i32) {
-        if self.has(State::FOCUSED) && !self.disabled() {
+        let seen = opacity(self.fade.of(State::FOCUSED));
+        if seen > 0 && !self.disabled() {
             let width = self.px(m::FOCUS_RING);
-            self.stroke(inset(r, -width), inner(radius, -width), width, mix(self.p.window, self.accent, m::FOCUS_ALPHA));
+            let (r, radius, color) = (inset(r, -width), inner(radius, -width), mix(self.p.window, self.accent, m::FOCUS_ALPHA));
+            if seen == 255 {
+                self.stroke(r, radius, width, color);
+            } else {
+                blend_stroke(self.t, r, Corners::all(radius), width, color, seen, self.smooth);
+            }
         }
     }
 
@@ -278,15 +321,18 @@ impl Pen<'_> {
 
     /// Colour of a face darkened by the pointer.
     fn pressed(&self, face: Rgb) -> Rgb {
-        if self.disabled() {
-            face
-        } else if self.has(State::PUSHED) {
-            mix(face, self.p.ink, if face == self.accent { 38 } else { 26 })
-        } else if self.has(State::HOT) {
-            mix(face, self.p.ink, 10)
-        } else {
-            face
-        }
+        let shade = self.alpha(|s| {
+            if s.has(State::DISABLED) {
+                0
+            } else if s.has(State::PUSHED) {
+                if face == self.accent { 38 } else { 26 }
+            } else if s.has(State::HOT) {
+                10
+            } else {
+                0
+            }
+        });
+        mix(face, self.p.ink, shade)
     }
 
     fn button(&mut self, r: Rect, accent: bool) {
@@ -345,20 +391,30 @@ impl Pen<'_> {
         let b = square(r, self.px(self.theme.size(size)));
         let mark = Mark::new(b, i32::MAX);
         let mixed = !radio && self.has(State::MIXED);
-        let on = self.has(State::CHECKED) || mixed;
-        let face = if !on { self.faded(self.p.field) } else if self.disabled() { self.p.text_disabled } else { self.accent };
-        let face = self.pressed(face);
+        // how much of the mark there is; one mark that becomes the other is there all the time
+        let part = |bit| self.fade.of(bit).clamp(0, ONE);
+        let on = (part(State::CHECKED) + if radio { 0 } else { part(State::MIXED) }).min(ONE);
+        let dash = mixed || (!radio && !self.has(State::CHECKED) && part(State::MIXED) > 0);
+        let off = self.pressed(self.faded(self.p.field));
+        let full = self.pressed(if self.disabled() { self.p.text_disabled } else { self.accent });
+        let face = mix(off, full, opacity(on));
         self.fill(b, corner, face);
-        if !on {
-            let line = if self.has(State::HOT) { mix(self.p.border, self.p.ink, 60) } else { self.p.border };
+        if on < ONE {
+            let line = mix(self.p.border, self.p.ink, self.alpha(|s| if s.has(State::HOT) { 60 } else { 0 }));
             let width = self.line(1);
-            self.stroke(b, corner, width, self.faded(line));
-        } else if radio {
-            disc16(self.t, mark.x, mark.y, mark.side * 3 / 14, self.on_accent, self.smooth);
-        } else if mixed {
-            self.polyline(mark, &[(27, 50), (73, 50)], 32, self.on_accent);
-        } else {
-            self.polyline(mark, &[(23, 52), (42, 72), (77, 28)], 30, self.on_accent);
+            self.stroke(b, corner, width, mix(self.faded(line), full, opacity(on)));
+        }
+        if on > 0 {
+            // the mark comes with its face, a little smaller at first
+            let ink = mix(face, self.on_accent, opacity(on));
+            let mark = Mark { side: mark.side - part_of(mark.side * 3 / 10, ONE - on), ..mark };
+            if radio {
+                disc16(self.t, mark.x, mark.y, mark.side * 3 / 14, ink, self.smooth);
+            } else if dash {
+                self.polyline(mark, &[(27, 50), (73, 50)], 32, ink);
+            } else {
+                self.polyline(mark, &[(23, 52), (42, 72), (77, 28)], 30, ink);
+            }
         }
         self.halo(b, corner);
     }
@@ -382,7 +438,7 @@ impl Pen<'_> {
     /// A white disc with a soft edge inside `b`.
     fn knob(&mut self, b: Rect) {
         self.lift(b, i32::MAX, 40);
-        let face = if self.has(State::PUSHED) { mix(m::KNOB, 0, 15) } else { m::KNOB };
+        let face = mix(m::KNOB, 0, self.alpha(|s| if s.has(State::PUSHED) { 15 } else { 0 }));
         let face = self.faded(face);
         self.fill(b, i32::MAX, face);
         let width = self.line(1);
@@ -410,16 +466,30 @@ impl Pen<'_> {
         }
     }
 
-    fn busy(&mut self, r: Rect, phase: u8) {
+    fn busy(&mut self, r: Rect, clock: u32) {
         let line = self.band(r, self.theme.size(Size::Progress));
         let track = self.track();
         self.fill(line, i32::MAX, track);
-        let (w, seg) = (line[2] - line[0], (line[2] - line[0]) * 3 / 10);
-        let x = line[0] - seg + (w + seg) * i32::from(phase) / 255;
-        let part = intersect([x, line[1], x + seg, line[3]], line);
-        if part[2] > part[0] {
-            self.fill(part, i32::MAX, self.faded(self.accent));
+        let (color, old) = (self.faded(self.accent), self.t.clip());
+        let (x, y, w, h) = (line[0] * 16, (line[1] + line[3]) * 8, line[2] - line[0], (line[3] - line[1]) * 16);
+        self.t.set_clip(intersect(old, line));
+        // in sixteenths of a pixel, so that a slow line does not go in jumps
+        let place = |share: i32| x + ((i64::from(w) * i64::from(share)) >> 12) as i32;
+        for (a, b) in busy_lines(clock).map(|(a, b)| (place(a), place(b))) {
+            let h = h.min(b - a);
+            if h > 0 {
+                line16(self.t, (a + h / 2, y), (b - h / 2, y), h, color, self.smooth);
+            }
         }
+        self.t.set_clip(old);
+    }
+
+    fn busy_ring(&mut self, r: Rect, clock: u32) {
+        self.ring_progress(r, 0, 0);
+        let Mark { x, y, side } = Mark::new(r, i32::MAX);
+        let width = (side / 9).max(self.scale.px16(2));
+        let ((from, sweep), color) = (busy_ring(clock), self.faded(self.accent));
+        sweep16(self.t, (x, y), (side - width) / 2, width, from, sweep, color, self.smooth);
     }
 
     fn ring_progress(&mut self, r: Rect, from: i32, sweep: i32) {
@@ -455,11 +525,23 @@ impl Pen<'_> {
         self.polyline(b, &[(27, 63), (50, 86), (73, 63)], 24, color);
     }
 
-    /// A chevron pointing right, or down when `down`.
-    fn chevron(&mut self, r: Rect, down: bool, color: Rgb) {
+    /// A chevron pointing right, or down when it is open; it turns between them.
+    fn chevron(&mut self, r: Rect, open: i32, color: Rgb) {
         let b = self.mark(r, 10);
-        let points: &[(i32, i32)] = if down { &[(12, 32), (50, 68), (88, 32)] } else { &[(32, 12), (68, 50), (32, 88)] };
-        self.polyline(b, points, 26, color);
+        match open {
+            0 => self.polyline(b, &[(32, 12), (68, 50), (32, 88)], 26, color),
+            ONE => self.polyline(b, &[(12, 32), (50, 68), (88, 32)], 26, color),
+            _ => {
+                let width = self.px(26);
+                let [from, tip, to] = [(32, 12), (68, 50), (32, 88)].map(|p| {
+                    let (x, y) = b.at(p);
+                    let (x, y) = quarter_turn((x - b.x, y - b.y), open);
+                    (b.x + x, b.y + y)
+                });
+                line16(self.t, from, tip, width, color, self.smooth);
+                line16(self.t, tip, to, width, color, self.smooth);
+            }
+        }
     }
 
     /// The colour of a mark inside a menu item.
@@ -600,7 +682,7 @@ impl Pen<'_> {
                 let (side, end) = (self.px(3), self.px(2));
                 let (dx, dy) = if vertical { (side, end) } else { (end, side) };
                 let t = [r[0] + dx, r[1] + dy, r[2] - dx, r[3] - dy];
-                let alpha = if self.disabled() { 40 } else if self.has(State::PUSHED) || self.has(State::HOT) { 140 } else { 90 };
+                let alpha = self.alpha(|s| if s.has(State::DISABLED) { 40 } else if s.has(State::PUSHED) || s.has(State::HOT) { 140 } else { 90 });
                 self.layer(t, i32::MAX, alpha);
             }
             // this theme has no arrows; a consumer that asks for them gets a mark
@@ -660,24 +742,34 @@ impl Pen<'_> {
         self.ring(r, radius, self.p.side_bar);
     }
 
-    /// A segment of a capsule, or a tab (the same look).
-    fn segment(&mut self, r: Rect, place: Option<Place>) {
-        let on = self.has(State::SELECTED) || self.has(State::CHECKED);
+    /// Where the pill goes in its segment.
+    fn pill_of(&self, r: Rect) -> (Rect, i32) {
         let gap = self.px(2);
-        let (pill, radius) = (inset(r, gap), inner(self.corner(Corner::Segment), gap));
-        if on {
-            let face = self.faded(self.p.segment_on);
-            self.lift(pill, radius, 30);
-            self.framed(pill, radius, face, mix(face, self.p.ink, self.p.glass_line_alpha));
-            self.ring(pill, radius, face);
-            return;
-        }
-        if matches!(place, Some(Place::Middle | Place::Last)) {
+        (inset(r, gap), inner(self.corner(Corner::Segment), gap))
+    }
+
+    fn pill_face(&self) -> Rgb {
+        self.faded(self.p.segment_on)
+    }
+
+    /// The pill under the chosen segment `r`.
+    fn pill(&mut self, r: Rect) {
+        let ((pill, radius), face) = (self.pill_of(r), self.pill_face());
+        self.lift(pill, radius, 30);
+        self.framed(pill, radius, face, mix(face, self.p.ink, self.p.glass_line_alpha));
+    }
+
+    /// A segment of a capsule, or a tab (the same look), without the pill.
+    fn segment(&mut self, r: Rect, place: Option<Place>) {
+        let (pill, radius) = self.pill_of(r);
+        let chosen = |s: State| s.has(State::SELECTED) || s.has(State::CHECKED);
+        let line = self.alpha(|s| if chosen(s) { 0 } else { 255 });
+        if line > 0 && matches!(place, Some(Place::Middle | Place::Last)) {
             let (d, width) = (self.px(6), self.line(1));
-            self.t.fill([r[0], r[1] + d, r[0] + width, r[3] - d], mix(self.p.window, self.p.ink, 45));
+            blend(self.t, [r[0], r[1] + d, r[0] + width, r[3] - d], mix(self.p.window, self.p.ink, 45), line);
         }
-        self.feedback(pill, radius);
-        self.ring(pill, radius, self.p.window);
+        self.feedback_but(pill, radius, chosen);
+        self.ring(pill, radius, if chosen(self.state) { self.pill_face() } else { self.p.window });
     }
 
     /// A panel a little apart from the window.
@@ -709,9 +801,9 @@ impl Pen<'_> {
             Common::SliderTrack { value } => self.bar(self.band(r, m::SLIDER_LINE), value),
             Common::SliderThumb => self.slider_thumb(r),
             Common::Progress { value } => self.bar(self.band(r, self.theme.size(Size::Progress)), value),
-            Common::ProgressBusy { phase } => self.busy(r, phase),
+            Common::ProgressBusy { clock } => self.busy(r, clock),
             Common::ProgressRing { value } => self.ring_progress(r, 0, i32::from(value.min(1000)) * 256 / 1000),
-            Common::ProgressRingBusy { phase } => self.ring_progress(r, i32::from(phase), 70),
+            Common::ProgressRingBusy { clock } => self.busy_ring(r, clock),
             Common::Field { kind, notch: _ } => self.field(r, kind),
             Common::WindowBack { caption, border } => self.window_back(r, caption, border),
             // the lights stand on the title band itself
@@ -723,6 +815,7 @@ impl Pen<'_> {
             Common::TabPanel | Common::TaskPaneBody => self.panel(r),
             Common::SegmentTrack => self.layer(r, self.corner(Corner::Segment), 20),
             Common::Segment(place) => self.segment(r, Some(place)),
+            Common::Mark(PartMark::Segment) => self.pill(r),
             Common::Chip => {
                 let on = self.has(State::CHECKED) || self.has(State::SELECTED);
                 let radius = self.corner(Corner::Chip);
@@ -787,24 +880,26 @@ impl Pen<'_> {
             Common::Scrim => blend_round(self.t, r, Corners::NONE, 0, m::SCRIM_ALPHA, self.smooth),
             Common::ExpanderHeader => {
                 let (radius, line) = (self.corner(Corner::Card), self.line(1));
-                let corners = if self.has(State::OPEN) { Corners::top(radius) } else { Corners::all(radius) };
+                // on its way it is `MIXED` where the corners of the panel are all in its body
+                let corners = if self.has(State::MIXED) || self.fade.of(State::OPEN) >= ONE { Corners::top(radius) } else { Corners::all(radius) };
                 fill_round(self.t, r, corners, Brush::Solid(p.card), self.smooth);
                 stroke_round(self.t, r, corners, line, p.card_line, self.smooth);
                 self.feedback(r, radius);
                 self.ring(r, radius, p.card);
             }
             Common::ExpanderBody => {
-                let (corners, line) = (Corners::bottom(self.corner(Corner::Card)), self.line(1));
-                fill_round(self.t, r, corners, Brush::Solid(p.card), self.smooth);
-                // the header already draws the line on top
+                let (radius, line) = (self.corner(Corner::Card), self.line(1));
+                let (corners, (shape, seen)) = (Corners::bottom(radius), Self::slab(r, radius));
                 let old = self.t.clip();
-                self.t.set_clip(intersect(old, r));
-                stroke_round(self.t, [r[0], r[1] - line, r[2], r[3]], corners, line, p.card_line, self.smooth);
+                self.t.set_clip(intersect(old, seen));
+                fill_round(self.t, shape, corners, Brush::Solid(p.card), self.smooth);
+                // the header already draws the line on top
+                stroke_round(self.t, [shape[0], shape[1] - line, shape[2], shape[3]], corners, line, p.card_line, self.smooth);
                 self.t.set_clip(old);
             }
             Common::TreeToggle => {
                 let color = if self.disabled() { self.color(17) } else if emphasized(self.state) { self.color(14) } else { p.text_dim };
-                self.chevron(r, self.has(State::OPEN), color);
+                self.chevron(r, self.fade.of(State::OPEN).clamp(0, ONE), color);
             }
             Common::CalendarDay => {
                 let b = square(r, i32::MAX);
@@ -847,10 +942,11 @@ impl Pen<'_> {
     }
 }
 
-pub(crate) fn draw(theme: &Macos, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
+pub(crate) fn draw(theme: &Macos, t: &mut dyn Target, part: Part, r: Rect, fade: Fade, colors: &[ColorRef]) -> Drawn {
     if r[2] <= r[0] || r[3] <= r[1] {
         return Drawn::Done;
     }
+    let state = fade.state();
     let mut pen = Pen {
         theme,
         p: theme.palette(),
@@ -861,6 +957,7 @@ pub(crate) fn draw(theme: &Macos, t: &mut dyn Target, part: Part, r: Rect, state
         on_accent: theme.color(ColorRole::OnAccent),
         t,
         state,
+        fade,
         colors,
     };
     let p = pen.p;
@@ -913,7 +1010,7 @@ pub(crate) fn draw(theme: &Macos, t: &mut dyn Target, part: Part, r: Rect, state
         }
         Part::MenuArrow => {
             let ink = pen.menu_ink();
-            pen.chevron(r, false, ink);
+            pen.chevron(r, 0, ink);
         }
         Part::Common(common) => return pen.common(r, common),
         _ => return Drawn::NotDrawn,

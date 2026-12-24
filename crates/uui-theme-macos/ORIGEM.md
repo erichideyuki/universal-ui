@@ -21,6 +21,7 @@ memory, to be checked", the value is tagged so in `measures.rs`.
 | table of font faces | `docs/temas.md` §7 |
 | numbering of the colour table | the public `COLOR_*` constants |
 | shapes | `uui-scene::shape` |
+| what moves, in `src/motion.rs`: brief feedback, nothing added to what happens all the time, nobody waits | Apple, Human Interface Guidelines, Motion (<https://developer.apple.com/design/human-interface-guidelines/motion>), read 2026-12-23. It gives no time and no curve; the pages Menus, Sheets, Popovers, Disclosure controls and Sidebars give none either, nor a blink of the chosen menu item |
 
 Every value is in `src/measures.rs` with its tag. Apple publishes no height of a control, a row or a tool bar, no radius and
 no inset; the bridge has none either. Those numbers are captures (P13) or our choice, as tagged, and never Apple's word.
@@ -30,6 +31,10 @@ derived from one (the 4 around a group of tool buttons: its capsule of 36 less t
 Whether they may stay is Eric's decision.
 
 ## Our choices, to be reviewed
+
+- Movement: every time, curve and distance of `src/motion.rs`. A press, a menu and a row are there at once; what is let go fades (160 ms);
+  hover 80; focus ring in 150, gone at once; marks 120, from 0.7 of their size; switch 200; the pill of tabs and segments 220; disclosure 200; a menu fades
+  out in 150; a dialog comes down 24 pixels from the side of the title bar in 240 and goes in 160; side bar and message 250 and 200.
 
 - Exact arrangement of the traffic lights (Eric's decision), the grey lights of an inactive window
   or a disabled button, the colours returning under the pointer, and the glyphs (cross, bar, plus, two corners for
@@ -46,7 +51,7 @@ Whether they may stay is Eric's decision.
 - Tabs: a pill for the selected one and no track (`TabStrip` paints nothing).
 - Segmented control separators, chip fill at rest, expander, task pane, breadcrumb, calendar day, tree toggle,
   navigation and rail items, status, tool and command bands, scroll bar (thumb without arrows), size grip, edges and
-  the busy progress (a moving segment and an arc).
+  the busy progress (the lines and the arc of `uui_theme::busy_lines` and `busy_ring`, from Flutter).
 - Shadows of menus, dialogs, tooltips and cards, softer than the mockup's numbers.
 - Darker slider and progress track (`TRACK_SHADE`).
 - Error colour: the red light reused, its rim in the light scheme (prior knowledge, below) and its face in the dark one.

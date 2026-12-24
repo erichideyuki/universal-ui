@@ -193,3 +193,23 @@ fn the_room_of_a_page_is_inside_the_frame_of_the_tabs() {
     }
     uui_surface_destroy(s);
 }
+
+#[test]
+fn a_loading_indicator_is_busy_until_it_has_a_value() {
+    let style = || themes::make(themes::DEFAULT, false, None);
+    let mut ui = uui_core::Ui::new(uui_core::Env::new(style(), style(), Box::new(text::Shared::new())), uui_core::Stack);
+    let kind = KINDS.iter().find(|k| k.id == 42).unwrap();
+    let mut p = props::Props::default();
+    let root = ui.root();
+    let node = (kind.add)(&mut ui, root, &p);
+    let mut change = |prop, value| {
+        p.set_int(prop, value);
+        (kind.put)(&mut ui, node, prop, &p);
+        ui.get::<uui_controls::LoadingIndicator>(node).unwrap().done()
+    };
+    assert_eq!(change(props::WIDTH, 96), None);
+    assert_eq!(change(props::VALUE, 400), Some(400));
+    assert_eq!(change(props::BUSY, 1), None);
+    assert_eq!(change(props::VARIANT, 1), None);
+    assert_eq!(change(props::BUSY, 0), Some(400));
+}

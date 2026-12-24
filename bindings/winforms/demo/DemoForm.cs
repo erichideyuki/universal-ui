@@ -16,6 +16,7 @@ namespace UniversalUI.Demo
         readonly UniversalSelect themes = new UniversalSelect();
         readonly UniversalSwitch dark = new UniversalSwitch();
         readonly UniversalSelect accents = new UniversalSelect();
+        readonly UniversalSelect motions = new UniversalSelect();
         readonly UniversalStatusBar status = new UniversalStatusBar();
         readonly TextBox log = new TextBox();
         readonly Panel holder = new Panel();
@@ -43,6 +44,10 @@ namespace UniversalUI.Demo
             accents.SelectedIndex = 0;
             themes.AccessibleName = "Theme";
             accents.AccessibleName = "Accent";
+            motions.AccessibleName = "Motion";
+            motions.Items.AddRange("Automatic", "On", "Off");
+            motions.SelectedIndex = 0;
+            motions.SelectedIndexChanged += delegate { theme.Motion = (UniversalMotion)motions.SelectedIndex; Say("Motion: " + motions.Text); };
             dark.Text = "&Dark";
             themes.SelectedIndexChanged += delegate { theme.Theme = (string)themes.SelectedItem.Tag; Able(); Say("Theme: " + themes.Text); };
             accents.SelectedIndexChanged += delegate { theme.Accent = Accents[accents.SelectedIndex].Value; Say("Accent: " + accents.Text); };
@@ -51,8 +56,9 @@ namespace UniversalUI.Demo
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 6, 8, 2), WrapContents = false };
             themes.Width = 200;
             accents.Width = 170;
+            motions.Width = 170;
             dark.AutoSize = true;
-            foreach (Control c in new Control[] { new UniversalLabel { Text = "&Theme" }, themes, dark, new UniversalLabel { Text = "&Accent" }, accents }) { c.Anchor = AnchorStyles.Left; bar.Controls.Add(c); }
+            foreach (Control c in new Control[] { new UniversalLabel { Text = "&Theme" }, themes, dark, new UniversalLabel { Text = "&Accent" }, accents, new UniversalLabel { Text = "&Motion" }, motions }) { c.Anchor = AnchorStyles.Left; bar.Controls.Add(c); }
 
             places.Dock = DockStyle.Left;
             places.Width = 190;
@@ -320,7 +326,7 @@ namespace UniversalUI.Demo
             Pair(t, busy, new ProgressBar { Style = ProgressBarStyle.Marquee, Width = 260 });
             var more = new UniversalButton { Text = "&More", Width = 100 };
             more.Click += delegate { bar.Value = (bar.Value + 10) % 101; Say("Progress: " + bar.Value); };
-            Pair(t, Row(more, new UniversalProgressBar { Ring = true, Value = 70, Size = new Size(40, 40), AutoSize = true, AccessibleName = "Ring" }, new UniversalBadge { Text = "12", AccessibleName = "{} unread messages" }, new UniversalAvatar { Text = "Ana Lima" }), null);
+            Pair(t, Row(more, new UniversalProgressBar { Ring = true, Value = 70, Size = new Size(40, 40), AutoSize = true, AccessibleName = "Ring" }, new UniversalLoadingIndicator { AccessibleName = "Loading" }, new UniversalBadge { Text = "12", AccessibleName = "{} unread messages" }, new UniversalAvatar { Text = "Ana Lima" }), null);
             Pair(t, new UniversalDivider { Width = 360 }, null);
             return t;
         }

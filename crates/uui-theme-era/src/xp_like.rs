@@ -390,7 +390,7 @@ impl Style for XpLike {
     /// The switch is drawn as a check box in this period
     /// (`docs/temas.md` §3.1), and a menu title is a menu item.
     fn draws(&self, part: Common) -> bool {
-        !matches!(part, Common::Switch { .. } | Common::MenuTitle | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
+        !part.is_rare() && !matches!(part, Common::Switch { .. } | Common::MenuTitle | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
     }
 
     fn name(&self) -> &'static str {

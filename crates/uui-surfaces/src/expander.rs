@@ -6,10 +6,10 @@
 use alloc::string::String;
 
 use uui_controls::items::{Pointer, Track};
-use uui_controls::{Icon, draw_icon};
+use uui_controls::{Icon, draw_turning};
 use uui_core::{
-    Access, AccessAction, Action, Align, Arrange, Common, Env, Event, EventCx, Extent, Flex, Key, Measure, NodeId, Paint,
-    Rect, Role, Size, State, TextRole, Ui, Widget, shape,
+    Access, AccessAction, Action, Align, Animation, Arrange, Common, Corner, Env, Event, EventCx, Extent, Flex, Key, Measure, NodeId, ONE, Paint,
+    Part, Rect, Role, Size, State, TextRole, UNBOUNDED, Ui, Widget, part_of, shape,
 };
 
 /// A header and a body of children in a column.
@@ -70,6 +70,10 @@ impl Expander {
     }
 }
 
+/// How much of the body is uncovered, for the tree that moves it.
+const BODY: u8 = 0;
+const BODY_OF: Part = Part::Common(Common::ExpanderBody);
+
 impl Widget for Expander {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let head = Expander::header_height(cx.env);
@@ -79,33 +83,49 @@ impl Widget for Expander {
         }
         // the width does not change when the panel opens
         let (w, h) = Expander::body(cx.env).measure(cx, (max.0, crate::left(max.1, head)));
-        (w.max(title).min(max.0), head + if self.open { h } else { 0 })
+        let share = cx.share(BODY, Animation::Expand, BODY_OF, self.open).clamp(0, ONE);
+        (w.max(title).min(max.0), head + part_of(h, share))
     }
 
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
         let head = Expander::header_height(cx.env);
-        if self.open {
+        let share = cx.share(BODY, Animation::Expand, BODY_OF, self.open).clamp(0, ONE);
+        if share == ONE {
             Expander::body(cx.env).arrange(cx, [r[0], r[1] + head, r[2], r[3]]);
+        } else if share > 0 {
+            // it is all there, and the panel shows a part of it
+            let body = Expander::body(cx.env);
+            let whole = body.measure(cx, (r[2] - r[0], UNBOUNDED)).1;
+            body.arrange(cx, [r[0], r[1] + head, r[2], (r[1] + head + whole).max(r[3])]);
+            if !self.open {
+                cx.kids().for_each(|k| cx.leaves(k));
+            }
         }
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let head = Expander::header(cx.env, cx.rect);
         let still = cx.state.at_rest();
-        if self.open && cx.rect[3] > head[3] {
+        let (pad, side) = (cx.size(Size::CardPad), cx.size(Size::Icon));
+        let mark = [head[2] - pad - side, head[1], head[2] - pad, head[3]];
+        // the arrow turns also in a frame where the height is the same
+        let share = cx.share(BODY, Animation::Expand, BODY_OF, self.open, mark).clamp(0, ONE);
+        if share > 0 && cx.rect[3] > head[3] {
             cx.common(Common::ExpanderBody, [cx.rect[0], head[3], cx.rect[2], cx.rect[3]], still);
         }
+        // on the way, while the corners at the foot are all in the body: the header has none there
+        let corner = cx.px(cx.env.style.corner(Corner::Card).clamp(0, 1000));
+        let partly = share > 0 && share < ONE && cx.rect[3] - head[3] >= corner * 3 / 2;
         let state = still
             .when(self.open, State::OPEN)
+            .when(partly, State::MIXED)
             .when(cx.state.has(State::FOCUSED), State::FOCUSED);
         let state = self.track.state(cx.state, state, ());
         cx.common(Common::ExpanderHeader, head, state);
-        let (pad, side) = (cx.size(Size::CardPad), cx.size(Size::Icon));
-        let mark = [head[2] - pad - side, head[1], head[2] - pad, head[3]];
         cx.label_text(TextRole::Strong, Common::ExpanderHeader, state, &self.title, [head[0] + pad, head[1], mark[0] - pad, head[3]], Align::Start);
         // themes cannot draw icons, so the mark is the component's
         let color = cx.env.style.expander_icon(state).unwrap_or_else(|| cx.label(Common::ExpanderHeader, state));
-        draw_icon(cx.target, if self.open { Icon::Up } else { Icon::Chevron }, mark, side, color, false);
+        draw_turning(cx.target, Icon::Chevron, Icon::Up, share, mark, side, color);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {

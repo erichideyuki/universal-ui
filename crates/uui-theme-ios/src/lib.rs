@@ -4,7 +4,7 @@
 //!
 //! The look of Flutter's Cupertino library, drawn by us: its colours, measures
 //! and opacities are ported in [`cupertino`] (BSD-3-Clause, notice there and in
-//! `ORIGEM.md`), and [`measures`] gives them to the components. There is no
+//! `ORIGEM.md`), and [`measures`] gives them to the components; its times are in [`motion`]. There is no
 //! font, icon or bitmap of another vendor. What that library does not have (a
 //! pointer over a control, a window frame, a menu bar...) is ours and tagged.
 //!
@@ -17,6 +17,7 @@
 
 pub mod cupertino;
 pub mod measures;
+pub mod motion;
 mod paint;
 mod squircle;
 
@@ -24,8 +25,8 @@ pub use measures::{ACCENTS, Palette};
 
 use uui_scene::shape::{inset, mix};
 use uui_theme::{
-    CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, FieldLabel, GroupTitle, IconButtonKind, Label, Metric, Part, Rect, Rgb, Size,
-    State, Style, TabLayout, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
+    CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldLabel, GroupTitle, IconButtonKind, Label, Mark, Metric, Move, Moving,
+    Part, Passage, Rect, Rgb, Size, State, Style, TabLayout, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
 
 use cupertino as c;
@@ -138,7 +139,7 @@ fn toggled(state: State) -> bool {
 
 impl Theme for Ios {
     fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
-        paint::draw(self, t, part, r, state, colors)
+        paint::draw(self, t, part, r, Fade::rest(state), colors)
     }
 
     fn content(&self, part: Part, r: Rect, _: State) -> Rect {
@@ -245,7 +246,10 @@ impl Style for Ios {
 
     fn draws(&self, part: Common) -> bool {
         // a list to choose from is a field here
-        !matches!(part, Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. })
+        match part {
+            Common::Mark(mark) => self.slides(mark),
+            _ => !part.is_rare() && !matches!(part, Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. }),
+        }
     }
 
     fn dark(&self) -> bool {
@@ -284,6 +288,24 @@ impl Style for Ios {
             ColorRole::OnSelection => self.color(ColorRole::Text),
             _ => p.text,
         }
+    }
+
+    fn moves(&self, change: Change) -> Option<Move> {
+        motion::moves(change)
+    }
+
+    /// The thumb goes from one segment to the other. In a side bar and in the other
+    /// bars the mark is at its place at once.
+    fn slides(&self, mark: Mark) -> bool {
+        mark == Mark::Segment
+    }
+
+    fn passage(&self, part: Part, on: bool) -> Passage {
+        motion::passage(part, on)
+    }
+
+    fn draw_moving(&self, t: &mut dyn Target, part: Part, r: Rect, moving: &Moving<'_>) {
+        paint::draw(self, t, part, r, moving.fade, &self.colors);
     }
 
     fn caption(&self) -> CaptionShape {

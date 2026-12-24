@@ -9,11 +9,11 @@ use std::rc::{Rc, Weak};
 use std::sync::Once;
 
 use uui_core::shape::{intersect, is_empty};
-use uui_core::{ColorRole, NodeId, Offset, PopupLayer, Rect, Target};
+use uui_core::{ColorRole, NodeId, Offset, PopupLayer, Rect, Slide, Target};
 use uui_render_soft::Pixels;
 
 use crate::win::*;
-use crate::{Content, Window, blit, paint_bands};
+use crate::{Content, Window, blit, paint_bands, slide};
 
 const CLASS: &str = "UniversalUiPopup";
 
@@ -25,6 +25,8 @@ pub struct Popup {
     pub at: Rect,
     /// `None` where windows cannot be translucent.
     layered: Option<Layered>,
+    /// It has closed, and is only seen on its way out.
+    leaving: bool,
 }
 
 /// An image with the opacity of each pixel, as `UpdateLayeredWindow` takes it.
@@ -35,6 +37,8 @@ struct Layered {
     pixels: *mut u32,
     size: (i32, i32),
     update: UpdateLayered,
+    /// How opaque all of it is, and how far from its place, as it was shown last.
+    look: (u8, (i32, i32)),
 }
 
 impl Layered {
@@ -49,7 +53,15 @@ impl Layered {
                 return None;
             }
             let old = SelectObject(dc, bitmap);
-            Some(Layered { dc, bitmap, old, pixels, size, update })
+            Some(Layered { dc, bitmap, old, pixels, size, update, look: (255, (0, 0)) })
+        }
+    }
+
+    fn image(&mut self) -> &mut [u32] {
+        // SAFETY: the bitmap has as many pixels, and GDI is done with them.
+        unsafe {
+            GdiFlush();
+            std::slice::from_raw_parts_mut(self.pixels, (self.size.0 * self.size.1) as usize)
         }
     }
 
@@ -58,16 +70,12 @@ impl Layered {
     /// tells how opaque each pixel is: over black it is the colour already
     /// multiplied by it.
     fn paint(&mut self, r: Rect, mut draw: impl FnMut(&mut dyn Target)) {
-        let (w, h) = self.size;
-        // SAFETY: the bitmap has `w * h` pixels, and GDI is done with them.
-        let image = unsafe {
-            GdiFlush();
-            std::slice::from_raw_parts_mut(self.pixels, (w * h) as usize)
-        };
+        let (size, w) = (self.size, self.size.0);
+        let image = self.image();
         let width = (r[2] - r[0]) as usize;
         let mut over = [vec![0u32; width * (r[3] - r[1]) as usize], vec![0x00FF_FFFFu32; width * (r[3] - r[1]) as usize]];
         for pixels in &mut over {
-            draw(&mut Pixels::part(pixels, r, self.size));
+            draw(&mut Pixels::part(pixels, r, size));
         }
         for (i, (black, white)) in over[0].iter().zip(&over[1]).enumerate() {
             let less = |shift: u32| (white >> shift & 0xFF).saturating_sub(black >> shift & 0xFF);
@@ -81,8 +89,9 @@ impl Layered {
 
     fn show(&self, hwnd: Handle, at: [i32; 2]) {
         let size = [self.size.0, self.size.1];
-        // `BLENDFUNCTION`: over, no flags, all of it, with the opacity of each pixel
-        let blend = 0x01FF_0000u32;
+        // `BLENDFUNCTION`: over, no flags, this much of it, with the opacity of each pixel
+        let blend = 0x0100_0000 | u32::from(self.look.0) << 16;
+        let at = [at[0] + self.look.1.0, at[1] + self.look.1.1];
         // SAFETY: the window and the image are ours; `ULW_ALPHA`.
         unsafe { (self.update)(hwnd, 0, &at, &size, self.dc, &[0, 0], 0, &blend, 2) };
     }
@@ -127,15 +136,16 @@ impl Popup {
             let extended = 0x0800_0080 | if layered { 0x0008_0000 } else { 0 };
             // owned by the window with the frame: it stays above it. WS_POPUP
             let hwnd = CreateWindowExW(extended, class.as_ptr(), null(), 0x8000_0000, 0, 0, 0, 0, root_of(owner), 0, instance, null());
-            (hwnd != 0).then_some(Popup { hwnd, root: p.root, at: [0; 4], layered: None })
+            (hwnd != 0).then_some(Popup { hwnd, root: p.root, at: [0; 4], layered: None, leaving: false })
         }
     }
 
-    /// Puts it in its place and paints what changed.
-    fn update(&mut self, window: &Window, content: &mut dyn Content, p: &PopupLayer, damage: &[Rect]) {
+    /// Puts it in its place, moves what scrolled and paints what changed.
+    fn update(&mut self, window: &Window, content: &mut dyn Content, p: &PopupLayer, slides: &[Slide], damage: &[Rect]) {
         let translucent = update_layered();
         let r = if translucent.is_some() { p.rect } else { p.body };
         let size = (r[2] - r[0], r[3] - r[1]);
+        let slides = slides.iter().filter(|s| s.root.is_some() && s.root == p.root);
         let moved = self.at != r;
         self.at = r;
         let mut corner = [r[0], r[1]];
@@ -147,7 +157,10 @@ impl Popup {
             // SAFETY: the DC of our window, given back.
             unsafe {
                 let dc = GetDC(self.hwnd);
-                let rects: Vec<Rect> = if moved { vec![r] } else { damage.to_vec() };
+                let mut rects = if moved { vec![r] } else { damage.to_vec() };
+                for s in slides.filter(|_| !moved) {
+                    slide::slide(self.hwnd, dc, s, (r[0], r[1]), &mut rects);
+                }
                 self.paint(content, dc, &rects);
                 ReleaseDC(self.hwnd, dc);
             }
@@ -160,7 +173,14 @@ impl Popup {
         let Some(layered) = &mut self.layered else { return };
         let all = [r];
         let parts = if new || moved { &all } else { damage };
-        let mut painted = false;
+        // an opacity or a place costs no paint: the system has the image
+        let look = (p.opacity, p.offset);
+        let mut painted = std::mem::replace(&mut layered.look, look) != look;
+        for s in slides.filter(|_| !new && !moved) {
+            painted = true;
+            let from = s.from();
+            uui_render_soft::slide(layered.image(), size.0 as usize, [from[0] - r[0], from[1] - r[1], from[2] - r[0], from[3] - r[1]], s.dx, s.dy);
+        }
         for part in parts.iter().map(|d| intersect(*d, r)).filter(|d| !is_empty(*d)) {
             painted = true;
             let part = [part[0] - r[0], part[1] - r[1], part[2] - r[0], part[3] - r[1]];
@@ -168,6 +188,15 @@ impl Popup {
         }
         if painted {
             layered.show(self.hwnd, corner);
+        }
+        if self.leaving != p.leaving {
+            self.leaving = p.leaving;
+            // SAFETY: a style of our window, `GWL_EXSTYLE`. With `WS_EX_TRANSPARENT` a layered
+            // one lets the pointer through, to the windows of other programs too.
+            unsafe {
+                let style = GetWindowLongW(self.hwnd, -20);
+                SetWindowLongW(self.hwnd, -20, if p.leaving { style | 0x20 } else { style & !0x20 });
+            }
         }
         if moved {
             // SAFETY: our window. Without moving, sizing or activating it, on top
@@ -188,12 +217,16 @@ impl Popup {
     }
 }
 
-/// The popups follow those of the tree; `damage` is what changed in all.
-pub fn follow(window: &Window, content: &mut dyn Content, damage: &[Rect]) {
+/// The popups follow those of the tree; `slides` and `damage` are what scrolled and changed in all.
+pub fn follow(window: &Window, content: &mut dyn Content, slides: &[Slide], damage: &[Rect]) {
     if !window.options.child {
         return;
     }
-    let wanted = content.ui().popups();
+    let mut wanted = content.ui().popups();
+    if update_layered().is_none() {
+        // there at once, and gone at once
+        wanted.retain(|p| !p.leaving);
+    }
     let mut open = window.popups.borrow_mut();
     let gone: Vec<Popup> = {
         let (keep, gone) = std::mem::take(&mut *open).into_iter().partition(|o| wanted.iter().any(|w| w.root == o.root));
@@ -201,7 +234,11 @@ pub fn follow(window: &Window, content: &mut dyn Content, damage: &[Rect]) {
         gone
     };
     for p in &wanted {
+        // one that nobody saw does not come only to go
         let at = open.iter().position(|o| o.root == p.root).or_else(|| {
+            if p.leaving {
+                return None;
+            }
             let new = Popup::new(window.handle, p)?;
             open.push(new);
             Some(open.len() - 1)
@@ -213,13 +250,14 @@ pub fn follow(window: &Window, content: &mut dyn Content, damage: &[Rect]) {
                     all.push((hwnd, window.me.clone()));
                 }
             });
-            open[at].update(window, content, p, damage);
+            open[at].update(window, content, p, slides, damage);
         }
     }
     drop(open);
     OWNERS.with_borrow_mut(|all| all.retain(|o| !gone.iter().any(|g| g.hwnd == o.0)));
     drop(gone);
     window.watching.set(wanted.iter().any(|p| p.light));
+    window.going.set(wanted.iter().any(|p| p.leaving));
     watch(window);
 }
 
@@ -229,13 +267,14 @@ pub fn close(window: &Window) {
     OWNERS.with_borrow_mut(|all| all.retain(|o| !o.1.ptr_eq(&window.me)));
     drop(gone);
     window.watching.set(false);
+    window.going.set(false);
     watch(window);
 }
 
 thread_local! {
     /// The window each popup of this thread opened from.
     static OWNERS: RefCell<Vec<(Handle, Weak<Window>)>> = const { RefCell::new(Vec::new()) };
-    /// Windows with something open that a press elsewhere closes, and the hooks
+    /// Windows with something open that a press elsewhere closes, or on its way out, and the hooks
     /// that see such a press while there are any.
     static WATCHED: RefCell<Vec<Weak<Window>>> = const { RefCell::new(Vec::new()) };
     static HOOKS: Cell<(Handle, Handle)> = const { Cell::new((0, 0)) };
@@ -249,7 +288,7 @@ fn owner_of(hwnd: Handle) -> Option<Rc<Window>> {
 fn watch(window: &Window) {
     let any = WATCHED.with_borrow_mut(|all| {
         all.retain(|w| !w.ptr_eq(&window.me) && w.strong_count() > 0);
-        if window.watching.get() {
+        if window.watching.get() || window.going.get() {
             all.push(window.me.clone());
         }
         !all.is_empty()
@@ -269,11 +308,19 @@ fn watch(window: &Window) {
     }
 }
 
-/// Closes what is open in the windows that pass the test.
-fn dismiss(test: impl Fn(&Window) -> bool) {
+/// Closes what is open in the windows that pass the test; `now`, with nothing of it on
+/// its way.
+fn dismiss(now: bool, test: impl Fn(&Window) -> bool) {
     let all: Vec<Rc<Window>> = WATCHED.with_borrow(|all| all.iter().filter_map(Weak::upgrade).collect());
     for window in all.into_iter().filter(|w| test(w)) {
-        window.guarded(|w| w.change(|c| c.ui().dismiss_light()));
+        window.guarded(|w| {
+            w.change(|c| {
+                c.ui().dismiss_light();
+                if now {
+                    c.ui().settle();
+                }
+            })
+        });
     }
 }
 
@@ -285,7 +332,7 @@ unsafe extern "system" fn taken(code: i32, w: usize, l: isize) -> isize {
         let m = unsafe { &*(l as *const Msg) };
         // the three buttons, in the client area and out of it
         if matches!(m.message, 0x201 | 0x204 | 0x207 | 0xA1 | 0xA4 | 0xA7) {
-            dismiss(|window| window.handle != m.hwnd && window.popups.try_borrow().is_ok_and(|all| all.iter().all(|p| p.hwnd != m.hwnd)));
+            dismiss(false, |window| window.handle != m.hwnd && window.popups.try_borrow().is_ok_and(|all| all.iter().all(|p| p.hwnd != m.hwnd)));
         }
     }
     // SAFETY: the parameters as they came.
@@ -314,8 +361,9 @@ unsafe extern "system" fn sent(code: i32, w: usize, l: isize) -> isize {
             (m, goes)
         };
         if goes {
+            // what it was beside is somewhere else, or not there; not so when it is only inactive
             // SAFETY: only asks.
-            dismiss(|window| window.handle == m.hwnd || unsafe { IsChild(m.hwnd, window.handle) } != 0);
+            dismiss(m.message != 0x06, |window| window.handle == m.hwnd || unsafe { IsChild(m.hwnd, window.handle) } != 0);
         }
     }
     // SAFETY: the parameters as they came.
@@ -329,12 +377,12 @@ unsafe extern "system" fn procedure(hwnd: Handle, message: u32, w: usize, l: isi
 }
 
 fn of_popup(window: &Rc<Window>, hwnd: Handle, message: u32, w: usize, l: isize) -> Option<isize> {
-    let (at, root) = window.popups.try_borrow().ok()?.iter().find(|p| p.hwnd == hwnd).map(|p| (p.at, p.root))?;
+    let (at, root, leaving) = window.popups.try_borrow().ok()?.iter().find(|p| p.hwnd == hwnd).map(|p| (p.at, p.root, p.leaving))?;
     match message {
         // `MA_NOACTIVATE`
         0x21 => Some(3),
         // a tooltip lets the pointer through
-        0x84 if root.is_none() => Some(-1),
+        0x84 if root.is_none() || leaving => Some(-1),
         0x14 => Some(1),
         crate::WM_PAINT | crate::WM_PRINTCLIENT => {
             let mut paint = PaintStruct::default();
@@ -386,5 +434,186 @@ mod tests {
         // SAFETY: as above.
         let image = unsafe { std::slice::from_raw_parts(l.pixels, 8) };
         assert_eq!((image[0], image[2], image[3], image[6]), (0xFF20_40FF, 0xFF00_0000, 0xFF00_0000, 0));
+    }
+
+    use uui_core::{Anchor, Env, Extent, Flex, Layer, Measure, Paint, Scale, Scroll, Ui, UiEvent, Widget};
+    use uui_docs::{Choice, EXAMPLES, THEMES, make};
+    use uui_testkit::{BlockText, Plain};
+
+    use crate::{Options, Surface};
+
+    type Handler = Box<dyn FnMut(&mut Ui, UiEvent)>;
+
+    struct Tree(Ui, Handler);
+
+    impl Content for Tree {
+        fn ui(&mut self) -> &mut Ui {
+            &mut self.0
+        }
+        fn pump(&mut self) {
+            while let Some(event) = self.0.poll() {
+                (self.1)(&mut self.0, event);
+            }
+            // the clipboard is that of the user
+            self.0.take_copied();
+            if self.0.wants_paste() {
+                self.0.paste("pasted");
+            }
+        }
+    }
+
+    /// A control out of the screen, and so are its popups.
+    fn control(ui: Ui, handler: Handler, size: (i32, i32)) -> Surface {
+        // SAFETY: a window of this thread, WS_POPUP and WS_VISIBLE, never active.
+        let hwnd = unsafe { CreateWindowExW(0x0800_0080, wide("STATIC").as_ptr(), null(), 0x9000_0000, -9000, -8000, size.0, size.1, 0, 0, 0, null()) };
+        assert_ne!(hwnd, 0);
+        Surface::attach(hwnd, Box::new(Tree(ui, handler)), Options { child: true, quiet: true, scale: Some(Scale::ONE), ..Options::default() })
+    }
+
+    /// Every popup has the image of a whole paint; how many there are.
+    fn check(s: &Surface) -> Result<usize, String> {
+        let window = &s.0;
+        s.input(|_| {});
+        assert!(!s.is_broken());
+        let mut content = window.content.borrow_mut();
+        let mut all = window.popups.borrow_mut();
+        for p in all.iter_mut() {
+            let (at, root) = (p.at, p.root);
+            let kept = p.layered.as_mut().unwrap();
+            let mut whole = Layered::new(kept.update, kept.size).unwrap();
+            whole.paint([0, 0, kept.size.0, kept.size.1], |t| content.ui().paint_popup(root, &mut Offset { target: t, x: at[0], y: at[1] }));
+            let w = kept.size.0 as usize;
+            if let Some(i) = whole.image().iter().zip(kept.image()).position(|p| p.0 != p.1) {
+                return Err(format!("at {}, {} of {at:?}: {:08x} and not {:08x}", i % w, i / w, kept.image()[i], whole.image()[i]));
+            }
+        }
+        Ok(all.len())
+    }
+
+    /// Rows that note how many pixels were asked of them.
+    struct Rows(Rc<Cell<i32>>);
+
+    impl Widget for Rows {
+        fn measure(&self, _: &mut Measure<'_>, _: Extent) -> Extent {
+            (150, 3000)
+        }
+        fn paint(&self, cx: &mut Paint<'_>) {
+            let (r, clip) = (cx.rect, intersect(cx.target.clip(), cx.rect));
+            self.0.set(self.0.get() + (clip[2] - clip[0]) * (clip[3] - clip[1]));
+            for y in clip[1]..clip[3] {
+                cx.target.fill([r[0], y, r[2], y + 1], ((y - r[1]) as u32 * 977) & 0x00FF_FFFF);
+            }
+        }
+    }
+
+    /// The surface of a popup, of one colour, with what is in it 200 high.
+    struct Sheet;
+
+    impl Widget for Sheet {
+        fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+            cx.kids().for_each(|k| _ = cx.child(k, (150, 200)));
+            (150.min(max.0), 200)
+        }
+        fn arrange(&self, cx: &mut uui_core::Arrange<'_>, r: Rect) {
+            cx.kids().for_each(|k| cx.place(k, r));
+        }
+        fn paint(&self, cx: &mut Paint<'_>) {
+            cx.target.fill(cx.rect, 0x00FF_FFFF);
+        }
+    }
+
+    #[test]
+    fn a_popup_moves_its_image() {
+        let style = || Box::new(Plain::default());
+        let painted = Rc::new(Cell::new(0));
+        let mut ui = uui_testkit::ui(style(), style(), (100, 60), Flex::column());
+        ui.set_system_motion(false);
+        let s = control(ui, Box::new(|_, _| {}), (100, 60));
+        s.input(|c| {
+            let ui = c.ui();
+            let layer = ui.open_layer(Box::new(Sheet), Layer { anchor: Anchor::At(20, 40), modal: false, light: true, takes_focus: false }, None);
+            let scroll = ui.add(layer, Scroll::new());
+            ui.add(scroll, Rows(painted.clone()));
+        });
+        assert_eq!(check(&s), Ok(1));
+        for turn in [30, 48, -20, 60] {
+            painted.set(0);
+            assert_eq!(s.input(|c| c.ui().wheel(60, 100, turn)), Some(true));
+            let n = painted.get();
+            assert_eq!(check(&s), Ok(1));
+            // over black and over white
+            println!("{turn}: painted {n} of {} pixels", 2 * 150 * 200);
+            assert!(n > 0 && n <= 2 * 200 * (turn.abs() + 10), "{n} for {turn}");
+        }
+        s.detach();
+        // SAFETY: ours.
+        unsafe { DestroyWindow(s.handle()) };
+    }
+
+    fn roll(dice: &mut u64, sides: i32) -> i32 {
+        *dice = dice.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+        ((*dice >> 33) as i32) % sides.max(1)
+    }
+
+    fn walk(example: usize, theme: usize, seed: u64) -> Result<usize, String> {
+        let mut dice = seed * 1300 + (example * 50 + theme) as u64;
+        let (controls, frame) = make(&Choice { style: theme, frame: theme, ..Choice::default() });
+        let e = &EXAMPLES[example];
+        let mut ui = Ui::new(Env::new(controls, frame, Box::<BlockText>::default()), Flex::column().pad(16).gap(12));
+        let root = ui.root();
+        let handler = (e.build)(&mut ui, root);
+        ui.set_motion(if roll(&mut dice, 2) == 0 { uui_core::Motion::On } else { uui_core::Motion::Off });
+        let size = (e.size.0.min(640), if e.size.1 == 0 { 300 } else { e.size.1 });
+        let s = control(ui, handler, size);
+        s.pretend_focus();
+        let (mut down, mut open, mut done) = (None, 0, Vec::new());
+        for _ in 0..120 {
+            // in a popup, most of the times
+            let r = s.0.popups.borrow().iter().find(|p| p.root.is_some()).map(|p| p.at).filter(|_| roll(&mut dice, 5) > 0).unwrap_or([0, 0, size.0, size.1]);
+            let (x, y) = down.unwrap_or((r[0] + roll(&mut dice, r[2] - r[0]), r[1] + roll(&mut dice, r[3] - r[1])));
+            let step = roll(&mut dice, 12);
+            done.push((step, x, y));
+            let l = ((y << 16) | (x & 0xFFFF)) as isize;
+            let key = [0x22, 0x22, 0x21, 0x23, 0x24, 0x28, 0x28, 0x26, 0x09, 0x1B][roll(&mut dice, 10) as usize];
+            match step {
+                _ if down.is_some() => {
+                    down = None;
+                    s.message(s.handle(), 0x202, 0, l);
+                }
+                0..=2 if open == 0 => {
+                    down = Some((x, y));
+                    s.message(s.handle(), 0x201, 0, l);
+                }
+                0 if roll(&mut dice, 3) == 0 => {
+                    down = Some((x, y));
+                    s.message(s.handle(), 0x201, 0, l);
+                }
+                0..=6 => _ = s.input(|c| c.ui().wheel(x, y, [48, 48, -48, 20, 3, 300][roll(&mut dice, 6) as usize])),
+                7 | 8 => _ = s.message(s.handle(), 0x200, 0, l),
+                9 => _ = s.message(s.handle(), 0x100, key, 0),
+                10 => _ = s.change(|c| c.ui().wheel(x, y, 30)),
+                _ => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+            open = check(&s).map_err(|what| format!("{} in {}, seed {seed}: {what}; after {:?}", e.id, THEMES[theme].id, &done[done.len().saturating_sub(8)..]))?;
+        }
+        s.detach();
+        // SAFETY: ours.
+        unsafe { DestroyWindow(s.handle()) };
+        Ok(open)
+    }
+
+    #[test]
+    fn popups_have_the_image_of_a_whole_paint() {
+        let seed = std::env::var("UUI_SEED").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(1);
+        let mut wrong = Vec::new();
+        for (example, e) in EXAMPLES.iter().enumerate() {
+            // those with something that opens
+            if ["text_fields", "text_areas", "selects", "dates", "lists", "bars", "menus", "dialogs", "window_notes", "window_editor", "settings"].contains(&e.id) {
+                for theme in (0..THEMES.len()).filter(|t| (t + seed as usize).is_multiple_of(3)) {
+                    wrong.extend(walk(example, theme, seed).err());
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }

@@ -207,6 +207,8 @@ namespace UniversalUI.WinForms.Test
             if (!Native.Available) { Console.WriteLine(Native.Problem); return 1; }
             if (args.Length > 1 && args[0] == "shots") { Shots(args[1], args.Length > 2 ? args[2] : null); return 0; }
             Stopwatch all = Stopwatch.StartNew();
+            // the tests look at where things end; the one of movement asks for it
+            UniversalTheme.Default.Motion = UniversalMotion.Off;
             foreach (var test in Tests())
             {
                 if (args.Length > 0 && !args.Contains(test.Key)) continue;

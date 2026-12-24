@@ -32,7 +32,17 @@ fn draw(t: &mut dyn Target, seed: u32) {
     let bits: Vec<u8> = (0..40 * 20).map(|_| [0, 0, 255, 255, random.from(0, 256)][random.0 as usize % 5] as u8).collect();
     let image: Vec<u32> = (0..30 * 20).map(|_| random.0.wrapping_add(random.from(0, 1 << 30) as u32)).map(|p| p & 0xFF00_0000 | ((p & 0xFF_FFFF) * (p >> 24) / 255) & 0x3F_3F3F).collect();
     let whole = t.clip();
+    let mut groups = 0;
     for _ in 0..60 {
+        // groups open and close among the rest, some inside others
+        match random.from(0, 12) {
+            0 => groups += i32::from(t.begin_group(random.rect())),
+            1 if groups > 0 => {
+                t.end_group([0, 255, random.from(0, 256) as u8][random.from(0, 3) as usize]);
+                groups -= 1;
+            }
+            _ => {}
+        }
         if random.from(0, 4) == 0 {
             let r = random.rect();
             t.set_clip(intersect(whole, r));
@@ -62,6 +72,7 @@ fn draw(t: &mut dyn Target, seed: u32) {
             }
         }
     }
+    (0..groups).for_each(|i| t.end_group(100 + i as u8));
     t.set_clip(whole);
 }
 
@@ -152,4 +163,58 @@ fn a_veil_is_a_mask_of_one_coverage() {
     same::<u32>();
     same::<Rgba>();
     same::<Rgb565>();
+}
+
+#[test]
+fn a_group_has_one_opacity_for_all_that_is_in_it() {
+    fn check<P: Pixel>() {
+        for limits in [(1000, 1 << 20), (7, 1 << 20)] {
+            let paint = |alpha: Option<u8>| {
+                let (mut screen, mut bands) = (vec![P::default(); 40 * 30], Bands::<P>::with(limits.0, limits.1));
+                bands.paint((40, 30), &[[0, 0, 40, 30]], 0xFFFFFF, |t| {
+                    let grouped = alpha.is_some_and(|_| t.begin_group([5, 5, 35, 25]));
+                    assert_eq!(grouped, alpha.is_some());
+                    // all of it is covered twice, and a fill of all of a strip hides nothing in a group
+                    t.set_clip([5, 5, 35, 25]);
+                    t.fill([0, 0, 40, 30], 0x0000FF);
+                    t.fill([10, 0, 40, 30], 0xFF0000);
+                    t.set_clip([0, 0, 40, 30]);
+                    if let Some(alpha) = alpha {
+                        t.end_group(alpha);
+                    }
+                }, |r, pixels, stride| {
+                    for (y, row) in (r[1]..r[3]).zip(pixels.chunks_exact(stride)) {
+                        screen[(y * 40 + r[0]) as usize..][..row.len()].copy_from_slice(row);
+                    }
+                });
+                screen
+            };
+            assert_eq!(paint(Some(255)), paint(None));
+            assert!(paint(Some(0)).iter().all(|p| *p == P::new(0xFFFFFF)));
+            let half = paint(Some(128));
+            let near = |at: usize, want: u32| (0..3).all(|c| (half[at].rgb() >> (c * 8) & 0xFF).abs_diff(want >> (c * 8) & 0xFF) < 9);
+            assert!(near(6 * 40 + 6, 0x8080FF) && near(6 * 40 + 20, 0xFF8080) && near(2 * 40 + 2, 0xFFFFFF), "{:?}", half[6 * 40 + 20]);
+        }
+    }
+    check::<u32>();
+    check::<Rgba>();
+    check::<Rgb565>();
+}
+
+/// A movement ends, and so does the memory it took.
+#[test]
+fn the_memory_of_a_group_is_given_back() {
+    let mut bands = Bands::<u32>::new();
+    let mut paint = |group: bool| {
+        bands.paint((300, 300), &[[0, 0, 300, 300]], 0, |t| {
+            if group && t.begin_group([0, 0, 300, 300]) {
+                t.fill([0, 0, 50, 300], 9);
+                t.end_group(80);
+            }
+        }, |_, _, _| {});
+        bands.memory()
+    };
+    let before = paint(false);
+    assert!(paint(true) > before + 60_000);
+    assert!(paint(false) < before + 1000);
 }

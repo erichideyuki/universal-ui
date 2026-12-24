@@ -22,12 +22,15 @@ pub const BUTTONS: [CaptionButton; 6] = [
 
 const PLACES: [Place; 4] = [Place::Only, Place::First, Place::Middle, Place::Last];
 
-/// Every part of the common components, with some values of each.
+/// Every part of the common components, with some values of each. Without [`Common::Mark`],
+/// which is only asked of a theme with [`Style::slides`].
 pub fn every_common() -> Vec<Common> {
     use Common as C;
     let mut v = vec![
         C::Fab, C::ToolGroup, C::Switch { position: 0 }, C::Switch { position: 1000 }, C::SliderTrack { value: 400 }, C::SliderThumb,
-        C::Progress { value: 600 }, C::ProgressBusy { phase: 100 }, C::ProgressRing { value: 700 }, C::ProgressRingBusy { phase: 30 },
+        C::Progress { value: 600 }, C::ProgressBusy { clock: 800 }, C::ProgressRing { value: 700 }, C::ProgressRingBusy { clock: 240 },
+        C::ProgressWave { value: 600, swing: 1000, clock: 800 }, C::ProgressRingWave { value: 700, swing: 1000, clock: 240 },
+        C::Loading { contained: true, value: 400 }, C::LoadingBusy { contained: false, clock: 240 }, C::LoadingBusy { contained: true, clock: 800 },
         C::WindowBack { caption: 20, border: 4 }, C::CaptionGroup, C::TabStrip, C::TabPanel, C::ListFrame, C::SegmentTrack, C::Chip, C::Badge,
         C::ListRow, C::Divider, C::ToolBar, C::StatusBar, C::SideBar, C::SideItem, C::RailItem, C::NavigationBar,
         C::NavigationItem, C::Tooltip, C::Dialog { foot: 0 }, C::Dialog { foot: 12 }, C::Snackbar, C::Scrim, C::ExpanderHeader, C::ExpanderBody, C::TreeToggle, C::CalendarDay,
@@ -96,7 +99,8 @@ pub fn assert_reach(style: &mut dyn Style) {
     // those up to 2: each measure is rounded in another way
     for scale in SCALES.into_iter().take(5) {
         style.set_scale(scale);
-        let parts = every_part();
+        let mut parts = every_part();
+        parts.extend(Mark::ALL.into_iter().filter(|m| style.slides(*m)).map(|m| Part::Common(Common::Mark(m))));
         for part in parts.into_iter().filter(|p| !matches!(p, Part::Common(c) if !style.draws(*c))) {
             let reach = scale.px(style.reach(part));
             assert!(reach <= scale.px(style.spill()), "{} {part:?}", style.name());
@@ -200,7 +204,7 @@ mod tests {
         let style = variants(include_str!("../../uui-theme/src/style.rs"), "Common");
         let lib = variants(include_str!("../../uui-theme/src/lib.rs"), "Part");
         assert!(style.len() > 40 && lib.len() > 20, "{} {}", style.len(), lib.len());
-        assert_eq!(style.iter().find(|v| !commons.contains(v)), None);
+        assert_eq!(style.iter().find(|v| !commons.contains(v) && *v != "Mark"), None);
         assert_eq!(lib.iter().find(|v| !parts.contains(v)), None);
     }
 }

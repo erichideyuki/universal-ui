@@ -4,6 +4,7 @@
 //   node docs/site/test.mjs [module.wasm]
 //   UUI_SHARD=2/4 node docs/site/test.mjs   one part in four, to run the parts at the same time
 //   UUI_ONLY=caret node docs/site/test.mjs   the tests with this in their names
+//   UUI_CLIPBOARD=0 node docs/site/test.mjs   without those that write in the clipboard, which is that of the machine
 //
 // Uses the module next to the page unless another one is given, and Playwright from poc/web-integracao/tests.
 import assert from 'node:assert/strict';
@@ -33,7 +34,9 @@ const browser = await chromium.launch({ channel: 'chrome' });
 
 /** Opens a page of the documentation and gives the tools to use one example of it. */
 async function example(area, id, viewport = { width: 1280, height: 900 }, look = {}, deviceScaleFactor = 1, chrome = browser) {
-  const context = await chrome.newContext(viewport ? { viewport, deviceScaleFactor } : { viewport });
+  // what they look at is where it ends; the tests of movement ask for it
+  const reducedMotion = look.moves ? 'no-preference' : 'reduce';
+  const context = await chrome.newContext(viewport ? { viewport, deviceScaleFactor, reducedMotion } : { viewport, reducedMotion });
   // only when there is none, so that a reload finds what the page saved
   await context.addInitScript((look) => localStorage.getItem('uui-look') || localStorage.setItem('uui-look', look), JSON.stringify(look));
   const page = await context.newPage();
@@ -45,7 +48,7 @@ async function example(area, id, viewport = { width: 1280, height: 900 }, look =
   const line = (role, name) => stage.locator([].concat(NATIVE[role] || '[role=' + role + ']').flatMap((el) => ['="' + name + '"', '^="' + name + ', "'].map((says) => '.mirror ' + el + '[aria-label' + says + ']')).join(', ')).first();
   await stage.locator('.mirror :is([role], input, textarea)').first().waitFor({ state: 'attached' });
   // enough of them for a change of the page that waits for a frame to reach the engine, and then the mirror
-  const frame = () => page.evaluate(async () => { for (let i = 0; i < 4 || open.some((s) => s.telling); i++) await new Promise(requestAnimationFrame); });
+  const frame = () => page.evaluate(async () => { for (let i = 0; i < 4 || open.some((s) => s.telling || (s.seen && !s.lines)); i++) await new Promise(requestAnimationFrame); });
   const click = async (role, name, options) => {
     const r = await line(role, name).boundingBox();
     await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2, options);
@@ -310,8 +313,28 @@ const tests = {
     await t.frame();
     assert.notEqual(await rows(), before);
   },
+  'what scrolls is moved in the canvas as it would be painted': () => scrolled(0, ['--enable-gpu', '--ignore-gpu-blocklist']),
+  'what scrolls is moved the same with the canvas in memory, at 125 %': () => scrolled(1, ['--disable-gpu', '--force-device-scale-factor=1.25']),
+  'what scrolls is moved the same on a display that is not sRGB, at 150 %': () => scrolled(2, ['--enable-gpu', '--ignore-gpu-blocklist', '--force-color-profile=display-p3-d65', '--force-device-scale-factor=1.5']),
+  async 'a canvas that lost its image is painted again'() {
+    const chrome = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--ignore-gpu-blocklist'] });
+    const t = await example('lists', 'lists', undefined, {}, 1, chrome);
+    const image = () => t.stage.evaluate((el) => {
+      const canvas = el.querySelector('canvas'), pen = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d');
+      pen.drawImage(canvas, 0, 0);
+      return pen.getImageData(0, 0, canvas.width, canvas.height).data.join();
+    });
+    const before = await image();
+    await t.stage.locator('canvas').evaluate((c) => { window.back = 0; c.addEventListener('contextrestored', () => { window.back++; }); });
+    // it has no answer
+    (await chrome.newBrowserCDPSession()).send('Browser.crashGpuProcess').catch(() => {});
+    await t.page.waitForFunction(() => window.back > 0);
+    await t.frame();
+    assert.ok((await image()) === before);
+    await chrome.close();
+  },
   async 'a ripple grows from its press, however long the example was still'() {
-    const t = await example('buttons', 'buttons', undefined, { theme: 'material' });
+    const t = await example('buttons', 'buttons', undefined, { theme: 'material', moves: true });
     const r = await t.line('button', 'Outlined').boundingBox();
     await t.page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
     await t.page.waitForTimeout(1000);
@@ -338,6 +361,90 @@ const tests = {
     const steps = covered.filter((v, i) => i > 0 && v > covered[i - 1]).length;
     assert.ok(covered[59] > 0.6, 'covers ' + covered[59]);
     assert.ok(covered[0] < covered[59] / 2 && steps >= 3, 'grew in ' + steps + ' steps from ' + covered[0]);
+  },
+  async 'the system and the picker say whether anything moves'() {
+    const t = await example('status', 'progress', undefined, { theme: 'material', moves: true });
+    // how many of the next pictures are not the one before
+    const moves = async () => {
+      await t.page.waitForTimeout(400); // what is busy never stops telling, so there is no frame to wait for
+      return t.stage.evaluate(async (el) => {
+        const canvas = el.querySelector('canvas'), pen = canvas.getContext('2d', { willReadFrequently: true });
+        const read = () => pen.getImageData(0, 0, canvas.width, canvas.height).data.join();
+        let before = read(), changed = 0;
+        for (let i = 0; i < 12; i++) {
+          await new Promise(requestAnimationFrame);
+          const now = read();
+          changed += now !== before;
+          before = now;
+        }
+        return changed;
+      });
+    };
+    assert.ok(await moves() > 2, 'it moves');
+    // while the page is open
+    await t.page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await moves(), 0, 'the system says no');
+    await t.page.selectOption('#motion-of-all', 'on');
+    assert.ok(await moves() > 2, 'the picker wins');
+    await t.page.selectOption('#motion-of-all', 'off');
+    await t.page.emulateMedia({ reducedMotion: 'no-preference' });
+    assert.equal(await moves(), 0, 'also when it says no');
+    // it holds in every theme, and the next time
+    await t.page.selectOption('#theme', 'winui');
+    assert.equal(await moves(), 0);
+    await t.page.reload();
+    await t.page.waitForFunction(() => open.length > 0 && open[0].id >= 0);
+    assert.equal(await t.page.inputValue('#motion-of-all'), 'off');
+    assert.equal(await moves(), 0);
+    await t.page.selectOption('#motion-of-all', '');
+    assert.ok(await moves() > 2, 'as the system again');
+  },
+  async 'every id of the page is of one element'() {
+    const t = await example('motion', 'motion');
+    const twice = await t.page.evaluate(() => [...document.querySelectorAll('[id]')].map((e) => e.id).filter((id, i, all) => all.indexOf(id) !== i));
+    assert.deepEqual(twice, []);
+  },
+  async 'each sort of movement has its switch in the list of tokens'() {
+    const t = await example('tokens', 'settings', undefined, { theme: 'material' });
+    const row = (name) => t.page.getByRole('combobox', { name, exact: true });
+    const sorts = await t.page.locator('.tokens select').evaluateAll((all) => all.map((e) => e.getAttribute('aria-label')));
+    assert.equal(sorts.length, 12, sorts.join());
+    await row('uui.motion.ripple').selectOption('off');
+    await row('uui.motion').selectOption('on');
+    await t.frame();
+    assert.equal(await t.page.inputValue('#motion-of-all'), 'on', 'the picker is the same setting');
+    const told = () => t.page.evaluate(() => tokensOf(open[0]).filter(([name, value]) => MOVES.test(name) && value !== 'auto').join(' '));
+    assert.equal(await told(), 'uui.motion,on uui.motion.ripple,off');
+    await t.page.selectOption('#theme', 'ios');
+    await t.frame();
+    assert.equal(await told(), 'uui.motion,on uui.motion.ripple,off', 'they are not of the theme');
+    assert.equal(await row('uui.motion.ripple').inputValue(), 'off');
+    await t.page.getByRole('button', { name: 'Reset uui.motion.ripple', exact: true }).click();
+    await t.page.click('#token-reset');
+    await t.frame();
+    assert.deepEqual([await told(), await t.page.inputValue('#motion-of-all')], ['', '']);
+  },
+  async 'what closes is gone for a screen reader before it is for the eyes'() {
+    const t = await example('overlays', 'dialogs', undefined, { theme: 'material', moves: true });
+    const first = t.stage.locator('.mirror [role=button]').first();
+    await first.focus();
+    await t.press('Enter');
+    await t.stage.locator('.mirror [role=dialog], .mirror [role=alertdialog]').first().waitFor({ state: 'attached' });
+    await t.page.waitForTimeout(800);
+    // in one go, so that no time passes between the key and the look
+    const seen = await t.stage.evaluate(async (el) => {
+      const stage = open.find((s) => s.el === el), canvas = el.querySelector('canvas'), pen = canvas.getContext('2d', { willReadFrequently: true });
+      const read = () => pen.getImageData(0, 0, canvas.width, canvas.height).data.join();
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const told = el.querySelectorAll('.mirror [role=dialog], .mirror [role=alertdialog]').length;
+      await new Promise(requestAnimationFrame);
+      const going = read();
+      await new Promise((done) => setTimeout(done, 1000));
+      stage.describe();
+      return { told, goes: read() !== going };
+    });
+    assert.deepEqual(seen, { told: 0, goes: true });
+    assert.notEqual(await t.focused(), null, 'the focus is back in the example');
   },
   async 'the inspector button is not pressed in a narrow window'() {
     const t = await example('windows', 'window_editor', { width: 480, height: 800 });
@@ -877,6 +984,63 @@ const tests = {
   },
 };
 
+/** Scrolls, one third of the themes in each example, and compares the canvas with a fresh paint. */
+async function scrolled(part, args) {
+  const chrome = await chromium.launch({ channel: 'chrome', args: ['--window-size=1100,800', ...args] });
+  for (const [i, [area, id, name]] of [['lists', 'lists', 'Long list'], ['windows', 'window_notes', 'Notes'], ['windows', 'window_files']].entries()) {
+    const t = await example(area, id, null, { moves: true }, 1, chrome);
+    let moves = 0;
+    for (const theme of (await t.page.evaluate(() => catalogue.themes.map((t) => t.id))).filter((_, n) => n % 3 === (part + i) % 3)) {
+      await t.page.selectOption('#theme', theme);
+      await t.frame();
+      const [moved, wrong] = await t.stage.evaluate(async (el, name) => {
+        const canvas = el.querySelector('canvas'), stage = open.find((s) => s.el === el), frame = () => new Promise(requestAnimationFrame);
+        // a window with less room than its content
+        if (stage.example.desktop) { const [w] = stage.size(); stage.size = () => [w, Math.round(300 * stage.scale)]; stage.fit(); }
+        stage.canvas.scrollIntoView({ block: 'center' });
+        while (!stage.lines) await frame();
+        const put = CanvasRenderingContext2D.prototype.drawImage;
+        let moved = 0;
+        CanvasRenderingContext2D.prototype.drawImage = function (...a) { moved += this.canvas === canvas; return put.apply(this, a); };
+        const line = JSON.parse(stage.lines).find((n) => n.name === name), r = line ? line.rect : [0, 0, canvas.width, canvas.height];
+        // read through another canvas: one that is read is taken out of the card
+        const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const read = () => { pen.canvas.width = canvas.width; pen.canvas.height = canvas.height; put.call(pen, canvas, 0, 0); return pen.getImageData(0, 0, canvas.width, canvas.height).data; };
+        let seed = 7, wrong = 0;
+        const below = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+        for (let round = 0; round < 2; round++) {
+          for (let i = 0; i < 12; i++) {
+            const x = r[0] + Math.round((r[2] - r[0]) * (30 + below(40)) / 100), y = r[1] + Math.round((r[3] - r[1]) * (40 + below(40)) / 100);
+            send(stage, 'uui_wheel', x, y, below(4) ? below(90) - 20 : -below(60));
+            if (below(3) === 0) send(stage, 'uui_pointer', 0, x, y, 1, 0);
+            stage.wake();
+            if (below(4)) await frame();
+            // out of the screen for a while: it is painted when it comes back
+            if (round === 1 && i === 5) { stage.seen = false; stage.wake(); }
+            if (round === 1 && i === 9) { stage.seen = true; stage.wake(); }
+          }
+          // another size clears the canvas, with a move still to be painted
+          if (round === 1) { const size = stage.size(); stage.size = () => [size[0] - 40, size[1]]; stage.fit(); }
+          // until nothing moves
+          for (let i = 0; i < 90 && (beating || i < 3); i++) await frame();
+          const now = read();
+          ex.uui_repaint(stage.id);
+          stage.draw();
+          const whole = read();
+          wrong += now.filter((v, i) => v !== whole[i]).length;
+        }
+        CanvasRenderingContext2D.prototype.drawImage = put;
+        return [moved, wrong];
+      }, name);
+      assert.equal(wrong, 0, theme + ' ' + id);
+      moves += moved;
+    }
+    assert.ok(moves > 5, id + ' moved ' + moves + ' times');
+    await t.page.context().close();
+  }
+  await chrome.close();
+}
+
 /** The caret of the field with the focus: [anchor, caret] in the element and in the engine, and the text in both. */
 const caretOf = (t) => t.stage.evaluate((el) => {
   const stage = open.find((s) => s.el === el), at = document.activeElement, back = at.selectionDirection === 'backward';
@@ -987,7 +1151,7 @@ const [shard, shards] = (process.env.UUI_SHARD ?? '1/1').split('/').map(Number);
 assert.ok(shard >= 1 && shard <= shards, 'UUI_SHARD is part/parts');
 // The clipboard is one for the whole machine: its tests stay in the first part, one after the other.
 const part = (run, i) => (run.toString().includes('clipboard') ? 0 : i % shards);
-for (const [name, run] of Object.entries(tests).filter(([name, run], i) => part(run, i) === shard - 1 && (!only || name.includes(only)))) {
+for (const [name, run] of Object.entries(tests).filter(([name, run], i) => part(run, i) === shard - 1 && (!only || name.includes(only)) && (process.env.UUI_CLIPBOARD !== '0' || !run.toString().includes('clipboard')))) {
   try {
     await run();
     console.log('ok   ' + name);
@@ -998,4 +1162,5 @@ for (const [name, run] of Object.entries(tests).filter(([name, run], i) => part(
 }
 await browser.close();
 server.close();
-process.exitCode = failed ? 1 : 0;
+// not `exitCode`: a test that failed may have left a browser of its own, which would hold the process
+process.exit(failed ? 1 : 0);

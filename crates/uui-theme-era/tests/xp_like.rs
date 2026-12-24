@@ -87,6 +87,8 @@ const SIZES: &[(Size, i32, &str)] = &[
     (Size::SliderThumbHeight, 22, "B-tb"),
     (Size::SliderTrack, 24, "B-tb"),
     (Size::Progress, 16, "ours: the program chooses"),
+    (Size::ProgressRing, 22, "Button"),
+    (Size::Loading, 22, "Button"),
     (Size::Tab, 20, "B-tab"),
     (Size::TabPad, 6, "B-tab"),
     (Size::Segment, 23, "Button"),
@@ -313,9 +315,9 @@ fn controls(x: &XpLike, t: &mut dyn Target) {
     for (i, value) in [0u16, 30, 620, 1000].into_iter().enumerate() {
         paint(x, t, c(Common::Progress { value }), [col(i), y, col(i) + 84, y + 16], State::NONE);
     }
-    paint(x, t, c(Common::ProgressBusy { phase: 100 }), [col(4), y, col(4) + 84, y + 16], State::NONE);
+    paint(x, t, c(Common::ProgressBusy { clock: 800 }), [col(4), y, col(4) + 84, y + 16], State::NONE);
     paint(x, t, c(Common::ProgressRing { value: 700 }), [col(5), y - 2, col(5) + 28, y + 26], State::NONE);
-    paint(x, t, c(Common::ProgressRingBusy { phase: 30 }), [col(5) + 40, y - 2, col(5) + 68, y + 26], State::NONE);
+    paint(x, t, c(Common::ProgressRingBusy { clock: 240 }), [col(5) + 40, y - 2, col(5) + 68, y + 26], State::NONE);
     for (i, b) in [1, 2].into_iter().enumerate() {
         let r = [col(6) + 60 + i as i32 * 30, y + 1, col(6) + 70 + i as i32 * 30 + b * 6, y + 15];
         labelled(x, t, c(Common::Badge), r, State::NONE, if b == 1 { "3" } else { "12" });

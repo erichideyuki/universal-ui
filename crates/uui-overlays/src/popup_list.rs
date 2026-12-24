@@ -11,7 +11,7 @@ use uui_controls::{Icon, ListItem, draw_icon};
 use uui_core::shape::contains;
 use uui_core::*;
 
-use crate::corners::{content_pad, lit, row_clips};
+use crate::corners::{content_pad, lit, row_clips, rows_area};
 
 /// An open drop-down list. Tells its owner `Select(i)` for a choice and
 /// `Dismiss` when it closes without one. A [`PopupList::passive`] one tells
@@ -116,15 +116,30 @@ impl PopupList {
             if before != Some(i) {
                 self.tell(cx);
             }
+            self.reveal(cx, i);
             let rows = self.rows(cx.env, cx.rect).0;
-            rows.reveal(&mut self.bar, i);
-            if rows.same_place(&self.rows(cx.env, cx.rect).0) {
-                before.into_iter().chain([i]).for_each(|i| cx.redraw_in(Self::row(&rows, side, i)));
-            } else {
-                cx.no_ink();
-                cx.redraw();
-            }
+            before.into_iter().chain([i]).for_each(|i| cx.redraw_in(Self::row(&rows, side, i)));
         }
+    }
+
+    /// Scrolls to an option.
+    fn reveal(&mut self, cx: &mut EventCx<'_>, i: usize) {
+        let (rows, before) = (self.rows(cx.env, cx.rect).0, self.bar);
+        rows.reveal(&mut self.bar, i);
+        if !rows.same_place(&self.rows(cx.env, cx.rect).0) {
+            self.scrolled(cx, &before, rows.content());
+        }
+    }
+
+    /// The bar scrolled the options from where `before` is.
+    fn scrolled(&self, cx: &mut EventCx<'_>, before: &ScrollBar, content: i32) {
+        let r = cx.rect;
+        let rows = rows_area(&self.clips(cx.env, r, content), r, self.bar.thickness(cx.env, r, content));
+        self.bar.jumped(cx, before.offset(r, content), r, content, rows);
+    }
+
+    fn clips(&self, env: &Env, r: Rect, content: i32) -> Vec<Rect> {
+        row_clips(env, Part::Common(Common::PopupList), r, content > r[3] - r[1])
     }
 
     /// The highlight of row `i`, `side` away from the sides of the popup. It
@@ -216,6 +231,10 @@ impl Widget for PopupList {
         (side + Self::lead(cx.env) + icon + w + 2 * cx.size(Size::Gap) + cx.size(Size::ScrollBar), pad + shown * row)
     }
 
+    fn surface(&self) -> Option<Part> {
+        Some(Part::Common(Common::PopupList))
+    }
+
     fn focusable(&self) -> bool {
         !self.passive
     }
@@ -234,14 +253,14 @@ impl Widget for PopupList {
         cx.common(Common::PopupList, r, base);
         let (rows, bar) = self.rows(cx.env, r);
         let has_icons = self.items.iter().any(|i| i.icon.is_some());
-        let clips = row_clips(cx.env, Part::Common(Common::PopupList), r, rows.content() > r[3] - r[1]);
-        cx.in_clips(&clips, |cx| {
+        let clips = self.clips(cx.env, r, rows.content());
+        cx.in_clips(&clips, |cx| cx.in_scroll(|cx| {
             for i in rows.painted(cx.target.clip()) {
                 let (q, free, pad) = (Self::row(&rows, cx.size(Size::MenuPadX), i), rows.rect(i), content_pad(cx.env));
                 let q = lit(cx.env, q, rows.view[2] - free[2]);
                 self.paint_item(cx, i, q, (free[0] + pad, free[2] - pad), base, has_icons);
             }
-        });
+        }));
         cx.in_clips(&clips, |cx| bar.paint(cx, r, rows.content()));
     }
 
@@ -249,11 +268,14 @@ impl Widget for PopupList {
         let (rows, bar) = self.rows(cx.env, cx.rect);
         (self.bar, self.scrolled) = (bar, true);
         self.bar.follow(cx, cx.rect, rows.content(), event);
+        let before = self.bar;
         if !matches!(event, Event::Key(..) | Event::Tick | Event::Focus(_))
             && let Some(used) = self.bar.event(cx.env, cx.rect, rows.content(), event)
         {
-            cx.no_ink();
-            cx.redraw();
+            // a wheel at the limit moves nothing
+            if used {
+                self.scrolled(cx, &before, rows.content());
+            }
             return used;
         }
         let (items, side, before) = (&self.items, cx.size(Size::MenuPadX), self.active);
@@ -280,9 +302,7 @@ impl Widget for PopupList {
                 if what == AccessAction::Focus {
                     self.mark(cx, Some(i));
                 } else {
-                    rows.reveal(&mut self.bar, i);
-                    cx.no_ink();
-                    cx.redraw();
+                    self.reveal(cx, i);
                 }
                 true
             }

@@ -148,15 +148,16 @@ impl Style for Inked {
     fn takes_ink(&self, part: Part, _: State) -> bool {
         matches!(part, Part::Common(Common::ListRow | Common::ColumnHeader(_)))
     }
-    fn draw_ink(&self, t: &mut dyn Target, part: Part, r: Rect, s: State, ink: &Ink) -> InkStep {
+    fn ink_step(&self, _: Part, _: Rect, ink: &Ink) -> InkStep {
+        if ink.left.is_some_and(|l| l >= 200) { InkStep::Done } else { InkStep::Moving }
+    }
+    fn draw_ink(&self, t: &mut dyn Target, part: Part, r: Rect, s: State, inks: &[Ink]) {
         self.0.1.borrow_mut().push((part, r, s));
         self.draw(t, part, r, s, self.default_colors());
-        if ink.left.is_some_and(|l| l >= 200) {
-            return InkStep::Done;
+        for ink in inks {
+            let (x, grown) = (ink.at.map_or(r[0], |a| a.0), ink.age as i32 / 8);
+            t.fill(intersect([x - grown, r[1] + 2, x + grown, r[1] + 5], r), 0x00FF_0000);
         }
-        let (x, grown) = (ink.at.map_or(r[0], |a| a.0), ink.age as i32 / 8);
-        t.fill(intersect([x - grown, r[1] + 2, x + grown, r[1] + 5], r), 0x00FF_0000);
-        InkStep::Moving
     }
 }
 
@@ -165,6 +166,8 @@ fn screen(widget: impl Widget, scale: Scale, tokens: &[(&str, i32)]) -> Screen {
     let drawn = Rc::<RefCell<Vec<Drawn3>>>::default();
     let size = (scale.px(260), scale.px(200));
     let mut ui = ui(Box::new(Spy(Plain::default(), drawn.clone())), Box::new(Plain::default()), size, Page);
+    // without a clock no press is shown moving
+    ui.tick(0);
     ui.set_scale(scale);
     for (name, v) in tokens {
         assert!(ui.set_token(name, Some(Value::Px(*v))), "{name}");
@@ -571,6 +574,10 @@ fn a_press_moves_over_its_row_when_only_some_rows_are_painted() {
             }
             let drawn = s.drawn.take();
             s.ui.pointer_up(x, y);
+            // its end, or it would still be shown with the next one
+            s.ui.tick(s.ui.env.clock + 1000);
+            s.paint();
+            s.paint();
             assert_eq!(drawn.len(), 1, "{name}: {drawn:?}");
             assert!(contains(drawn[0].1, x, y), "{name}");
             drawn[0]
@@ -764,4 +771,55 @@ fn what_is_inside_follows_the_corners_of_the_frame() {
         s.ui.focus_on(None);
         assert_eq!(frame(&mut s), empty, "{name}");
     }
+}
+
+/// The rows of a list go along with their pixels: what is painted is what came in, the bar
+/// and the rows that changed, by any way of scrolling.
+#[test]
+fn a_list_that_scrolls_moves_its_rows() {
+    let size = (300, 400);
+    let mut tree = ui(Box::new(Plain::default()), Box::new(Plain::default()), size, List::new((0..200).map(|i| ListItem::new(&format!("Row {i}")))).separators().selected(2));
+    let (mut slides, mut damage) = (Vec::new(), Vec::new());
+    let mut pixels = vec![0u32; (size.0 * size.1) as usize];
+    let mut show = |ui: &mut Ui| {
+        ui.take_slides(1, &mut slides, &mut damage);
+        for s in &slides {
+            uui_render_soft::slide(&mut pixels, size.0 as usize, s.from(), s.dx, s.dy);
+        }
+        for r in &damage {
+            let mut t = Pixels::new(&mut pixels, size.0, size.1);
+            t.set_clip(*r);
+            t.fill(*r, 0xFFFFFF);
+            ui.paint(&mut t);
+        }
+        assert!(shot(size.0, size.1, 0xFFFFFF, |t| ui.paint(t)).pixels == pixels, "after {slides:?}");
+        (slides.iter().map(|s| s.dy).sum::<i32>(), damage.iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum::<i32>())
+    };
+    show(&mut tree);
+    let root = tree.root();
+    let bar = tree.env.size(Size::ScrollBar);
+    let right = tree.rect(root)[2] - bar / 2 - 1;
+    let most = size.0 * size.1 / 2;
+    tree.wheel(50, 100, 48);
+    let (by, painted) = show(&mut tree);
+    assert!(by == -48 && painted < most, "wheel {by} {painted}");
+    // the end of the bar, and a drag of its thumb
+    tree.pointer_down(right, size.1 - 5, 1, Button::Main, Mods::default());
+    tree.pointer_up(right, size.1 - 5);
+    show(&mut tree);
+    press(&mut tree, Key::Home);
+    show(&mut tree);
+    tree.pointer_down(right, 20, 1, Button::Main, Mods::default());
+    show(&mut tree);
+    tree.pointer_move(right, 23);
+    let (by, painted) = show(&mut tree);
+    assert!(by < 0 && painted < most, "drag {by} {painted}");
+    tree.pointer_up(right, 23);
+    show(&mut tree);
+    // the keyboard brings the row with the focus into view
+    tree.focus_on(Some(root));
+    press(&mut tree, Key::Home);
+    show(&mut tree);
+    let steps: Vec<_> = (0..40).map(|_| { press(&mut tree, Key::Down); show(&mut tree) }).collect();
+    assert!(steps.iter().any(|(by, _)| *by < 0) && steps.iter().all(|(_, painted)| *painted < most), "{steps:?}");
 }

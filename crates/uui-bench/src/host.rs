@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! What a window does: paints what changed and copies it to the screen.
+//! What a window does: moves what scrolled, paints what changed and copies it to the screen.
 
-use uui_core::{Rect, Rgb, Target, Ui, shape};
-use uui_render_soft::{Bands, Pixel, Pixels};
+use uui_core::{Rect, Rgb, Slide, Target, Ui, shape};
+use uui_render_soft::{Bands, Pixel, Pixels, slide};
 use uui_scene::{Axis, Image, Mask, Pattern8};
 
 use crate::{area, back};
@@ -32,18 +32,40 @@ pub struct Host<P: Pixel> {
     screen: Vec<P>,
     copied: u64,
     changed: Vec<Rect>,
+    slides: Vec<Slide>,
+    /// Pixels moved on the screen by the last paint.
+    slid: u64,
+    /// It cannot move pixels.
+    pub paints: bool,
 }
 
 impl<P: Pixel> Host<P> {
     pub fn new(width: i32, height: i32, way: Way, strip: (i32, usize)) -> Host<P> {
         let len = (width * height) as usize;
         let kept = if way == Way::Whole { vec![P::default(); len] } else { Vec::new() };
-        Host { size: (width, height), way, strip, kept, bands: Bands::with(strip.0, strip.1), screen: vec![P::default(); len], copied: 0, changed: Vec::new() }
+        Host { size: (width, height), way, strip, kept, bands: Bands::with(strip.0, strip.1), screen: vec![P::default(); len], copied: 0, changed: Vec::new(), slides: Vec::new(), slid: 0, paints: false }
+    }
+
+    fn take(&mut self, ui: &mut Ui) {
+        if self.paints {
+            self.slides.clear();
+            ui.take_damage_in(&mut self.changed);
+        } else {
+            ui.take_slides(P::TILE, &mut self.slides, &mut self.changed);
+        }
     }
 
     pub fn present(&mut self, ui: &mut Ui) {
         let (w, h) = self.size;
-        ui.take_damage_in(&mut self.changed);
+        self.take(ui);
+        self.slid = 0;
+        for s in &self.slides {
+            self.slid += area(&[s.from()]);
+            slide(&mut self.screen, w as usize, s.from(), s.dx, s.dy);
+            if self.way == Way::Whole {
+                slide(&mut self.kept, w as usize, s.from(), s.dx, s.dy);
+            }
+        }
         let changed = &self.changed;
         self.copied = area(changed);
         let back = back(ui);
@@ -87,7 +109,8 @@ impl<P: Pixel> Host<P> {
         let (w, h) = self.size;
         let mut written = 0;
         let mut all = vec![0u32; (w * h) as usize];
-        for r in ui.take_damage() {
+        self.take(ui);
+        for &r in &self.changed {
             let back = back(ui);
             let mut pixels = Pixels::new(&mut all, w, h);
             pixels.set_clip(r);
@@ -111,6 +134,11 @@ impl<P: Pixel> Host<P> {
     /// Pixels copied to the screen by the last [`Host::present`].
     pub fn copied(&self) -> u64 {
         self.copied
+    }
+
+    /// Pixels moved on the screen by it.
+    pub fn slid(&self) -> u64 {
+        self.slid
     }
 
     /// Memory of the buffers and of what is kept between paints, without the
@@ -167,5 +195,14 @@ impl Target for Counter<'_> {
     fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis) {
         self.add(r);
         self.pixels.gradient(r, from, to, axis);
+    }
+    fn begin_group(&mut self, r: Rect) -> bool {
+        // kept once and mixed once
+        self.add(r);
+        self.add(r);
+        self.pixels.begin_group(r)
+    }
+    fn end_group(&mut self, alpha: u8) {
+        self.pixels.end_group(alpha);
     }
 }

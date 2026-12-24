@@ -226,6 +226,13 @@ impl TextArea {
         (look, area, height)
     }
 
+    /// The lines were scrolled from `was`: they go along with their pixels. What is in the padding below them does not, since a line that
+    /// starts there is not shown.
+    fn scrolled(&self, cx: &mut EventCx<'_>, was: i32, view: Rect, content: i32, area: Rect) {
+        self.bar.jumped(cx, was, view, content, area);
+        cx.redraw_in([area[0], area[3], area[2], view[3]]);
+    }
+
     /// Does something with the text, then scrolls to the caret and asks for the
     /// paint of the lines that look different. True when it was for the area.
     fn edit(&mut self, cx: &mut EventCx<'_>, act: impl FnOnce(&mut TextArea, &mut EventCx<'_>) -> Option<Edited>) -> bool {
@@ -240,10 +247,17 @@ impl TextArea {
         self.bar.show(view, new.content, top, top + height + (view[3] - view[1]) - (area[3] - area[1]));
         new.offset = self.bar.offset(view, new.content);
         self.blink.show(cx);
-        let bar = |look: &Look| (look.content > view[3] - view[1]).then_some(look.content);
-        if old.offset != new.offset || bar(&old) != bar(&new) || old.text.is_empty() != new.text.is_empty() {
+        if old.text.is_empty() != new.text.is_empty() {
             cx.redraw();
             return true;
+        }
+        if old.offset != new.offset {
+            // what changed is told after it, where it is now
+            self.scrolled(cx, old.offset, view, new.content, area);
+        }
+        let bar = |look: &Look| (look.content > view[3] - view[1]).then_some(look.content);
+        if bar(&old) != bar(&new) {
+            cx.redraw_in([view[2] - cx.size(Size::ScrollBar), view[1], view[2], view[3]]);
         }
         // the caret may have been in the dark half of its blink
         let caret = line_of(&new.lines, new.caret);
@@ -317,7 +331,8 @@ impl TextArea {
 
 impl Widget for TextArea {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        self.frame.measure(cx.env, max, self.box_height(cx.env))
+        let height = self.box_height(cx.env);
+        self.frame.measure(cx, max, height)
     }
 
     fn focusable(&self) -> bool {
@@ -342,27 +357,29 @@ impl Widget for TextArea {
         let offset = self.bar.offset(view, content);
         let color = cx.label(Common::Field { kind: self.frame.kind, notch: None }, state);
         let old = cx.target.clip();
-        // a descender of the last line goes into the padding
         cx.target.set_clip(intersect(old, [area[0], area[1], area[2], view[3]]));
         let resting = b.inside && !raised;
-        if empty && !resting && !self.placeholder.is_empty() {
-            let hint = cx.color(ColorRole::Placeholder);
-            cx.text(TextRole::Body, &self.placeholder, [area[0], area[1], area[2], area[1] + height], Align::Start, hint);
+        if empty && !resting {
+            Frame::paint_hint(cx, &self.placeholder, [area[0], area[1], area[2], area[1] + height], ColorRole::Placeholder);
         }
         let caret_line = line_of(&lines, self.editor.caret());
         let (from, to) = self.editor.selection();
-        // letters may go a little over the lines beside theirs
         let shown = cx.target.clip();
-        for (i, &(a, z)) in lines.iter().enumerate() {
+        let paint = |cx: &mut Paint<'_>| for (i, &(a, z)) in lines.iter().enumerate() {
             let y = area[1] + i as i32 * height - offset;
-            if y + height <= area[1] || y >= area[3] || resting || y - height >= shown[3] || y + 2 * height <= shown[1] {
+            // letters may go a little over the lines beside theirs, also from out of the area: what a line
+            // shows does not depend on where it is, or its pixels could not be moved
+            if resting || y - height >= shown[3].min(area[3]) || y + 2 * height <= shown[1] {
                 continue;
             }
+            // a descender of the last line goes into the padding
+            cx.target.set_clip(if y < area[3] { shown } else { intersect(shown, area) });
             let caret = (i == caret_line && cx.focused && self.blink.shown() && !state.has(State::DISABLED)).then(|| self.editor.caret().min(z) - a);
             let selection = if cx.focused { (from.clamp(a, z) - a, to.clamp(a, z) - a) } else { (0, 0) };
             let row = [area[0], y, area[2], y + height];
             Line { text: &self.editor.text()[a..z], area: row, scroll: 0, selection, caret, color, joined: true }.paint(cx);
-        }
+        };
+        cx.in_scroll(paint);
         cx.target.set_clip(old);
         self.bar.paint(cx, view, content);
     }
@@ -373,8 +390,12 @@ impl Widget for TextArea {
             let view = self.view(cx.env, cx.rect);
             let content = self.content(view, area, lines.len(), height);
             self.bar.follow(cx, view, content, event);
+            let was = self.bar.offset(view, content);
             if let Some(used) = self.bar.event(cx.env, view, content, event) {
-                cx.redraw();
+                // a wheel at the limit moves nothing
+                if used {
+                    self.scrolled(cx, was, view, content, area);
+                }
                 return used;
             }
         }

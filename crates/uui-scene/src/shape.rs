@@ -8,6 +8,9 @@
 
 use crate::{Mask, MaskDepth, Rect, Rgb, Target, mid};
 
+/// Pixels of one opacity that [`blend_with`] paints together.
+const LONG: usize = 16;
+
 /// Pixels a coverage row holds before it is sent to the target.
 const RUN: usize = 128;
 
@@ -122,6 +125,17 @@ impl Corners {
         Corners { tl: less(self.tl, d), tr: less(self.tr, d), br: less(self.br, d), bl: less(self.bl, d) }
     }
 
+    /// The squares of `r` where its corners are; empty where there is none.
+    pub fn squares(self, r: Rect) -> [Rect; 4] {
+        let c = self.fit(r);
+        [
+            [r[0], r[1], r[0] + c.tl, r[1] + c.tl],
+            [r[2] - c.tr, r[1], r[2], r[1] + c.tr],
+            [r[2] - c.br, r[3] - c.br, r[2], r[3]],
+            [r[0], r[3] - c.bl, r[0] + c.bl, r[3]],
+        ]
+    }
+
     /// Radii limited to half of the shortest side of `r`.
     fn fit(self, r: Rect) -> Corners {
         let most = ((r[2] - r[0]).min(r[3] - r[1]) / 2).max(0);
@@ -183,6 +197,8 @@ pub enum Shape {
     Ring(i32, i32, i32, i32, Rgb, Smoothing),
     /// [`arc16`].
     Arc((i32, i32), i32, i32, i32, i32, Rgb, Smoothing),
+    /// [`sweep16`].
+    Sweep((i32, i32), i32, i32, u16, i32, Rgb, Smoothing),
     /// [`line16`].
     Line((i32, i32), (i32, i32), i32, Rgb, Smoothing),
 }
@@ -198,6 +214,7 @@ impl Shape {
             Shape::Disc(cx, cy, r, color, s) => disc16(t, cx, cy, r, color, s),
             Shape::Ring(cx, cy, r, w, color, s) => ring16(t, cx, cy, r, w, color, s),
             Shape::Arc(centre, r, w, from, sweep, color, s) => arc16(t, centre, r, w, from, sweep, color, s),
+            Shape::Sweep(centre, r, w, from, sweep, color, s) => sweep16(t, centre, r, w, from, sweep, color, s),
             Shape::Line(from, to, w, color, s) => line16(t, from, to, w, color, s),
         }
     }
@@ -214,6 +231,7 @@ impl Shape {
             Shape::Disc(cx, cy, r, color, s) => Shape::Disc(cx + dx16, cy + dy16, r, color, s),
             Shape::Ring(cx, cy, r, w, color, s) => Shape::Ring(cx + dx16, cy + dy16, r, w, color, s),
             Shape::Arc((cx, cy), r, w, from, sweep, color, s) => Shape::Arc((cx + dx16, cy + dy16), r, w, from, sweep, color, s),
+            Shape::Sweep((cx, cy), r, w, from, sweep, color, s) => Shape::Sweep((cx + dx16, cy + dy16), r, w, from, sweep, color, s),
             Shape::Line(a, b, w, color, s) => Shape::Line((a.0 + dx16, a.1 + dy16), (b.0 + dx16, b.1 + dy16), w, color, s),
         }
     }
@@ -224,7 +242,7 @@ impl Shape {
             Shape::Fill(r, ..) | Shape::Blend(r, ..) | Shape::Stroke(r, ..) => r,
             Shape::Shadow(r, _, blur, dy, _) => inset([r[0], r[1] + dy, r[2], r[3] + dy], -blur),
             Shape::Disc(cx, cy, r, ..) => around(cx - r, cy - r, cx + r, cy + r),
-            Shape::Ring(cx, cy, r, w, ..) | Shape::Arc((cx, cy), r, w, ..) => {
+            Shape::Ring(cx, cy, r, w, ..) | Shape::Arc((cx, cy), r, w, ..) | Shape::Sweep((cx, cy), r, w, ..) => {
                 let r = r + w / 2;
                 around(cx - r, cy - r, cx + r, cy + r)
             }
@@ -500,6 +518,58 @@ pub fn blend_round(t: &mut dyn Target, r: Rect, corners: Corners, color: Rgb, al
     }
 }
 
+/// Fills a rounded rectangle with a colour whose opacity is not the same
+/// everywhere: `alpha` gets a column, a row and the pixels from there on.
+pub fn blend_with(t: &mut dyn Target, r: Rect, corners: Corners, color: Rgb, s: Smoothing, alpha: &mut dyn FnMut(i32, i32, &mut [u8])) {
+    let clip = intersect(r, t.clip());
+    if is_empty(clip) {
+        return;
+    }
+    let (c, mut last) = (corners.fit(r), None);
+    for y in clip[1]..clip[3] {
+        let row = Row::new(r, c, y, s, last.as_ref());
+        let ((x0, x1), (from, to)) = (row.full(), row.some());
+        let (mut x, to) = (from.max(clip[0]), to.min(clip[2]));
+        while x < to {
+            let mut cover = [0; RUN];
+            let n = (to - x).min(RUN as i32);
+            let cover = &mut cover[..n as usize];
+            alpha(x, y, cover);
+            if x < x0 || x + n > x1 {
+                for (c, x) in cover.iter_mut().zip(x..) {
+                    *c = part(*c, row.at(x));
+                }
+            }
+            // long runs of one opacity cost less as a veil
+            let mut at = 0;
+            while at < cover.len() {
+                let same = |from: usize| cover[from..].iter().take_while(|c| **c == cover[from]).count();
+                let run = same(at);
+                let end = if run >= LONG {
+                    if cover[at] != 0 {
+                        t.veil([x + at as i32, y, x + (at + run) as i32, y + 1], color, cover[at]);
+                    }
+                    at + run
+                } else {
+                    let mut end = at + run;
+                    while end < cover.len() {
+                        match same(end) {
+                            run if run >= LONG => break,
+                            run => end += run,
+                        }
+                    }
+                    let bits = &cover[at..end];
+                    t.mask(x + at as i32, y, &Mask { width: bits.len() as i32, height: 1, stride: bits.len(), depth: MaskDepth::A8, bits }, color);
+                    end
+                };
+                at = end;
+            }
+            x += n;
+        }
+        last = Some(row);
+    }
+}
+
 /// Draws the border of a rounded rectangle, `width` pixels thick, inside `r`.
 pub fn stroke_round(t: &mut dyn Target, r: Rect, corners: Corners, width: i32, color: Rgb, s: Smoothing) {
     blend_stroke(t, r, corners, width, color, 255, s);
@@ -574,16 +644,17 @@ pub fn shadow(t: &mut dyn Target, r: Rect, radius: i32, blur: i32, dy: i32, alph
     let rad = Corners::all(radius).fit(r).tl;
     let core = inset(r, rad);
     let far = blur * 16;
-    // opacity of a pixel some columns and rows away from the core
-    let opacity = |dx: i32, dy: i32| {
-        // distance, in 1/16 pixel, from the pixel centre to the rounded border;
-        // most pixels are straight above, below or beside it
-        let (dx, dy) = (dx * 16, dy * 16);
-        let d = if dx == 0 || dy == 0 { dx + dy } else { isqrt((dx * dx + dy * dy) as u32) as i32 } - rad * 16;
-        let left = (far - d.max(0)).max(0) as u32;
+    // opacity of a pixel at a distance from the core, in 1/16 pixel
+    let fade = |d: i32| {
+        let left = (far - (d - rad * 16).max(0)).max(0) as u32;
         // quadratic falloff
         let (square, all) = (left * left, (far * far) as u32);
         if blur < 256 { (square * u32::from(alpha) / all) as u8 } else { (u64::from(square) * u64::from(alpha) / u64::from(all)) as u8 }
+    };
+    // the same some columns and rows away; most pixels are straight above, below or beside it
+    let opacity = |dx: i32, dy: i32| {
+        let (dx, dy) = (dx * 16, dy * 16);
+        fade(if dx == 0 || dy == 0 { dx + dy } else { isqrt((dx * dx + dy * dy) as u32) as i32 })
     };
     // the two sides of a row are the same, and so are the rows beside the core
     let (mut side, mut known) = ([0; RUN], None);
@@ -591,8 +662,14 @@ pub fn shadow(t: &mut dyn Target, r: Rect, radius: i32, blur: i32, dy: i32, alph
         let away = (core[1] - y).max(y + 1 - core[3]).max(0);
         if known != Some(away) {
             known = Some(away);
+            // the root goes on from the column before: a few steps cost less than another
+            let mut d = away * 16;
             for (column, a) in (1..=rad + blur).zip(&mut side) {
-                *a = opacity(column, away);
+                let square = (column * column + away * away) * 256;
+                while (d + 1) * (d + 1) <= square {
+                    d += 1;
+                }
+                *a = fade(d);
             }
         }
         let at = |column: i32| side.get(column as usize - 1).copied().unwrap_or_else(|| opacity(column, away));
@@ -661,11 +738,26 @@ fn spans(t: &mut dyn Target, area: Rect, color: Rgb, s: Smoothing, mut line: imp
         let some = lines.iter().map(|l| l[0]).filter(|l| l.0 <= l.1);
         let Some((from, to)) = some.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) else { continue };
         // the pixels with a sample between the two
-        let (from, to) = ((from + 1) >> 4, ((to - 2) >> 4) + 1);
-        edge(t, (from.max(clip[0]), to.min(clip[2])), y, color, |x| {
+        let (from, to) = (((from + 1) >> 4).max(clip[0]), (((to - 2) >> 4) + 1).min(clip[2]));
+        // those with all of them, where no line has a hole
+        let enter = lines.iter().map(|l| if l[0].0 <= l[0].1 && l[1].0 > l[1].1 { l[0].0 } else { i32::MAX }).max().unwrap_or(i32::MAX);
+        let leave = lines.iter().map(|l| l[0].1).min().unwrap_or(0);
+        let (mut x0, mut x1) = (to, to);
+        if enter < leave {
+            let all = (((enter + 13) >> 4).max(from), (((leave - 14) >> 4) + 1).min(to));
+            if all.0 < all.1 {
+                (x0, x1) = all;
+            }
+        }
+        let cover = |x: i32| {
             let count = |(from, to): (i32, i32)| if from > to { 0 } else { upto(to - x * 16) - upto(from - 1 - x * 16) };
             level(lines.iter().map(|[all, hole]| count(*all) - count(*hole)).sum::<i32>() as u32, s)
-        });
+        };
+        edge(t, (from, x0), y, color, cover);
+        if x0 < x1 {
+            t.fill([x0, y, x1, y + 1], color);
+        }
+        edge(t, (x1, to), y, color, cover);
     }
 }
 
@@ -716,6 +808,172 @@ pub fn arc16(t: &mut dyn Target, centre: (i32, i32), r: i32, w: i32, from: i32, 
         let d = dx * dx + dy * dy;
         d <= outer * outer && d >= inner * inner && (turn(dx, dy) - from).rem_euclid(256) < sweep
     });
+}
+
+/// Sines of the first quarter of a turn in 64 steps, in 1/4096.
+const SINES: [i32; 65] = [
+    0, 101, 201, 301, 401, 501, 601, 700, 799, 897, 995, 1092, 1189,
+    1285, 1380, 1474, 1567, 1660, 1751, 1842, 1931, 2019, 2106, 2191, 2276, 2359,
+    2440, 2520, 2598, 2675, 2751, 2824, 2896, 2967, 3035, 3102, 3166, 3229, 3290,
+    3349, 3406, 3461, 3513, 3564, 3612, 3659, 3703, 3745, 3784, 3822, 3857, 3889,
+    3920, 3948, 3973, 3996, 4017, 4036, 4052, 4065, 4076, 4085, 4091, 4095, 4096,
+];
+
+/// The point at distance `r` in a direction, in 1/65536 of a turn clockwise from
+/// the top: `r` times the sine and minus the cosine.
+pub fn towards(turn: u16, r: i32) -> (i32, i32) {
+    // a sine from 0 to 65536 of a quarter
+    let sine = |v: i32| {
+        let (i, part) = ((v >> 8) as usize, v & 255);
+        SINES[i] * 256 + (SINES[(i + 1).min(64)] - SINES[i]) * part
+    };
+    let (quarter, v) = (turn >> 14, i32::from(turn & 0x3FFF));
+    let of = |v: i32| ((i64::from(r) * i64::from(sine(v)) + (1 << 19)) >> 20) as i32;
+    let (a, b) = (of(v), of(0x4000 - v));
+    [(a, -b), (b, a), (-a, b), (-b, -a)][quarter as usize]
+}
+
+/// Part of a circle outline with round ends, for what moves: like [`arc16`],
+/// with `from` and `sweep` in 1/65536 of a turn and the angles exact.
+#[allow(clippy::too_many_arguments)]
+pub fn sweep16(t: &mut dyn Target, centre: (i32, i32), r: i32, w: i32, from: u16, sweep: i32, color: Rgb, s: Smoothing) {
+    if sweep >= 1 << 16 {
+        return ring16(t, centre.0, centre.1, r, w, color, s);
+    }
+    if t.shape(&Shape::Sweep(centre, r, w, from, sweep, color, s)) {
+        return;
+    }
+    let ((cx, cy), sweep) = (centre, sweep.max(0));
+    let (outer, inner, end) = (r + w / 2, (r - w / 2).max(0), from.wrapping_add(sweep as u16));
+    let (a, b) = (towards(from, 4096), towards(end, 4096));
+    let ends = [towards(from, r), towards(end, r)].map(|e| (cx + e.0, cy + e.1));
+    let (mut last, mut last_hole, mut last_end) = (-1, -1, [-1; 2]);
+    let clip = intersect(around(cx - outer, cy - outer, cx + outer, cy + outer), t.clip());
+    for y in clip[1]..clip[3] {
+        // what each line of samples has inside, from left to right and apart
+        let mut lines = [Pieces::<6>::NONE; 4];
+        for (line, sy) in lines.iter_mut().zip([2, 6, 10, 14]) {
+            let sy = y * 16 + sy;
+            let py = sy - cy;
+            let all = chord(centre, outer * outer, sy, &mut last);
+            if all.0 <= all.1 {
+                // the border of the hole belongs to the ring
+                let hole = chord(centre, inner * inner - 1, sy, &mut last_hole);
+                // clockwise of the first, and before the second
+                let one = beside(a.1, a.0 * py, true);
+                let two = beside(b.1, b.0 * py + 1, false);
+                let sides = if hole.0 <= hole.1 { [(all.0, hole.0 - 1), (hole.1 + 1, all.1)] } else { [all, EMPTY] };
+                let mut keep = |from: i32, to: i32| {
+                    for side in sides {
+                        line.add((side.0.max(from), side.1.min(to)));
+                    }
+                };
+                let (one, two) = ((cx + one.0, cx + one.1), (cx + two.0, cx + two.1));
+                if sweep <= 1 << 15 {
+                    keep(one.0.max(two.0), one.1.min(two.1));
+                } else {
+                    keep(one.0, one.1);
+                    keep(two.0, two.1);
+                }
+            }
+            for (e, last) in ends.iter().zip(&mut last_end) {
+                line.add(chord(*e, w * w / 4, sy, last));
+            }
+            line.join();
+        }
+        // the pixels with a sample inside
+        let mut parts = Pieces::<24>::NONE;
+        for piece in lines.iter().flat_map(Pieces::iter) {
+            parts.add((((piece.0 + 1) >> 4).max(clip[0]), ((piece.1 - 2) >> 4).min(clip[2] - 1)));
+        }
+        parts.join();
+        for (from, to) in parts.iter() {
+            for from in (from..=to).step_by(RUN) {
+                let mut row = [0; RUN];
+                let row = &mut row[..(to + 1 - from).min(RUN as i32) as usize];
+                for piece in lines.iter().flat_map(Pieces::iter) {
+                    count_samples(row, from * 16, piece);
+                }
+                edge(t, (from, from + row.len() as i32), y, color, |x| level(row[(x - from) as usize].into(), s));
+            }
+        }
+    }
+}
+
+/// Adds to a row of pixels, which starts at `base`, the samples of a line of it
+/// between two places.
+fn count_samples(row: &mut [u8], base: i32, (from, to): (i32, i32)) {
+    let (from, to) = (((from - base + 1) >> 2).max(0), ((to - base - 2) >> 2).min(row.len() as i32 * 4 - 1));
+    if from > to {
+        return;
+    }
+    let (first, last) = ((from >> 2) as usize, (to >> 2) as usize);
+    if first == last {
+        row[first] += (to - from + 1) as u8;
+        return;
+    }
+    row[first] += 4 - (from & 3) as u8;
+    row[first + 1..last].iter_mut().for_each(|n| *n += 4);
+    row[last] += (to & 3) as u8 + 1;
+}
+
+/// Pieces of a line, each with its first and its last place.
+#[derive(Clone, Copy)]
+struct Pieces<const N: usize> {
+    all: [(i32, i32); N],
+    len: usize,
+}
+
+impl<const N: usize> Pieces<N> {
+    const NONE: Pieces<N> = Pieces { all: [EMPTY; N], len: 0 };
+
+    /// Keeps them in the order of their starts.
+    fn add(&mut self, piece: (i32, i32)) {
+        if piece.0 > piece.1 || self.len == N {
+            return;
+        }
+        let mut at = self.len;
+        while at > 0 && self.all[at - 1].0 > piece.0 {
+            self.all[at] = self.all[at - 1];
+            at -= 1;
+        }
+        self.all[at] = piece;
+        self.len += 1;
+    }
+
+    /// Those that touch become one.
+    fn join(&mut self) {
+        let mut n = 0;
+        for i in 0..self.len {
+            if n > 0 && self.all[i].0 <= self.all[n - 1].1 + 1 {
+                self.all[n - 1].1 = self.all[n - 1].1.max(self.all[i].1);
+            } else {
+                self.all[n] = self.all[i];
+                n += 1;
+            }
+        }
+        self.len = n;
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.all[..self.len].iter().copied()
+    }
+}
+
+/// The numbers `x` with `k * x <= limit` (or, when not `below`, `>=`): the first
+/// and the last.
+fn beside(k: i32, limit: i32, below: bool) -> (i32, i32) {
+    const FAR: i32 = 1 << 24;
+    let floor = |a: i32, b: i32| a.div_euclid(b);
+    let (left, right) = (|to: i32| (-FAR, to), |from: i32| (from, FAR));
+    match (k, below) {
+        (0, _) if (limit >= 0) == below || limit == 0 => (-FAR, FAR),
+        (0, _) => (FAR, -FAR),
+        (k, true) if k > 0 => left(floor(limit, k)),
+        (k, true) => right(-floor(limit, -k)),
+        (k, false) if k > 0 => right(-floor(-limit, k)),
+        (k, false) => left(floor(-limit, -k)),
+    }
 }
 
 /// Direction of a vector in 1/256 of a turn, clockwise from the top.
@@ -778,25 +1036,43 @@ fn multiples(k: i64, from: i64, to: i64) -> (i64, i64) {
     }
 }
 
-/// Most sides of a polygon.
-pub const SIDES: usize = 32;
+/// Most sides of a polygon: enough for the outline of a wave or of a shape made
+/// of curves, cut into short lines.
+pub const SIDES: usize = 256;
+
+/// Most sides of a small one, such as those of an icon, which asks for less room.
+const FEW: usize = 32;
 
 /// A filled polygon (even-odd rule) of at most [`SIDES`] sides; more are ignored.
 pub fn polygon16(t: &mut dyn Target, points: &[(i32, i32)], color: Rgb, s: Smoothing) {
     let points = &points[..points.len().min(SIDES)];
-    let Some(&last) = points.last() else { return };
     let clip = intersect(polygon_bounds(points), t.clip());
     if is_empty(clip) || t.polygon(points, color, s) {
         return;
     }
+    if points.len() <= FEW { polygon_rows::<FEW>(t, points, clip, color, s) } else { polygon_rows::<SIDES>(t, points, clip, color, s) }
+}
+
+fn polygon_rows<const N: usize>(t: &mut dyn Target, points: &[(i32, i32)], clip: Rect, color: Rgb, s: Smoothing) {
     // where each of the four lines of samples of a row enters and leaves
-    let mut cross = [[0; SIDES]; 4];
+    let mut cross = [[0; N]; 4];
+    // the sides that cross some line of the row: of many sides, few do
+    let mut near = [0u8; N];
     for y in clip[1]..clip[3] {
         let mut count = [0; 4];
+        let mut sides = 0;
+        let mut a = points[points.len() - 1].1;
+        for (i, b) in points.iter().enumerate() {
+            if a.min(b.1) <= y * 16 + 14 && a.max(b.1) > y * 16 + 2 {
+                near[sides] = i as u8;
+                sides += 1;
+            }
+            a = b.1;
+        }
         for ((cross, count), sy) in cross.iter_mut().zip(&mut count).zip([2, 6, 10, 14]) {
             let y = y * 16 + sy;
-            let mut a = last;
-            for &b in points {
+            for i in near[..sides].iter().map(|i| usize::from(*i)) {
+                let (a, b) = (points[if i == 0 { points.len() } else { i } - 1], points[i]);
                 if (a.1 > y) != (b.1 > y) {
                     let (down, across, height) = (y - a.1, b.0 - a.0, b.1 - a.1);
                     // a product of 32 bits divides much faster, and is enough up to
@@ -804,7 +1080,6 @@ pub fn polygon16(t: &mut dyn Target, points: &[(i32, i32)], color: Rgb, s: Smoot
                     cross[*count] = a.0 + down.checked_mul(across).map_or_else(|| (i64::from(down) * i64::from(across) / i64::from(height)) as i32, |p| p / height);
                     *count += 1;
                 }
-                a = b;
             }
             cross[..*count].sort_unstable();
         }
@@ -812,9 +1087,31 @@ pub fn polygon16(t: &mut dyn Target, points: &[(i32, i32)], color: Rgb, s: Smoot
         let Some((from, to)) = lines().map(|c| (c[0], c[c.len() - 1])).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) else { continue };
         // the pixels with some sample between the first and the last
         let (from, to) = (((from + 1) >> 4).max(clip[0]), (((to - 3) >> 4) + 1).min(clip[2]));
+        // of a row in several pieces, each adds to the pixels it is in: a wave has many
+        if count != [2; 4] {
+            for start in (from..to).step_by(RUN) {
+                let n = (to - start).min(RUN as i32);
+                let mut cover = [0; RUN];
+                for pair in lines().flat_map(|c| c.as_chunks::<2>().0) {
+                    // the first and the last pixel may have only some of the line, and those between have all of it
+                    let (first, last) = (((pair[0] - 15) >> 4) + 1 - start, ((pair[1] - 3) >> 4) - start);
+                    let of = |x: i32| (upto(pair[1] - 1 - (x + start) * 16) - upto(pair[0] - 1 - (x + start) * 16)) as u8;
+                    for (i, x) in [first, last].into_iter().enumerate() {
+                        if (0..n).contains(&x) && (i == 0 || first != last) {
+                            cover[x as usize] += of(x);
+                        }
+                    }
+                    if last > first + 1 {
+                        cover[(first + 1).clamp(0, n) as usize..last.clamp(0, n) as usize].iter_mut().for_each(|c| *c += 4);
+                    }
+                }
+                edge(t, (start, start + n), y, color, |x| level(cover[(x - start) as usize].into(), s));
+            }
+            continue;
+        }
         // those with all of them, when the row is one piece
         let (mut x0, mut x1) = (to, to);
-        if count == [2; 4] {
+        {
             let (enter, leave) = lines().fold((i32::MIN, i32::MAX), |(a, b), c| (a.max(c[0]), b.min(c[1])));
             let all = (((enter + 13) >> 4).max(from), (((leave - 15) >> 4) + 1).min(to));
             if all.0 < all.1 {

@@ -4,6 +4,8 @@
 //! 95 does not have are looked up at run time, and `None` where they are missing.
 
 use std::ffi::{CStr, c_void};
+use std::ptr::null;
+use std::sync::OnceLock;
 
 pub type Handle = isize;
 type HookProc = unsafe extern "system" fn(i32, usize, isize) -> isize;
@@ -121,7 +123,14 @@ struct MonitorInfo {
 unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> Handle;
     fn GetProcAddress(module: Handle, name: *const u8) -> *const c_void;
-    pub fn GetTickCount() -> u32;
+    fn GetTickCount() -> u32;
+    fn QueryPerformanceCounter(count: *mut i64) -> i32;
+    fn QueryPerformanceFrequency(each_second: *mut i64) -> i32;
+    fn LoadLibraryW(name: *const u16) -> Handle;
+    pub fn FreeLibrary(module: Handle) -> i32;
+    pub fn FreeLibraryAndExitThread(module: Handle, code: u32) -> !;
+    pub fn CreateThread(security: *mut c_void, stack: usize, run: unsafe extern "system" fn(*mut c_void) -> u32, data: *mut c_void, flags: u32, id: *mut u32) -> Handle;
+    pub fn CloseHandle(handle: Handle) -> i32;
     pub fn GetCurrentThreadId() -> u32;
     fn VirtualQuery(address: *const c_void, info: *mut MemoryInfo, size: usize) -> usize;
     fn GlobalSize(memory: Handle) -> usize;
@@ -145,11 +154,18 @@ unsafe extern "system" {
     pub fn CallNextHookEx(hook: Handle, code: i32, w: usize, l: isize) -> isize;
     pub fn GetParent(hwnd: Handle) -> Handle;
     pub fn GetWindowLongW(hwnd: Handle, what: i32) -> i32;
+    pub fn SetWindowLongW(hwnd: Handle, what: i32, value: i32) -> i32;
     pub fn IsChild(parent: Handle, hwnd: Handle) -> i32;
+    pub fn IsWindowVisible(hwnd: Handle) -> i32;
+    pub fn IsIconic(hwnd: Handle) -> i32;
     pub fn InvalidateRect(hwnd: Handle, rect: *const [i32; 4], erase: i32) -> i32;
     pub fn BeginPaint(hwnd: Handle, paint: *mut PaintStruct) -> Handle;
     pub fn EndPaint(hwnd: Handle, paint: *const PaintStruct) -> i32;
     pub fn GetClientRect(hwnd: Handle, rect: *mut [i32; 4]) -> i32;
+    pub fn GetUpdateRect(hwnd: Handle, rect: *mut [i32; 4], erase: i32) -> i32;
+    pub fn GetWindow(hwnd: Handle, which: u32) -> Handle;
+    pub fn GetWindowRect(hwnd: Handle, rect: *mut [i32; 4]) -> i32;
+    pub fn ScrollDC(dc: Handle, dx: i32, dy: i32, scroll: *const [i32; 4], clip: *const [i32; 4], region: Handle, update: *mut [i32; 4]) -> i32;
     pub fn SetWindowPos(hwnd: Handle, after: Handle, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
     pub fn ClientToScreen(hwnd: Handle, point: *mut [i32; 2]) -> i32;
     pub fn ScreenToClient(hwnd: Handle, point: *mut [i32; 2]) -> i32;
@@ -221,6 +237,53 @@ fn user<F: Copy>(name: &CStr) -> Option<F> {
     }
 }
 
+/// Milliseconds since some moment. `GetTickCount` moves in steps of 16, which
+/// is what a frame takes.
+pub fn now() -> u32 {
+    static EACH_SECOND: OnceLock<i64> = OnceLock::new();
+    // SAFETY: they write one number each.
+    unsafe {
+        let hz = *EACH_SECOND.get_or_init(|| {
+            let mut hz = 0;
+            if QueryPerformanceFrequency(&mut hz) == 0 { 0 } else { hz }
+        });
+        let mut count = 0;
+        if hz > 0 && QueryPerformanceCounter(&mut count) != 0 {
+            (count / hz * 1000 + count % hz * 1000 / hz) as u32
+        } else {
+            GetTickCount()
+        }
+    }
+}
+
+/// `DwmFlush`: waits until the display is composed. From Windows Vista on.
+pub fn dwm_flush() -> Option<unsafe extern "system" fn() -> i32> {
+    static FLUSH: OnceLock<Option<unsafe extern "system" fn() -> i32>> = OnceLock::new();
+    *FLUSH.get_or_init(|| {
+        // SAFETY: a library of the system, which stays loaded, and the
+        // published signature of the function.
+        unsafe {
+            // Windows 95 to XP do not have it
+            let module = LoadLibraryW(wide("dwmapi.dll").as_ptr());
+            let f = if module == 0 { null() } else { GetProcAddress(module, c"DwmFlush".as_ptr().cast()) };
+            (!f.is_null()).then(|| std::mem::transmute::<*const c_void, unsafe extern "system" fn() -> i32>(f))
+        }
+    })
+}
+
+/// Keeps the module this code is in loaded until [`FreeLibrary`].
+pub fn hold_module() -> Option<Handle> {
+    type Get = unsafe extern "system" fn(u32, *const c_void, *mut Handle) -> i32;
+    // SAFETY: the published signature; the address is of this module, and
+    // `GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS` takes it as such.
+    unsafe {
+        let f = GetProcAddress(GetModuleHandleW(wide("kernel32").as_ptr()), c"GetModuleHandleExW".as_ptr().cast());
+        let f = if f.is_null() { return None } else { std::mem::transmute::<*const c_void, Get>(f) };
+        let mut module = 0;
+        (f(4, hold_module as *const c_void, &mut module) != 0).then_some(module)
+    }
+}
+
 /// Dots per inch where a window is.
 pub fn dpi_of(hwnd: Handle) -> u32 {
     if hwnd != 0
@@ -285,13 +348,56 @@ pub fn work_area(hwnd: Handle) -> Option<[i32; 4]> {
     Some(work)
 }
 
+/// Pictures a second of the monitor a window is on; `None` when it is on none,
+/// or the system does not tell. A driver may say 0 or 1, for "its own".
+pub fn refresh_of(hwnd: Handle) -> Option<u32> {
+    /// `MONITORINFOEXW`.
+    #[repr(C)]
+    struct Named {
+        info: MonitorInfo,
+        device: [u16; 32],
+    }
+    /// `DEVMODEW`, with names only for what is used here.
+    #[repr(C)]
+    struct Mode {
+        device: [u16; 32],
+        versions: [u16; 2],
+        size: u16,
+        extra: u16,
+        fields: u32,
+        rest: [u32; 27],
+        frequency: u32,
+        last: [u32; 8],
+    }
+    const { assert!(size_of::<Mode>() == 220 && std::mem::offset_of!(Mode, frequency) == 184) };
+    type FromWindow = unsafe extern "system" fn(Handle, u32) -> Handle;
+    type Info = unsafe extern "system" fn(Handle, *mut Named) -> i32;
+    type Settings = unsafe extern "system" fn(*const u16, u32, *mut Mode) -> i32;
+    let from = user::<FromWindow>(c"MonitorFromWindow")?;
+    let info = user::<Info>(c"GetMonitorInfoW")?;
+    let settings = user::<Settings>(c"EnumDisplaySettingsW")?;
+    let mut named = Named { info: MonitorInfo { size: size_of::<Named>() as u32, monitor: [0; 4], work: [0; 4], flags: 0 }, device: [0; 32] };
+    let mut mode = Mode { device: [0; 32], versions: [0; 2], size: size_of::<Mode>() as u16, extra: 0, fields: 0, rest: [0; 27], frequency: 0, last: [0; 8] };
+    // SAFETY: 0 asks for no substitute; the structures say their sizes, and the
+    // name of the device ends in zero. The number is `ENUM_CURRENT_SETTINGS`.
+    unsafe {
+        let monitor = from(hwnd, 0);
+        (monitor != 0 && info(monitor, &mut named) != 0 && settings(named.device.as_ptr(), u32::MAX, &mut mode) != 0).then_some(mode.frequency)
+    }
+}
+
+/// The window that a control is in; 0 for one with a frame.
+pub fn parent_of(hwnd: Handle) -> Handle {
+    // the parent of a window that is not a child is its owner
+    // SAFETY: only asks; `GWL_STYLE` and `WS_CHILD`.
+    unsafe { if GetWindowLongW(hwnd, -16) & 0x4000_0000 != 0 { GetParent(hwnd) } else { 0 } }
+}
+
 /// The window with a frame that a control is in.
 pub fn root_of(hwnd: Handle) -> Handle {
     let mut at = hwnd;
     loop {
-        // the parent of a window that is not a child is its owner
-        // SAFETY: only asks; `GWL_STYLE` and `WS_CHILD`.
-        let parent = unsafe { if GetWindowLongW(at, -16) & 0x4000_0000 != 0 { GetParent(at) } else { 0 } };
+        let parent = parent_of(at);
         if parent == 0 {
             return at;
         }
@@ -306,7 +412,7 @@ pub fn update_layered() -> Option<UpdateLayered> {
     user(c"UpdateLayeredWindow")
 }
 
-/// The user asked for less motion.
+/// The user wants things to move.
 pub fn motion() -> bool {
     let mut on = 1i32;
     // SAFETY: `SPI_GETCLIENTAREAANIMATION` writes one BOOL; a system without it

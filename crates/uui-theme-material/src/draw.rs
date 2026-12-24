@@ -1,13 +1,20 @@
-// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: MPL-2.0 AND Apache-2.0
+//
+// The check mark that is drawn along its line and turns into a dash (`Material::mark`) is ported from androidx/androidx (commit 3dba9d2e,
+// compose/material3: Checkbox.kt), written again in whole numbers and with the points of our own mark. The licence is in ../ORIGEM.md.
+// Copyright 2021 The Android Open Source Project.
 
 //! Drawing helpers of the theme: layers, outlines, focus rings and the few
 //! glyphs (our own lines), all inside the rectangle given.
 
+use alloc::vec::Vec;
+
 use uui_scene::shape::{Brush, Corners, Smoothing, blend_round, fill_round, inset, intersect, isqrt, line16, stroke_round};
 use uui_scene::{Mask, MaskDepth, mid};
-use uui_theme::{Rect, Rgb, State, Target};
+use uui_theme::{Moving, ONE, Rect, Rgb, State, Target, between, quarter_turn};
 
 use crate::Material;
+use crate::motion::ring_width;
 use crate::tokens::T;
 
 /// A small mark drawn with lines.
@@ -47,6 +54,15 @@ const LEVELS: [(i32, Cast, Cast); 5] = [
 const KEY: i32 = 77;
 const AMBIENT: i32 = 38;
 
+/// The height of a surface: that of a token, or on its way from one to another.
+#[derive(Clone, Copy)]
+pub(crate) struct Height {
+    pub from: i32,
+    pub to: i32,
+    /// How far it is.
+    pub share: i32,
+}
+
 fn level(height: i32) -> Option<&'static (i32, Cast, Cast)> {
     (height > 0).then(|| LEVELS.iter().find(|l| l.0 >= height).unwrap_or(&LEVELS[4]))
 }
@@ -55,6 +71,9 @@ fn level(height: i32) -> Option<&'static (i32, Cast, Cast)> {
 pub(crate) fn reach(height: i32) -> i32 {
     level(height).map_or(0, |(_, _, a)| a.down + a.blur + a.spread)
 }
+
+/// Columns of a shadow beside the core of its surface that need no memory of their own.
+const SIDE: usize = 192;
 
 /// A blurred rounded rectangle, in 1/16 of a pixel.
 struct Soft {
@@ -66,11 +85,10 @@ struct Soft {
 }
 
 impl Soft {
-    fn new(r: Rect, radius: i32, cast: &Cast, alpha: i32, dp: impl Fn(i32) -> i32) -> Soft {
-        let (down, spread) = (dp(cast.down), dp(cast.spread));
+    fn new(r: Rect, radius: i32, [down, blur, spread, alpha]: [i32; 4]) -> Soft {
         // the radius grows as much as the rectangle, so the core does not change
-        let core = inset([r[0], r[1] + down, r[2], r[3] + down], radius);
-        Soft { core: core.map(|v| v * 16), radius: (radius + spread) * 16, blur: dp(cast.blur) * 16, alpha }
+        let core = inset(r, radius).map(|v| v * 16);
+        Soft { core: [core[0], core[1] + down, core[2], core[3] + down], radius: radius * 16 + spread, blur, alpha }
     }
 
     /// Signed distances from the middle of a pixel to the core.
@@ -79,13 +97,45 @@ impl Soft {
         (from - at).max(at - to)
     }
 
-    fn at(&self, dx: i32, dy: i32) -> i32 {
-        let out = if dx <= 0 || dy <= 0 { dx.max(dy) } else { isqrt((dx * dx + dy * dy) as u32) as i32 };
+    /// The opacity `dx` beside the core, for columns taken from there out: `last` is the distance of the one before.
+    fn beside(&self, dx: i32, dy: i32, last: &mut i32) -> i32 {
+        if dy <= 0 {
+            return self.shade(dx);
+        }
+        let square = dx * dx + dy * dy;
+        if *last == 0 {
+            *last = isqrt(square as u32) as i32;
+        }
+        // a few steps cost less than a root
+        while (*last + 1) * (*last + 1) <= square {
+            *last += 1;
+        }
+        self.shade(*last)
+    }
+
+    /// The opacity at a distance from the core.
+    fn shade(&self, out: i32) -> i32 {
         // half at the border, nothing at `blur` from it, along a smooth step
         let left = (self.radius + self.blur - out).clamp(0, 2 * self.blur);
         let s = left * 256 / (2 * self.blur).max(1);
         self.alpha * (s * s / 256 * (768 - 2 * s) / 256) / 256
     }
+}
+
+/// How light a colour is, up to 65025: the relative luminance of WCAG 2, with 7/10 of a square and 3/10 of a cube in place of its curve.
+pub(crate) fn light(c: Rgb) -> u32 {
+    let part = |shift: u32| {
+        let v = c >> shift & 0xFF;
+        v * v * (7 * 255 + 3 * v) / 2550
+    };
+    (2126 * part(16) + 7152 * part(8) + 722 * part(0)) / 10_000
+}
+
+/// The contrast of two colours, as WCAG 2 says, in thousandths.
+pub(crate) fn contrast(a: Rgb, b: Rgb) -> u32 {
+    const FLARE: u32 = 3251;
+    let (a, b) = (light(a) + FLARE, light(b) + FLARE);
+    a.max(b) * 1000 / a.min(b)
 }
 
 impl Material {
@@ -106,10 +156,26 @@ impl Material {
         blend_round(t, r, shape, self.rgb(T::SysOnSurface), self.alpha(share), self.smoothing());
     }
 
-    /// The focus ring, outside a control or inside an item that touches its neighbours.
-    pub(crate) fn focus(&self, t: &mut dyn Target, r: Rect, shape: Corners, s: State, inside: bool) {
+    /// Paints with an opacity, as one thing.
+    pub(crate) fn faded(&self, t: &mut dyn Target, r: Rect, alpha: u8, paint: impl FnOnce(&mut dyn Target)) {
+        if alpha == 255 {
+            paint(t);
+        } else if alpha > 0 {
+            if t.begin_group(r) {
+                paint(t);
+                t.end_group(alpha);
+            } else if alpha > 127 {
+                paint(t);
+            }
+        }
+    }
+
+    /// The focus ring, outside a control or inside an item that touches its neighbours. It grows from its inner side.
+    pub(crate) fn focus(&self, t: &mut dyn Target, r: Rect, shape: Corners, m: &Moving<'_>, inside: bool) {
+        let s = m.state();
         if s.has(State::FOCUSED) && !s.has(State::DISABLED) {
-            let width = self.px(T::FocusThickness);
+            let whole = self.px(T::FocusThickness);
+            let width = ring_width(whole, m.fade.shape(State::FOCUSED));
             let out = self.px(if inside { T::FocusInner } else { T::FocusOuter }) + width;
             self.stroke(t, inset(r, -out), shape.inner(-out), width, self.rgb(T::SysSecondary));
         }
@@ -117,57 +183,86 @@ impl Material {
 
     /// The two shadows of a surface at the height of a token, in one blend for each pixel. What the surface covers
     /// is not painted.
-    pub(crate) fn elevate(&self, t: &mut dyn Target, r: Rect, radius: i32, height: T) {
-        let Some((_, key, ambient)) = level(self.number(height)).filter(|_| self.number(T::UShadow) != 0) else { return };
+    pub(crate) fn elevate(&self, t: &mut dyn Target, r: Rect, radius: i32, height: Height) {
+        let ends = [level(height.from), level(height.to)];
+        if self.number(T::UShadow) == 0 || ends.iter().all(Option::is_none) {
+            return;
+        }
         let radius = radius.min((r[2] - r[0]).min(r[3] - r[1]) / 2);
-        let soft = [(key, KEY), (ambient, AMBIENT)].map(|(cast, alpha)| Soft::new(r, radius, cast, alpha, |v| self.dp(v)));
-        let far = self.dp(ambient.down) + self.dp(ambient.blur) + self.dp(ambient.spread);
+        // each number of a shadow between those of the two levels, in 1/16 of a pixel; at no height it is under the surface
+        let cast = |ambient: bool, whole: i32| {
+            let [a, b] = ends.map(|l| l.map_or([0; 4], |(_, k, a)| {
+                let c = if ambient { a } else { k };
+                [self.dp(c.down) * 16, self.dp(c.blur) * 16, self.dp(c.spread) * 16, whole]
+            }));
+            core::array::from_fn(|i| between(a[i], b[i], height.share))
+        };
+        let (key, ambient): ([i32; 4], [i32; 4]) = (cast(false, KEY), cast(true, AMBIENT));
+        let soft = [Soft::new(r, radius, key), Soft::new(r, radius, ambient)];
+        let far = (ambient[0] + ambient[1] + ambient[2] + 15) >> 4;
         let clip = intersect(inset(r, -far), t.clip());
         let color = self.rgb(T::SysShadow);
+        // both shadows have the sides of the core of the surface, so a row is the same from its two ends, and the rows beside the core
+        // are all the same
+        let n = (radius + far).max(0) as usize;
+        let (left, right) = (r[0] + radius, r[2] - radius);
+        let (mut small, mut large) = ([[0; SIDE]; 2], Vec::new());
+        let (side, turned) = if n <= SIDE {
+            let [side, turned] = &mut small;
+            (&mut side[..n], &mut turned[..n])
+        } else {
+            large.resize(2 * n, 0);
+            large.split_at_mut(n)
+        };
+        let mut known = None;
         for y in clip[1]..clip[3] {
             let dy = [0, 1].map(|i| Soft::away(soft[i].core[1], soft[i].core[3], y));
-            let at = |x: i32| {
-                let [a, b] = [0, 1].map(|i| soft[i].at(Soft::away(soft[i].core[0], soft[i].core[2], x), dy[i]));
-                (a + b - a * b / 255) as u8
-            };
-            // what the surface hides: all of a row, but for its corners
-            let hidden = if y < r[1] || y >= r[3] {
-                (r[0], r[0])
-            } else if y < r[1] + radius || y >= r[3] - radius {
-                (r[0] + radius, r[2] - radius)
-            } else {
-                (r[0], r[2])
-            };
-            // straight above and below, the shadow does not change along the row
-            let flat = if dy[0] >= 0 && dy[1] >= 0 { (r[0] + radius, r[2] - radius) } else { (0, 0) };
-            let same = at(flat.0);
-            for (from, to) in [(clip[0], hidden.0.min(clip[2])), (hidden.1.max(clip[0]), clip[2])] {
-                let mut x = from;
-                while x < to {
-                    let mut row = [0; 64];
-                    let n = (to - x).min(64) as usize;
-                    for (px, a) in (x..).zip(&mut row[..n]) {
-                        *a = if px >= flat.0 && px < flat.1 { same } else { at(px) };
-                    }
-                    if row[..n].iter().any(|a| *a != 0) {
-                        t.mask(x, y, &Mask { width: n as i32, height: 1, stride: n, depth: MaskDepth::A8, bits: &row[..n] }, color);
-                    }
-                    x += n as i32;
+            let both = |[a, b]: [i32; 2]| (a + b - a * b / 255) as u8;
+            if known != Some(dy.map(|d| d.max(0))) {
+                known = Some(dy.map(|d| d.max(0)));
+                let mut last = [0; 2];
+                for (i, a) in side.iter_mut().enumerate() {
+                    *a = both([0, 1].map(|k| soft[k].beside(i as i32 * 16 + 8, dy[k], &mut last[k])));
                 }
+                turned.copy_from_slice(side);
+                turned.reverse();
+            }
+            // what the surface hides: all of a row, but for its corners
+            let from = if y < r[1] + radius || y >= r[3] - radius { 0 } else { radius as usize };
+            for (x, cover) in [(left - n as i32, &turned[..n - from]), (right + from as i32, &side[from..])] {
+                if !cover.is_empty() {
+                    t.mask(x, y, &Mask { width: cover.len() as i32, height: 1, stride: cover.len(), depth: MaskDepth::A8, bits: cover }, color);
+                }
+            }
+            if y < r[1] || y >= r[3] {
+                // straight above and below, the shadow does not change along the row
+                t.veil([left, y, right, y + 1], color, both([0, 1].map(|k| soft[k].shade(dy[k]))));
             }
         }
     }
 
+    /// The height that a token says.
+    pub(crate) fn height(&self, token: T) -> Height {
+        let v = self.number(token);
+        Height { from: v, to: v, share: ONE }
+    }
+
+    /// The height of a surface that rises under the pointer.
+    pub(crate) fn lifted(&self, rest: T, hot: T, m: &Moving<'_>) -> Height {
+        Height { from: self.number(rest), to: self.number(hot), share: m.fade.shape(State::HOT) }
+    }
+
     /// A raised surface: with shadows off, a line tells it from what is behind.
     pub(crate) fn surface(&self, t: &mut dyn Target, r: Rect, radius: i32, color: Rgb, height: T) {
+        let height = self.height(height);
         self.elevate(t, r, radius, height);
         self.fill(t, r, Corners::all(radius), color);
         self.edge_of(t, r, radius, height);
     }
 
     /// That line.
-    pub(crate) fn edge_of(&self, t: &mut dyn Target, r: Rect, radius: i32, height: T) {
-        if self.number(T::UShadow) == 0 && self.number(height) > 0 {
+    pub(crate) fn edge_of(&self, t: &mut dyn Target, r: Rect, radius: i32, height: Height) {
+        if self.number(T::UShadow) == 0 && height.to > 0 {
             self.stroke(t, r, Corners::all(radius), self.px(T::DividerLine), self.rgb(T::DividerColor));
         }
     }
@@ -186,6 +281,49 @@ impl Material {
     pub(crate) fn line(&self, t: &mut dyn Target, r: Rect, width: T, color: T) {
         let y = mid(r[1], r[3], self.px(width));
         t.fill([r[0], y, r[2], y + self.px(width)], self.rgb(color));
+    }
+
+    /// The mark of a check box, drawn from its start up to a share of its length. `dash` is how far it is from a check to a dash.
+    pub(crate) fn mark(&self, t: &mut dyn Target, r: Rect, size: i32, color: Rgb, dash: i32, share: i32) {
+        let size = size.min(r[2] - r[0]).min(r[3] - r[1]);
+        let (ox, oy) = ((r[0] + r[2]) * 8 - size * 8, (r[1] + r[3]) * 8 - size * 8);
+        let p = |a: (i32, i32), b: (i32, i32)| (ox + between(a.0 * size, b.0 * size, dash), oy + between(a.1 * size, b.1 * size, dash));
+        let points = [p((3, 8), (3, 8)), p((6, 12), (8, 8)), p((13, 4), (13, 8))];
+        let long = |a: (i32, i32), b: (i32, i32)| isqrt(((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)) as u32) as i32;
+        let (first, second) = (long(points[0], points[1]), long(points[1], points[2]));
+        let mut left = uui_theme::part_of(first + second, share.clamp(0, ONE));
+        let width = (size * 16 / 11).max(18);
+        // a dash is one line, with nothing darker where two would meet
+        let (points, lengths) = if dash >= ONE { ([points[0], points[2], points[2]], [first + second, 0]) } else { (points, [first, second]) };
+        for (pair, length) in points.windows(2).zip(lengths) {
+            if left > 0 {
+                let at = |a: i32, b: i32| a + (b - a) * left.min(length) / length.max(1);
+                line16(t, pair[0], (at(pair[0].0, pair[1].0), at(pair[0].1, pair[1].1)), width, color, self.smoothing());
+            }
+            left -= length;
+        }
+    }
+
+    /// An arrow that turns: `turned` is how far it is from `from`, clockwise; [`ONE`] is a quarter of a turn.
+    pub(crate) fn arrow(&self, t: &mut dyn Target, from: Glyph, r: Rect, size: i32, color: Rgb, turned: i32) {
+        let size = size.min(r[2] - r[0]).min(r[3] - r[1]);
+        // from the middle of the box of 16 units, in 1/16 of a pixel
+        let mut points = match from {
+            Glyph::Right => [(-2, -4), (2, 0), (-2, 4)],
+            _ => [(-4, -2), (0, 2), (4, -2)],
+        }
+        .map(|(x, y)| (x * size, y * size));
+        let mut left = turned;
+        while left > 0 {
+            points = points.map(|p| quarter_turn(p, left));
+            left -= ONE;
+        }
+        let (cx, cy) = Material::middle(r);
+        let points = points.map(|(x, y)| (cx + x, cy + y));
+        let width = (size * 16 / 11).max(18);
+        for pair in points.windows(2) {
+            line16(t, pair[0], pair[1], width, color, self.smoothing());
+        }
     }
 
     /// A glyph in a square of `size` pixels in the middle of `r`.

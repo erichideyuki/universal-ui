@@ -8,11 +8,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use uui_core::{Access, AccessAction, AccessNode, Button, Checked, Cursor, Key, Live, Mods, NodeId, Popup, Rect, Role, Scale, TextRole, Value};
+use uui_core::{Access, AccessAction, AccessNode, Button, Checked, Cursor, Key, Live, Micros, Mods, NodeId, Pacer, Popup, Rect, Role, Scale, Slide, TextRole, Value};
 
 use uui_render_soft::{Bands, Rgba};
 
-use crate::{Choice, EXAMPLES, Stage, THEMES, meanings};
+use crate::{Choice, EXAMPLES, Screen, Stage, THEMES, meanings};
 
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "page")]
@@ -20,11 +20,36 @@ unsafe extern "C" {
     /// Puts a strip of pixels, in the order of a canvas, on the canvas of the
     /// stage that is painting.
     fn put(pixels: *const Rgba, x: i32, y: i32, width: i32, height: i32);
+
+    /// Moves a rectangle of the same canvas; false when the page would rather
+    /// have it painted.
+    fn slide(x: i32, y: i32, width: i32, height: i32, dx: i32, dy: i32) -> bool;
 }
 
 /// Outside the web nothing is shown.
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn put(_: *const Rgba, _: i32, _: i32, _: i32, _: i32) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn slide(_: i32, _: i32, _: i32, _: i32, _: i32, _: i32) -> bool {
+    false
+}
+
+/// The canvas of the stage that is painting: the only one that keeps the image.
+struct Canvas;
+
+impl Screen<Rgba> for Canvas {
+    fn slide(&mut self, s: &Slide) -> bool {
+        let r = s.from();
+        // SAFETY: only numbers go to the page.
+        unsafe { slide(r[0], r[1], r[2] - r[0], r[3] - r[1], s.dx, s.dy) }
+    }
+
+    fn put(&mut self, r: Rect, pixels: &[Rgba], _: usize) {
+        // SAFETY: the page only reads the pixels of the strip, before it returns.
+        unsafe { put(pixels.as_ptr(), r[0], r[1], r[2] - r[0], r[3] - r[1]) }
+    }
+}
 
 #[derive(Default)]
 struct Page {
@@ -39,6 +64,14 @@ struct Page {
     numbers: HashMap<(usize, NodeId), u32>,
     number: u32,
     caret: [i32; 2],
+    /// When what moves is painted: all the examples of the page share the time
+    /// there is.
+    pacer: Pacer<usize>,
+}
+
+/// The clock of the page, `performance.now()`, as the engine has it.
+fn micros(milliseconds: f64) -> Micros {
+    (milliseconds * 1000.0) as Micros
 }
 
 thread_local! {
@@ -208,6 +241,7 @@ pub extern "C" fn uui_open(example: usize, width: i32, height: i32) -> usize {
 pub extern "C" fn uui_close(id: usize) {
     page(|p| {
         p.stages[id] = None;
+        p.pacer.gone(id);
         p.numbers.retain(|(stage, _), _| *stage != id);
     });
 }
@@ -227,11 +261,48 @@ pub extern "C" fn uui_resize(id: usize, width: i32, height: i32) {
 /// Advances the clock; true when the stage has to be painted.
 #[unsafe(no_mangle)]
 pub extern "C" fn uui_tick(id: usize, milliseconds: u32, motion: bool) -> bool {
+    let slow = page(|p| p.pacer.is_slow(micros(milliseconds.into())));
     stage(id, |s| {
-        s.ui.env.motion = motion;
+        s.ui.set_system_motion(motion);
+        s.ui.hurry(slow);
         s.ui.tick(milliseconds);
     });
     stage(id, |s| s.ui.needs_paint())
+}
+
+/// Tells that a stage has something to paint or not, and whether anybody sees it.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_moves(id: usize, on: bool, seen: bool) {
+    page(|p| {
+        p.pacer.moves(id, on);
+        p.pacer.hidden(id, !seen);
+    });
+}
+
+/// Whether the page has to ask the browser for its next picture
+/// (`requestAnimationFrame`), and then call [`uui_picture`]. True once for each.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_request(now: f64) -> bool {
+    page(|p| p.pacer.request(micros(now))).is_some()
+}
+
+/// The browser goes to its next picture. When it is true, the page paints each
+/// stage of [`uui_next`] and then calls [`uui_end`].
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_picture(now: f64) -> bool {
+    page(|p| p.pacer.picture(micros(now)))
+}
+
+/// The next stage to paint, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_next() -> i32 {
+    page(|p| p.pacer.next_window()).map_or(-1, |id| id as i32)
+}
+
+/// All of the picture is painted.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_end(now: f64) {
+    page(|p| p.pacer.end(micros(now)));
 }
 
 /// Milliseconds until the next tick that matters, or -1.
@@ -240,17 +311,19 @@ pub extern "C" fn uui_wake(id: usize) -> i32 {
     stage(id, |s| Some(s.ui.next_wake().map_or(-1, |t| t.wrapping_sub(s.ui.env.clock).cast_signed().max(0)))).unwrap_or(-1)
 }
 
-/// Paints what changed in a stage: `put` of the page gets each strip. The canvas
-/// is the only one that keeps the image.
+/// The canvas of a stage lost its image: all of it is painted again.
+#[unsafe(no_mangle)]
+pub extern "C" fn uui_repaint(id: usize) {
+    stage(id, |s| s.ui.relayout());
+}
+
+/// Paints what changed in a stage: `slide` of the page moves what scrolled, and then
+/// `put` gets each strip.
 #[unsafe(no_mangle)]
 pub extern "C" fn uui_paint(id: usize) {
     page(|p| {
         if let Some(Some(s)) = p.stages.get_mut(id) {
-            s.paint(&mut p.bands, |r, pixels, _| {
-                // SAFETY: the page only reads the pixels of the strip, before it
-                // returns.
-                unsafe { put(pixels.as_ptr(), r[0], r[1], r[2] - r[0], r[3] - r[1]) }
-            });
+            s.paint(&mut p.bands, &mut Canvas);
         }
     });
 }
