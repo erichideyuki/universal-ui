@@ -49,6 +49,9 @@ pub(crate) struct Still {
     by: (i32, i32),
     clip: Rect,
     scale: Scale,
+    /// The window it stands for is turned over, left for right: what is upright in it is drawn in
+    /// another place.
+    pub mirrored: bool,
     /// Where something is drawn that is not even.
     pub things: Vec<Rect>,
     /// Where an even rectangle would show in another place, for its edges are in the area.
@@ -60,7 +63,7 @@ pub(crate) struct Still {
 impl Still {
     /// The lists are empty, and only lend their memory.
     pub fn new(area: Rect, by: (i32, i32), scale: Scale, [things, edges]: [Vec<Rect>; 2]) -> Still {
-        Still { area, by, clip: area, scale, things, edges, covered: false }
+        Still { area, by, clip: area, scale, mirrored: false, things, edges, covered: false }
     }
 
     /// Something stands in `r`, whatever it is.
@@ -147,6 +150,14 @@ impl Target for Still {
         self.thing([x, y, x + mask.width, y + mask.height]);
     }
 
+    fn mask_back(&mut self, x: i32, y: i32, mask: &Mask<'_>, _: Rgb) {
+        self.thing([x, y, x + mask.width, y + mask.height]);
+    }
+
+    fn mirrored(&self) -> bool {
+        self.mirrored
+    }
+
     fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
         self.thing([x, y, x + image.width, y + image.height]);
     }
@@ -187,5 +198,111 @@ impl Target for Still {
     fn polygon(&mut self, points: &[(i32, i32)], _: Rgb, _: Smoothing) -> bool {
         self.thing(polygon_bounds(points));
         true
+    }
+}
+
+/// Finds what a component covers, with no pixels: the largest rectangle it fills with something opaque.
+pub(crate) struct Cover {
+    clip: Rect,
+    all: Rect,
+    scale: Scale,
+    /// Groups that are open: they may be shown with less opacity.
+    groups: u32,
+    pub covered: Rect,
+}
+
+impl Cover {
+    pub fn new(all: Rect, scale: Scale) -> Cover {
+        Cover { clip: all, all, scale, groups: 0, covered: [0; 4] }
+    }
+}
+
+impl Target for Cover {
+    fn bounds(&self) -> Rect {
+        self.all
+    }
+
+    fn scale(&self) -> Scale {
+        self.scale
+    }
+
+    fn clip(&self) -> Rect {
+        self.clip
+    }
+
+    fn set_clip(&mut self, clip: Rect) {
+        self.clip = intersect(clip, self.all);
+    }
+
+    fn fill(&mut self, r: Rect, _: Rgb) {
+        let r = intersect(r, self.clip);
+        if self.groups == 0 && area_of(r) > area_of(self.covered) {
+            self.covered = r;
+        }
+    }
+
+    fn pattern(&mut self, _: Rect, _: &Pattern8, _: (i32, i32), _: Rgb, _: Option<Rgb>) {}
+
+    fn invert(&mut self, _: Rect) {}
+
+    fn mask(&mut self, _: i32, _: i32, _: &Mask<'_>, _: Rgb) {}
+
+    fn mask_back(&mut self, _: i32, _: i32, _: &Mask<'_>, _: Rgb) {}
+
+    fn image(&mut self, _: i32, _: i32, _: &Image<'_>) {}
+
+    fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, _: Axis) {
+        // `Paint::in_clips` tells with one of no colour what the clips leave out
+        if (from, to) == (0, 0) && !is_empty(intersect(r, self.covered)) {
+            self.covered = [0; 4];
+        }
+    }
+
+    fn veil(&mut self, r: Rect, color: Rgb, alpha: u8) {
+        if alpha == 255 {
+            self.fill(r, color);
+        }
+    }
+
+    fn shape(&mut self, shape: &Shape) -> bool {
+        if let Shape::Fill(r, corners, Brush::Solid(color), _) | Shape::Blend(r, corners, color, 255, _) = *shape {
+            // the rows without corners
+            let [tl, tr, br, bl] = corners.squares(r);
+            self.fill([r[0], tl[3].max(tr[3]), r[2], br[1].min(bl[1])], color);
+        }
+        true
+    }
+
+    fn polygon(&mut self, _: &[(i32, i32)], _: Rgb, _: Smoothing) -> bool {
+        true
+    }
+
+    fn begin_group(&mut self, _: Rect) -> bool {
+        self.groups += 1;
+        true
+    }
+
+    fn end_group(&mut self, _: u8) {
+        self.groups -= 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uui_scene::{MaskDepth, upright};
+
+    /// What is upright in a mirrored window is noted where it is drawn: at the other side of its place.
+    #[test]
+    fn what_is_upright_is_noted_where_it_goes() {
+        let noted = |mirrored| {
+            let mut still = Still::new([0, 0, 100, 100], (0, 4), Scale::ONE, [Vec::new(), Vec::new()]);
+            still.mirrored = mirrored;
+            let glyph = Mask { width: 6, height: 2, stride: 1, depth: MaskDepth::A1, bits: &[0xFC, 0x80] };
+            upright(&mut still, [10, 10, 50, 20], |t| t.mask(12, 11, &glyph, 1));
+            still.things
+        };
+        assert_eq!(noted(false), [[12, 11, 18, 13]]);
+        assert_eq!(noted(true), [[42, 11, 48, 13]]);
     }
 }

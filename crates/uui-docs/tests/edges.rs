@@ -3,7 +3,7 @@
 //! What a random walk over many trees found at the edges: components with less room than they want, a part wider than what
 //! shows of it, and a layer that closes while it is pressed. A paint of what changed gives the image of a whole one.
 
-use uui_controls::{Button as Command, Icon, Switch};
+use uui_controls::{Button as Command, Icon, ListItem, Switch};
 use uui_core::{Button, ColorRole, Env, Flex, Key, Mods, NodeId, Rect, Scale, Scroll, Slide, Style, Ui};
 use uui_docs::{Choice, THEMES, make};
 use uui_lists::{Column, List, Table, Tree, TreeNode};
@@ -149,15 +149,22 @@ fn what_is_under_the_pointer_lights_up_when_the_layer_that_was_held_closes() {
 #[test]
 fn what_is_narrower_than_its_icons_scrolls_as_a_whole_paint() {
     let mut wrong = Vec::new();
-    for sort in 0..3 {
+    for sort in 0..5 {
         for (id, _) in themes() {
-            for width in [30, 60, 100, 143] {
+            for width in [30, 60, 100, 143, 200] {
                 for scale in [Scale::ONE, Scale::ratio(3, 2), Scale::ratio(3, 1)] {
                     let mut w = Window::new(theme(id), scale, (width, 200), Flex::column(), |ui, root| {
                         let group = |i: u32| TaskGroup::new("Tasks", (0..5).map(|k| TaskItem::new(i * 10 + k, "Do").icon(Icon::Folder)).collect());
                         let node = match sort {
                             0 => ui.add(root, TaskPane::new("Tasks", (0..4).map(group).collect())),
                             1 => ui.add(root, SideBar::new("Places", (0..20).map(|i| NavItem::new(Icon::Folder, &format!("Place {i}"))).collect()).expanded()),
+                            2 => ui.add(root, List::new((0..40).map(|i| ListItem::new(&format!("Place {i}")).icon(Icon::Folder)))),
+                            3 => {
+                                // each one in the other
+                                let node = |i: u32| TreeNode::new(i, "Place").icon(Icon::Folder).expanded(true);
+                                let one = (0..30).rev().fold(node(30), |inner, i| node(i).child(inner));
+                                ui.add(root, Tree::new((31..50).map(node).chain([one]).chain((50..70).map(node)).collect()))
+                            }
                             _ => {
                                 let scroll = ui.add(root, Scroll::new());
                                 let all = ui.add(scroll, Flex::column().gap(8));
@@ -170,7 +177,7 @@ fn what_is_narrower_than_its_icons_scrolls_as_a_whole_paint() {
                     w.ui.set_system_motion(false);
                     w.ui.tick(100);
                     w.paint();
-                    for dy in [1, 24, -7] {
+                    for dy in [1, 24, -7, 200, 30, 48, 48] {
                         w.ui.wheel(5, 100, dy);
                         let n = w.wrong();
                         if n > 0 {

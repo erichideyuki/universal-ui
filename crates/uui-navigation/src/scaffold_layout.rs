@@ -384,7 +384,7 @@ pub struct Bar {
     pub span: usize,
     /// Where the content goes, clear of the window buttons (A4).
     pub rect: Rect,
-    /// Padding on the left and on the right (A11).
+    /// Padding at the start and at the end (A11).
     pub pad: [i32; 2],
     /// The background: the whole column, also under the window buttons.
     pub back: Rect,
@@ -428,7 +428,7 @@ pub struct Layout {
     pub app_top: i32,
     /// Height of the first row, the one of the window buttons.
     pub h0: i32,
-    /// What the window buttons take on the left and on the right of it.
+    /// What the window buttons take at the start and at the end of it.
     pub caption: (i32, i32),
     /// Panes shown.
     pub panes: Vec<Pane>,

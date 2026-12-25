@@ -9,6 +9,7 @@ publish = false
 description = "Element tree of universal-ui: layout, focus, input, accessibility and painting of components"
 
 [dependencies]
+uui-bidi = { path = "../uui-bidi" }
 uui-scene = { path = "../uui-scene" }
 uui-theme = { path = "../uui-theme" }
 uui-text = { path = "../uui-text" }
@@ -16,3 +17,5 @@ uui-text = { path = "../uui-text" }
 [dev-dependencies]
 uui-render-soft = { path = "../uui-render-soft" }
 uui-testkit = { path = "../uui-testkit" }
+uui-text = { path = "../uui-text" }
+uui-text-web = { path = "../uui-text-web" }

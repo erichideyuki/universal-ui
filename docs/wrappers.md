@@ -234,7 +234,7 @@ reviewed by Eric.
 |---|---|
 | surface | a window of the host (HWND) that gives us its messages. A buffer, for WPF, Qt or Flutter, does not exist yet |
 | input | comes with the messages; calls of its own only for Tab |
-| environment | theme, dark, accent, tokens, scale, background, margin, active window |
+| environment | theme, dark, accent, tokens, scale, background, margin, active window, direction (`UUI_SURFACE_DIRECTION`, since version 1.1: left to right, right to left, or as the window says with `WS_EX_LAYOUTRTL`, the default; WinForms has no property for it yet) |
 | accessibility | UI Automation and MSAA, by the messages of the window. A neutral tree for other systems does not exist yet |
 | IME | the composition window goes to the caret; the text being composed is not drawn in the field |
 

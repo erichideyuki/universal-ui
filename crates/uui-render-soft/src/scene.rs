@@ -5,7 +5,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use uui_scene::shape::{Shape, Smoothing, intersect, is_empty, polygon_bounds, polygon16};
+use uui_scene::shape::{Brush, Shape, Smoothing, intersect, is_empty, polygon_bounds, polygon16, sides_of};
 use uui_scene::{Axis, Image, ImageAlpha, Mask, MaskDepth, Pattern8, Rect, Rgb, Target};
 
 use crate::pixel::Pixel;
@@ -202,6 +202,14 @@ impl Scene {
         *place
     }
 
+    /// Keeps a shape as one item.
+    fn keep_shape(&mut self, shape: &Shape) {
+        self.add(shape.bounds(), false, Kind::Shape, 0, |s, _| {
+            s.shapes.push(*shape);
+            (s.shapes.len() as u32 - 1, 0, 0)
+        });
+    }
+
     /// Paints it on strips of `rows` rows, which `strip` gives one after the
     /// other.
     pub fn paint<P: Pixel>(&mut self, rows: i32, mut strip: impl FnMut(Rect, &mut dyn FnMut(&mut Pixels<'_, P>))) {
@@ -245,8 +253,17 @@ impl Scene {
         // nothing is seen below a fill of the whole strip
         let hides = |p: &Prim| matches!(p.kind, Kind::Fill | Kind::Gradient) && p.bit == 0 && intersect(large(p.r), strip) == strip;
         let start = live.iter().rposition(|p| hides(&self.prims[*p as usize])).unwrap_or(0);
-        for p in &live[start..] {
-            self.prim(target, &self.prims[*p as usize], strip);
+        let live = &live[start..];
+        // and of a fill below one of nearly all of it, as a background under that of a list, only what is around
+        let area = |r: Rect| if is_empty(r) { 0 } else { (r[2] - r[0]) * (r[3] - r[1]) };
+        let most = |p: &Prim| p.kind == Kind::Fill && p.bit == 0 && i32::from(p.r[2]) - i32::from(p.r[0]) > (strip[2] - strip[0]) / 4 * 3 && area(intersect(large(p.r), strip)) > area(strip) / 4 * 3;
+        let cover = live.iter().rposition(|p| most(&self.prims[*p as usize])).unwrap_or(0);
+        for (i, p) in live.iter().map(|p| &self.prims[*p as usize]).enumerate() {
+            if i < cover && p.kind == Kind::Fill {
+                sides_of(large(p.r), large(self.prims[live[cover] as usize].r)).into_iter().filter(|r| !is_empty(*r)).for_each(|r| target.fill(r, p.color));
+            } else {
+                self.prim(target, p, strip);
+            }
         }
     }
 
@@ -362,10 +379,22 @@ impl Target for Scene {
     }
 
     fn shape(&mut self, shape: &Shape) -> bool {
-        self.add(shape.bounds(), false, Kind::Shape, 0, |s, _| {
-            s.shapes.push(*shape);
-            (s.shapes.len() as u32 - 1, 0, 0)
-        });
+        if let Shape::Fill(r, corners, Brush::Solid(color), _) = *shape {
+            // the rows without corners of a large one hide what is below them, as a fill does
+            let [tl, tr, br, bl] = corners.squares(r);
+            let (from, to) = (tl[3].max(tr[3]), br[1].min(bl[1]));
+            if to - from >= 32 {
+                self.fill([r[0], from, r[2], to], color);
+                let clip = self.clip;
+                for (y0, y1) in [(r[1], from), (to, r[3])] {
+                    self.clip = intersect(clip, [r[0], y0, r[2], y1]);
+                    self.keep_shape(shape);
+                }
+                self.clip = clip;
+                return true;
+            }
+        }
+        self.keep_shape(shape);
         true
     }
 

@@ -230,3 +230,9 @@ line of a group box and the shadow of a menu.
   `status-bar` 20 and `side-item` 20; in 9x `button-pad` 12, `menu-lead` 20, `menu-bar` 19 and `side-item` 20.
 - Every other number taken from the mockup (first table), the 9x scroll bar and menu bar, the 9x title gradient, the checkered scroll track, the 3.11 "X" tick
   and the dotted focus rectangle.
+
+## Right to left (2026-12-24)
+
+Ticks and the `?` of the Help button are not turned over; all else is, bevels too (`docs/rtl.md` §5). Sources: a measure of `DrawFrameControl` and
+`DrawEdge` on Windows 11, in a memory DC with `LAYOUT_RTL`, and Apple's Human Interface Guidelines, "Right to left". For 9x and 3.11 this stands
+in for a measure not made.

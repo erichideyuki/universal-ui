@@ -87,7 +87,7 @@ impl Widget for Card {
         if matches!(event, Event::Key(..)) && !self.focused {
             return false;
         }
-        let Some(activate) = press(cx, event) else { return false };
+        let Some(activate) = press(event) else { return false };
         if activate {
             cx.emit(Action::Click);
         }

@@ -584,8 +584,11 @@ const tests = {
     assert.deepEqual(Array.from(wrong), []);
   },
   async 'the elements are over what is drawn, and are found there'() {
-    for (const [area, id, zoom] of [['text-and-selection', 'text_fields', 0], ['windows', 'window_files', 0], ['windows', 'settings', 1.5]]) {
-      const t = await example(area, id, undefined, { theme: 'material', zoom }, zoom ? 1.25 : 1);
+    for (const [area, id, zoom, direction] of [
+      ['text-and-selection', 'text_fields', 0], ['windows', 'window_files', 0], ['windows', 'settings', 1.5],
+      ['windows', 'window_files', 0, 'rtl'], ['windows', 'settings', 1.5, 'rtl'], ['right-to-left', 'hebrew', 1.25, ''],
+    ]) {
+      const t = await example(area, id, undefined, { theme: 'material', zoom, direction }, zoom ? 1.25 : 1);
       await t.stage.evaluate((el) => el.scrollIntoView());
       await t.frame();
       const off = await t.stage.evaluate((el) => {
@@ -602,6 +605,94 @@ const tests = {
       });
       assert.deepEqual(off, [], id);
     }
+  },
+  async 'the direction of the examples is that of the page, or the chosen one'() {
+    const t = await example('windows', 'window');
+    const image = async () => { await t.frame(); return t.stage.locator('canvas').evaluate((c) => c.toDataURL()); };
+    const ltr = await image();
+    await t.page.selectOption('#direction', 'rtl');
+    const rtl = await image();
+    assert.notEqual(rtl, ltr);
+    assert.equal(await t.stage.locator('.mirror').getAttribute('dir'), 'rtl');
+    await t.page.selectOption('#direction', 'ltr');
+    await t.page.evaluate(() => { document.documentElement.dir = 'rtl'; });
+    assert.equal(await image(), ltr, 'what is chosen wins, and the letters are the same');
+    assert.equal(await t.stage.locator('.mirror').getAttribute('dir'), null);
+    await t.page.selectOption('#direction', '');
+    assert.equal(await image(), rtl, 'as the page');
+    assert.ok(await t.page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'nothing far away to scroll to');
+    // and it is followed, with nothing else done
+    for (const [dir, expected] of [['ltr', ltr], ['rtl', rtl]]) {
+      await t.page.evaluate((dir) => { document.documentElement.dir = dir; }, dir);
+      assert.equal(await image(), expected, 'the page went ' + dir);
+      await t.page.evaluate((dir) => { document.documentElement.removeAttribute('dir'); document.body.dir = dir; }, dir);
+      assert.equal(await image(), expected, 'its body went ' + dir);
+      await t.page.evaluate(() => { document.body.removeAttribute('dir'); });
+    }
+    // the examples in Hebrew and Arabic have it by themselves, and their language
+    const h = await example('right-to-left', 'hebrew');
+    assert.deepEqual(await h.stage.locator('.mirror').evaluate((e) => [e.dir, e.lang]), ['rtl', 'he']);
+  },
+  async 'a reader hears the same from right to left'() {
+    const all = [];
+    for (const direction of ['ltr', 'rtl']) {
+      const t = await example('windows', 'window_notes', undefined, { theme: 'w10', direction });
+      const nodes = new Map((await t.cdp.send('Accessibility.getFullAXTree')).nodes.map((n) => [n.nodeId, n]));
+      const said = (n) => (n.ignored || n.role.value === 'InlineTextBox' ? [] : [n.role.value + ' ' + n.name?.value + ' ' + n.value?.value]).concat(n.childIds.flatMap((id) => said(nodes.get(id))));
+      all.push(said(Array.from(nodes.values()).find((n) => n.name?.value === 'Notes example')));
+      assert.ok(all[0].length > 30, String(all[0].length));
+    }
+    assert.deepEqual(all[1], all[0]);
+  },
+  async 'the text of a field is under the drawn one in both directions'() {
+    const long = { he: 'טקסט ארוך בעברית שלא נכנס כולו בשדה אחד, ויש בו עוד כמה מילים', en: 'A long text in English that does not fit in one field, with some more words' };
+    for (const direction of ['ltr', 'rtl']) {
+      const t = await example('text-and-selection', 'text_fields', undefined, { theme: 'material', direction });
+      const field = t.line('textbox', 'Name');
+      for (const value of ['שלום עולם', 'Hello world', '+972 3 555', long.he, long.en]) {
+        await t.click('textbox', 'Name');
+        await t.press('Control+a');
+        await t.page.keyboard.insertText(value);
+        await t.frame();
+        const what = direction + ', ' + value;
+        const wants = value === long.he || value === 'שלום עולם' ? 'rtl' : 'ltr';
+        assert.equal(await field.evaluate((e) => getComputedStyle(e).direction), wants, what);
+        for (const key of ['', 'Home', 'blur']) {
+          if (key === 'blur') await field.evaluate((e) => e.blur());
+          else if (key) await t.press(key);
+          await t.frame();
+          const shift = await shiftOf(t, field);
+          assert.ok(Math.abs(shift) <= 3, what + ', ' + (key || 'typed') + ': ' + shift + ' pixels away');
+        }
+      }
+    }
+  },
+  async 'the arrows go by the direction of the text'() {
+    const t = await example('right-to-left', 'hebrew');
+    await t.click('textbox', 'שם');
+    const at = async (keys) => { await t.press(...keys); const { element, engine } = await caretOf(t); assert.deepEqual(element, engine); return engine; };
+    assert.deepEqual(await at(['Home']), [0, 0]);
+    assert.deepEqual(await at(['ArrowLeft', 'ArrowLeft']), [2, 2]);
+    assert.deepEqual(await at(['Shift+ArrowLeft']), [2, 3]);
+    assert.deepEqual(await at(['ArrowRight', 'ArrowRight']), [1, 1]);
+    // a path in the same window goes from left to right
+    await t.click('textbox', 'תיקייה');
+    assert.deepEqual(await at(['Home', 'ArrowRight']), [1, 1]);
+    await t.press('End');
+    await t.page.keyboard.type('א');
+    await t.frame();
+    const { told, value } = await caretOf(t);
+    assert.deepEqual([told, value], ['C:\\Users\\Noaא', 'C:\\Users\\Noaא']);
+    const area = t.line('textbox', 'הערות');
+    assert.deepEqual(await area.evaluate((e) => [e.dir, getComputedStyle(e).textAlign]), ['auto', 'right']);
+  },
+  async 'the arrow of a field is at its end from right to left too'() {
+    const t = await example('text-and-selection', 'selects', undefined, { direction: 'rtl' });
+    const [field, arrow] = [await t.stage.locator('.mirror input[role=combobox]').first().boundingBox(), await t.stage.locator('.mirror input[role=combobox] + [role=button], .mirror [role=button][aria-haspopup=listbox]').first().boundingBox()];
+    assert.ok(Math.abs(arrow.x - field.x) < 1 && arrow.width < field.width / 2, JSON.stringify([field, arrow]));
+    await t.page.mouse.click(arrow.x + arrow.width / 2, arrow.y + arrow.height / 2);
+    await t.frame();
+    assert.equal(await t.stage.locator('.mirror [role=listbox]').count(), 1);
   },
   async 'the caret and the selection of the element are those of the engine'() {
     const t = await example('text-and-selection', 'text_fields');
@@ -1087,6 +1178,29 @@ async function linesOf(t) {
     if ((await caretOf(t)).engine[1] === before) break;
   }
   return { element, engine };
+}
+
+/** How many pixels the text of a field is to the right of the one drawn: where the columns of both look the most alike. */
+async function shiftOf(t, field) {
+  const r = await field.boundingBox();
+  const clip = { x: Math.round(r.x) + 4, y: Math.round(r.y) + 14, width: Math.round(r.width) - 8, height: Math.round(r.height) - 22 };
+  const columns = async (css) => {
+    const style = await t.page.addStyleTag({ content: css + '.mirror input { caret-color: transparent !important; } .mirror ::selection { background: none !important; }' });
+    const shot = (await t.page.screenshot({ clip })).toString('base64');
+    await style.evaluate((e) => e.remove());
+    return t.page.evaluate(async (shot) => {
+      const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob());
+      const pen = new OffscreenCanvas(image.width, image.height).getContext('2d');
+      pen.drawImage(image, 0, 0);
+      const { data } = pen.getImageData(0, 0, image.width, image.height);
+      return Array.from({ length: image.width }, (_, x) => Array.from({ length: image.height }, (_, y) => 255 - data[(y * image.width + x) * 4 + 1]).reduce((a, b) => a + b));
+    }, shot);
+  };
+  const drawn = await columns(''), own = await columns('.stage canvas { visibility: hidden; } .mirror { opacity: 1 !important; color: #000; background: #fff; } .mirror :not(input) { visibility: hidden; }');
+  const off = (by) => drawn.reduce((sum, v, x) => sum + Math.abs(v - (own[x + by] ?? 0)), 0);
+  let best = 0;
+  for (let by = -60; by <= 60; by++) if (off(by) < off(best)) best = by;
+  return best;
 }
 
 /** What is against WAI-ARIA 1.2 in the elements of an example. Runs in the page; the tables are from the specification. */

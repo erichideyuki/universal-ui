@@ -16,7 +16,7 @@ use uui_controls::{Icon, draw_icon};
 use uui_core::shape::{centred, intersect, is_empty};
 use uui_core::*;
 
-use crate::corners::{content_pad, lit, row_at, row_clips, rows_area, seen};
+use crate::corners::{content_pad, in_border, lit, row_at, row_clips, rows_area, seen};
 
 /// One line of a menu, as data: the app declares commands and the menu
 /// presents them.
@@ -240,8 +240,8 @@ impl MenuPopup {
 
     /// Paints these entries again.
     fn redraw(&self, cx: &mut EventCx<'_>, which: impl IntoIterator<Item = Option<usize>>) {
-        let rows = self.rows(cx.env, cx.rect);
-        which.into_iter().flatten().for_each(|i| cx.redraw_in(rows[i]));
+        let (rows, inner) = (self.rows(cx.env, cx.rect), in_border(cx.env, Part::MenuPopup, cx.rect));
+        which.into_iter().flatten().for_each(|i| cx.redraw_in(intersect(rows[i], inner)));
     }
 
     fn open(&mut self, cx: &mut EventCx<'_>, i: usize, keyboard: bool) {
@@ -438,11 +438,11 @@ impl Widget for MenuPopup {
             }
             return used;
         }
-        let rows = self.rows(cx.env, cx.rect);
+        let (rows, inner) = (self.rows(cx.env, cx.rect), in_border(cx.env, Part::MenuPopup, cx.rect));
         let ([x0, y0, x1, y1], entries) = (cx.rect, &self.entries);
         let view = [x0, y0, x1 - self.bar.thickness(cx.env, cx.rect, content), y1];
         let at = |x, y| row_at(view, &rows, x, y).filter(|i| !entries[*i].separator);
-        if let Some(pointer) = self.track.follow(cx, event, at, |i| rows[i]) {
+        if let Some(pointer) = self.track.follow(cx, event, at, |i| intersect(rows[i], inner)) {
             let before = [self.active, self.open_sub];
             match (pointer, self.track.hot) {
                 (Pointer::Down(i), _) => {

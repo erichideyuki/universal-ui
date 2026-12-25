@@ -30,6 +30,18 @@ pub const fn inset(r: Rect, d: i32) -> Rect {
     [r[0] + d, r[1] + d, r[2] - d, r[3] - d]
 }
 
+/// What of `r` is not between the sides of `inner`: at its left, right, top and bottom.
+pub fn sides_of(r: Rect, inner: Rect) -> [Rect; 4] {
+    let (x0, x1) = (inner[0].clamp(r[0], r[2]), inner[2].clamp(r[0], r[2]));
+    [[r[0], r[1], x0, r[3]], [x1, r[1], r[2], r[3]], [x0, r[1], x1, inner[1].min(r[3])], [x0, inner[3].max(r[1]), x1, r[3]]]
+}
+
+/// `r` turned over, left for right, where the two edges of the whole add up to `sum`: the
+/// width of a window, or `a[0] + a[2]` for what turns over inside `a`. Twice is `r` again.
+pub const fn mirrored(r: Rect, sum: i32) -> Rect {
+    [sum - r[2], r[1], sum - r[0], r[3]]
+}
+
 /// A rectangle of this size in the middle of `r`.
 pub const fn centred(r: Rect, w: i32, h: i32) -> Rect {
     let (x, y) = (mid(r[0], r[2], w), mid(r[1], r[3], h));
@@ -67,7 +79,8 @@ pub enum Smoothing {
     Hard,
 }
 
-/// Radii of the four corners, in pixels.
+/// Radii of the four corners, in pixels. Left is right, and right is left, in what is
+/// drawn through a [`Mirror`](crate::Mirror).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Corners {
     /// Top left.
@@ -123,6 +136,11 @@ impl Corners {
             }
         }
         Corners { tl: less(self.tl, d), tr: less(self.tr, d), br: less(self.br, d), bl: less(self.bl, d) }
+    }
+
+    /// The same with left and right changed over.
+    pub const fn mirrored(self) -> Corners {
+        Corners { tl: self.tr, tr: self.tl, br: self.bl, bl: self.br }
     }
 
     /// The squares of `r` where its corners are; empty where there is none.
@@ -233,6 +251,28 @@ impl Shape {
             Shape::Arc((cx, cy), r, w, from, sweep, color, s) => Shape::Arc((cx + dx16, cy + dy16), r, w, from, sweep, color, s),
             Shape::Sweep((cx, cy), r, w, from, sweep, color, s) => Shape::Sweep((cx + dx16, cy + dy16), r, w, from, sweep, color, s),
             Shape::Line(a, b, w, color, s) => Shape::Line((a.0 + dx16, a.1 + dy16), (b.0 + dx16, b.1 + dy16), w, color, s),
+        }
+    }
+
+    /// The same turned over, left for right, as [`mirrored`] does it with a rectangle. An arc
+    /// may differ by a sample at its border.
+    pub fn mirrored(self, sum: i32) -> Shape {
+        let rect = |r: Rect| mirrored(r, sum);
+        let point = |p: (i32, i32)| (sum * 16 - p.0, p.1);
+        match self {
+            Shape::Fill(r, corners, brush, s) => Shape::Fill(rect(r), corners.mirrored(), brush, s),
+            Shape::Blend(r, corners, color, alpha, s) => Shape::Blend(rect(r), corners.mirrored(), color, alpha, s),
+            Shape::Stroke(r, corners, width, color, s) => Shape::Stroke(rect(r), corners.mirrored(), width, color, s),
+            Shape::Shadow(r, radius, blur, down, alpha) => Shape::Shadow(rect(r), radius, blur, down, alpha),
+            Shape::Disc(cx, cy, r, color, s) => Shape::Disc(sum * 16 - cx, cy, r, color, s),
+            Shape::Ring(cx, cy, r, w, color, s) => Shape::Ring(sum * 16 - cx, cy, r, w, color, s),
+            // it goes clockwise, so it starts where it ended
+            Shape::Arc(centre, r, w, from, sweep, color, s) => Shape::Arc(point(centre), r, w, -(from + sweep), sweep, color, s),
+            Shape::Sweep(centre, r, w, from, sweep, color, s) => {
+                let sweep = sweep.max(0);
+                Shape::Sweep(point(centre), r, w, from.wrapping_add(sweep as u16).wrapping_neg(), sweep, color, s)
+            }
+            Shape::Line(a, b, w, color, s) => Shape::Line(point(a), point(b), w, color, s),
         }
     }
 

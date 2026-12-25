@@ -128,6 +128,22 @@ pub trait Target {
     /// `(x, y)`.
     fn mask(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb);
 
+    /// The same with each row of the mask read from the right: its last pixel is
+    /// at `x`. Here each row goes to [`Target::mask`] turned over, in pieces. A
+    /// target that only moves or cuts what is drawn passes it on, which costs less; one
+    /// that changes the coverage must not, or it would not see this one.
+    fn mask_back(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
+        let clip = self.clip();
+        rows_back(x, y, mask, clip, &mut |x, y, row| self.mask(x, y, row, color));
+    }
+
+    /// True when what is drawn comes out turned over, left for right, as it does through a
+    /// [`Mirror`]. A target that draws on another one gives the answer of that one:
+    /// [`upright`] asks it.
+    fn mirrored(&self) -> bool {
+        false
+    }
+
     /// Copies an image whose top-left corner is at `(x, y)`.
     fn image(&mut self, x: i32, y: i32, image: &Image<'_>);
 
@@ -251,6 +267,14 @@ impl Target for Scaled<'_> {
         self.target.mask(x, y, mask, color);
     }
 
+    fn mask_back(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
+        self.target.mask_back(x, y, mask, color);
+    }
+
+    fn mirrored(&self) -> bool {
+        self.target.mirrored()
+    }
+
     fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
         self.anchored |= BLENDED;
         self.target.image(x, y, image);
@@ -344,6 +368,14 @@ impl Target for Offset<'_> {
         self.target.mask(x - self.x, y - self.y, mask, color);
     }
 
+    fn mask_back(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
+        self.target.mask_back(x - self.x, y - self.y, mask, color);
+    }
+
+    fn mirrored(&self) -> bool {
+        self.target.mirrored()
+    }
+
     fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
         self.target.image(x - self.x, y - self.y, image);
     }
@@ -377,6 +409,32 @@ impl Target for Offset<'_> {
     }
 }
 
+mod mirror;
 mod scale;
 pub mod shape;
+pub use mirror::{Mirror, upright};
 pub use scale::{Scale, fit, mid};
+
+/// The body of [`Target::mask_back`], only once for all the targets: gives `put` each row turned over, with its place.
+#[inline(never)]
+fn rows_back(x: i32, y: i32, mask: &Mask<'_>, clip: Rect, put: &mut dyn FnMut(i32, i32, &Mask<'_>)) {
+    const RUN: i32 = 128;
+    let r = shape::intersect([x, y, x + mask.width, y + mask.height], clip);
+    for row in r[1]..r[3] {
+        let line = &mask.bits[(row - y) as usize * mask.stride..];
+        for from in (r[0]..r[2]).step_by(RUN as usize) {
+            let mut cover = [0; RUN as usize];
+            let width = (r[2] - from).min(RUN);
+            let cover = &mut cover[..width as usize];
+            // the pixel of the mask that goes to `from`
+            let last = (x + mask.width - 1 - from) as usize;
+            for (to, at) in cover.iter_mut().zip((0..=last).rev()) {
+                *to = match mask.depth {
+                    MaskDepth::A8 => line[at],
+                    MaskDepth::A1 => (line[at / 8] >> (7 - at % 8) & 1) * 255,
+                };
+            }
+            put(from, row, &Mask { width, height: 1, stride: width as usize, depth: MaskDepth::A8, bits: cover });
+        }
+    }
+}

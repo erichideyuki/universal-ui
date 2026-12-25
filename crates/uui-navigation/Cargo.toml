@@ -16,4 +16,8 @@ uui-overlays = { path = "../uui-overlays" }
 [dev-dependencies]
 uui-testkit = { path = "../uui-testkit" }
 uui-render-soft = { path = "../uui-render-soft" }
+uui-theme-era = { path = "../uui-theme-era" }
+uui-theme-ios = { path = "../uui-theme-ios" }
+uui-theme-macos = { path = "../uui-theme-macos" }
 uui-theme-material = { path = "../uui-theme-material" }
+uui-theme-winui = { path = "../uui-theme-winui" }

@@ -191,8 +191,19 @@ impl WindowFrame {
     }
 
     /// What is under a point, for a window of rectangle `r` (the rectangle of
-    /// this component, from `Ui::rect`).
+    /// this component, from `Ui::rect`). All as on the screen, in a window from right to left too.
     pub fn hit_test(&self, env: &Env, r: Rect, x: i32, y: i32) -> Hit {
+        if !env.is_rtl() {
+            return self.hit(env, r, x, y);
+        }
+        match self.hit(env, r, r[0] + r[2] - 1 - x, y) {
+            Hit::Resize(h, v) => Hit::Resize(-h, v),
+            hit => hit,
+        }
+    }
+
+    /// The same where the start is at small x.
+    fn hit(&self, env: &Env, r: Rect, x: i32, y: i32) -> Hit {
         if !contains(r, x, y) {
             return Hit::Nothing;
         }
@@ -389,7 +400,7 @@ impl Widget for WindowFrame {
         if let Event::Down { x, y, count: 2, button: uui_core::Button::Main, .. } = event
             && self.offer.maximize
             // in a unified bar it comes here when no control took the press
-            && matches!(self.hit_test(cx.env, cx.rect, x, y), Hit::Caption | Hit::Unified)
+            && matches!(self.hit(cx.env, cx.rect, x, y), Hit::Caption | Hit::Unified)
         {
             cx.emit(Action::Command(if self.offer.maximized { WindowFrame::RESTORE } else { WindowFrame::MAXIMIZE }));
             return true;

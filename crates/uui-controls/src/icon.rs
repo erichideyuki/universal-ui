@@ -7,7 +7,7 @@
 //! Coordinates are in half units of the box, from -18 to 18.
 
 use uui_core::shape::{Smoothing, disc16, intersect, is_empty, line16, polygon16, ring16};
-use uui_core::{ONE, Rect, Rgb, Scale, Target, between};
+use uui_core::{ONE, Rect, Rgb, Scale, Target, between, upright};
 
 /// An icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +143,13 @@ impl Icon {
         Icon::Calendar,
         Icon::Warning,
     ];
+
+    /// It turns over in a window from right to left: it points to the start or the end, or shows
+    /// what does. The others are the same in both.
+    pub const fn mirrors(self) -> bool {
+        use Icon::*;
+        matches!(self, Back | Left | Right | Reply | ReplyAll | Forward | Undo | Redo | Rows | Mute | Article | Exit | SideBar)
+    }
 }
 
 type Line = &'static [[i8; 2]];
@@ -239,7 +246,18 @@ static SHAPES: [Shape; 62] = [
 /// halves of the drawing are equal. An icon with such a stroke through its
 /// middle (a plus sign) goes half a pixel to the start when it cannot be both
 /// sharp and in the exact middle.
+///
+/// In a window from right to left only those that [mirror](Icon::mirrors) turn over; to keep one
+/// as it is, call this inside [`upright`].
 pub fn draw_icon(t: &mut dyn Target, icon: Icon, r: Rect, size: i32, color: Rgb, filled: bool) {
+    if icon.mirrors() || !t.mirrored() {
+        draw(t, icon, r, size, color, filled);
+    } else {
+        upright(t, r, |t| draw(t, icon, r, size, color, filled));
+    }
+}
+
+fn draw(t: &mut dyn Target, icon: Icon, r: Rect, size: i32, color: Rgb, filled: bool) {
     let half = (size + 1) / 2 + 1;
     // in sixteenths of a pixel
     let middle = ((r[0] + r[2]) * 8, (r[1] + r[3]) * 8);
@@ -286,13 +304,13 @@ pub fn draw_icon(t: &mut dyn Target, icon: Icon, r: Rect, size: i32, color: Rgb,
 
 /// Draws the arrow of something that folds, `share` of the way from `from` to `to`: from
 /// [`Icon::Right`] to [`Icon::Chevron`] it turns, and from there to [`Icon::Up`] it turns over.
-/// At both ends it is the icon.
+/// At both ends it is the icon. In a window from right to left all of it turns over.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_turning(t: &mut dyn Target, from: Icon, to: Icon, share: i32, r: Rect, size: i32, color: Rgb) {
     let (a, b) = (SHAPES[from as usize].lines, SHAPES[to as usize].lines);
     let same = a.len() == 1 && b.len() == 1 && a[0].len() == b[0].len();
     if share <= 0 || share >= ONE || !same {
-        return draw_icon(t, if share < ONE / 2 { from } else { to }, r, size, color, false);
+        return draw(t, if share < ONE / 2 { from } else { to }, r, size, color, false);
     }
     let (a, b, last) = (a[0], b[0], a[0].len() - 1);
     // the top of the one is the end of the other when it turns

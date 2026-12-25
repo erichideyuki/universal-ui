@@ -86,7 +86,8 @@ fn fuzz(seed: u32, style: usize, wheels: bool) -> (Vec<String>, usize) {
     for (i, example) in EXAMPLES.iter().enumerate().filter(|(_, e)| !wheels || e.desktop) {
         // a different scale for each pair, and the seed moves them all
         let scale = SCALES[(i + style * 3 + seed as usize) % SCALES.len()];
-        let choice = Choice { style, frame: style, dark: (i + style) % 2 == 1, scale, ..Choice::default() };
+        let rtl = Random(seed ^ (i as u32 * 131 + style as u32 * 7907 + 1)).below(2) == 1;
+        let choice = Choice { style, frame: style, dark: (i + style) % 2 == 1, scale, rtl, ..Choice::default() };
         let width = scale.px(example.size.0.min(if example.desktop { 900 } else { 520 }));
         let mut s = Stage::new(example, &choice, width, 100);
         let size = (width, if wheels { scale.px(360) } else { s.natural(width).max(scale.px(example.size.1)).min(scale.px(700)) });
@@ -106,7 +107,7 @@ fn fuzz(seed: u32, style: usize, wheels: bool) -> (Vec<String>, usize) {
             if let (Some(first), Some(last)) = (differing.first(), differing.last()) {
                 let at = |p: usize| (p as i32 % size.0, p as i32 / size.0);
                 let (theme, percent) = (THEMES[style].id, (scale.raw() * 100) >> 16);
-                failures.push(format!("{theme} {} {percent}% step {n} ({what}): {} pixels, {:?} to {:?}", example.id, differing.len(), at(*first), at(*last)));
+                failures.push(format!("{theme} {} {percent}%, rtl {rtl}, step {n} ({what}): {} pixels, {:?} to {:?}", example.id, differing.len(), at(*first), at(*last)));
                 break;
             }
         }
@@ -146,13 +147,14 @@ fn edges(ui: &mut Ui, at: NodeId) -> Handler {
 fn the_corners_and_the_desktop_stand_still() {
     let example = Example { id: "edges", area: "", title: "", note: "", desktop: true, size: (400, 400), code: "", build: edges };
     let (mut wrong, mut moves) = (Vec::new(), 0);
-    for (style, theme) in THEMES.iter().enumerate() {
-        let mut s = Stage::new(&example, &Choice { style, frame: style, ..Choice::default() }, 400, 400);
-        let mut image = Image { pixels: vec![0; 400 * 400], width: 400, moves: 0 };
+    for (style, theme, scale, rtl) in THEMES.iter().enumerate().flat_map(|(i, t)| SCALES.iter().flat_map(move |s| [(i, t, *s, false), (i, t, *s, true)])) {
+        let side = scale.px(400);
+        let mut s = Stage::new(&example, &Choice { style, frame: style, scale, rtl, ..Choice::default() }, side, side);
+        let mut image = Image { pixels: vec![0; (side * side) as usize], width: side, moves: 0 };
         paint(&mut s, &mut image);
         for (n, dy) in [30, 7, -12, 45].into_iter().enumerate() {
             for y in [180, 330] {
-                assert!(s.ui.wheel(200, y, dy), "{}: nothing scrolls at {y}", theme.id);
+                assert!(s.ui.wheel(side / 2, scale.px(y), dy), "{}: nothing scrolls at {y}", theme.id);
                 s.ui.tick(5000 * (2 * n as u32 + y as u32 / 330 + 1));
                 paint(&mut s, &mut image);
                 let partial = image.pixels.clone();

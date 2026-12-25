@@ -19,6 +19,11 @@
 //! tree keeps it; [`Pacer`] says when a host paints it. The model is in
 //! `docs/motion.md`.
 //!
+//! **Direction.** A component never knows whether the window goes from left to
+//! right or from right to left ([`Ui::set_direction`]): small x is the start for it, and `left` in the name of
+//! anything means the start. The tree turns x over at its public functions, which take and give what is on the
+//! screen, and on the way to the [`Target`]. A drawing that must keep its sides goes in [`upright`]. The model is in `docs/rtl.md`.
+//!
 //! What a component does comes out as [`UiEvent`]s, read with [`Ui::poll`]:
 //! plain data, with no callbacks, so other languages can wrap it.
 //! The API is a first version, open to review.
@@ -33,6 +38,7 @@ mod corners;
 mod env;
 mod event;
 mod layout;
+mod line;
 mod motion;
 mod pace;
 mod still;
@@ -43,11 +49,20 @@ pub use corners::{corner_clips, corner_cut};
 pub use env::{Align, Env, JoinedCaption};
 pub use event::{Access, AccessAction, AccessItem, AccessLine, AccessNode, AccessText, Action, Button, Checked, Cursor, Event, Key, Live, Mods, Popup, Role, UiEvent};
 pub use layout::{Flex, Flow, Justify, Scroll, ScrollBar, Spacer, Stack};
+pub use line::{LineMap, ParagraphSpan, Run};
+pub use motion::{beside, filled};
 pub use pace::{Ask, Micros, Pacer};
 pub use ui::{Anchor, Arrange, EventCx, Inherited, Layer, Measure, NodeId, Paint, PopupLayer, Slide, Ui, Widget};
 pub use words::Words;
-pub use uui_scene::{Offset, Rect, Rgb, Scale, Scaled, Target, fit, mid, shape};
+pub use uui_bidi::Direction;
+pub use uui_scene::{Mirror, Offset, Rect, Rgb, Scale, Scaled, Target, fit, mid, shape, upright};
 pub use uui_theme::*;
+
+/// What an arrow crosses and what a word is, the same for the caret and for who
+/// reads the text aloud. All count in bytes.
+pub mod unit {
+    pub use uui_bidi::{next, next_word, prev, prev_word, starts, starts_word, within_word, word_around};
+}
 
 /// A size in display pixels, width and height.
 pub type Extent = (i32, i32);

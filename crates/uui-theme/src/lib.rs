@@ -159,9 +159,9 @@ pub struct Edge {
 /// Parts of a scroll bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollPart {
-    /// The arrow button at the start (up or left).
+    /// The arrow button at the start (up, or towards the start).
     ArrowStart,
-    /// The arrow button at the end (down or right).
+    /// The arrow button at the end (down, or towards the end).
     ArrowEnd,
     /// The track between the arrows.
     Track,
@@ -225,7 +225,7 @@ pub enum Part {
         /// Vertical scroll bar when true.
         vertical: bool,
     },
-    /// The size grip in a bottom-right corner.
+    /// The size grip in the bottom corner at the end.
     SizeGrip,
     /// The keyboard focus rectangle.
     FocusRect,
@@ -275,7 +275,7 @@ pub enum Drawn {
 pub struct Label {
     /// Text colour.
     pub color: ColorRef,
-    /// A second copy drawn first, offset by one pixel right and down, for the
+    /// A second copy drawn first, offset by one pixel to the end and down, for the
     /// embossed look of disabled text in some themes.
     pub emboss: Option<ColorRef>,
 }

@@ -415,20 +415,44 @@ impl ScrollBar {
     pub fn scrolled(&self, cx: &mut EventCx<'_>, before: &ScrollBar, view: Rect, content: i32, area: Rect, rows: Rect) {
         let was = before.now(cx.env).offset(view, content);
         let now = cx.asks(&self.wish(view, content, area, rows)).clamp(0, self.most(view, content));
-        self.went(cx, was - now, view, content, area, rows);
+        cx.scrolled(area, rows, self.along(was - now));
+        self.redraw(cx, [None; 2], view, content);
+    }
+
+    /// The same for rows that never paint below the bar, as an icon does in a row narrower than it: only the thumb is
+    /// painted, where it was and where it is.
+    pub fn scrolled_clear(&self, cx: &mut EventCx<'_>, before: &ScrollBar, view: Rect, content: i32, area: Rect, rows: Rect) {
+        let was = before.now(cx.env).offset(view, content);
+        let now = cx.asks(&self.wish(view, content, area, rows)).clamp(0, self.most(view, content));
+        cx.scrolled(area, rows, self.along(was - now));
+        // while it glides it was painted last in some other place, and when it did not move all of it may light up
+        let thumbs = if was == now || cx.env.moved(self.key()).is_some() { [None; 2] } else { [Some(was), Some(now)] };
+        self.redraw(cx, thumbs, view, content);
     }
 
     /// The same for a component whose rows do not glide: `was` is how far they were scrolled
-    /// before, as [`ScrollBar::offset`] told it then. Its paint only needs [`Paint::in_scroll`].
+    /// before, as [`ScrollBar::offset`] told it then. Its paint only needs [`Paint::in_scroll`]. All
+    /// of the bar is painted, for the highlight of a row may go on below it.
     pub fn jumped(&self, cx: &mut EventCx<'_>, was: i32, view: Rect, content: i32, rows: Rect) {
-        self.went(cx, was - self.offset(view, content), view, content, view, rows);
+        cx.scrolled(view, rows, self.along(was - self.offset(view, content)));
+        self.redraw(cx, [None; 2], view, content);
     }
 
-    fn went(&self, cx: &mut EventCx<'_>, by: i32, view: Rect, content: i32, area: Rect, rows: Rect) {
-        cx.scrolled(area, rows, if self.horizontal { (by, 0) } else { (0, by) });
-        let strip = self.strip(cx.env, view, content);
-        if !is_empty(strip) {
-            cx.redraw_in(strip);
+    const fn along(&self, by: i32) -> (i32, i32) {
+        if self.horizontal { (by, 0) } else { (0, by) }
+    }
+
+    /// Asks for the paint of the thumb as it is at each of two offsets; `None` is all of the bar.
+    fn redraw(&self, cx: &mut EventCx<'_>, at: [Option<i32>; 2], view: Rect, content: i32) {
+        let axis = usize::from(!self.horizontal);
+        for offset in at {
+            let mut r = self.strip(cx.env, view, content);
+            if let Some(bar) = offset.and_then(|offset| ScrollBar { offset, behind: 0, ..*self }.bar(cx.env, view, content)) {
+                (r[axis], r[axis + 2]) = (bar.thumb.0, bar.thumb.0 + bar.thumb.1);
+            }
+            if !is_empty(r) {
+                cx.redraw_in(r);
+            }
         }
     }
 

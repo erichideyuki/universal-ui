@@ -4,7 +4,7 @@
 //! whole paint. The windows are on the screen with no opacity at all: nobody sees them, the pointer
 //! goes through, and they are never active. The clipboard is not touched.
 //!
-//! `UUI_SEED` gives other walks, `UUI_THEME` only one theme.
+//! `UUI_SEED` gives other walks, `UUI_THEME` only one theme, `UUI_RTL` one direction, 0 or 1.
 
 #![cfg(windows)]
 
@@ -166,9 +166,10 @@ struct Screen {
 }
 
 impl Screen {
-    fn new(ui: Ui, handler: Handler, size: (i32, i32)) -> Screen {
+    /// Half of them from right to left, by the bit of the window.
+    fn new(ui: Ui, handler: Handler, size: (i32, i32), rtl: bool) -> Screen {
         let form = window(0, [30, 30, size.0, size.1]);
-        let hwnd = window(form, [0, 0, size.0, size.1]);
+        let hwnd = child(form, if rtl { 0x0040_0000 } else { 0 }, [0, 0, size.0, size.1]);
         let surface = Surface::attach(hwnd, Box::new(Tree(ui, handler)), Options { quiet: true, scale: Some(Scale::ONE), ..Options::default() });
         SURFACE.set(Some(surface.clone()));
         // SAFETY: our window.
@@ -199,6 +200,13 @@ impl Screen {
 
     /// The window has what a whole paint gives, out of `covered`.
     fn check(&self, covered: Rect) -> Result<(), String> {
+        let first = self.compare(covered);
+        // the first paint of a ripple finds the part it is in, and a part of the window may have been painted without it:
+        // the next frame has it
+        if first.is_err() && self.surface.read(|c| c.ui().needs_paint()) == Some(true) { self.compare(covered) } else { first }
+    }
+
+    fn compare(&self, covered: Rect) -> Result<(), String> {
         // what the program changed and what the system asks for
         self.surface.input(|_| {});
         // SAFETY: our window.
@@ -248,21 +256,26 @@ impl Widget for Rows {
     }
 }
 
-fn rows() -> (Screen, Rc<Cell<i32>>) {
+fn rows(rtl: bool) -> (Screen, Rc<Cell<i32>>) {
     let painted = Rc::new(Cell::new(0));
     let style = || Box::new(Plain::default());
     let mut ui = uui_testkit::ui(style(), style(), (200, 150), Scroll::new());
     let root = ui.root();
     ui.add(root, Rows(painted.clone()));
     ui.set_system_motion(false);
-    (Screen::new(ui, Box::new(|_, _| {}), (200, 150)), painted)
+    (Screen::new(ui, Box::new(|_, _| {}), (200, 150), rtl), painted)
 }
 
 const NOTHING: Rect = [0; 4];
 
 #[test]
 fn a_turn_of_the_wheel_paints_what_comes_in() {
-    let (s, painted) = rows();
+    [false, true].into_iter().for_each(wheel_paints_what_comes_in);
+}
+
+fn wheel_paints_what_comes_in(rtl: bool) {
+    let (s, painted) = rows(rtl);
+    assert_eq!(s.surface.read(|c| c.ui().is_rtl()), Some(rtl));
     s.check(NOTHING).unwrap();
     for turn in [-120, -120, 40, -80] {
         painted.set(0);
@@ -277,7 +290,11 @@ fn a_turn_of_the_wheel_paints_what_comes_in() {
 
 #[test]
 fn what_is_over_the_window_and_what_waits_to_be_painted() {
-    let (s, _) = rows();
+    [false, true].into_iter().for_each(over_and_waiting);
+}
+
+fn over_and_waiting(rtl: bool) {
+    let (s, _) = rows(rtl);
     let over = window(s.form, [30, 40, 60, 30]);
     // SAFETY: windows of the test. To the front: SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE.
     unsafe {
@@ -339,7 +356,7 @@ fn nodes(ui: &Ui) -> Vec<NodeId> {
 }
 
 /// The example in an area that scrolls, two thirds as high.
-fn screen(example: usize, theme: usize, motion: bool) -> Screen {
+fn screen(example: usize, theme: usize, motion: bool, rtl: bool) -> Screen {
     let choice = Choice { style: theme, frame: theme, ..Choice::default() };
     let (controls, frame) = make(&choice);
     let mut ui = Ui::new(Env::new(controls, frame, Box::<uui_text_web::WebText>::default()), Flex::column().pad(16).gap(12));
@@ -357,12 +374,14 @@ fn screen(example: usize, theme: usize, motion: bool) -> Screen {
     ui.layout();
     let wants = ui.children(root).iter().map(|c| ui.rect(*c)[3]).max().unwrap_or(0) + 16;
     let height = if e.size.1 == 0 { (wants * 2 / 3).max(90) } else { e.size.1 }.min(600);
-    Screen::new(ui, handler, (width, height))
+    Screen::new(ui, handler, (width, height), rtl)
 }
 
 fn walk(example: usize, theme: usize, seed: u64) -> Result<(), String> {
     let mut dice = Dice(seed * 1300 + (example * 50 + theme) as u64);
-    let s = screen(example, theme, dice.roll(2) == 0);
+    let rtl = dice.roll(2) == 0;
+    let rtl = std::env::var("UUI_RTL").map_or(rtl, |v| v == "1");
+    let s = screen(example, theme, dice.roll(2) == 0, rtl);
     let all = [0, 0, s.size.0, s.size.1];
     let mut over: Option<(Handle, Rect)> = None;
     let mut down = false;
@@ -398,7 +417,7 @@ fn walk(example: usize, theme: usize, seed: u64) -> Result<(), String> {
                 11 | 12 => {
                     down = true;
                     // on the bar, half the times
-                    s.send(0x201, 0, if step == 11 { r[2] - 1 - dice.roll(12) } else { x }, y);
+                    s.send(0x201, 0, if step != 11 { x } else if rtl { r[0] + dice.roll(12) } else { r[2] - 1 - dice.roll(12) }, y);
                 }
                 13 => s.send(0x100, dice.of(&[0x21, 0x22, 0x22, 0x23, 0x24, 0x26, 0x28, 0x09, 0x1B]), 0, 0),
                 14 => s.send(0x204, 0, x, y),
@@ -420,7 +439,7 @@ fn walk(example: usize, theme: usize, seed: u64) -> Result<(), String> {
                 _ => s.run(),
             }
         }
-        s.check(over.map_or(NOTHING, |o| o.1)).map_err(|what| format!("{} in {}, seed {seed}: {what}; after {:?}", EXAMPLES[example].id, THEMES[theme].id, &done[done.len().saturating_sub(8)..]))?;
+        s.check(over.map_or(NOTHING, |o| o.1)).map_err(|what| format!("{} in {}, rtl {rtl}, seed {seed}: {what}; after {:?}", EXAMPLES[example].id, THEMES[theme].id, &done[done.len().saturating_sub(8)..]))?;
     }
     Ok(())
 }

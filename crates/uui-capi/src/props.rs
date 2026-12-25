@@ -82,6 +82,7 @@ props! {
     INSET = 106,
     MOTION = 107,
     POPUP_OPEN = 108,
+    DIRECTION = 109,
 }
 
 /// What a wrapper gave to a component, and what the user changed since.

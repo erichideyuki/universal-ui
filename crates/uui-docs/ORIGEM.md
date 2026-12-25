@@ -56,3 +56,9 @@ written from knowledge of it. That Chrome copies the whole canvas when it draws 
 what `getImageData` answers is prior knowledge, and only a reason not to use it. The two constants of the random numbers of `test.mjs` are
 those of a common linear congruential generator, prior knowledge. `Browser.crashGpuProcess`, in
 the test, is of the DevTools protocol.
+
+From right to left (2026-12-24), after `docs/rtl.md` section 6: the control Direction, the examples `hebrew` and `arabic`, and the elements over them. The sentences of both, and of the tests, are ours, written by a machine and not read by a
+speaker of either language. `getComputedStyle`, `dir`, `lang` and `text-align` are of the HTML standard and of CSS. Prior knowledge: that browsers count the `scrollLeft` of what goes from right to left in three ways (the page finds out which with a
+field, and does not ask for the version), and that `dir="auto"` on a `textarea` gives each paragraph its own direction. Only Chrome 159 was tried, and it counts below 0. There, setting 1 in a field from right to left with Latin letters reads
+back 1 although nothing scrolls, so the page sets -1 to find out. Our choice: the desktop behind a window is not turned over, being a picture.
+`MutationObserver`, by which the page follows a change of `dir` in the document or its body, is of the DOM standard.

@@ -11,7 +11,7 @@ use uui_controls::{ListItem, draw_icon};
 use uui_core::shape::{inset, intersect};
 use uui_core::*;
 
-use crate::rows::{frame_clips, Mark, Selection, SelectionMode, border, changed, dim, highlight, hover, marks, paint_frame, row_pad, row_state, scrolled, target};
+use crate::rows::{frame_clips, Mark, Selection, SelectionMode, border, changed, dim, highlight, hover, is_clear, marks, paint_frame, redraw_row, row_pad, row_state, scrolled, target};
 
 /// A virtualized list. Emits `Select(i)` when the selection changes (read all
 /// of it with [`List::selection`]) and `Click` when a row is activated by
@@ -159,18 +159,19 @@ impl List {
     /// paint of the rows that look different after it.
     fn change(&mut self, cx: &mut EventCx<'_>, f: impl FnOnce(&mut List, &mut EventCx<'_>)) {
         let (before, bar) = (self.rows(cx.env, cx.rect), self.bar);
-        let old = marks(&before, |i| self.mark(i));
+        let (old, clear) = (marks(&before, |i| self.mark(i)), is_clear(cx.env, before.area(), 0));
         f(self, cx);
         if !before.same_place(&self.rows(cx.env, cx.rect)) {
-            scrolled(cx, &self.bar, &bar, &before, &mut self.hot);
+            scrolled(cx, &self.bar, &bar, &before, &mut self.hot, clear);
         }
-        changed(cx, &before, &old, &self.rows(cx.env, cx.rect), |i| self.mark(i));
+        changed(cx, &before, &old, &self.rows(cx.env, cx.rect), |i| self.mark(i), clear);
     }
 
     /// The row to be shown pressed or activated is painted again even when
     /// nothing changes in it: the theme may draw the press moving.
     fn touch(&self, cx: &mut EventCx<'_>, i: usize) {
-        cx.redraw_in(self.rows(cx.env, cx.rect).rect(i));
+        let rows = self.rows(cx.env, cx.rect);
+        redraw_row(cx, &rows, i, is_clear(cx.env, rows.area(), 0));
     }
 
     /// Paints what is in a row filled in `q`; returns where its text starts.
@@ -301,7 +302,7 @@ impl Widget for List {
         {
             // a wheel at the limit moves nothing
             if used {
-                scrolled(cx, &self.bar, &before, &rows, &mut self.hot);
+                scrolled(cx, &self.bar, &before, &rows, &mut self.hot, is_clear(cx.env, rows.area(), 0));
             }
             return used;
         }
@@ -326,11 +327,11 @@ impl Widget for List {
             Event::Move { x, y } => {
                 // while they glide none is lit; at the end the tree tells where the pointer is
                 let over = if rows.glides() { None } else { rows.at(x, y) };
-                hover(cx, &rows, &mut self.hot, over);
+                hover(cx, &rows, &mut self.hot, over, self.separators, is_clear(cx.env, rows.area(), 0));
                 true
             }
             Event::Leave => {
-                hover(cx, &rows, &mut self.hot, None);
+                hover(cx, &rows, &mut self.hot, None, false, is_clear(cx.env, rows.area(), 0));
                 true
             }
             Event::Focus(true) => {

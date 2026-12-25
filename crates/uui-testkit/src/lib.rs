@@ -12,15 +12,19 @@
 #![warn(missing_docs)]
 
 mod access;
+mod calls;
 pub mod every;
 mod lively;
 pub mod marks;
 mod plain;
 mod recorder;
+mod twins;
 pub use access::{access_problems, assert_accessible};
+pub use calls::{Call, Calls};
 pub use lively::Lively;
 pub use plain::Plain;
 pub use recorder::Recorder;
+pub use twins::{Twins, check_turned};
 
 use std::path::Path;
 
@@ -29,8 +33,9 @@ use uui_render_soft::Pixels;
 use uui_text::{FontId, FontMetrics, FontSpec, Text, TextEngine};
 
 /// A text engine with synthetic glyphs: each character is a block half as wide
-/// as the font size and 7/10 as high (a space is empty). Everything is in whole
-/// pixels, so an advance never depends on what comes before.
+/// as the font size and 7/10 as high (a space is empty); a Hebrew or Arabic one and its
+/// marks are one block, as in every engine. Everything is in whole
+/// pixels, so an advance never depends on what comes before. For the order of the characters there is [`Calls`].
 #[derive(Default)]
 pub struct BlockText {
     fonts: Vec<(i32, u16)>,
@@ -59,24 +64,19 @@ impl TextEngine for BlockText {
 
     fn advances(&mut self, font: FontId, text: Text<'_>, out: &mut [i32]) {
         let w = self.advance(font) * 64;
-        match text {
-            Text::Utf8(s) => {
-                out.fill(0);
-                s.char_indices().for_each(|(i, _)| out[i] = w);
-            }
-            Text::Utf16(_) => out.fill(w),
-        }
+        out.fill(0);
+        text.each(|r, _, _| out[r.start] = w);
     }
 
     fn draw(&mut self, t: &mut dyn Target, font: FontId, x: i32, baseline: i32, text: Text<'_>, _: Option<&[i32]>, color: Rgb) {
         let (w, size) = (self.advance(font), self.fonts[font.0 as usize].0);
-        let Text::Utf8(s) = text else { return };
-        for (i, c) in s.chars().enumerate() {
+        let mut x = x;
+        text.each(|_, c, _| {
             if c != ' ' {
-                let x = x + i as i32 * w;
                 t.fill([x, baseline - size * 7 / 10, x + w - 1, baseline], color);
             }
-        }
+            x += w;
+        });
     }
 }
 
@@ -102,6 +102,12 @@ impl Shot {
     /// Pixel at a point.
     pub fn at(&self, x: i32, y: i32) -> Rgb {
         self.pixels[(y * self.width + x) as usize]
+    }
+
+    /// The same turned over, left for right.
+    pub fn turned(&self) -> Shot {
+        let rows = self.pixels.chunks(self.width.max(1) as usize);
+        Shot { pixels: rows.flat_map(|row| row.iter().rev().copied()).collect(), ..*self }
     }
 }
 

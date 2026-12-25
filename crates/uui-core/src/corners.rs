@@ -103,6 +103,14 @@ impl Target for Cut<'_> {
         self.each([x, y, x + mask.width, y + mask.height], |t| t.mask(x, y, mask, color));
     }
 
+    fn mask_back(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
+        self.each([x, y, x + mask.width, y + mask.height], |t| t.mask_back(x, y, mask, color));
+    }
+
+    fn mirrored(&self) -> bool {
+        self.target.mirrored()
+    }
+
     fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
         self.each([x, y, x + image.width, y + image.height], |t| t.image(x, y, image));
     }
@@ -190,6 +198,16 @@ impl Target for Thin<'_> {
         }
     }
 
+    fn mask_back(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
+        if let Some(t) = self.whole() {
+            t.mask_back(x, y, mask, color);
+        }
+    }
+
+    fn mirrored(&self) -> bool {
+        self.target.mirrored()
+    }
+
     fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
         if let Some(t) = self.whole() {
             t.image(x, y, image);
@@ -200,5 +218,61 @@ impl Target for Thin<'_> {
         if let Some(t) = self.whole() {
             t.gradient(r, from, to, axis);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use uui_render_soft::Pixels;
+    use uui_scene::{MaskDepth, Mirror, Offset, upright};
+
+    const W: i32 = 40;
+    const PLACE: Rect = [4, 2, 14, 10];
+    /// Coverage as a shape gives it.
+    const ROW: Mask<'_> = Mask { width: 5, height: 1, stride: 5, depth: MaskDepth::A8, bits: &[0, 60, 120, 180, 255] };
+
+    /// An `L` and a row of coverage.
+    fn draw(t: &mut dyn Target) {
+        let bits = [0x80, 0x80, 0x80, 0xF0];
+        upright(t, PLACE, |t| t.mask(5, 3, &Mask { width: 4, height: 4, stride: 1, depth: MaskDepth::A1, bits: &bits }, 0xFF));
+        t.mask(16, 3, &ROW, 0xFF00);
+    }
+
+    fn paint(f: impl FnOnce(&mut dyn Target)) -> Vec<u32> {
+        let mut data = vec![0xFF_FFFF; (W * 12) as usize];
+        f(&mut Pixels::new(&mut data, W, 12));
+        data
+    }
+
+    /// The letter is readable at the other side, and the row is turned over.
+    fn check(through: impl Fn(&mut dyn Target, &mut dyn FnMut(&mut dyn Target))) {
+        let got = paint(|t| through(&mut Mirror { target: t, sum: W }, &mut |t| {
+            assert!(t.mirrored());
+            draw(t);
+        }));
+        let row = paint(|t| through(t, &mut |t| t.mask(16, 3, &ROW, 0xFF00)));
+        let by = W - PLACE[0] - PLACE[2];
+        let mut want: Vec<u32> = row.chunks(W as usize).flat_map(|r| r.iter().rev().copied()).collect();
+        let mut pixels = Pixels::new(&mut want, W, 12);
+        through(&mut Offset { target: &mut pixels, x: -by, y: 0 }, &mut |t| {
+            t.set_clip(PLACE);
+            draw(t);
+        });
+        assert!(got == want);
+        assert!(got.iter().any(|p| *p != 0xFF_FFFF));
+    }
+
+    #[test]
+    fn a_letter_is_readable_through_a_cut_in_a_mirrored_window() {
+        check(|t, f| f(&mut Cut { target: t, clips: &[[0, 0, 11, 12], [11, 0, 18, 5], [11, 5, 18, 12], [18, 0, W, 12]] }));
+    }
+
+    #[test]
+    fn a_letter_is_readable_under_a_thin_veil_in_a_mirrored_window() {
+        check(|t, f| f(&mut Thin { target: t, alpha: 200 }));
+        let below = paint(|t| draw(&mut Thin { target: &mut Mirror { target: t, sum: W }, alpha: 90 }));
+        assert!(below.iter().all(|p| *p == 0xFF_FFFF));
     }
 }

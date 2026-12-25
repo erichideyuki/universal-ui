@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use uui_core::shape::{inset, intersect};
-use uui_core::{Access, Align, Arrange, ColorRole, Env, Extent, Measure, Paint, Rect, Role, TextRole, UNBOUNDED, Widget};
+use uui_core::{Access, Align, Arrange, ColorRole, Direction, Env, Extent, Measure, Paint, ParagraphSpan, Rect, Role, Run, TextRole, UNBOUNDED, Widget};
 
 /// What a box says of the texts inside it; what it does not say comes from the
 /// box around it.
@@ -108,9 +108,22 @@ impl Text {
         env.wrap(role, &self.text, width).into_iter().map(|(a, b)| (a as u32, b as u32)).collect()
     }
 
-    /// A line without the space it was broken at.
-    fn line(&self, (from, to): (u32, u32)) -> &str {
-        self.text[from as usize..to as usize].trim_end_matches(' ')
+    /// The first `n` lines, without the spaces they were broken at; the last one goes on to the end of its
+    /// paragraph, to be cut, when there are more.
+    fn runs<'a>(&'a self, lines: &'a [(u32, u32)], n: usize) -> impl Iterator<Item = Run<'a>> {
+        let mut p = ParagraphSpan::at(&self.text, 0);
+        lines[..n].iter().enumerate().map(move |(i, line)| {
+            let (from, to) = (line.0 as usize, line.1 as usize);
+            if from > p.to {
+                p = ParagraphSpan::at(&self.text, from);
+            }
+            let rest = &self.text[from..p.to];
+            match i + 1 == n && n < lines.len() {
+                true if Direction::Auto.is_plain(&self.text[p.from..p.to]) => rest.into(),
+                true => p.line(&self.text, (from, p.to)),
+                false => p.line(&self.text, (from, from + self.text[from..to].trim_end_matches(' ').len())),
+            }
+        })
     }
 
     /// The width of its longest word, or of all of it when it does not break.
@@ -133,7 +146,7 @@ impl Widget for Text {
             return (cx.env.width(role, &self.text).min(max.0), height);
         }
         let shown = self.shown(lines.len());
-        let width = lines[..shown].iter().map(|l| cx.env.width(role, self.line(*l))).max().unwrap_or(0);
+        let width = self.runs(&lines[..shown], shown).map(|run| cx.env.width(role, run)).max().unwrap_or(0);
         (width.min(max.0), height * shown as i32)
     }
 
@@ -168,14 +181,11 @@ impl Text {
             return cx.text(role, &self.text, r, align, color);
         }
         let (height, clip, shown) = (cx.env.line(role), cx.target.clip(), self.shown(lines.len()));
-        for (i, &line) in lines[..shown].iter().enumerate() {
+        for (i, run) in self.runs(&lines, shown).enumerate() {
             let y = r[1] + height * i as i32;
             // letters may leave their line by less than another line
             if y < r[3] && y - height < clip[3] && y + 2 * height > clip[1] {
-                // the last one goes on to the end of its paragraph, and is cut
-                let more = i + 1 == shown && shown < lines.len();
-                let text = if more { self.text[line.0 as usize..].split('\n').next().unwrap_or("") } else { self.line(line) };
-                cx.text(role, text, [r[0], y, r[2], y + height], align, color);
+                cx.text(role, run, [r[0], y, r[2], y + height], align, color);
             }
         }
     }

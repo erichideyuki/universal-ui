@@ -4,7 +4,9 @@
 //!
 //! The page rasterizes one character at a time on a 2D canvas, the first time
 //! it is used, and this engine keeps the coverage mask. There is no shaping
-//! and no kerning: one glyph per character. Sizes and advances are in 1/64 of
+//! and no kerning: one glyph per character, but for a Hebrew or Arabic letter,
+//! which is drawn with its marks; joined Arabic letters come as characters of
+//! their own (`uui-bidi`). Sizes and advances are in 1/64 of
 //! a pixel, so a line has its real width at any scale; each glyph is drawn at
 //! the nearest whole pixel.
 //!
@@ -17,6 +19,7 @@
 
 extern crate alloc;
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -35,9 +38,13 @@ unsafe extern "C" {
     /// Writes left, top (from the baseline), width and height, in pixels, and
     /// the advance, in 1/64, to `out`, and the coverage, one byte per pixel, to `bits`.
     fn glyph(font: u32, character: u32, bits: *mut u8, capacity: usize, out: *mut i32);
+    /// The same for a letter with its marks, in UTF-8.
+    fn cluster(font: u32, text: *const u8, len: usize, bits: *mut u8, capacity: usize, out: *mut i32);
 }
 
-/// Outside the web every glyph is a block, so that the crate can be tested.
+/// Outside the web every glyph is a block, so that the crate can be tested; a
+/// smaller one for what the fonts do not have, which are some Arabic forms: it has the number
+/// of the character inside, as in Firefox.
 #[cfg(not(target_arch = "wasm32"))]
 mod host {
     pub unsafe fn font_open(_: *const u8, _: usize, size64: i32, _: i32) -> u32 {
@@ -50,20 +57,32 @@ mod host {
             unsafe { *out.add(i) = v };
         }
     }
-    pub unsafe fn glyph(font: u32, _: u32, bits: *mut u8, _: usize, out: *mut i32) {
-        let w = font as i32 / 2;
+    pub unsafe fn cluster(font: u32, text: *const u8, len: usize, bits: *mut u8, capacity: usize, out: *mut i32) {
+        // SAFETY: the caller passes a text in UTF-8 of that length, and the rest is as in `glyph`.
+        unsafe {
+            let text = core::str::from_utf8_unchecked(core::slice::from_raw_parts(text, len));
+            glyph(font, text.chars().next().map_or(0xFFFF, u32::from), bits, capacity, out);
+        }
+    }
+    pub unsafe fn glyph(font: u32, character: u32, bits: *mut u8, _: usize, out: *mut i32) {
+        let missing = matches!(character, 0xFFFF | 0xFB50..=0xFBFF);
+        let w = if missing { font as i32 / 4 } else { font as i32 / 2 };
         // SAFETY: the caller passes a cell of the side asked for and room for five numbers.
         unsafe {
             for (i, v) in [0, -w, w, w, w * 64 + 40].into_iter().enumerate() {
                 *out.add(i) = v;
             }
             core::ptr::write_bytes(bits, 255, (w * w) as usize);
+            if missing {
+                *bits.add((w * w / 2) as usize) = character as u8;
+            }
         }
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
-use host::{font_metrics, font_open, glyph};
+use host::{cluster, font_metrics, font_open, glyph};
 
+#[derive(Clone, PartialEq)]
 struct Glyph {
     left: i32,
     top: i32,
@@ -80,7 +99,11 @@ struct Font {
     /// Side of the buffer for one glyph.
     cell: usize,
     whole: bool,
-    glyphs: BTreeMap<char, Glyph>,
+    /// Where in `made` each character is.
+    glyphs: BTreeMap<char, u32>,
+    made: Vec<Glyph>,
+    /// Letters with their marks, in order.
+    marked: Vec<(Box<str>, Glyph)>,
 }
 
 /// The engine.
@@ -92,33 +115,78 @@ pub struct WebText {
 
 impl Font {
     fn glyph(&mut self, c: char) -> &Glyph {
-        let (host, cell, whole) = (self.host, self.cell, self.whole);
-        self.glyphs.entry(c).or_insert_with(|| {
-            let mut bits = alloc::vec![0u8; cell * cell];
-            let mut out = [0i32; 5];
-            // SAFETY: both buffers are ours and as long as the host is told.
-            unsafe { glyph(host, c as u32, bits.as_mut_ptr(), bits.len(), out.as_mut_ptr()) };
-            let [left, top, width, height, advance] = out;
-            bits.truncate((width * height).clamp(0, (cell * cell) as i32) as usize);
-            bits.shrink_to_fit();
-            let advance = if whole { (advance + 32) & !63 } else { advance };
-            Glyph { left, top, width, height, advance, bits }
+        // one search for a letter that is there: this is nearly all that measuring a text costs
+        let at = if let Some(at) = self.glyphs.get(&c) {
+            *at as usize
+        } else {
+            let mut g = self.make(|font, bits, capacity, out| {
+                // SAFETY: both buffers are as long as the host is told.
+                unsafe { glyph(font, c as u32, bits, capacity, out) }
+            });
+            // a joined form that no font has gives place to the letter itself
+            if ('\u{FB50}'..='\u{FEFC}').contains(&c)
+                && let Some(plain) = uui_bidi::base_of(c.encode_utf8(&mut [0; 4]))
+                && self.is_missing(&g)
+            {
+                g = self.make_text(&plain);
+            }
+            self.made.push(g);
+            self.glyphs.insert(c, self.made.len() as u32 - 1);
+            self.made.len() - 1
+        };
+        &self.made[at]
+    }
+
+    /// The glyph of a letter with its marks, which is `whole`, or of a character
+    /// alone.
+    fn unit(&mut self, c: char, whole: &str) -> &Glyph {
+        if whole.is_empty() {
+            return self.glyph(c);
+        }
+        let at = self.marked.binary_search_by(|m| (*m.0).cmp(whole)).unwrap_or_else(|at| {
+            let form = self.make(|font, bits, capacity, out| {
+                // SAFETY: both buffers are as long as the host is told.
+                unsafe { glyph(font, c as u32, bits, capacity, out) }
+            });
+            let plain = uui_bidi::base_of(whole).filter(|_| self.is_missing(&form));
+            let g = self.make_text(plain.as_deref().unwrap_or(whole));
+            self.marked.insert(at, (whole.into(), g));
+            at
+        });
+        &self.marked[at].1
+    }
+
+    /// It is what is drawn for a character that no font has: Unicode has none
+    /// with this number. Firefox writes in the box the number of the character, so what
+    /// tells is the box: its place, its size and its corners.
+    fn is_missing(&mut self, g: &Glyph) -> bool {
+        let look = |g: &Glyph| {
+            let (n, w) = (g.bits.len(), g.width.max(1) as usize);
+            (n > 0).then(|| (g.left, g.top, g.width, g.height, g.advance, [0, w - 1, n - w, n - 1].map(|i| g.bits[i])))
+        };
+        let own = look(g);
+        own.is_some() && own == look(self.glyph('\u{FFFF}'))
+    }
+
+    fn make_text(&self, text: &str) -> Glyph {
+        self.make(|font, bits, capacity, out| {
+            // SAFETY: the text lives through the call, and both buffers are as long as the host is told.
+            unsafe { cluster(font, text.as_ptr(), text.len(), bits, capacity, out) }
         })
     }
-}
 
-/// The characters of a text with the index of their first code unit.
-fn each(text: Text<'_>, mut f: impl FnMut(usize, char)) {
-    match text {
-        Text::Utf8(s) => s.char_indices().for_each(|(i, c)| f(i, c)),
-        Text::Utf16(s) => {
-            let mut i = 0;
-            for c in char::decode_utf16(s.iter().copied()) {
-                let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
-                f(i, c);
-                i += c.len_utf16();
-            }
-        }
+    /// Has the host draw: its font, a buffer and its length, and room for the
+    /// five numbers.
+    fn make(&self, draw: impl FnOnce(u32, *mut u8, usize, *mut i32)) -> Glyph {
+        let room = self.cell * self.cell;
+        let mut bits = alloc::vec![0u8; room];
+        let mut out = [0i32; 5];
+        draw(self.host, bits.as_mut_ptr(), room, out.as_mut_ptr());
+        let [left, top, width, height, advance] = out;
+        bits.truncate((width * height).clamp(0, room as i32) as usize);
+        bits.shrink_to_fit();
+        let advance = if self.whole { (advance + 32) & !63 } else { advance };
+        Glyph { left, top, width, height, advance, bits }
     }
 }
 
@@ -142,6 +210,8 @@ impl TextEngine for WebText {
             cell: cell.max(1) as usize,
             whole: spec.smoothing == Smoothing::Mono,
             glyphs: BTreeMap::new(),
+            made: Vec::new(),
+            marked: Vec::new(),
         };
         // a closed font leaves its place to the next: a page that changes its
         // scale opens them all again
@@ -155,6 +225,8 @@ impl TextEngine for WebText {
 
     fn close(&mut self, font: FontId) {
         self.fonts[font.0 as usize].glyphs.clear();
+        self.fonts[font.0 as usize].made.clear();
+        self.fonts[font.0 as usize].marked.clear();
         self.closed.push(font.0);
     }
 
@@ -165,19 +237,19 @@ impl TextEngine for WebText {
     fn advances(&mut self, font: FontId, text: Text<'_>, out: &mut [i32]) {
         out.fill(0);
         let f = &mut self.fonts[font.0 as usize];
-        each(text, |i, c| out[i] = f.glyph(c).advance);
+        text.each(|r, c, whole| out[r.start] = f.unit(c, whole).advance);
     }
 
     fn draw(&mut self, t: &mut dyn Target, font: FontId, x: i32, baseline: i32, text: Text<'_>, dx: Option<&[i32]>, color: Rgb) {
         let f = &mut self.fonts[font.0 as usize];
         let mut at = 0;
-        each(text, |i, c| {
-            let g = f.glyph(c);
+        text.each(|r, c, whole| {
+            let g = f.unit(c, whole);
             if !g.bits.is_empty() {
                 let mask = Mask { width: g.width, height: g.height, stride: g.width as usize, depth: MaskDepth::A8, bits: &g.bits };
                 t.mask(x + ((at + 32) >> 6) + g.left, baseline + g.top, &mask, color);
             }
-            at += dx.map_or(g.advance, |d| d[i] * 64);
+            at += dx.map_or(g.advance, |d| d[r].iter().sum::<i32>() * 64);
         });
     }
 }
@@ -200,5 +272,24 @@ mod tests {
         assert_eq!(whole, font);
         e.advances(whole, Text::Utf8("açb"), &mut out);
         assert_eq!(out, [448, 448, 0, 448]);
+    }
+
+    #[test]
+    fn a_letter_goes_with_its_marks_and_a_missing_form_is_the_letter() {
+        let mut e = WebText::default();
+        let spec = FontSpec { face: Text::Utf8("x"), height64: -12 * 64, weight: 400, italic: false, underline: false, strike: false, fixed_pitch: false, smoothing: Smoothing::Gray };
+        let font = e.open(&spec);
+        // a Hebrew letter with a point, a Latin one with a loose accent
+        let mut out = [9; 7];
+        e.advances(font, Text::Utf8("\u{5E9}\u{5B8}e\u{301}"), &mut out);
+        assert_eq!(out, [424, 0, 0, 0, 424, 424, 0]);
+        // U+FB56 is missing in the fonts of the tests, and a private character too, which has no letter to take its place
+        e.advances(font, Text::Utf8("\u{FB56}\u{64E}"), &mut out[..5]);
+        assert_eq!(out[..5], [424, 0, 0, 0, 0]);
+        e.advances(font, Text::Utf8("\u{FB56}"), &mut out[..3]);
+        assert_eq!(out[..3], [424, 0, 0]);
+        assert_eq!(e.fonts[0].glyph('\u{FFFF}').advance, 3 * 64 + 40);
+        e.close(font);
+        assert!(e.fonts[0].marked.is_empty());
     }
 }

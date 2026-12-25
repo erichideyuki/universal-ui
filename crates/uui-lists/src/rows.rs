@@ -7,7 +7,7 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use uui_controls::items::Rows;
-use uui_core::shape::{Brush, Corners, Smoothing, fill_round, inset};
+use uui_core::shape::{Brush, Corners, Smoothing, fill_round, inset, is_empty};
 use uui_core::*;
 
 /// How many rows can be chosen.
@@ -133,10 +133,20 @@ pub(crate) fn paint_frame(cx: &mut Paint<'_>, framed: bool) -> Rect {
     let inner = inset(r, thick);
     // a theme with a frame of lists has the background of the rows in it
     if !cx.try_part(Part::Common(Common::ListFrame), r, st) {
-        cx.common(Common::ListFrame, r, st);
         // the theme rounds its frame; the view stays off the corners
         let view = cx.color(ColorRole::View);
         let corners = Corners::all(cx.px(cx.env.style.corner(cx.env.style.list_corner()))).inner(thick);
+        // the view covers the middle: the frame is painted only around it, or most pixels would be painted twice
+        let (clip, middle) = (cx.target.clip(), inset(inner, corners.tl));
+        if is_empty(middle) {
+            cx.common(Common::ListFrame, r, st);
+        } else {
+            for side in beside(clip, middle).into_iter().filter(|s| !is_empty(*s)) {
+                cx.target.set_clip(side);
+                cx.common(Common::ListFrame, r, st);
+            }
+            cx.target.set_clip(clip);
+        }
         fill_round(cx.target, inner, corners, Brush::Solid(view), Smoothing::Smooth);
     }
     inner
@@ -190,22 +200,36 @@ pub(crate) fn marks(rows: &Rows, mark: impl Fn(usize) -> Mark) -> Vec<Mark> {
 }
 
 /// `bar` scrolled the rows from where they were, `rows` with the bar `before`: they go along, and none is lit until
-/// the pointer is told again.
-pub(crate) fn scrolled(cx: &mut EventCx<'_>, bar: &ScrollBar, before: &ScrollBar, rows: &Rows, hot: &mut Option<usize>) {
-    hover(cx, rows, hot, None);
-    bar.scrolled(cx, before, rows.view, rows.content(), rows.view, rows.area());
+/// the pointer is told again. `clear` says that no row paints below the bar.
+pub(crate) fn scrolled(cx: &mut EventCx<'_>, bar: &ScrollBar, before: &ScrollBar, rows: &Rows, hot: &mut Option<usize>, clear: bool) {
+    hover(cx, rows, hot, None, false, clear);
+    let scrolled = if clear { ScrollBar::scrolled_clear } else { ScrollBar::scrolled };
+    scrolled(bar, cx, before, rows.view, rows.content(), rows.view, rows.area());
+}
+
+/// A row that starts to paint `from` its start has room for two icons and a few letters: nothing of it goes past its end.
+pub(crate) fn is_clear(env: &Env, row: Rect, from: i32) -> bool {
+    from + env.size(Size::Gap) + 2 * (env.size(Size::Icon) + env.size(Size::RowPad)) + env.px(40) <= highlight(env, row)[2] - row[0]
+}
+
+/// Asks for the paint of a row, and of the bar beside it unless no row paints below it.
+pub(crate) fn redraw_row(cx: &mut EventCx<'_>, rows: &Rows, i: usize, clear: bool) {
+    let r = rows.rect(i);
+    cx.redraw_in([r[0], r[1], if clear { r[2] } else { rows.view[2] }, r[3]]);
 }
 
 /// Asks for the paint of the rows whose marks changed, where they are `now`.
-pub(crate) fn changed(cx: &mut EventCx<'_>, before: &Rows, old: &[Mark], now: &Rows, mark: impl Fn(usize) -> Mark) {
-    seen(before).zip(old).filter(|(i, old)| mark(*i) != **old).for_each(|(i, _)| cx.redraw_in(now.rect(i)));
+pub(crate) fn changed(cx: &mut EventCx<'_>, before: &Rows, old: &[Mark], now: &Rows, mark: impl Fn(usize) -> Mark, clear: bool) {
+    seen(before).zip(old).filter(|(i, old)| mark(*i) != **old).for_each(|(i, _)| redraw_row(cx, now, i, clear));
 }
 
-/// The pointer is over another row, or over none.
-pub(crate) fn hover(cx: &mut EventCx<'_>, rows: &Rows, hot: &mut Option<usize>, now: Option<usize>) {
+/// The pointer is over another row, or over none. Nothing is painted for it where the theme shows no
+/// difference; `lines` when the lines between the rows change with it.
+pub(crate) fn hover(cx: &mut EventCx<'_>, rows: &Rows, hot: &mut Option<usize>, now: Option<usize>, lines: bool, clear: bool) {
+    let now = now.filter(|_| lines || cx.env.style.lights_rows());
     let old = core::mem::replace(hot, now);
     if old != now {
-        old.into_iter().chain(now).filter(|i| *i < rows.count).for_each(|i| cx.redraw_in(rows.rect(i)));
+        old.into_iter().chain(now).filter(|i| *i < rows.count).for_each(|i| redraw_row(cx, rows, i, clear));
     }
 }
 

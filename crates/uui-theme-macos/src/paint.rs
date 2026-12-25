@@ -6,7 +6,7 @@
 use uui_scene::shape::{
     Brush, Corners, Smoothing, arc16, blend, blend_round, blend_stroke, disc16, fill_round, inset, intersect, is_empty, line16, mix, ring16, sweep16, shadow, square, stroke_round,
 };
-use uui_scene::{Mask, MaskDepth, Scale, fit, mid};
+use uui_scene::{Mask, MaskDepth, Scale, fit, mid, upright};
 use uui_theme::{
     BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Edge, Effect, Fade, FieldKind, IconButtonKind, Mark as PartMark, ONE,
     Part, Place, Rect, Rgb, ScrollPart, Size, State, Style, Target, Token, draw_edge, rgb, busy_lines, busy_ring, part_of, quarter_turn,
@@ -62,6 +62,17 @@ impl Mark {
     /// that the rounding is the same on both sides.
     fn at(self, (x, y): (i32, i32)) -> (i32, i32) {
         (self.x + self.side * (x - 50) / 100, self.y + self.side * (y - 50) / 100)
+    }
+
+    /// A rectangle with the same middle from side to side, which is all that [`upright`] asks.
+    fn across(self) -> Rect {
+        [self.x / 8, 0, 0, 0]
+    }
+
+    fn path(self, t: &mut dyn Target, points: &[(i32, i32)], width: i32, color: Rgb, smooth: Smoothing) {
+        for pair in points.windows(2) {
+            line16(t, self.at(pair[0]), self.at(pair[1]), width, color, smooth);
+        }
     }
 }
 
@@ -190,9 +201,13 @@ impl Pen<'_> {
     /// mark; `width` is in sixteenths of a logical pixel.
     fn polyline(&mut self, b: Mark, points: &[(i32, i32)], width: i32, color: Rgb) {
         let width = self.px(width);
-        for pair in points.windows(2) {
-            line16(self.t, b.at(pair[0]), b.at(pair[1]), width, color, self.smooth);
-        }
+        b.path(self.t, points, width, color, self.smooth);
+    }
+
+    /// The same for a mark that is not turned over in a window from right to left: a tick.
+    fn upright(&mut self, b: Mark, points: &[(i32, i32)], width: i32, color: Rgb) {
+        let (width, smooth) = (self.px(width), self.smooth);
+        upright(self.t, b.across(), |t| b.path(t, points, width, color, smooth));
     }
 
     /// The body `r` of a panel as the foot of a taller shape, so that its corners are
@@ -413,7 +428,7 @@ impl Pen<'_> {
             } else if dash {
                 self.polyline(mark, &[(27, 50), (73, 50)], 32, ink);
             } else {
-                self.polyline(mark, &[(23, 52), (42, 72), (77, 28)], 30, ink);
+                self.upright(mark, &[(23, 52), (42, 72), (77, 28)], 30, ink);
             }
         }
         self.halo(b, corner);
@@ -639,7 +654,7 @@ impl Pen<'_> {
         let (face, rim) = if self.theme.dark { m::GREY_LIGHT.1 } else { m::GREY_LIGHT.0 };
         let b = self.light(r, face, rim);
         let ink = self.p.text;
-        self.polyline(b, &[(36, 35), (44, 26), (58, 26), (64, 37), (50, 51), (50, 59)], 20, ink);
+        self.upright(b, &[(36, 35), (44, 26), (58, 26), (64, 37), (50, 51), (50, 59)], 20, ink);
         self.polyline(b, &[(50, 73), (50, 74)], 26, ink);
     }
 
@@ -1006,7 +1021,7 @@ pub(crate) fn draw(theme: &Macos, t: &mut dyn Target, part: Part, r: Rect, fade:
         Part::MenuCheck => {
             let b = pen.mark(r, 12);
             let ink = pen.menu_ink();
-            pen.polyline(b, &[(15, 52), (40, 78), (85, 22)], 28, ink);
+            pen.upright(b, &[(15, 52), (40, 78), (85, 22)], 28, ink);
         }
         Part::MenuArrow => {
             let ink = pen.menu_ink();

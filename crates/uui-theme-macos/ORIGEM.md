@@ -78,3 +78,8 @@ the system colours of the original. To be replaced by a measurement through the 
 
 Besides them, the items the document marks "from memory" (field height, corner and focus ring; pop-up button arrows) are
 the ones to check.
+
+## Right to left (2026-12-24)
+
+Ticks and the `?` of the Help button are not turned over; all else is, bevels too (`docs/rtl.md` §5). Sources: a measure of `DrawFrameControl` and
+`DrawEdge` on Windows 11, in a memory DC with `LAYOUT_RTL`, and Apple's Human Interface Guidelines, "Right to left". On real macOS it was not measured.

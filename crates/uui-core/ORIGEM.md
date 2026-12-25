@@ -1,6 +1,7 @@
 # Origin — uui-core
 
-> Licence: MPL-2.0 (`../../LICENSE`). No dependency outside this repository.
+> Licence: MPL-2.0 (`../../LICENSE`). No dependency outside this repository. The order and the joined letters of a text come from `uui-bidi`,
+> whose tables are Unicode data under the Unicode License V3 (its `ORIGEM.md`).
 
 | What | Source |
 |---|---|
@@ -11,6 +12,7 @@
 | What is inside a button is told after it, at its level, and not below it | WAI-ARIA 1.2, `button`, "Children Presentational: True" (https://www.w3.org/TR/wai-aria-1.2/#button) |
 | `Ui::access_do`, `access_write`, `access_text`, `tab_order`, `visible_part`, `clip_of`, `owned_layer`, `Words` | ours, 2026-12-22 |
 | Sizes kept with the limit they answer, `Place`, `Pass`, the bound of what is below a node | ours, 2026-12-23. The model of the two passes, and that a measure makes the last arrangement invalid, are the published contract of `UIElement.Measure` (https://learn.microsoft.com/en-us/uwp/api/windows.ui.xaml.uielement.measure). That toolkits skip a node whose limit and content did not change is prior knowledge of a common technique; no code was read for it |
+| Right to left: `Ui::{set_direction, set_host_direction, is_rtl}`, the turn of x at the public functions of `Ui`, `Run`, `LineMap`, `src/line.rs` | ours, 2026-12-24, after `docs/rtl.md` §1 to §4, whose sources are listed there. No code of a toolkit was read for it. That the spaces where a line was broken hang, and that a broken word keeps its joined letters, is CSS Text Module Level 3, as read for that document |
 | `Ui::{set_layer_room, popups, paint_window, paint_popup, take_damage_in}`, `PopupLayer` | ours, 2026-12-23, for hosts whose window is one control |
 
 Our choices, to be reviewed: tooltip delay 600 ms, arrow step 40 px, smallest thumb 24 px; the focus of a removed component goes to the next one in
@@ -57,3 +59,12 @@ Also ours, to be reviewed:
   and that a timer of Windows takes at least 10 ms and goes in steps of about 16.
 - What scrolls and is moved by the host (`Ui::take_slides`, `src/still.rs`, 2026-12-24): ours. Moving pixels that stay and painting what comes in is a common algorithm; what the host needs from
   its system is a copy of a rectangle, so no contract of a system is used here.
+- After a change of direction, or of width from right to left, the component under a pointer that stands still gets an `Event::Move`: its place in the tree is another.
+- Right to left (2026-12-24), our choices: `Anchor::At` is a pixel and not an edge, so a menu opened at the pointer has its corner on the same pixel in both directions; the two halves of a
+  lam-alef are equal; `Left` and `Right` of the keyboard are changed over once, for all components. That a caret between two directions has two places, told apart by one bit, is prior knowledge of
+  text editors in general.
+- Painting less for a small change (2026-12-25), ours: a component tells what of it shows the pointer and a press (`Widget::state_rect`), and what an app changed (`Widget::painted`, `Widget::changed`); a bar on its way is
+  painted between where it was and where it is (`Paint::filled`). A layer is asked once what it covers with one opaque fill (`Cover`, `src/still.rs`); a paint that is all inside that starts at the layer, unless
+  something below it changed. Leaving out only the covered part of a larger paint, as when a popup opens, was built, measured and taken out: finding it cost as much as it saved. Culling of what is hidden is a common
+  algorithm; no code of a toolkit was read for it.
+- The two constants of the random numbers of `tests/rtl.rs` are those of a common linear congruential generator (prior knowledge).

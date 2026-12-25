@@ -4,7 +4,7 @@
 //! or outside. What draws them never samples a pixel; it must give the same.
 
 use uui_scene::shape::{Brush, Corners, Shape, Smoothing, contains, fill_round, inset, intersect, is_empty, polygon16, towards, SIDES};
-use uui_scene::{Axis, Image, Mask, Offset, Pattern8, Rect, Rgb, Target};
+use uui_scene::{Axis, Image, Mask, Mirror, Offset, Pattern8, Rect, Rgb, Target};
 
 const SIZE: i32 = 64;
 
@@ -292,5 +292,20 @@ fn an_opacity_that_does_not_change_is_a_blend() {
         uui_scene::shape::blend_with(&mut a, r, c, 1, Smoothing::Smooth, &mut |_, _, row| row.fill(alpha));
         uui_scene::shape::blend_round(&mut b, r, c, 1, alpha, Smoothing::Smooth);
         assert_eq!(a.pixels, b.pixels, "{r:?} {c:?} {alpha}");
+    }
+}
+
+/// Turned over whole, or row by row through a mirror, a shape is its picture turned over.
+#[test]
+fn a_shape_turns_over_with_its_target() {
+    let mut random = Random(99);
+    for n in 0..600 {
+        let shape = any(&mut random, n);
+        let (mut plain, mut whole, mut rows) = (Cover::new(), Cover::new(), Cover::new());
+        shape.draw(&mut plain);
+        plain.pixels.as_chunks_mut::<{ SIZE as usize }>().0.iter_mut().for_each(|r| r.reverse());
+        shape.mirrored(SIZE).draw(&mut whole);
+        shape.draw(&mut Offset { target: &mut Mirror { target: &mut rows, sum: SIZE }, x: 0, y: 0 });
+        assert!(plain.pixels == whole.pixels && plain.pixels == rows.pixels, "{shape:?}");
     }
 }

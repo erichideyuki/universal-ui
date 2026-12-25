@@ -188,6 +188,13 @@ impl Target for Counter<'_> {
         self.add([x, y, x + mask.width, y + mask.height]);
         self.pixels.mask(x, y, mask, color);
     }
+    fn mask_back(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
+        self.add([x, y, x + mask.width, y + mask.height]);
+        self.pixels.mask_back(x, y, mask, color);
+    }
+    fn mirrored(&self) -> bool {
+        self.pixels.mirrored()
+    }
     fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
         self.add([x, y, x + image.width, y + image.height]);
         self.pixels.image(x, y, image);

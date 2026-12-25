@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use uui_core::{Access, Align, Arrange, ColorRole, Extent, Measure, Paint, Rect, Role, State, TextRole, UNBOUNDED, Widget};
+use uui_core::{Access, Align, Arrange, ColorRole, Extent, Measure, Paint, ParagraphSpan, Rect, Rgb, Role, Run, State, TextRole, UNBOUNDED, Widget};
 
 /// A text, on one line or wrapped.
 #[derive(Clone, Debug)]
@@ -85,13 +85,29 @@ impl Label {
         self.lines.take();
     }
 
-    /// A line of [`uui_core::Env::wrap`], without the space it was broken at.
-    fn line(&self, (from, to): (usize, usize)) -> &str {
-        self.text[from..to].trim_end_matches(' ')
-    }
-
     fn font(&self) -> TextRole {
         self.role.unwrap_or(if self.heading.is_some() { TextRole::Title } else { TextRole::Body })
+    }
+}
+
+/// A line of [`uui_core::Env::wrap`], without the space it was broken at. The paragraph is kept in
+/// `last` for the next line.
+fn run<'a>(text: &'a str, (from, to): (usize, usize), last: &mut Option<ParagraphSpan>) -> Run<'a> {
+    let of = last.filter(|p| from <= p.to).unwrap_or_else(|| ParagraphSpan::at(text, from));
+    *last = Some(of);
+    of.line(text, (from, from + text[from..to].trim_end_matches(' ').len()))
+}
+
+/// Paints `lines` of a text, from [`uui_core::Env::wrap`], one below the other from the top of
+/// `r`: those that start inside it and are in sight.
+pub fn draw_lines(cx: &mut Paint<'_>, role: TextRole, text: &str, lines: &[(usize, usize)], r: Rect, align: Align, color: Rgb) {
+    // letters may leave their line by less than another line
+    let (height, clip, mut last) = (cx.env.line(role), cx.target.clip(), None);
+    for (i, &line) in lines.iter().enumerate() {
+        let y = r[1] + height * i as i32;
+        if y < r[3] && y - height < clip[3] && y + 2 * height > clip[1] {
+            cx.text(role, run(text, line, &mut last), [r[0], y, r[2], y + height], align, color);
+        }
     }
 }
 
@@ -101,7 +117,8 @@ impl Widget for Label {
         let line = cx.env.line(role);
         let room = if self.wrap { max.0 } else { UNBOUNDED };
         let lines = cx.env.wrap(role, &self.text, room);
-        let width = lines.iter().map(|&l| cx.env.width(role, self.line(l))).max().unwrap_or(0);
+        let mut last = None;
+        let width = lines.iter().map(|&l| cx.env.width(role, run(&self.text, l, &mut last))).max().unwrap_or(0);
         (width.min(max.0), line * lines.len() as i32)
     }
 
@@ -117,16 +134,9 @@ impl Widget for Label {
         let lines = self.lines.borrow();
         // one line is centred in whatever height it was given, to line up with controls
         if lines.len() == 1 {
-            cx.text(role, self.line(lines[0]), r, self.align, color);
-            return;
-        }
-        // letters may leave their line by less than another line
-        let (height, clip) = (cx.env.line(role), cx.target.clip());
-        for (i, &line) in lines.iter().enumerate() {
-            let y = r[1] + height * i as i32;
-            if y < r[3] && y - height < clip[3] && y + 2 * height > clip[1] {
-                cx.text(role, self.line(line), [r[0], y, r[2], y + height], self.align, color);
-            }
+            cx.text(role, self.text.trim_end_matches(' '), r, self.align, color);
+        } else {
+            draw_lines(cx, role, &self.text, &lines, r, self.align, color);
         }
     }
 

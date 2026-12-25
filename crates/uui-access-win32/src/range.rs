@@ -134,9 +134,29 @@ impl Range {
                 let (a, c) = (doc.access.anchor, doc.access.caret);
                 Some(Variant::int(if a == c { 0 } else if c < a { 1 } else { 2 }))
             }
+            FLOW => {
+                let (doc, a, b) = self.now()?;
+                match doc.flow((a, b)) {
+                    // from right to left, or as usual
+                    Some(Some(rtl)) => Some(Variant::int(rtl.into())),
+                    Some(None) => self.field().api.uia.map(|core| reserved(core.mixed)),
+                    None => None,
+                }
+            }
             _ => None,
         })
     }
+}
+
+/// `UIA_TextFlowDirectionsAttributeId`: the only one that is not the same in the whole text.
+const FLOW: i32 = 40028;
+
+/// One of the values of the system that say why there is none.
+fn reserved(get: unsafe extern "system" fn(*mut This) -> Hr) -> Variant {
+    let mut value = null_mut();
+    // SAFETY: writes one pointer, with a reference that goes with the answer.
+    unsafe { get(&mut value) };
+    Variant::pointer(VT_UNKNOWN, value)
 }
 
 /// # Safety
@@ -198,8 +218,13 @@ methods! {
         let (a, b) = (r.end_of(which)?.get(), to.end_of(target)?.get());
         Ok(a.cmp(&b) as i32)
     }
-    find_attribute(r, id: i32, wanted: Variant, _backward: i32) -> This {
-        // every attribute is the same in the whole text
+    find_attribute(r, id: i32, wanted: Variant, backward: i32) -> This {
+        if id == FLOW {
+            let (doc, a, b) = r.now()?;
+            let found = wanted.as_int().filter(|v| (0..2).contains(v)).and_then(|v| doc.find_flow((a, b), v == 1, backward != 0));
+            return Ok(found.map_or(null_mut(), |(a, b)| r.with(a, b)));
+        }
+        // every other attribute is the same in the whole text
         let same = r.attribute(id)?.is_some_and(|v| v.vt == wanted.vt && v.as_int() == wanted.as_int() && v.as_bool() == wanted.as_bool());
         Ok(if same { r.with(r.start.get(), r.end.get()) } else { null_mut() })
     }
@@ -215,11 +240,7 @@ methods! {
         if let Some(v) = r.attribute(id)? {
             return Ok(v);
         }
-        let mut none = null_mut();
-        if let Some(core) = r.field().api.uia {
-            (core.not_supported)(&mut none);
-        }
-        Ok(Variant::pointer(VT_UNKNOWN, none))
+        Ok(r.field().api.uia.map_or(Variant::pointer(VT_UNKNOWN, null_mut::<c_void>()), |core| reserved(core.not_supported)))
     }
     rectangles(r) -> *mut c_void {
         // an empty range has none

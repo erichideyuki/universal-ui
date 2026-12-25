@@ -9,5 +9,6 @@ publish = false
 description = "Text engine of universal-ui for the web: the page's 2D canvas makes the glyph masks"
 
 [dependencies]
+uui-bidi = { path = "../uui-bidi" }
 uui-scene = { path = "../uui-scene" }
 uui-text = { path = "../uui-text" }

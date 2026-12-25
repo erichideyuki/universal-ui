@@ -143,7 +143,9 @@ impl Avatar {
         let mut words = self.name.split_whitespace();
         let first = words.next().and_then(|w| w.chars().next());
         let last = words.next_back().and_then(|w| w.chars().next());
-        first.into_iter().chain(last).flat_map(char::to_uppercase).collect()
+        // Arabic letters would join
+        let apart = last.filter(|_| matches!(first, Some('\u{600}'..='\u{8FF}'))).map(|_| '\u{200C}');
+        first.into_iter().chain(apart).chain(last).flat_map(char::to_uppercase).collect()
     }
 }
 

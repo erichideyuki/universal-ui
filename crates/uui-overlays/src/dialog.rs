@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 use uui_controls::items::press;
-use uui_controls::{Icon, draw_icon};
+use uui_controls::{Icon, draw_icon, draw_lines};
 use uui_core::shape::{Corners, contains, intersect, is_empty};
 use uui_core::*;
 
@@ -22,12 +22,12 @@ pub enum DialogShape {
     /// A line above the buttons, which have the same width, affirmative first.
     #[default]
     Windows,
-    /// Alert with the app icon and text at the left, buttons sharing the
+    /// Alert with the app icon and text at the start, buttons sharing the
     /// width, cancel first.
     Macos,
     /// Centred alert, buttons sharing the width, cancel first.
     Gnome,
-    /// Framed box, buttons at the right, affirmative first.
+    /// Framed box, buttons at the end, affirmative first.
     Kde,
     /// Narrow centred alert without an icon. The actions are text buttons from
     /// edge to edge with lines between them: two side by side, cancel first, and
@@ -129,7 +129,7 @@ impl Widget for DialogButton {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let Some(activate) = press(cx, event) else { return false };
+        let Some(activate) = press(event) else { return false };
         if activate {
             self.activate(cx);
         }
@@ -594,11 +594,9 @@ impl Widget for Dialog {
             cx.text(TextRole::Title, &self.title, [left, top, right, top + h], align, color);
             top += self.heading(cx.env);
         }
-        let (role, h) = (self.message(), cx.env.line(self.message()));
-        for (from, to) in cx.env.wrap(role, &self.text, (right - left).max(1)) {
-            cx.text(role, self.text[from..to].trim_end_matches(' '), [left, top, right, top + h], align, color);
-            top += h;
-        }
+        let role = self.message();
+        let lines = cx.env.wrap(role, &self.text, (right - left).max(1));
+        draw_lines(cx, role, &self.text, &lines, [left, top, right, i32::MAX], align, color);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {

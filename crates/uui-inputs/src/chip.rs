@@ -11,7 +11,7 @@ use uui_core::shape::{contains, intersect};
 use uui_core::{Button as Pointer, *};
 
 use crate::edit::Editor;
-use crate::field::{Blink, Frame, Line, access_line, byte_at, caret_rect, scroll_for, x_of};
+use crate::field::{Blink, Frame, Line};
 
 /// Places of the pieces of a chip.
 struct Pieces {
@@ -235,7 +235,7 @@ const INPUT_MIN: i32 = 60;
 /// A field whose value is a list of chips, typed one at a time.
 ///
 /// Enter adds what is typed; Backspace at the start removes the last chip;
-/// Left goes into the chips, where Delete or Backspace removes one. Emits
+/// the arrow to the start goes into the chips, where Delete or Backspace removes one. Emits
 /// [`Action::Edit`] when the list changes.
 #[derive(Clone, Debug)]
 pub struct ChipField {
@@ -244,7 +244,8 @@ pub struct ChipField {
     editor: Editor,
     /// The chip the keyboard is on; `None` in the text.
     at: Option<usize>,
-    scroll: i32,
+    /// While it is written in.
+    scroll: Option<i32>,
     dragging: bool,
     blink: Blink,
 }
@@ -252,7 +253,7 @@ pub struct ChipField {
 impl ChipField {
     /// Without chips.
     pub fn new(label: &str) -> ChipField {
-        ChipField { frame: Frame::new(label), chips: Vec::new(), editor: Editor::default(), at: None, scroll: 0, dragging: false, blink: Blink::default() }
+        ChipField { frame: Frame::new(label), chips: Vec::new(), editor: Editor::default(), at: None, scroll: None, dragging: false, blink: Blink::default() }
     }
 
     /// Starting chips.
@@ -348,10 +349,16 @@ impl ChipField {
     }
 
     fn follow(&mut self, env: &mut Env, r: Rect) {
+        let line = self.line(env, r);
+        let map = line.map(env);
+        self.scroll = line.follow(env, &map, self.editor.place());
+    }
+
+    /// What is being typed, in a field at `r`.
+    fn line(&self, env: &mut Env, r: Rect) -> Line<'_> {
         let input = self.places(env, r).1;
-        let caret = x_of(env, self.editor.text(), self.editor.caret());
-        let width = env.width(TextRole::Body, self.editor.text());
-        self.scroll = scroll_for(env, self.scroll, caret, width, input[2] - input[0]);
+        // with the keyboard on a chip the text is shown from its start
+        Line::alone(env, self.editor.text().into(), input, self.scroll.filter(|_| self.at.is_none()))
     }
 
     fn add(&mut self, cx: &mut EventCx<'_>) -> bool {
@@ -393,7 +400,7 @@ impl ChipField {
         match key {
             Key::Enter => return self.add(cx),
             Key::Backspace if at_start && !self.chips.is_empty() => self.remove(cx, self.chips.len() - 1),
-            Key::Left if at_start && !mods.shift && !self.chips.is_empty() => self.at = Some(self.chips.len() - 1),
+            Key::Left if !mods.shift && !self.chips.is_empty() && self.editor.at_start(cx.env) => self.at = Some(self.chips.len() - 1),
             _ => {
                 if self.editor.key(cx, key, mods, false, false).is_none() {
                     return false;
@@ -432,7 +439,7 @@ impl Widget for ChipField {
         if b.inside && !raised {
             return;
         }
-        let (chips, input) = self.places(cx.env, r);
+        let chips = self.places(cx.env, r).0;
         let old = cx.target.clip();
         cx.target.set_clip(intersect(old, b.boxed));
         for (i, (text, q)) in self.chips.iter().zip(chips).enumerate() {
@@ -443,16 +450,16 @@ impl Widget for ChipField {
         }
         let color = cx.label(Common::Field { kind: self.frame.kind, notch: None }, state);
         let writing = cx.focused && self.at.is_none();
-        let caret = (writing && self.blink.shown()).then(|| self.editor.caret());
+        let caret = (writing && self.blink.shown()).then(|| self.editor.place());
         let selection = if writing { self.editor.selection() } else { (0, 0) };
-        Line { text: self.editor.text(), area: input, scroll: if writing { self.scroll } else { 0 }, selection, caret, color, joined: false }.paint(cx);
+        self.line(cx.env, r).paint(cx, selection, caret, color);
         cx.target.set_clip(old);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         match event {
             Event::Down { x, y, count, mods, button: Pointer::Main, .. } => {
-                let (chips, input) = self.places(cx.env, cx.rect);
+                let chips = self.places(cx.env, cx.rect).0;
                 if let Some(i) = chips.iter().position(|q| contains(*q, x, y)) {
                     if pieces(cx.env, chips[i], false, true).remove.is_some_and(|q| contains(q, x, y)) {
                         self.at = None;
@@ -462,15 +469,14 @@ impl Widget for ChipField {
                     }
                 } else {
                     self.at = None;
-                    let at = byte_at(cx.env, self.editor.text(), x - input[0] + self.scroll);
+                    let at = self.line(cx.env, cx.rect).place_at(cx.env, x);
                     self.dragging = self.editor.press(at, count, mods.shift, false);
                 }
                 self.blink.restart(cx);
                 true
             }
             Event::Move { x, .. } if self.dragging => {
-                let input = self.places(cx.env, cx.rect).1;
-                let at = byte_at(cx.env, self.editor.text(), x - input[0] + self.scroll);
+                let at = self.line(cx.env, cx.rect).place_at(cx.env, x);
                 self.editor.move_to(at, true);
                 self.follow(cx.env, cx.rect);
                 self.blink.restart(cx);
@@ -512,7 +518,7 @@ impl Widget for ChipField {
                     self.blink.restart(cx);
                     self.follow(cx.env, cx.rect);
                 } else {
-                    self.scroll = 0;
+                    self.scroll = None;
                     self.at = None;
                     self.dragging = false;
                     self.blink.stop();
@@ -521,8 +527,7 @@ impl Widget for ChipField {
                 true
             }
             Event::Tick => {
-                let input = self.places(cx.env, cx.rect).1;
-                let caret = caret_rect(cx.env, input, self.scroll, self.editor.text(), self.editor.caret());
+                let caret = self.line(cx.env, cx.rect).caret_rect(cx.env, self.editor.place());
                 self.blink.tick(cx, caret);
                 true
             }
@@ -542,12 +547,8 @@ impl Widget for ChipField {
     }
 
     fn access_text(&self, env: &mut Env, r: Rect) -> Option<AccessText> {
-        let (input, text) = (self.places(env, r).1, self.editor.text());
-        let ((from, to), caret) = (self.editor.selection(), self.editor.caret());
-        // with the keyboard on a chip the text is shown from its start
-        let scroll = if self.at.is_none() { self.scroll } else { 0 };
-        let line = access_line(env, text, (0, text.len()), input[0] - scroll, (input[1], input[3]));
-        Some(AccessText { anchor: if caret == from { to } else { from }, caret, lines: alloc::vec![line] })
+        let line = self.line(env, r);
+        Some(AccessText { anchor: self.editor.anchor(), caret: self.editor.caret(), x: line.caret_rect(env, self.editor.place())[0], lines: alloc::vec![line.access(env, self.editor.text(), 0)] })
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {

@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
-use uui_core::{AccessAction, Action, Arrange, ColorRole, Env, Extent, Measure, Motion, NodeId, Rect, Rgb, Scale, UNBOUNDED, Ui, Value, Widget};
+use uui_core::{AccessAction, Action, Arrange, ColorRole, Direction, Env, Extent, Measure, Motion, NodeId, Rect, Rgb, Scale, UNBOUNDED, Ui, Value, Widget};
 use uui_platform_win32::Content;
 
 use crate::kinds::{self, Entry, KINDS};
@@ -65,6 +65,7 @@ pub struct Tree {
     restyle: bool,
     back: Option<Rgb>,
     inset: i32,
+    direction: i32,
 }
 
 impl Tree {
@@ -83,6 +84,7 @@ impl Tree {
             restyle: false,
             back: None,
             inset: 0,
+            direction: 2,
         }
     }
 
@@ -206,6 +208,14 @@ impl Tree {
                 1 => Motion::On,
                 _ => Motion::Auto,
             }),
+            DIRECTION => {
+                self.direction = if (0..2).contains(&value) { value } else { 2 };
+                self.ui.set_direction(match value {
+                    0 => Direction::Ltr,
+                    1 => Direction::Rtl,
+                    _ => Direction::Auto,
+                });
+            }
             _ => return Err(Code::Property),
         }
         Ok(())
@@ -263,6 +273,7 @@ impl Tree {
                     Motion::On => 1,
                     Motion::Auto => 2,
                 },
+                DIRECTION => self.direction,
                 POPUP_OPEN => (self.ui.layer_count() > 0).into(),
                 _ => return Err(Code::Property),
             });

@@ -124,6 +124,7 @@ unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> Handle;
     fn GetProcAddress(module: Handle, name: *const u8) -> *const c_void;
     fn GetTickCount() -> u32;
+    fn GetLocaleInfoW(locale: u32, what: u32, data: *mut u16, room: i32) -> i32;
     fn QueryPerformanceCounter(count: *mut i64) -> i32;
     fn QueryPerformanceFrequency(each_second: *mut i64) -> i32;
     fn LoadLibraryW(name: *const u16) -> Handle;
@@ -405,6 +406,40 @@ pub fn root_of(hwnd: Handle) -> Handle {
     }
 }
 
+/// Takes `WS_EX_LAYOUTRTL` from a window; whether it was there. The tree turns itself over, and GDI would do
+/// it again. After it the points of the window count from the left.
+pub fn take_mirroring(hwnd: Handle) -> bool {
+    // SAFETY: a style of a window, `GWL_EXSTYLE`; what it shows is painted again, as published.
+    unsafe {
+        let style = GetWindowLongW(hwnd, -20);
+        let on = style & 0x0040_0000 != 0;
+        if on {
+            SetWindowLongW(hwnd, -20, style & !0x0040_0000);
+            InvalidateRect(hwnd, null(), 1);
+        }
+        on
+    }
+}
+
+/// The language of the system is read from right to left.
+pub fn reads_right_to_left() -> bool {
+    // SAFETY: the published signature, of Windows 2000 on.
+    let language = unsafe {
+        let f = GetProcAddress(GetModuleHandleW(wide("kernel32").as_ptr()), c"GetUserDefaultUILanguage".as_ptr().cast());
+        if f.is_null() { 0x400 } else { std::mem::transmute::<*const c_void, unsafe extern "system" fn() -> u16>(f)().into() }
+    };
+    reads(language)
+}
+
+/// A language is read from right to left; `LOCALE_USER_DEFAULT` is 0x400.
+fn reads(language: u32) -> bool {
+    let mut data = [0u16; 32];
+    // SAFETY: writes at most what there is room for; an old system answers 0 to what it does not know.
+    let mut ask = |what| unsafe { GetLocaleInfoW(language, what, data.as_mut_ptr(), 32) > 0 }.then_some(data);
+    // `LOCALE_IREADINGLAYOUT`, a digit; before Windows 7 bit 123 of `LOCALE_FONTSIGNATURE`
+    ask(0x70).map(|d| d[0] == u16::from(b'1')).or_else(|| ask(0x58).map(|d| d[7] & 1 << 11 != 0)).unwrap_or(false)
+}
+
 /// `UpdateLayeredWindow`, of Windows 2000 on.
 pub type UpdateLayered = unsafe extern "system" fn(Handle, Handle, *const [i32; 2], *const [i32; 2], Handle, *const [i32; 2], u32, *const u32, u32) -> i32;
 
@@ -478,6 +513,13 @@ pub fn pasted(hwnd: Handle) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_language_tells_its_side() {
+        // Hebrew, Arabic, Persian; English, Japanese
+        assert_eq!([0x40D, 0x401, 0x429, 0x409, 0x411].map(reads), [true, true, true, false, false]);
+        reads_right_to_left();
+    }
 
     #[test]
     fn a_text_ends_with_its_memory() {

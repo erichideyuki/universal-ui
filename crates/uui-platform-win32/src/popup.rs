@@ -9,7 +9,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Once;
 
 use uui_core::shape::{intersect, is_empty};
-use uui_core::{ColorRole, NodeId, Offset, PopupLayer, Rect, Slide, Target};
+use uui_core::{ColorRole, NodeId, Offset, PopupLayer, Rect, Rgb, Slide, Target, beside};
 use uui_render_soft::Pixels;
 
 use crate::win::*;
@@ -68,23 +68,39 @@ impl Layered {
     /// Paints `r`, in the coordinates of the image. The tree paints nothing
     /// where the popup has nothing, so the same drawing over black and over white
     /// tells how opaque each pixel is: over black it is the colour already
-    /// multiplied by it.
-    fn paint(&mut self, r: Rect, mut draw: impl FnMut(&mut dyn Target)) {
-        let (size, w) = (self.size, self.size.0);
+    /// multiplied by it. What is in `opaque` is known to be so, and is painted once.
+    fn paint(&mut self, r: Rect, opaque: Rect, mut draw: impl FnMut(&mut dyn Target)) {
+        let size = self.size;
         let image = self.image();
-        let width = (r[2] - r[0]) as usize;
-        let mut over = [vec![0u32; width * (r[3] - r[1]) as usize], vec![0x00FF_FFFFu32; width * (r[3] - r[1]) as usize]];
-        for pixels in &mut over {
+        let at = |x: i32, y: i32| (y * size.0 + x) as usize;
+        let mut over = |pixels: &mut [u32], r: Rect, back: Rgb| {
+            pixels.fill(back);
             draw(&mut Pixels::part(pixels, r, size));
+        };
+        let buffer = |r: Rect| vec![0; ((r[2] - r[0]) * (r[3] - r[1])) as usize];
+        if r[2] - r[0] == size.0 {
+            // the rows are those of the image: as when it opens
+            over(&mut image[at(0, r[1])..at(0, r[3])], r, 0);
+        } else {
+            let mut black = buffer(r);
+            over(&mut black, r, 0);
+            (r[1]..r[3]).zip(black.chunks((r[2] - r[0]) as usize)).for_each(|(y, row)| image[at(r[0], y)..at(r[2], y)].copy_from_slice(row));
         }
-        for (i, (black, white)) in over[0].iter().zip(&over[1]).enumerate() {
-            let less = |shift: u32| (white >> shift & 0xFF).saturating_sub(black >> shift & 0xFF);
-            let alpha = 255 - less(16).max(less(8)).max(less(0));
-            // a channel is never more than the opacity
-            let channel = |shift: u32| (black >> shift & 0xFF).min(alpha) << shift;
-            let (x, y) = (r[0] as usize + i % width, r[1] as usize + i / width);
-            image[y * w as usize + x] = alpha << 24 | channel(16) | channel(8) | channel(0);
+        for q in beside(r, opaque).into_iter().filter(|q| !is_empty(*q)) {
+            let mut white = buffer(q);
+            over(&mut white, q, 0x00FF_FFFF);
+            for (y, row) in (q[1]..q[3]).zip(white.chunks((q[2] - q[0]) as usize)) {
+                for (p, white) in image[at(q[0], y)..at(q[2], y)].iter_mut().zip(row) {
+                    let less = |shift: u32| (white >> shift & 0xFF).saturating_sub(*p >> shift & 0xFF);
+                    let alpha = 255 - less(16).max(less(8)).max(less(0));
+                    // a channel is never more than the opacity
+                    let channel = |shift: u32| (*p >> shift & 0xFF).min(alpha) << shift;
+                    *p = alpha << 24 | channel(16) | channel(8) | channel(0);
+                }
+            }
         }
+        let c = intersect(r, opaque);
+        (c[1]..c[3]).for_each(|y| image[at(c[0], y)..at(c[2].max(c[0]), y)].iter_mut().for_each(|p| *p |= 0xFF00_0000));
     }
 
     fn show(&self, hwnd: Handle, at: [i32; 2]) {
@@ -136,8 +152,37 @@ impl Popup {
             let extended = 0x0800_0080 | if layered { 0x0008_0000 } else { 0 };
             // owned by the window with the frame: it stays above it. WS_POPUP
             let hwnd = CreateWindowExW(extended, class.as_ptr(), null(), 0x8000_0000, 0, 0, 0, 0, root_of(owner), 0, instance, null());
+            // the program may have asked for it in every window
+            take_mirroring(hwnd);
             (hwnd != 0).then_some(Popup { hwnd, root: p.root, at: [0; 4], layered: None, leaving: false })
         }
+    }
+
+    /// Most pixels of an image that is kept while the popup is closed: 256 KB.
+    const KEPT: i32 = 64 * 1024;
+
+    /// It has closed. Its window waits hidden for the next one: making a window costs more than all the rest of opening
+    /// a list. So does its image, unless it is large: the one that opens next is most times the same list.
+    fn rest(mut self, window: &Window) {
+        // SAFETY: our window, in its thread. SWP_HIDEWINDOW, and nothing else of it
+        unsafe {
+            // what a window that is destroyed gives back
+            if GetCapture() == self.hwnd {
+                ReleaseCapture();
+            }
+            SetWindowPos(self.hwnd, 0, 0, 0, 0, 0, 0x297);
+        }
+        self.at = [0; 4];
+        self.layered = self.layered.take().filter(|l| l.size.0 * l.size.1 <= Popup::KEPT);
+        window.spare.set(Some(self));
+    }
+
+    /// The one that waits, or a new one.
+    fn open(window: &Window, p: &PopupLayer) -> Option<Popup> {
+        // SAFETY: only asks. `GW_OWNER`: the control may be in another form by now
+        let mut old = window.spare.take().filter(|o| unsafe { GetWindow(o.hwnd, 4) } == root_of(window.handle));
+        old.iter_mut().for_each(|o| o.root = p.root);
+        old.or_else(|| Popup::new(window.handle, p))
     }
 
     /// Puts it in its place, moves what scrolled and paints what changed.
@@ -181,10 +226,12 @@ impl Popup {
             let from = s.from();
             uui_render_soft::slide(layered.image(), size.0 as usize, [from[0] - r[0], from[1] - r[1], from[2] - r[0], from[3] - r[1]], s.dx, s.dy);
         }
+        let c = content.ui().popup_cover(p.root);
+        let opaque = [c[0] - r[0], c[1] - r[1], c[2] - r[0], c[3] - r[1]];
         for part in parts.iter().map(|d| intersect(*d, r)).filter(|d| !is_empty(*d)) {
             painted = true;
             let part = [part[0] - r[0], part[1] - r[1], part[2] - r[0], part[3] - r[1]];
-            layered.paint(part, |t| content.ui().paint_popup(p.root, &mut Offset { target: t, x: r[0], y: r[1] }));
+            layered.paint(part, opaque, |t| content.ui().paint_popup(p.root, &mut Offset { target: t, x: r[0], y: r[1] }));
         }
         if painted {
             layered.show(self.hwnd, corner);
@@ -239,7 +286,7 @@ pub fn follow(window: &Window, content: &mut dyn Content, slides: &[Slide], dama
             if p.leaving {
                 return None;
             }
-            let new = Popup::new(window.handle, p)?;
+            let new = Popup::open(window, p)?;
             open.push(new);
             Some(open.len() - 1)
         });
@@ -255,7 +302,7 @@ pub fn follow(window: &Window, content: &mut dyn Content, slides: &[Slide], dama
     }
     drop(open);
     OWNERS.with_borrow_mut(|all| all.retain(|o| !gone.iter().any(|g| g.hwnd == o.0)));
-    drop(gone);
+    gone.into_iter().for_each(|p| p.rest(window));
     window.watching.set(wanted.iter().any(|p| p.light));
     window.going.set(wanted.iter().any(|p| p.leaving));
     watch(window);
@@ -265,7 +312,7 @@ pub fn follow(window: &Window, content: &mut dyn Content, slides: &[Slide], dama
 pub fn close(window: &Window) {
     let gone = std::mem::take(&mut *window.popups.borrow_mut());
     OWNERS.with_borrow_mut(|all| all.retain(|o| !o.1.ptr_eq(&window.me)));
-    drop(gone);
+    drop((gone, window.spare.take()));
     window.watching.set(false);
     window.going.set(false);
     watch(window);
@@ -420,7 +467,7 @@ mod tests {
     fn what_is_painted_tells_how_opaque_it_is() {
         let mut l = Layered::new(update_layered().unwrap(), (4, 2)).unwrap();
         // a solid pixel, a half covered one, and two with nothing
-        l.paint([0, 0, 4, 2], |t| {
+        l.paint([0, 0, 4, 2], [0; 4], |t| {
             t.fill([0, 0, 1, 2], 0x0020_40FF);
             t.mask(1, 0, &Mask { width: 1, height: 1, stride: 1, depth: MaskDepth::A8, bits: &[128] }, 0x00FF_FFFF);
         });
@@ -430,7 +477,7 @@ mod tests {
         let (alpha, blue) = (image[1] >> 24, image[1] & 0xFF);
         assert!((126..=130).contains(&alpha) && blue == alpha, "{:08x}", image[1]);
         // only a part of it again
-        l.paint([2, 0, 4, 1], |t| t.fill([0, 0, 4, 2], 0));
+        l.paint([2, 0, 4, 1], [3, 0, 4, 2], |t| t.fill([0, 0, 4, 2], 0));
         // SAFETY: as above.
         let image = unsafe { std::slice::from_raw_parts(l.pixels, 8) };
         assert_eq!((image[0], image[2], image[3], image[6]), (0xFF20_40FF, 0xFF00_0000, 0xFF00_0000, 0));
@@ -481,7 +528,7 @@ mod tests {
             let (at, root) = (p.at, p.root);
             let kept = p.layered.as_mut().unwrap();
             let mut whole = Layered::new(kept.update, kept.size).unwrap();
-            whole.paint([0, 0, kept.size.0, kept.size.1], |t| content.ui().paint_popup(root, &mut Offset { target: t, x: at[0], y: at[1] }));
+            whole.paint([0, 0, kept.size.0, kept.size.1], [0; 4], |t| content.ui().paint_popup(root, &mut Offset { target: t, x: at[0], y: at[1] }));
             let w = kept.size.0 as usize;
             if let Some(i) = whole.image().iter().zip(kept.image()).position(|p| p.0 != p.1) {
                 return Err(format!("at {}, {} of {at:?}: {:08x} and not {:08x}", i % w, i / w, kept.image()[i], whole.image()[i]));
@@ -550,6 +597,43 @@ mod tests {
         unsafe { DestroyWindow(s.handle()) };
     }
 
+    /// The window of one that closed serves the next one, of another size, and goes with the surface.
+    #[test]
+    fn the_window_of_a_closed_popup_is_used_again() {
+        let style = || Box::new(Plain::default());
+        let mut ui = uui_testkit::ui(style(), style(), (100, 60), Flex::column());
+        ui.set_system_motion(false);
+        let s = control(ui, Box::new(|_, _| {}), (100, 60));
+        // SAFETY: only asks.
+        let seen = |hwnd| unsafe { IsWindowVisible(hwnd) != 0 };
+        let mut windows = Vec::new();
+        for x in [20, -30] {
+            s.input(|c| {
+                let layer = c.ui().open_layer(Box::new(Sheet), Layer { anchor: Anchor::At(x, 40), modal: false, light: true, takes_focus: false }, None);
+                c.ui().add(layer, Rows(Rc::default()));
+            });
+            assert_eq!(check(&s), Ok(1));
+            let hwnd = s.popups()[0];
+            // SAFETY: writes one rectangle.
+            let left = unsafe {
+                let mut r = [0; 4];
+                GetWindowRect(hwnd, &mut r);
+                r[0]
+            };
+            assert!(seen(hwnd) && left == s.0.popups.borrow()[0].at[0] - 9000);
+            windows.push(hwnd);
+            s.input(|c| c.ui().dismiss_light());
+            assert!(s.popups().is_empty() && !seen(hwnd));
+        }
+        assert_eq!(windows[0], windows[1]);
+        s.detach();
+        // SAFETY: only asks: `GW_OWNER` of a window that is gone. The other one is ours.
+        unsafe {
+            assert_eq!(GetWindow(windows[0], 4), 0);
+            DestroyWindow(s.handle());
+        }
+    }
+
     fn roll(dice: &mut u64, sides: i32) -> i32 {
         *dice = dice.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
         ((*dice >> 33) as i32) % sides.max(1)
@@ -562,6 +646,8 @@ mod tests {
         let mut ui = Ui::new(Env::new(controls, frame, Box::<BlockText>::default()), Flex::column().pad(16).gap(12));
         let root = ui.root();
         let handler = (e.build)(&mut ui, root);
+        let rtl = roll(&mut dice, 2) == 0;
+        ui.set_direction(if rtl { uui_core::Direction::Rtl } else { uui_core::Direction::Ltr });
         ui.set_motion(if roll(&mut dice, 2) == 0 { uui_core::Motion::On } else { uui_core::Motion::Off });
         let size = (e.size.0.min(640), if e.size.1 == 0 { 300 } else { e.size.1 });
         let s = control(ui, handler, size);
@@ -594,7 +680,7 @@ mod tests {
                 10 => _ = s.change(|c| c.ui().wheel(x, y, 30)),
                 _ => std::thread::sleep(std::time::Duration::from_millis(5)),
             }
-            open = check(&s).map_err(|what| format!("{} in {}, seed {seed}: {what}; after {:?}", e.id, THEMES[theme].id, &done[done.len().saturating_sub(8)..]))?;
+            open = check(&s).map_err(|what| format!("{} in {}, rtl {rtl}, seed {seed}: {what}; after {:?}", e.id, THEMES[theme].id, &done[done.len().saturating_sub(8)..]))?;
         }
         s.detach();
         // SAFETY: ours.

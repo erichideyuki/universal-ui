@@ -60,6 +60,9 @@ Every measure is in logical pixels, and is converted once by the scale of the di
 | `w_full`, `w_1_2`, `w_2_3` | a share of the container |
 | `mx_auto` | what is left |
 
+**From right to left** (`rtl.md`), what is called left is the side a window starts from: `pl_4` is at the right there. The names of Tailwind that say so are the same
+functions: `ps_*`, `pe_*`, `ms_*`, `me_*`, `start_*`, `end_*`, `text_start` and `text_end`. Nothing asks for the left of the screen. `rounded_*` and `border_*` have no such names, and mean start and end too.
+
 For any other value there is the same method with no step: `.w(210)`, `.w(fraction(3, 8))`, `.w(Size::Rail)`, `.mt(-4)`.
 
 ## What there is
@@ -94,7 +97,8 @@ The theme has one font for each role, so the sizes of Tailwind are the nearest o
 | `text_lg`, `text_xl` | `Title` |
 | `text_2xl`, `text_3xl` | `Headline` |
 
-`text_role(TextRole::Navigation)` takes any other. An `Icon` is a child too, in the colour of the text around it. A component
+`text_role(TextRole::Navigation)` takes any other. An `Icon` is a child too, in the colour of the text around it. From right to left the icons that point
+(back, reply, undo) turn over with the window, and the others do not; `icon(Icon::Right).upright()` keeps any of them as it is drawn, for an arrow that really means "to the right". A component
 inside a box (a `Label`, a `Button`) keeps its own colours.
 
 ## States

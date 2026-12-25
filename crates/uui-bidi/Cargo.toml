@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-bidi"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0 AND Unicode-3.0"
+publish = false
+description = "Text written from right to left, for universal-ui: levels and order (UAX #9), Arabic forms, and the units the caret and the engines go by"
+
+[dependencies]

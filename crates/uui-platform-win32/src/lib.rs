@@ -31,7 +31,7 @@ use std::ptr::null;
 use std::rc::{Rc, Weak};
 
 use uui_access_win32::{Bridge, Host, WindowAction};
-use uui_core::{AccessAction, AccessNode, AccessText, Ask, Button, ColorRole, Cursor, Key, Mods, NodeId, Offset, Rect, Rgb, Role, Scale, Slide, Target, Ui};
+use uui_core::{AccessAction, AccessNode, AccessText, Ask, Button, ColorRole, Cursor, Direction, Key, Mods, NodeId, Offset, Rect, Rgb, Role, Scale, Slide, Target, Ui};
 use uui_render_soft::{Bands, Pixels};
 
 pub use uui_access_win32::Mode;
@@ -47,6 +47,7 @@ const WM_ERASEBKGND: u32 = 0x14;
 const WM_SETTINGCHANGE: u32 = 0x1A;
 const WM_SETCURSOR: u32 = 0x20;
 const WM_GETOBJECT: u32 = 0x3D;
+const WM_STYLECHANGED: u32 = 0x7D;
 const WM_KEYDOWN: u32 = 0x100;
 const WM_CHAR: u32 = 0x102;
 const WM_SYSKEYDOWN: u32 = 0x104;
@@ -110,6 +111,14 @@ pub struct Options {
     pub quiet: bool,
     /// The scale; `None` follows the display.
     pub scale: Option<Scale>,
+    /// The side the window starts from. `Auto` keeps what the tree says, and a tree that says nothing goes from right to
+    /// left when the window has `WS_EX_LAYOUTRTL`, now or later. That bit is taken from the window, because the
+    /// system would turn over what is turned over already; a program that wants to go back sets this in the tree
+    /// ([`Ui::set_direction`]).
+    ///
+    /// A frame of the system turns over by the same bit, so a window that has one would get its title bar back from left to
+    /// right: give a child of it to [`Surface::attach`], and the window keeps the bit and its frame.
+    pub direction: Direction,
     /// Called after the input was handled, when [`Content::pump`] may have kept
     /// something.
     pub told: Option<Rc<dyn Fn()>>,
@@ -143,6 +152,8 @@ struct Window {
     before: Cell<Option<NodeId>>,
     caret: Cell<Option<Rect>>,
     popups: RefCell<Vec<popup::Popup>>,
+    /// The window of one that closed, hidden, for the next one.
+    spare: Cell<Option<popup::Popup>>,
     /// What moves and what is painted, whose memory is used again at each frame.
     changed: RefCell<(Vec<Slide>, Vec<Rect>)>,
     /// Something is open that a press elsewhere closes.
@@ -189,6 +200,12 @@ pub fn motion_wanted() -> bool {
     motion()
 }
 
+/// The language of the system is read from right to left. For a program that is translated and wants to follow it: a
+/// surface only goes by what its window and its tree say.
+pub fn system_right_to_left() -> bool {
+    reads_right_to_left()
+}
+
 /// Paints parts of an area of `size` strip by strip.
 fn paint_bands(size: (i32, i32), parts: &[Rect], back: Rgb, draw: impl FnMut(&mut dyn Target), mut put: impl FnMut(Rect, &[u32])) {
     // rows of a strip are one after the other, as SetDIBitsToDevice reads them
@@ -220,10 +237,7 @@ fn caret_of(ui: &mut Ui) -> Option<Rect> {
     let text = ui.access_text(id)?;
     let last = text.lines.len().checked_sub(1)?;
     let line = text.lines.iter().enumerate().find(|(i, l)| text.caret >= l.start && (text.caret < l.end || *i == last))?.1;
-    let value = ui.access().into_iter().find(|n| n.id == id && n.item.is_none())?.access.value.unwrap_or_default();
-    let n = value.get(line.start..text.caret)?.chars().count();
-    let x = line.edges.get(n).or(line.edges.last()).copied().unwrap_or(line.rect[0]);
-    Some([x, line.rect[1], x + 1, line.rect[3]])
+    Some([text.x, line.rect[1], text.x + 1, line.rect[3]])
 }
 
 /// A node removed has no place.
@@ -253,6 +267,7 @@ impl Surface {
             before: Cell::default(),
             caret: Cell::default(),
             popups: RefCell::default(),
+            spare: Cell::default(),
             changed: RefCell::default(),
             watching: Cell::default(),
             going: Cell::default(),
@@ -272,6 +287,10 @@ impl Surface {
             let content = &mut *w.content.borrow_mut();
             let ui = content.ui();
             ui.set_system_motion(motion());
+            if w.options.direction != Direction::Auto {
+                ui.set_direction(w.options.direction);
+            }
+            ui.set_host_direction(take_mirroring(hwnd));
             ui.tick(now());
             content.rescale(w.scale());
             let (width, height) = w.size();
@@ -833,6 +852,13 @@ impl Window {
             WM_ERASEBKGND => return Some(1),
             WM_SETTINGCHANGE => {
                 self.input(|c| c.ui().set_system_motion(motion()));
+                return None;
+            }
+            // `GWL_EXSTYLE`; what is changed here comes back with nothing to take
+            WM_STYLECHANGED if w as i32 == -20 && hwnd == self.handle => {
+                if take_mirroring(hwnd) {
+                    self.input(|c| c.ui().set_host_direction(true));
+                }
                 return None;
             }
             // `HTCLIENT`

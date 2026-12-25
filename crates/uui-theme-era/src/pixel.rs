@@ -7,7 +7,7 @@
 //! ([`fit`]), so the same space is left on opposite sides.
 
 use uui_scene::shape::{Brush, Corners, Smoothing, disc16, fill_round, inset, intersect, is_empty, mix, shadow, stroke_round};
-use uui_scene::{Rect, Rgb, Scale, Target, fit, mid};
+use uui_scene::{Rect, Rgb, Scale, Target, fit, mid, upright};
 use uui_theme::{CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Effect, Part, Sides, Size, State, Style, Token, Tuning, Value, rgb};
 
 /// The colour the app gave to the accent, when it changed it.
@@ -247,7 +247,7 @@ impl<'a, T: Style, P> Pen<'a, T, P> {
     }
 
     /// A check mark about `size` logical pixels wide: a short arm down to the
-    /// right and a long one up.
+    /// right and a long one up, in a window from right to left too.
     pub fn tick(&mut self, r: Rect, size: i32, color: Rgb) {
         let w = self.fit_up(r[2] - r[0], size);
         let arm = (w * 2 + 3) / 7;
@@ -255,10 +255,12 @@ impl<'a, T: Style, P> Pen<'a, T, P> {
         // the thickness gives the height the parity of the box
         let thick = fit(r[3] - r[1] - rise, self.scale.px16(3));
         let (x, foot) = (mid(r[0], r[2], w), mid(r[1], r[3], rise + thick) + rise);
-        for i in 0..w {
-            let top = foot - (i - arm).abs();
-            self.fill([x + i, top, x + i + 1, top + thick], color);
-        }
+        upright(self.t, r, |t| {
+            for i in 0..w {
+                let top = foot - (i - arm).abs();
+                t.fill([x + i, top, x + i + 1, top + thick], color);
+            }
+        });
     }
 
     /// [`fit`] for `size` logical pixels, with a tie going up: the small
@@ -345,12 +347,16 @@ impl<'a, T: Style, P> Pen<'a, T, P> {
                 let stem = fit(w, self.scale.px16(2));
                 let x = mid(b[0], b[2], stem);
                 let bend = b[1] + h * 5 / 9;
-                self.fill([b[0] + self.one, b[1], b[2] - self.one, b[1] + thick], color);
-                self.fill([b[0], b[1] + self.one, b[0] + thick, b[1] + self.one + thick], color);
-                self.fill([b[2] - thick, b[1] + self.one, b[2], bend - self.one], color);
-                self.fill([x, bend - thick, b[2] - self.one, bend], color);
-                self.fill([x, bend - thick, x + stem, b[3] - thick - self.one], color);
-                self.fill([x, b[3] - thick, x + stem, b[3]], color);
+                let one = self.one;
+                let bars = [
+                    [b[0] + one, b[1], b[2] - one, b[1] + thick],
+                    [b[0], b[1] + one, b[0] + thick, b[1] + one + thick],
+                    [b[2] - thick, b[1] + one, b[2], bend - one],
+                    [x, bend - thick, b[2] - one, bend],
+                    [x, bend - thick, x + stem, b[3] - thick - one],
+                    [x, b[3] - thick, x + stem, b[3]],
+                ];
+                upright(self.t, r, |t| bars.into_iter().filter(|q| !is_empty(*q)).for_each(|q| t.fill(q, color)));
             }
         }
     }

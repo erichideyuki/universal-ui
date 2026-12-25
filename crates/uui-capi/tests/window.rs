@@ -29,6 +29,7 @@ unsafe extern "system" {
     fn SetLayeredWindowAttributes(hwnd: Handle, key: u32, alpha: u8, flags: u32) -> i32;
     fn DestroyWindow(hwnd: Handle) -> i32;
     fn IsWindow(hwnd: Handle) -> i32;
+    fn IsWindowVisible(hwnd: Handle) -> i32;
     fn GetWindowLongW(hwnd: Handle, what: i32) -> i32;
     fn DefWindowProcW(hwnd: Handle, message: u32, w: usize, l: isize) -> isize;
     fn SendMessageW(hwnd: Handle, message: u32, w: usize, l: isize) -> isize;
@@ -296,7 +297,8 @@ fn a_list_that_closed_goes_and_does_not_outlive_its_window() {
     while !popups(s).is_empty() && std::time::Instant::now() < end {
         pump(10, 1000);
     }
-    assert_eq!((popups(s).len(), unsafe { IsWindow(going[0]) }), (0, 0), "then it is gone");
+    // its window waits for the next one
+    assert_eq!((popups(s).len(), unsafe { IsWindowVisible(going[0]) }), (0, 0), "then it is gone");
     let going = close();
     unsafe { DestroyWindow(hwnd) };
     assert_eq!(unsafe { IsWindow(going[0]) }, 0, "with the window it was of");

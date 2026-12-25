@@ -164,7 +164,7 @@ impl Widget for Button {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let Some(activate) = Opens::asked(self.opens, event).or_else(|| press(cx, event)) else { return false };
+        let Some(activate) = Opens::asked(self.opens, event).or_else(|| press(event)) else { return false };
         if activate {
             cx.emit(self.command.map_or(Action::Click, Action::Command));
         }
@@ -264,7 +264,7 @@ impl Widget for IconButton {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let Some(activate) = Opens::asked(self.opens, event).or_else(|| press(cx, event)) else { return false };
+        let Some(activate) = Opens::asked(self.opens, event).or_else(|| press(event)) else { return false };
         if activate {
             if let Some(on) = &mut self.on {
                 *on = !*on;
@@ -341,7 +341,7 @@ impl Widget for Fab {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let Some(activate) = press(cx, event) else { return false };
+        let Some(activate) = press(event) else { return false };
         if activate {
             cx.emit(Action::Click);
         }

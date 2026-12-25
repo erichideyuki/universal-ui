@@ -120,3 +120,8 @@ Parts the document does not describe, and the rows they reuse:
 
 - 8 bpp (solid middle colour) and the ordered dithering of 16 bpp (§2): the theme does not know the depth.
 - Taskbar, Start and tray (§5.3): there is no such `Part`, and the UniversalBox has none (`AGENTS.md`).
+
+## Right to left (2026-12-24)
+
+Ticks and the `?` of the Help button are not turned over; all else is, bevels too (`docs/rtl.md` §5). Sources: a measure of `DrawFrameControl` and
+`DrawEdge` on Windows 11, in a memory DC with `LAYOUT_RTL`, and Apple's Human Interface Guidelines, "Right to left". That it holds for this theme is ours.

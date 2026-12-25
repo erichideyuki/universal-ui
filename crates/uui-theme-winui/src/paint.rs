@@ -14,7 +14,7 @@ use uui_scene::shape::{
     self, Brush, Corners, Smoothing, arc16, centred, disc16, fill_round, inset, intersect, is_empty, isqrt, line16, mix, polygon16, ring16, sweep16, shadow,
     square, stroke_round,
 };
-use uui_scene::{Axis, Image, Mask, MaskDepth, Pattern8, Scale, fit, mid};
+use uui_scene::{Axis, Image, Mask, MaskDepth, Pattern8, Scale, fit, mid, upright};
 use uui_theme::{
     BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Edge, Effect, Fade, IconButtonKind, Mark as Whose, ONE, Part, Place,
     Rect, Rgb, ScrollPart, Size, State, Style, Target, between, bezier, draw_edge, part_of, quarter_turn, rgb, turn,
@@ -41,6 +41,11 @@ impl Target for Veil<'_> {
 
     fn scale(&self) -> Scale {
         self.t.scale()
+    }
+
+    // `mask_back` stays as it is: it comes back to `mask`, which has the opacity
+    fn mirrored(&self) -> bool {
+        self.t.mirrored()
     }
 
     fn clip(&self) -> Rect {
@@ -170,6 +175,17 @@ impl Mark {
     /// that the rounding is the same on both sides.
     fn at(self, (x, y): (i32, i32)) -> (i32, i32) {
         (self.x + self.side * (x - 50) / 100, self.y + self.side * (y - 50) / 100)
+    }
+
+    /// A rectangle with the same middle from side to side, which is all that [`upright`] asks.
+    fn across(self) -> Rect {
+        [self.x / 8, 0, 0, 0]
+    }
+
+    fn path(self, t: &mut dyn Target, points: &[(i32, i32)], width: i32, color: Rgb, smooth: Smoothing) {
+        for pair in points.windows(2) {
+            line16(t, self.at(pair[0]), self.at(pair[1]), width, color, smooth);
+        }
     }
 }
 
@@ -329,9 +345,13 @@ impl Pen<'_> {
     /// mark; `width` is in sixteenths of a logical pixel.
     fn polyline(&mut self, b: Mark, points: &[(i32, i32)], width: i32, color: Rgb) {
         let width = self.px(width);
-        for pair in points.windows(2) {
-            line16(self.t, b.at(pair[0]), b.at(pair[1]), width, color, self.smooth);
-        }
+        b.path(self.t, points, width, color, self.smooth);
+    }
+
+    /// The same for a mark that is not turned over in a window from right to left: a tick.
+    fn upright(&mut self, b: Mark, points: &[(i32, i32)], width: i32, color: Rgb) {
+        let (width, smooth) = (self.px(width), self.smooth);
+        upright(self.t, b.across(), |t| b.path(t, points, width, color, smooth));
     }
 
     fn fill(&mut self, r: Rect, radius: i32, color: Argb) {
@@ -587,7 +607,8 @@ impl Pen<'_> {
                 let share = (i64::from(v - start) * i64::from(ONE) / i64::from(end - start)) as i32;
                 (between(p.0, q.0, share), between(p.1, q.1, share))
             };
-            line16(self.t, at(a), at(z), width, ink, self.smooth);
+            let smooth = self.smooth;
+            upright(self.t, b.across(), |t| line16(t, at(a), at(z), width, ink, smooth));
         }
     }
 
@@ -1059,7 +1080,7 @@ impl Pen<'_> {
             }
             CaptionButton::Help => {
                 let b = Mark { x: (r[0] + r[2]) * 8, y: (r[1] + r[3]) * 8, side: w.min(h) * 16 };
-                self.polyline(b, &[(26, 25), (34, 9), (50, 4), (66, 9), (74, 25), (66, 41), (50, 52), (50, 68)], 17, ink);
+                self.upright(b, &[(26, 25), (34, 9), (50, 4), (66, 9), (74, 25), (66, 41), (50, 52), (50, 68)], 17, ink);
                 self.polyline(b, &[(50, 92), (50, 93)], 24, ink);
             }
         }
@@ -1428,7 +1449,7 @@ pub(crate) fn draw(theme: &WinUi, t: &mut dyn Target, part: Part, r: Rect, fade:
         Part::MenuSeparator => pen.hairline(r, c.divider),
         Part::MenuCheck => {
             let (b, ink) = (pen.mark(r, 12), pen.text_of(part));
-            pen.polyline(b, &[(8, 51), (36, 79), (92, 21)], 18, ink);
+            pen.upright(b, &[(8, 51), (36, 79), (92, 21)], 18, ink);
         }
         Part::MenuArrow => {
             let ink = pen.text_of(part);
@@ -1438,4 +1459,42 @@ pub(crate) fn draw(theme: &WinUi, t: &mut dyn Target, part: Part, r: Rect, fade:
         _ => return Drawn::NotDrawn,
     }
     Drawn::Done
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+    use std::{vec, vec::Vec};
+    use uui_render_soft::Pixels;
+    use uui_scene::{Mirror, Offset, upright};
+
+    const W: i32 = 60;
+
+    fn paint(f: impl FnOnce(&mut dyn Target)) -> Vec<u32> {
+        let mut data = vec![0xFF_FFFF; (W * 30) as usize];
+        f(&mut Pixels::new(&mut data, W, 30));
+        data
+    }
+
+    /// In a mirrored window a veil has the same opacity, on fills and on rows of coverage, and what is upright in it is only moved.
+    #[test]
+    fn a_veil_in_a_mirrored_window_keeps_its_opacity() {
+        let place = [5, 3, 31, 27];
+        let shapes = |t: &mut dyn Target| {
+            fill_round(t, [6, 4, 30, 14], Corners { tl: 5, tr: 0, br: 2, bl: 4 }, Brush::Solid(0xFF), Smoothing::Smooth);
+            stroke_round(t, [6, 15, 30, 26], Corners::left(5), 2, 0xAA_0000, Smoothing::Smooth);
+        };
+        let veiled = |t: &mut dyn Target, up: bool| {
+            let t = &mut Veil { t, alpha: 90 };
+            if up { upright(t, place, shapes) } else { shapes(t) }
+        };
+        let plain = paint(|t| veiled(t, false));
+        let turned: Vec<u32> = plain.chunks(W as usize).flat_map(|r| r.iter().rev().copied()).collect();
+        assert_eq!(paint(|t| veiled(&mut Mirror { target: t, sum: W }, false)), turned);
+        let moved = paint(|t| veiled(&mut Offset { target: t, x: place[0] + place[2] - W, y: 0 }, false));
+        assert_eq!(paint(|t| veiled(&mut Mirror { target: t, sum: W }, true)), moved);
+        assert_ne!(turned, moved);
+    }
 }

@@ -7,22 +7,21 @@
 use alloc::string::String;
 use core::ops::Range;
 
-use uui_core::shape::{contains, intersect, is_empty};
+use uui_core::shape::{contains, inset, intersect, is_empty};
 use uui_core::{Animation, Button, Common, Env, Event, EventCx, Key, ONE, Paint, Part, Rect, ScrollBar, State, part_of};
 
 /// What a button-like component makes of an event: `Some(true)` activate,
 /// `Some(false)` the event is used but nothing happens yet, `None` not for it.
-pub fn press(cx: &mut EventCx<'_>, event: Event) -> Option<bool> {
-    let activate = match event {
+/// The tree has it painted for the press, and for what it tells when it is activated.
+pub fn press(event: Event) -> Option<bool> {
+    Some(match event {
         Event::Down { button: Button::Main, .. } => false,
         Event::Up { inside, .. } => inside,
         // there is no key-up event, so Space acts on the way down like Enter
         Event::Key(Key::Enter | Key::Space, m) if !(m.ctrl || m.alt || m.meta) => true,
         Event::Item(_) => true,
         _ => return None,
-    };
-    cx.redraw();
-    Some(activate)
+    })
 }
 
 /// Hot and pressed item; `T` tells the items apart.
@@ -64,7 +63,11 @@ impl<T: Copy + PartialEq> Track<T> {
     /// The same, but only the items involved are painted again; `rect` tells
     /// where an item is.
     pub fn follow(&mut self, cx: &mut EventCx<'_>, event: Event, at: impl Fn(i32, i32) -> Option<T>, rect: impl Fn(T) -> Rect) -> Option<Pointer<T>> {
-        self.track(cx, event, at, |cx, item| cx.redraw_in(rect(item)))
+        self.track(cx, event, at, |cx, item| {
+            // the focus is around the item, and its shape may change with the press
+            let ring = if cx.shows_focus { cx.spill() } else { 0 };
+            cx.redraw_in(inset(rect(item), -ring));
+        })
     }
 
     fn track(&mut self, cx: &mut EventCx<'_>, event: Event, at: impl Fn(i32, i32) -> Option<T>, redraw: impl Fn(&mut EventCx<'_>, T)) -> Option<Pointer<T>> {

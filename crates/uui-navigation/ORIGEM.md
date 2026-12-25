@@ -90,6 +90,10 @@ No third-party code.
   width it has; the appbar that takes the toggle makes room for it on the way. The items of a side bar fold as the rows of a tree. For the pointer the items of
   a side bar are where they will be while they fold, and where they are seen while they glide (2026-12-24). All ours.
 - Scrolling (2026-12-24): the items of a side bar and the lines of a task pane go along with their pixels; none is lit until the pointer is told again. Ours.
+- Right to left (2026-12-24, `docs/rtl.md` §2 and §5): the window buttons go to the other side in every frame. AppKit publishes that the direction
+  of a title bar includes its buttons (`NSWindow.windowTitlebarLayoutDirection`); for the frames of Windows it is what a mirrored window is (Microsoft
+  Learn, "Window Features", Window Layout and Mirroring).
+
 
 ## Prior knowledge, to be replaced
 

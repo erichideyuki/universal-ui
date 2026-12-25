@@ -3,7 +3,9 @@
 //! Text engine over GDI: the system draws each character once, in a bitmap in
 //! memory, and what is kept is how much of each pixel it covers. The technique
 //! is that of `poc/janela` (`src/win32.rs`). One glyph per character: no
-//! shaping and no kerning. Advances are whole pixels, as GDI gives them.
+//! shaping and no kerning. A Hebrew or Arabic letter is drawn with its marks, and
+//! joined Arabic letters come as characters of their own (`uui-bidi`). Advances
+//! are whole pixels, as GDI gives them.
 //!
 //! It works from Windows 95 on, where the wide functions that make and describe
 //! a font only fail, and those that measure and draw a text work
@@ -72,6 +74,8 @@ struct Font {
     old: (Handle, Handle),
     pixels: *mut u32,
     cell: (i32, i32),
+    /// An old bitmap font, neither of Hebrew nor of Arabic.
+    western: bool,
     /// Room on both sides, for what a glyph paints outside its advance.
     margin: i32,
     metrics: FontMetrics,
@@ -79,7 +83,30 @@ struct Font {
     /// Where in `glyphs` each character is, plus one: those of ASCII, most of
     /// what is measured, without a search; and the others.
     quick: [u32; 128],
+    /// The same for Hebrew, Arabic and its joined forms (`near`), with room
+    /// only after the first of them.
+    near: Vec<u16>,
     others: BTreeMap<char, u32>,
+    /// Letters with their marks, in order.
+    marked: Vec<(Box<str>, Glyph)>,
+}
+
+/// Places in `Font::near`.
+const NEAR: usize = 0x170 + 0xB0 + 0x90;
+
+/// The place in `Font::near` of a character of Hebrew, Arabic or its forms.
+#[inline]
+fn near(c: char) -> Option<usize> {
+    let c = c as usize;
+    if c < 0x590 || (0x700..0xFB50).contains(&c) {
+        return None;
+    }
+    match c {
+        0x590..=0x6FF => Some(c - 0x590),
+        0xFB50..=0xFBFF => Some(0x170 + c - 0xFB50),
+        0xFE70..=0xFEFF => Some(0x170 + 0xB0 + c - 0xFE70),
+        _ => None,
+    }
 }
 
 /// The engine.
@@ -96,7 +123,7 @@ impl Font {
         // drawn for the thirds of a pixel and made grey: with plain smoothing,
         // Segoe UI has letters of two weights in the sizes of a control
         let mut font = Font::make(&faces, &ask, CLEAR);
-        if font.rasterize('O').bits.iter().all(|b| matches!(b, 0 | 255)) {
+        if font.rasterize("O").bits.iter().all(|b| matches!(b, 0 | 255)) {
             // it is not smooth where the user or the system does without it
             font = Font::make(&faces, &ask, SMOOTH);
         }
@@ -131,6 +158,8 @@ impl Font {
                 DeleteObject(font);
             }
             let tm = text_metrics(dc);
+            // neither TMPF_VECTOR nor TMPF_TRUETYPE; HEBREW_CHARSET and ARABIC_CHARSET
+            let western = tm[13] >> 24 & 6 == 0 && !matches!(tm[14] & 0xFF, 177 | 178);
             let margin = tm[0].max(1);
             let cell = (tm[6].max(tm[0]) + 2 * margin, tm[0].max(1));
             let mut pixels = null_mut();
@@ -148,46 +177,119 @@ impl Font {
                 max_width: tm[6],
                 cap64: 0,
             };
-            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, margin, metrics, glyphs: Vec::new(), quick: [0; 128], others: BTreeMap::new() };
-            f.metrics.cap64 = f.rasterize('H').height * 64;
+            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, western, margin, metrics, glyphs: Vec::new(), quick: [0; 128], near: Vec::new(), others: BTreeMap::new(), marked: Vec::new() };
+            f.metrics.cap64 = f.rasterize("H").height * 64;
             // Unicode has no character with this number
-            f.none = Some(f.rasterize('\u{FFFF}')).filter(|g| !g.bits.is_empty());
+            f.none = Some(f.rasterize("\u{FFFF}")).filter(|g| !g.bits.is_empty());
             f
         }
     }
 
     fn glyph(&mut self, c: char) -> &Glyph {
-        let quick = c as usize;
-        let mut at = if quick < 128 { self.quick[quick] } else { self.others.get(&c).copied().unwrap_or(0) };
-        if at == 0 {
-            let g = self.own(c).unwrap_or_else(|| self.elsewhere(c).unwrap_or_else(|| self.rasterize(c)));
-            self.glyphs.push(g);
-            at = self.glyphs.len() as u32;
-            if quick < 128 { self.quick[quick] = at } else { _ = self.others.insert(c, at) }
-        }
+        let at = match self.quick.get(c as usize) {
+            Some(at) if *at != 0 => *at,
+            None if near(c).is_none() => match self.others.get(&c) {
+                Some(at) => *at,
+                None => self.place(c),
+            },
+            _ => self.place(c),
+        };
         &self.glyphs[at as usize - 1]
     }
 
-    /// The glyph of this font, when it has one.
-    fn own(&self, c: char) -> Option<Glyph> {
-        let g = self.rasterize(c);
+    /// Where in `glyphs` a character is, plus one; it is drawn the first time.
+    #[inline(never)]
+    fn place(&mut self, c: char) -> u32 {
+        let near = near(c);
+        let mut at = near.and_then(|n| self.near.get(n)).copied().unwrap_or(0).into();
+        if at == 0 && !c.is_ascii() {
+            at = self.others.get(&c).copied().unwrap_or(0);
+        }
+        if at == 0 {
+            let mut room = [0; 4];
+            let text = &*c.encode_utf8(&mut room);
+            let g = self.find(text).unwrap_or_else(|| self.rasterize(text));
+            self.glyphs.push(g);
+            at = self.glyphs.len() as u32;
+            match (near, u16::try_from(at)) {
+                _ if c.is_ascii() => self.quick[c as usize] = at,
+                (Some(n), Ok(at)) => {
+                    self.near.resize(NEAR, 0);
+                    self.near[n] = at;
+                }
+                _ => _ = self.others.insert(c, at),
+            }
+        }
+        at
+    }
+
+    /// The glyph of a letter with its marks, which is `whole`, or of a character
+    /// alone.
+    fn unit(&mut self, c: char, whole: &str) -> &Glyph {
+        if whole.is_empty() {
+            return self.glyph(c);
+        }
+        let at = self.marked.binary_search_by(|m| (*m.0).cmp(whole)).unwrap_or_else(|at| {
+            // where no face has the marks, the letter is still to be read
+            let g = self.find(whole).unwrap_or_else(|| self.glyph(c).clone());
+            self.marked.insert(at, (whole.into(), g));
+            at
+        });
+        &self.marked[at].1
+    }
+
+    /// The glyph of the first face that has it. A joined form that none has gives
+    /// place to the letter itself.
+    fn find(&mut self, text: &str) -> Option<Glyph> {
+        self.own(text).or_else(|| self.elsewhere(text)).or_else(|| {
+            let plain = uui_bidi::base_of(text)?;
+            self.own(&plain).or_else(|| self.elsewhere(&plain))
+        })
+    }
+
+    /// The glyph of this font, when it has one: of a text, when it has all its characters.
+    fn own(&self, text: &str) -> Option<Glyph> {
+        if text.chars().count() > 1 {
+            let mut room = [0; 4];
+            return text.chars().all(|c| self.own(c.encode_utf8(&mut room)).is_some()).then(|| {
+                let g = self.rasterize(text);
+                // a face may place its marks over the letters and not over their forms, as the bold Segoe UI does. A system
+                // that does not shape gives another width
+                let shaped = uui_bidi::to_shape(text).map(|t| self.rasterize(&t));
+                shaped.filter(|s| (s.advance - g.advance).abs() <= 1.max(self.metrics.height / 16)).unwrap_or(g)
+            });
+        }
+        if self.western && text.starts_with(uui_bidi::is_base) {
+            // the system puts poor letters of another font in it: the next faces are asked first
+            return None;
+        }
+        let g = self.rasterize(text);
         // the system says that an old bitmap font has every character of its
         // code page, also those it has no drawing for: only the drawing tells
-        (c.is_ascii() || self.none.as_ref() != Some(&g)).then_some(g)
+        (text.is_ascii() || self.none.as_ref() != Some(&g)).then_some(g)
     }
 
     /// The glyph of the first of the other faces that has it.
-    fn elsewhere(&mut self, c: char) -> Option<Glyph> {
+    fn elsewhere(&mut self, text: &str) -> Option<Glyph> {
         if self.next.is_none() && !self.faces.is_empty() {
             self.next = Some(Box::new(Font::new(core::mem::take(&mut self.faces), self.ask.clone())));
         }
         let next = self.next.as_mut()?;
-        next.own(c).or_else(|| next.elsewhere(c))
+        next.own(text).or_else(|| next.elsewhere(text))
     }
 
-    fn rasterize(&self, c: char) -> Glyph {
-        let mut units = [0u16; 2];
-        let text = c.encode_utf16(&mut units);
+    fn rasterize(&self, text: &str) -> Glyph {
+        // a letter with few marks, which is nearly all there is, needs no memory
+        let (mut few, many): (_, Vec<u16>);
+        let units = text.encode_utf16().count();
+        let text = if units <= 8 {
+            few = [0u16; 8];
+            few.iter_mut().zip(text.encode_utf16()).for_each(|(to, u)| *to = u);
+            &few[..units]
+        } else {
+            many = text.encode_utf16().collect();
+            &many[..]
+        };
         let (stride, h) = self.cell;
         let mut size = [0i32; 2];
         if self.pixels.is_null() {
@@ -246,20 +348,6 @@ impl Drop for Font {
     }
 }
 
-fn each(text: Text<'_>, mut f: impl FnMut(usize, char)) {
-    match text {
-        Text::Utf8(s) => s.char_indices().for_each(|(i, c)| f(i, c)),
-        Text::Utf16(s) => {
-            let mut i = 0;
-            for c in char::decode_utf16(s.iter().copied()) {
-                let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
-                f(i, c);
-                i += c.len_utf16();
-            }
-        }
-    }
-}
-
 impl Gdi {
     fn font(&mut self, id: FontId) -> &mut Font {
         self.fonts[id.0 as usize].as_mut().expect("an open font")
@@ -302,19 +390,19 @@ impl TextEngine for Gdi {
     fn advances(&mut self, font: FontId, text: Text<'_>, out: &mut [i32]) {
         out.fill(0);
         let f = self.font(font);
-        each(text, |i, c| out[i] = f.glyph(c).advance * 64);
+        text.each(|r, c, whole| out[r.start] = f.unit(c, whole).advance * 64);
     }
 
     fn draw(&mut self, t: &mut dyn Target, font: FontId, x: i32, baseline: i32, text: Text<'_>, dx: Option<&[i32]>, color: Rgb) {
         let f = self.font(font);
         let mut at = x;
-        each(text, |i, c| {
-            let g = f.glyph(c);
+        text.each(|r, c, whole| {
+            let g = f.unit(c, whole);
             if !g.bits.is_empty() {
                 let mask = Mask { width: g.width, height: g.height, stride: g.width as usize, depth: MaskDepth::A8, bits: &g.bits };
                 t.mask(at + g.left, baseline + g.top, &mask, color);
             }
-            at += dx.map_or(g.advance, |d| d[i]);
+            at += dx.map_or(g.advance, |d| d[r].iter().sum());
         });
     }
 }
@@ -334,7 +422,9 @@ mod tests {
                 assert!(font != 0);
                 let old = SelectObject(dc, font);
                 assert_eq!(text_face(dc), text_face_a(dc));
-                assert_eq!(text_metrics(dc)[..11], text_metrics_a(dc)[..11]);
+                let (wide, ansi) = (text_metrics(dc), text_metrics_a(dc));
+                assert_eq!(wide[..11], ansi[..11]);
+                assert_eq!((wide[13] >> 24, wide[14] & 0xFF), (ansi[13] >> 24, ansi[14] & 0xFF));
                 seen.push((text_face(dc), text_metrics(dc)[..11].to_vec()));
                 SelectObject(dc, old);
                 DeleteObject(font);
@@ -348,6 +438,43 @@ mod tests {
     fn font(face: &str, height: i32, smooth: bool) -> Font {
         let faces = [face, "Microsoft Sans Serif", "Segoe UI", "MS Shell Dlg"].map(String::from).to_vec();
         Font::new(faces, Ask { height: -height, weight: 400, italic: false, underline: false, strike: false, fixed_pitch: false, smooth })
+    }
+
+    /// Counts what this thread asks for.
+    struct Count;
+    std::thread_local!(static ASKED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+    #[global_allocator]
+    static COUNT: Count = Count;
+    // SAFETY: the system does it all.
+    unsafe impl std::alloc::GlobalAlloc for Count {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            _ = ASKED.try_with(|n| n.set(n.get() + 1));
+            unsafe { std::alloc::System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, at: *mut u8, layout: std::alloc::Layout) {
+            unsafe { std::alloc::System.dealloc(at, layout) }
+        }
+        unsafe fn realloc(&self, at: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
+            _ = ASKED.try_with(|n| n.set(n.get() + 1));
+            unsafe { std::alloc::System.realloc(at, layout, size) }
+        }
+    }
+
+    #[test]
+    fn a_character_is_drawn_with_no_more_memory_than_its_pixels() {
+        let f = font("Segoe UI", 16, true);
+        let asked = |f: &dyn Fn() -> Vec<u8>| {
+            let before = ASKED.get();
+            let bits = f();
+            (ASKED.get() - before, bits)
+        };
+        for text in ["a", "\u{1F600}", "\u{5E9}\u{5C1}\u{5B8}"] {
+            let g = f.rasterize(text);
+            assert!(!g.bits.is_empty());
+            // what is kept grows as it is filled; besides it there is only how much each pixel is covered
+            let kept = asked(&|| g.bits.chunks(g.width as usize).flat_map(|row| row.iter().copied()).collect()).0;
+            assert_eq!(asked(&|| f.rasterize(text).bits).0, kept + 1, "{text}");
+        }
     }
 
     #[test]
@@ -381,5 +508,117 @@ mod tests {
         assert!(f.glyph('\u{416}').clone() != f.glyph('\u{418}').clone());
         // nobody has it: something is drawn all the same
         assert!(f.glyph('\u{E123}').advance > 0);
+        // none of them needs the places of Hebrew and Arabic
+        assert!(f.near.is_empty());
+    }
+
+    #[test]
+    fn the_places_of_hebrew_and_arabic_are_apart() {
+        let all: Vec<usize> = (0x590..0x700).chain(0xFB50..0xFC00).chain(0xFE70..0xFF00).filter_map(char::from_u32).filter_map(near).collect();
+        assert_eq!(all, (0..NEAR).collect::<Vec<_>>());
+        assert_eq!((near('\u{58F}'), near('\u{700}'), near('\u{FC00}'), near('\u{FE6F}')), (None, None, None, None));
+    }
+
+    #[test]
+    fn a_letter_is_drawn_with_its_marks() {
+        let mut f = font("Segoe UI", 32, true);
+        for (letter, marks) in [('\u{FE91}', "\u{64E}"), ('\u{FEFB}', "\u{64E}\u{651}"), ('\u{5E9}', "\u{5C1}\u{5B8}")] {
+            let alone = f.glyph(letter).clone();
+            let whole = format!("{letter}{marks}");
+            let marked = f.unit(letter, &whole).clone();
+            // the marks take no room and are drawn over or under it
+            assert_eq!(marked.advance, alone.advance);
+            assert!(marked.height > alone.height || marked.bits.iter().filter(|b| **b > 0).count() > alone.bits.iter().filter(|b| **b > 0).count());
+            // once is enough
+            let made = f.marked.len();
+            f.unit(letter, &whole);
+            assert_eq!(f.marked.len(), made);
+        }
+        assert_eq!(f.near.len(), NEAR);
+    }
+
+    /// In the bold Segoe UI the marks of a form are far from it, and those of the letter are not.
+    #[test]
+    fn marks_are_over_a_joined_letter_as_over_the_letter() {
+        for (form, text) in [("\u{FE8F}\u{64E}", "\u{628}\u{64E}"), ("\u{FE91}\u{651}\u{64B}", "\u{628}\u{651}\u{64B}\u{200D}"), ("\u{FEFB}\u{64E}", "\u{644}\u{64E}\u{627}")] {
+            for face in ["Segoe UI", "Tahoma", "Arial"] {
+                let mut f = Font::new(vec![face.into()], Ask { height: -26, weight: 700, italic: false, underline: false, strike: false, fixed_pitch: false, smooth: true });
+                let natural = f.rasterize(text);
+                assert!(f.unit(form.chars().next().unwrap(), form).clone() == natural, "{face} {form:?}");
+            }
+        }
+    }
+
+    /// A bitmap font without Hebrew leaves it to the next face, also where the system would draw something in it.
+    #[test]
+    fn hebrew_does_not_come_from_a_western_bitmap_font() {
+        for (height, weight) in [(11, 400), (13, 700)] {
+            let ask = Ask { height: -height, weight, italic: false, underline: false, strike: false, fixed_pitch: false, smooth: false };
+            let mut f = Font::new(vec!["MS Sans Serif".into(), "Microsoft Sans Serif".into()], ask.clone());
+            if !f.western {
+                continue;
+            }
+            let mut next = Font::new(vec!["Microsoft Sans Serif".into()], ask);
+            assert!(!next.western);
+            for c in "\u{5D4}\u{5D2}\u{628}\u{FE91}".chars() {
+                assert!(f.glyph(c).clone() == next.glyph(c).clone(), "{c:?}");
+            }
+            assert!(f.unit('\u{5E9}', "\u{5E9}\u{5B8}").clone() == next.unit('\u{5E9}', "\u{5E9}\u{5B8}").clone());
+        }
+    }
+
+    #[test]
+    fn a_form_that_no_face_has_is_the_letter() {
+        let mut f = font("Segoe UI", 16, true);
+        // what `find` does when both fail is seen with a font that has neither: no other face, and a drawing for what is missing
+        let (form, letter) = (f.glyph('\u{FE91}').clone(), f.glyph('\u{628}').clone());
+        assert!(form != letter);
+        f.next = None;
+        f.faces.clear();
+        f.near.clear();
+        f.none = Some(form);
+        assert!(f.glyph('\u{FE91}').clone() == letter);
+        // with a mark it goes the same way
+        let marked = f.rasterize("\u{628}\u{64E}");
+        assert!(f.unit('\u{FE91}', "\u{FE91}\u{64E}").clone() == marked);
+        // the marks are the ones missing: the letter goes without them
+        f.none = Some(f.rasterize("\u{64E}"));
+        assert!(f.unit('\u{628}', "\u{628}\u{64E}").clone() == letter);
+    }
+
+    #[test]
+    fn a_given_advance_is_that_of_all_its_units() {
+        let mut e = Gdi::default();
+        let spec = FontSpec { face: Text::Utf8("Segoe UI"), height64: -16 * 64, weight: 400, italic: false, underline: false, strike: false, fixed_pitch: false, smoothing: Smoothing::Gray };
+        let id = e.open(&spec);
+        let text = "\u{5E9}\u{5C1}\u{5DC}";
+        let mut out = [9; 6];
+        e.advances(id, Text::Utf8(text), &mut out);
+        assert!(out[0] > 0 && out[4] > 0 && out[1..4] == [0; 3] && out[5] == 0);
+        let (left, first) = (e.font(id).glyph('\u{5DC}').left, e.font(id).unit('\u{5E9}', &text[..4]).left);
+        let mut seen = Places(Vec::new());
+        e.draw(&mut seen, id, 100, 50, Text::Utf8(text), Some(&[10, 0, 7, 0, 5, 0]), 0);
+        assert_eq!(seen.0, [100 + first, 117 + left]);
+    }
+
+    /// Where each glyph goes.
+    struct Places(Vec<i32>);
+
+    impl Target for Places {
+        fn bounds(&self) -> uui_scene::Rect {
+            [0, 0, 500, 100]
+        }
+        fn clip(&self) -> uui_scene::Rect {
+            self.bounds()
+        }
+        fn set_clip(&mut self, _: uui_scene::Rect) {}
+        fn fill(&mut self, _: uui_scene::Rect, _: Rgb) {}
+        fn pattern(&mut self, _: uui_scene::Rect, _: &uui_scene::Pattern8, _: (i32, i32), _: Rgb, _: Option<Rgb>) {}
+        fn invert(&mut self, _: uui_scene::Rect) {}
+        fn mask(&mut self, x: i32, _: i32, _: &Mask<'_>, _: Rgb) {
+            self.0.push(x);
+        }
+        fn image(&mut self, _: i32, _: i32, _: &uui_scene::Image<'_>) {}
+        fn gradient(&mut self, _: uui_scene::Rect, _: Rgb, _: Rgb, _: uui_scene::Axis) {}
     }
 }

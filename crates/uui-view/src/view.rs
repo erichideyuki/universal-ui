@@ -441,7 +441,7 @@ impl Widget for Styled {
         if matches!(event, Event::Key(..)) && !extra.focused {
             return false;
         }
-        let Some(activate) = press(cx, event) else { return false };
+        let Some(activate) = press(event) else { return false };
         if activate {
             cx.emit(action);
         }

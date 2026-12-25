@@ -501,6 +501,10 @@ impl Style for Classic {
         }
     }
 
+    fn lights_rows(&self) -> bool {
+        self.flat()
+    }
+
     fn name(&self) -> &'static str {
         match self.era {
             ClassicEra::W311 => "Windows 3.11",

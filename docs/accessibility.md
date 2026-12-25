@@ -13,6 +13,9 @@ What assistive technology gets from the library, how it is checked, and what is 
   or `<textarea>`, kept equal to the text, caret and selection of the engine; a slider is a real range input.
 - **Windows** (`crates/uui-access-win32`): one UI Automation provider for each line of the tree, on Windows 7 and later,
   and `IAccessible` (MSAA) where there is no UI Automation. Both are loaded when the first client asks.
+- **From right to left** (`rtl.md` §6): the tree, its order and what is said are those of left to right; only the rectangles change place. What a
+  reader takes as a character or a word is what the arrows cross. UI Automation is told which way the lines of a text go (`UIA_TextFlowDirectionsAttributeId`)
+  when one of them goes from right to left, and the elements of the page have `dir`.
 - **macOS, iOS, Android, Linux:** nothing yet outside of the browser.
 
 ## What an app has to do
@@ -65,7 +68,8 @@ Not built:
 - The arrow keys do not go from cell to cell of a table.
 - Rows out of view are not in the tree. The arrow keys reach them, browse mode does not.
 - Assistive technology cannot add one item to a multiple selection; the keyboard can.
-- The caret goes by `char`, not by grapheme cluster, and there is no right-to-left text.
+- The caret goes by `char`, not by grapheme cluster, but for a Hebrew or Arabic letter with its marks.
+- The language of a text is not told, so a reader may read Hebrew or Arabic with the voice of another language. The documentation page puts `lang` on its own two examples only.
 - `leitor.exe` is a test program: there is no window host for apps yet, and it does not start before Windows 8.
 
 Not measured:
@@ -73,6 +77,7 @@ Not measured:
 - Safari and the floor versions of Chrome and Firefox; VoiceOver, TalkBack, Orca, Narrator and JAWS; braille; touch on real devices.
 - Real Windows 7, XP and 9x. MSAA was measured on Windows 11, with UI Automation turned off in the program.
 - Input methods with a screen reader, and screen magnifiers.
+- Any screen reader with Hebrew or Arabic. A client of UI Automation in .NET got the direction of each line right (2026-12-24).
 
 Not explained:
 

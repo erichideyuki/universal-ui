@@ -34,7 +34,7 @@ extern "C" {
 #endif
 
 /* The high half changes when something breaks, the low one when something is added. */
-#define UUI_VERSION 0x00010000u
+#define UUI_VERSION 0x00010001u
 
 #define UUI_E_ARGUMENT (-1)
 #define UUI_E_SURFACE (-2) /* no such surface in this thread, or its window was destroyed */
@@ -162,6 +162,9 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 #define UUI_SURFACE_INSET 106u /* margin around the components, for focus rings and shadows */
 #define UUI_SURFACE_MOTION 107u /* whether things move: 0 no, 1 yes, 2 as the system says (the default) */
 #define UUI_SURFACE_POPUP_OPEN 108u /* read only */
+/* The side it starts from: 0 the left, 1 the right, as in Hebrew and Arabic, 2 as the window says (the default): the right when it has WS_EX_LAYOUTRTL,
+ * which the surface then takes from it. Places are from the left all the same. */
+#define UUI_SURFACE_DIRECTION 109u
 
 /* ----- flags of an item ----- */
 

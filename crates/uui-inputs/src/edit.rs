@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The text being edited: caret, selection and the editing keys, with no
-//! pixels. The caret moves by `char`, not by grapheme cluster.
+//! pixels. What an arrow crosses and what a word is are those of [`uui_core::unit`].
 
 use alloc::string::String;
 
-use uui_core::{EventCx, Key, Mods};
+use uui_core::{Direction, Env, EventCx, Key, Mods, ParagraphSpan, unit};
+
+/// Where the caret goes: a byte, and whether it is by the side of the character at it, or of the one
+/// before. They are apart only where text of two directions meets.
+pub(crate) type Place = (usize, bool);
 
 /// A text with a caret and an anchor, both byte positions at `char`
 /// boundaries.
@@ -14,6 +18,13 @@ pub(crate) struct Editor {
     text: String,
     caret: usize,
     anchor: usize,
+    /// The caret is by the character at it: it came back over it, or was put there.
+    leading: bool,
+    /// The direction of the paragraph the arrows started in. They keep their sense through
+    /// the others until something else moves the caret.
+    arrows: Option<bool>,
+    /// The direction of the text, when its letters do not tell it.
+    pub direction: Direction,
     /// Line breaks are kept.
     pub multiline: bool,
     /// Most characters it takes.
@@ -38,6 +49,31 @@ impl Editor {
         self.caret
     }
 
+    pub fn place(&self) -> Place {
+        (self.caret, self.leading)
+    }
+
+    /// The other end of the selection.
+    pub fn anchor(&self) -> usize {
+        self.anchor
+    }
+
+    /// The paragraph is drawn against the window: an arrow to the start of the window goes on in the text.
+    /// The bullets of a secret text never are, and an empty line has no direction.
+    fn turned(&self, env: &mut Env, secret: bool) -> bool {
+        let rtl = env.is_rtl();
+        let drawn = || {
+            let p = ParagraphSpan::at(&self.text, self.caret);
+            if p.from == p.to && self.direction == Direction::Auto { rtl } else { env.is_text_rtl(p.line(&self.text, (p.from, p.to)).direction(self.direction)) }
+        };
+        !secret && self.arrows.unwrap_or_else(drawn) != rtl
+    }
+
+    /// Only a caret, at the side of the text where the line of the window starts.
+    pub fn at_start(&self, env: &mut Env) -> bool {
+        self.caret == self.anchor && self.caret == if self.turned(env, false) { self.text.len() } else { 0 }
+    }
+
     /// Start and end of the selection; equal when there is none.
     pub fn selection(&self) -> (usize, usize) {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
@@ -51,8 +87,7 @@ impl Editor {
     /// Replaces everything; the caret goes to the end.
     pub fn set(&mut self, text: &str) {
         self.text = text.into();
-        self.caret = self.text.len();
-        self.anchor = self.caret;
+        self.move_to((self.text.len(), false), false);
     }
 
     fn boundary(&self, mut at: usize) -> usize {
@@ -63,8 +98,10 @@ impl Editor {
         at
     }
 
-    pub fn move_to(&mut self, at: usize, extend: bool) {
+    pub fn move_to(&mut self, (at, leading): Place, extend: bool) {
         self.caret = self.boundary(at);
+        self.leading = leading;
+        self.arrows = None;
         if !extend {
             self.anchor = self.caret;
         }
@@ -72,47 +109,20 @@ impl Editor {
 
     pub fn select(&mut self, from: usize, to: usize) {
         self.anchor = self.boundary(from);
-        self.caret = self.boundary(to);
-    }
-
-    pub fn prev(&self, at: usize) -> usize {
-        self.text[..at].char_indices().next_back().map_or(0, |c| c.0)
-    }
-
-    pub fn next(&self, at: usize) -> usize {
-        self.text[at..].chars().next().map_or(at, |c| at + c.len_utf8())
-    }
-
-    /// Start of the word before `at`.
-    fn word_left(&self, at: usize) -> usize {
-        let head = self.text[..at].trim_end_matches(|c: char| !c.is_alphanumeric());
-        head.trim_end_matches(char::is_alphanumeric).len()
-    }
-
-    /// Start of the word after `at`.
-    fn word_right(&self, at: usize) -> usize {
-        let tail = self.text[at..].trim_start_matches(char::is_alphanumeric);
-        self.text.len() - tail.trim_start_matches(|c: char| !c.is_alphanumeric()).len()
-    }
-
-    /// Selects the run of letters and digits, or of other characters, at `at`.
-    pub fn select_word(&mut self, at: usize) {
-        let at = self.boundary(at);
-        let kind = self.text[at..].chars().next().or_else(|| self.text.chars().next_back()).is_some_and(char::is_alphanumeric);
-        let same = |c: char| c.is_alphanumeric() == kind && c != '\n';
-        let from = self.text[..at].trim_end_matches(same).len();
-        let to = self.text.len() - self.text[at..].trim_start_matches(same).len();
-        self.select(from, to);
+        self.move_to((to, to < from), true);
     }
 
     /// A press of the pointer at `at`: one places the caret (or extends the
     /// selection), two select the word, three the text. A second press on a
     /// secret text selects it all, because words would tell where the spaces
     /// are. True when a drag goes on extending the selection.
-    pub fn press(&mut self, at: usize, count: u8, extend: bool, secret: bool) -> bool {
+    pub fn press(&mut self, at: Place, count: u8, extend: bool, secret: bool) -> bool {
         match count {
             0 | 1 => self.move_to(at, extend),
-            2 if !secret => self.select_word(at),
+            2 if !secret => {
+                let (from, to) = unit::word_around(&self.text, at.0);
+                self.select(from, to);
+            }
             _ => self.select(0, self.text.len()),
         }
         count <= 1
@@ -141,18 +151,29 @@ impl Editor {
         }
         let changed = self.text[a..b] != new;
         self.text.replace_range(a..b, &new);
-        self.move_to(a + new.len(), false);
+        self.move_to((a + new.len(), false), false);
         changed
     }
 
+    /// The stop of the caret beside it. The bullets of a secret text are crossed one by one: its marks are not told either.
+    fn beside(&self, back: bool, secret: bool) -> usize {
+        match (back, secret) {
+            (true, false) => unit::prev(&self.text, self.caret),
+            (false, false) => unit::next(&self.text, self.caret),
+            (true, true) => self.boundary(self.caret.saturating_sub(1)),
+            (false, true) => self.caret + self.text[self.caret..].chars().next().map_or(0, char::len_utf8),
+        }
+    }
+
     /// Backspace (`back`) or Delete.
-    fn delete(&mut self, back: bool, word: bool) -> bool {
+    fn delete(&mut self, back: bool, word: bool, secret: bool) -> bool {
         if self.caret == self.anchor {
             let to = match (back, word) {
-                (true, false) => self.prev(self.caret),
-                (true, true) => self.word_left(self.caret),
-                (false, false) => self.next(self.caret),
-                (false, true) => self.word_right(self.caret),
+                // of a letter with marks, only the last one
+                (true, false) => self.beside(true, true),
+                (true, true) => unit::prev_word(&self.text, self.caret),
+                (false, false) => self.beside(false, secret),
+                (false, true) => unit::next_word(&self.text, self.caret),
             };
             self.anchor = to;
         }
@@ -169,26 +190,26 @@ impl Editor {
         let changed = |on: bool| if on { Edited::Changed } else { Edited::Moved };
         Some(match key {
             Key::Left | Key::Right => {
-                let back = key == Key::Left;
+                let turned = self.turned(cx.env, secret);
+                let back = (key == Key::Left) != turned;
                 let to = if mods.meta {
                     if back { 0 } else { self.text.len() }
                 } else if word {
-                    if back { self.word_left(self.caret) } else { self.word_right(self.caret) }
+                    if back { unit::prev_word(&self.text, self.caret) } else { unit::next_word(&self.text, self.caret) }
                 } else if a != b && !mods.shift {
                     if back { a } else { b }
-                } else if back {
-                    self.prev(self.caret)
                 } else {
-                    self.next(self.caret)
+                    self.beside(back, secret)
                 };
-                self.move_to(to, mods.shift);
+                self.move_to((to, back), mods.shift);
+                self.arrows = Some(turned != cx.env.is_rtl());
                 Edited::Moved
             }
             Key::Home | Key::End => {
-                self.move_to(if key == Key::Home { 0 } else { self.text.len() }, mods.shift);
+                self.move_to(if key == Key::Home { (0, true) } else { (self.text.len(), false) }, mods.shift);
                 Edited::Moved
             }
-            Key::Backspace | Key::Delete => changed(!read_only && self.delete(key == Key::Backspace, word)),
+            Key::Backspace | Key::Delete => changed(!read_only && self.delete(key == Key::Backspace, word, secret)),
             Key::Letter('a') if command => {
                 self.select(0, self.text.len());
                 Edited::Moved

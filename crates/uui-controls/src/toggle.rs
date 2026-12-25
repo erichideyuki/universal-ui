@@ -136,12 +136,16 @@ impl Widget for CheckBox {
         paint_label(cx, Part::CheckBox, cx.rect, mark, &self.text, state.has(State::FOCUSED));
     }
 
+    fn state_rect(&self, env: &Env, r: Rect) -> Rect {
+        Mark::of(env, Size::Check).place(r)
+    }
+
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         // the pattern gives a check box Space only; Enter belongs to the dialog
         if matches!(event, Event::Key(Key::Enter, _)) {
             return false;
         }
-        let Some(activate) = press(cx, event) else { return false };
+        let Some(activate) = press(event) else { return false };
         if activate {
             self.state = (self.state != Checked::On).into();
             cx.emit(Action::Toggle(self.state == Checked::On));
@@ -249,6 +253,8 @@ impl RadioGroup {
 
     fn redraw(&self, cx: &mut EventCx<'_>, index: usize) {
         if let Some(&r) = self.spots(cx.rect).get(index) {
+            // the focus goes along, and may be around the label
+            let r = if cx.shows_focus { r } else { Mark::of(cx.env, Size::Radio).place(r) };
             cx.redraw_in(shape::inset(r, -cx.spill()));
         }
     }
@@ -288,10 +294,10 @@ impl Widget for RadioGroup {
         if n == 0 {
             return false;
         }
-        let spill = cx.spill();
+        let (spill, mark) = (cx.spill(), Mark::of(cx.env, Size::Radio));
         let mut track = self.track;
         let places = self.spots(cx.rect);
-        let pointer = track.follow(cx, event, among(&places), |i| shape::inset(places[i], -spill));
+        let pointer = track.follow(cx, event, among(&places), |i| shape::inset(mark.place(places[i]), -spill));
         drop(places);
         self.track = track;
         if let Some(pointer) = pointer {
@@ -426,8 +432,12 @@ impl Widget for Switch {
         paint_label(cx, Part::CheckBox, cx.rect, mark, &self.text, state.has(State::FOCUSED));
     }
 
+    fn state_rect(&self, env: &Env, r: Rect) -> Rect {
+        Switch::mark(env).place(r)
+    }
+
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let Some(activate) = press(cx, event) else { return false };
+        let Some(activate) = press(event) else { return false };
         if activate {
             self.on = !self.on;
             let place = Switch::mark(cx.env).place(cx.rect);

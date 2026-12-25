@@ -192,6 +192,7 @@ library! {
     raise_property = "UiaRaiseAutomationPropertyChangedEvent" fn(This, i32, Variant, Variant) -> Hr;
     raise_structure = "UiaRaiseStructureChangedEvent" fn(This, i32, *mut i32, i32) -> Hr;
     not_supported = "UiaGetReservedNotSupportedValue" fn(*mut This) -> Hr;
+    mixed = "UiaGetReservedMixedAttributeValue" fn(*mut This) -> Hr;
     } optional {
     notify = "UiaRaiseNotificationEvent" fn(This, i32, i32, *mut u16, *mut u16) -> Hr;
     }

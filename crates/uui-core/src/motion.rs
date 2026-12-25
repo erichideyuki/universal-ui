@@ -10,6 +10,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+pub use uui_scene::shape::sides_of as beside;
 use crate::shape::{inset, intersect, is_empty};
 use crate::{Anchor, Animation, Change, Common, Curve, Distance, Env, Extent, Fade, Move, ONE, Part, Passage, Rect, ScrollPart, State, Style, between, part_of};
 
@@ -184,8 +185,12 @@ struct Tween {
     shifts: bool,
     /// How far these rows are scrolled. From the corner of the node.
     rows: Option<Glide>,
+    /// It is how far `area` is filled: see [`filled`].
+    fills: bool,
     /// The value for which the pixels were moved last.
     seen: i32,
+    /// The least and the most it was painted with since the last step.
+    span: (i32, i32),
     /// How it goes, when the app says it and not the theme.
     own: Option<Move>,
     /// What is painted again while it moves, from the corner of the node.
@@ -209,6 +214,8 @@ pub(crate) struct Wish {
     pub shifts: bool,
     /// See [`Tween::rows`]; in the window.
     pub rows: Option<Glide>,
+    /// See [`Tween::fills`].
+    pub fills: bool,
     /// It starts here, whatever it was.
     pub from: Option<i32>,
     /// See [`Tween::own`].
@@ -220,7 +227,7 @@ pub(crate) struct Wish {
 impl Wish {
     /// A number that goes to `to`.
     pub fn new(key: u8, animation: Animation, part: Part, to: i32) -> Wish {
-        Wish { key, animation, part, to: [to, 0, 0, 0], on: None, layout: false, place: false, what: None, shifts: false, rows: None, from: None, own: None, area: [0; 4] }
+        Wish { key, animation, part, to: [to, 0, 0, 0], on: None, layout: false, place: false, what: None, shifts: false, rows: None, fills: false, from: None, own: None, area: [0; 4] }
     }
 
     /// 0 to [`ONE`].
@@ -479,6 +486,11 @@ impl NodeMotion {
                 match t.rows {
                     // the pixels of the rows were moved: only the bar is left
                     Some(g) => beside(t.area, g.r).into_iter().filter(|r| !is_empty(*r)).for_each(|r| paint(from(r, back))),
+                    None if t.fills => {
+                        let now = t.value(env)[0];
+                        let (a, b) = core::mem::replace(&mut t.span, (now, now));
+                        paint(from(filled(env, t.area, a.min(now), b.max(now)), back));
+                    }
                     None => paint(inset(from(t.area, back), -reach)),
                 }
             }
@@ -500,10 +512,12 @@ impl NodeMotion {
     }
 }
 
-/// What of `r` is not between the sides of `inner`: at its left, right, top and bottom.
-pub(crate) fn beside(r: Rect, inner: Rect) -> [Rect; 4] {
-    let (x0, x1) = (inner[0].clamp(r[0], r[2]), inner[2].clamp(r[0], r[2]));
-    [[r[0], r[1], x0, r[3]], [x1, r[1], r[2], r[3]], [x0, r[1], x1, inner[1].min(r[3])], [x0, inner[3].max(r[1]), x1, r[3]]]
+/// What changes in a bar filled to a value that goes from one to another, in thousandths. Its ends are
+/// round, and there may be a gap after what is filled.
+pub fn filled(env: &Env, bar: Rect, from: i32, to: i32) -> Rect {
+    let at = |v: i32| bar[0] + (i64::from(bar[2] - bar[0]) * i64::from(v) / 1000) as i32;
+    let end = bar[3] - bar[1] + env.px(8);
+    intersect(bar, [at(from.min(to)) - end, bar[1], at(from.max(to)) + end, bar[3]])
 }
 
 impl Tween {
@@ -600,7 +614,7 @@ impl Env {
             let on = wish.on.unwrap_or(wish.from.is_none_or(|f| to[0] >= f));
             let from = wish.from.map_or(to, |f| [f, 0, 0, 0]);
             let moving = from != to && starts(self, how(on));
-            m.tweens.push(Tween { key: wish.key, animation: wish.animation, part: wish.part, from, to, start: self.clock, moving, on, layout: wish.layout, place: wish.place, what: wish.what, shifts: wish.shifts, rows, seen: if moving { from[0] } else { to[0] }, own: wish.own, area });
+            m.tweens.push(Tween { key: wish.key, animation: wish.animation, part: wish.part, from, to, start: self.clock, moving, on, layout: wish.layout, place: wish.place, what: wish.what, shifts: wish.shifts, rows, fills: wish.fills, seen: if moving { from[0] } else { to[0] }, span: (from[0], from[0]), own: wish.own, area });
             return if moving { [from[0], 0, 0, 0] } else { wish.to };
         };
         let t = &mut m.tweens[at];
@@ -628,6 +642,7 @@ impl Env {
         }
         let value = t.value(self);
         t.seen = value[0];
+        t.span = (t.span.0.min(value[0]), t.span.1.max(value[0]));
         // what the layout moves may have something of its own to paint too
         if !wish.layout {
             t.area = if t.place { value } else { area };

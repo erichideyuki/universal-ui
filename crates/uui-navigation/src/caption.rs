@@ -26,8 +26,8 @@ impl Default for CaptionButtons {
 }
 
 /// The buttons in a first row of height `row` at the top of `inner` (the
-/// window without its border), from left to right. The shape is that of
-/// `Env::caption`: everything here is in display pixels.
+/// window without its border), from the start to the end. The shape is that of
+/// `Env::caption`: everything here is in display pixels, and x grows from the start.
 pub fn caption_buttons(shape: &CaptionShape, inner: Rect, row: i32, unified: bool, offer: CaptionButtons) -> Vec<(CaptionButton, Place, Rect)> {
     // only the height follows the row: the width is that of the display scale
     let tall = match shape.align {
@@ -72,7 +72,7 @@ pub fn caption_buttons(shape: &CaptionShape, inner: Rect, row: i32, unified: boo
     out
 }
 
-/// How much the buttons take from the left and from the right of that row, in a
+/// How much the buttons take from the start and from the end of that row, in a
 /// unified title bar.
 pub fn caption_room(shape: &CaptionShape, width: i32, row: i32, offer: CaptionButtons) -> (i32, i32) {
     let (mut left, mut right) = (0, 0);

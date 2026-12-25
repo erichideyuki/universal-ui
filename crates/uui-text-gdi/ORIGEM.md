@@ -30,5 +30,16 @@ Our choices, to be reviewed:
   comes from the first face.
 - Room of one height on both sides of a character, for what it paints out of its advance.
 - One glyph for each character: no shaping, no kerning, advances in whole pixels.
+- A Hebrew or Arabic letter is drawn with its marks in one call of `TextOutW`, by the first face that has all of them. The joined
+  letters come as presentation forms (`uui-bidi`); one that no face has is drawn as the letter it is a form of, and marks that no
+  face has are left out.
+- A form with marks is drawn as the letter with its marks between U+200D (`uui_bidi::to_shape`), when the width is that of the form within a pixel or 1/16 of the height.
+  Measured on 2026-12-24 with GDI on Windows 11 26300, 26 pixels, weights 400 and 700, U+0628 in its four forms and three lam-alefs in Segoe UI, Tahoma, Arial and Microsoft Sans Serif: the advances are the same, but for
+  one pixel in the lam-alef of Segoe UI; over the forms, a shadda with a tanween falls in one blob in all but Segoe UI at 400, and at 700 Segoe UI has every mark away from its letter; over the letters all are right.
+  That U+200D asks for a joined form is of the Unicode Standard, 9.2.
+- A bitmap font whose characters are neither Hebrew nor Arabic (`TEXTMETRIC`: no `TMPF_VECTOR` nor `TMPF_TRUETYPE`; `HEBREW_CHARSET` 177, `ARABIC_CHARSET` 178) is not asked for the letters of either while another face
+  has them: measured on 2026-12-24, GDI puts letters of another font in "MS Sans Serif", and at 13 pixels bold they are thin and a he looks like a het. The numbers, and where the ANSI structure has these two bytes, are prior knowledge, and a test
+  compares both structures.
+- Direct places for U+0590 to U+06FF, U+FB50 to U+FBFF and U+FE70 to U+FEFF, 1,376 bytes for each font that meets one of them.
 
 Prior knowledge: `MS Shell Dlg` as a name every Windows gives to its dialog font.

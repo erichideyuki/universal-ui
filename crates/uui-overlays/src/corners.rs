@@ -18,14 +18,27 @@ pub(crate) fn content_pad(env: &Env) -> i32 {
 /// when a row gets that far. `scrolled` rows reach the top and the bottom.
 pub(crate) fn row_clips(env: &Env, part: Part, r: Rect, scrolled: bool) -> Vec<Rect> {
     let (pad, side, line) = (env.size(Size::MenuPad), env.size(Size::MenuPadX), env.stroke(1));
-    let inner = env.content(part, r, State::NONE);
-    let area = intersect(r, [inner[0], r[1] + pad.min(line), inner[2], r[3] - pad.min(line)]);
+    let area = border(env, part, r);
     let radius = env.px(env.style.corner(Corner::Menu)).min((r[2] - r[0]).min(r[3] - r[1]) / 2);
     let from = if scrolled { pad.min(line) } else { pad };
     if corner_cut(radius, from, false) <= side {
         return alloc::vec![area];
     }
     corner_clips(r, Corners::all(radius), false).into_iter().map(|c| intersect(c, area)).filter(|c| !is_empty(*c)).collect()
+}
+
+/// Where to ask for the paint of rows of the popup `part` at `r`: with the pixels that [`EventCx::redraw_in`] adds it
+/// stays inside the border, as they do ([`row_clips`]).
+pub(crate) fn in_border(env: &Env, part: Part, r: Rect) -> Rect {
+    // no row reaches the line at the sides, also where the theme does not count it
+    let side = env.size(Size::MenuPadX).min(env.stroke(1));
+    shape::inset(intersect(border(env, part, r), [r[0] + side, r[1], r[2] - side, r[3]]), env.px(2))
+}
+
+/// The popup without the border its theme has at the sides ([`Theme::content`]), and at the top and the bottom.
+fn border(env: &Env, part: Part, r: Rect) -> Rect {
+    let (inner, line) = (env.content(part, r, State::NONE), env.size(Size::MenuPad).min(env.stroke(1)));
+    intersect(r, [inner[0], r[1] + line, inner[2], r[3] - line])
 }
 
 /// What goes along when rows inside `clips` scroll beside a bar of width `bar`, in a popup at `r`.

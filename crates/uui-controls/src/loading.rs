@@ -5,6 +5,7 @@
 use uui_core::{Access, Animation, Common, Extent, Measure, Paint, Size, Widget, shape};
 
 use crate::Progress;
+use crate::common::ring;
 
 /// A shape that turns into others while something loads. For a wait of a few seconds, in the place of what will come; a
 /// longer one is better told by a [`Progress`]. A theme without a drawing of its own for it (all but Material 3 Expressive)
@@ -72,7 +73,7 @@ impl Widget for LoadingIndicator {
         let r = shape::square(cx.rect, i32::MAX);
         let value = self.ring.shown(cx, Common::Loading { contained, value: 0 }, r);
         let part = value.map_or(Common::LoadingBusy { contained, clock }, |value| Common::Loading { contained, value });
-        cx.common(part, r, cx.state);
+        ring(cx, part, r);
     }
 
     fn animates(&self) -> bool {

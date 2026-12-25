@@ -4,7 +4,7 @@
 //! written over [`Target`], scroll bars, menus and bevels.
 
 use uui_scene::shape::{Brush, Corners, Smoothing, centred, disc16, fill_round, inset, intersect, is_empty, line16, mix, ring16, shadow, stroke_round};
-use uui_scene::{Pattern8, fit, mid};
+use uui_scene::{Pattern8, fit, mid, upright};
 use uui_theme::{Bevel, ColorRef, ColorRole, Corner, Edge, Effect, Part, Rect, Rgb, ScrollPart, Sides, State, Style, Target};
 
 use super::{Classic, ClassicEra, index::*, lit, win32};
@@ -182,8 +182,11 @@ impl Classic {
     }
 
     /// The tick, `want16` wide, its lowest point at a third. A pixel drawing,
-    /// except in the smooth look.
+    /// except in the smooth look. It is the same in a window from right to left.
     fn tick(&self, t: &mut dyn Target, r: Rect, want16: i32, thick: i32, ink: Rgb) {
+        if t.mirrored() {
+            return upright(t, r, |t| self.tick(t, r, want16, thick, ink));
+        }
         if self.smooth() == Smoothing::Smooth {
             let w = self.tune.scale.px16(3) / 2;
             let long = want16 - w;

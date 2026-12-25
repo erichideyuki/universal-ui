@@ -8,10 +8,10 @@ use alloc::vec::Vec;
 
 use uui_controls::items::{Pointer, Rows, Track, Typed, step};
 use uui_controls::{Icon, ListItem, draw_icon};
-use uui_core::shape::contains;
+use uui_core::shape::{contains, intersect};
 use uui_core::*;
 
-use crate::corners::{content_pad, lit, row_clips, rows_area};
+use crate::corners::{content_pad, in_border, lit, row_clips, rows_area};
 
 /// An open drop-down list. Tells its owner `Select(i)` for a choice and
 /// `Dismiss` when it closes without one. A [`PopupList::passive`] one tells
@@ -117,8 +117,8 @@ impl PopupList {
                 self.tell(cx);
             }
             self.reveal(cx, i);
-            let rows = self.rows(cx.env, cx.rect).0;
-            before.into_iter().chain([i]).for_each(|i| cx.redraw_in(Self::row(&rows, side, i)));
+            let (rows, inner) = (self.rows(cx.env, cx.rect).0, in_border(cx.env, Part::Common(Common::PopupList), cx.rect));
+            before.into_iter().chain([i]).for_each(|i| cx.redraw_in(intersect(Self::row(&rows, side, i), inner)));
         }
     }
 
@@ -281,11 +281,13 @@ impl Widget for PopupList {
         let (items, side, before) = (&self.items, cx.size(Size::MenuPadX), self.active);
         let row = |i| Self::row(&rows, side, i);
         let at = |x, y| rows.at(x, y).filter(|i| contains(row(*i), x, y) && items[*i].enabled);
-        if let Some(pointer) = self.track.follow(cx, event, at, row) {
+        let inner = in_border(cx.env, Part::Common(Common::PopupList), cx.rect);
+        let seen = |i| intersect(row(i), inner);
+        if let Some(pointer) = self.track.follow(cx, event, at, seen) {
             // the last option pointed at stays the active one
             if self.track.hot.is_some() && self.track.hot != before {
                 self.active = self.track.hot;
-                before.into_iter().chain(self.active).for_each(|i| cx.redraw_in(row(i)));
+                before.into_iter().chain(self.active).for_each(|i| cx.redraw_in(seen(i)));
                 self.tell(cx);
             }
             if let Pointer::Activate(i) = pointer {

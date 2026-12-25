@@ -76,3 +76,13 @@ Measured here on Windows 11 (tests in `src/slide.rs`, `src/popup.rs` and `tests/
   area comes after each step all the same: what is saved there is one of two paints.
 - With a child window in it, all is painted: it is on the DC too.
 - `SetDIBitsToDevice` gives a colour of 32 bits the same value at every place of an image of 16 or 8 bits, so any step may be moved. It was not measured on a real screen of so few colours.
+
+From right to left (2026-12-24), after `docs/rtl.md` section 6. `WS_EX_LAYOUTRTL` says that the program wants it; the bit is taken from the window, at the start and at `WM_STYLECHANGED`, because GDI and the
+tree would both turn the drawing over. Published (learn.microsoft.com, read on 2026-12-24): "Window Features", Window Layout and Mirroring (`SetWindowLong` and then `InvalidateRect`; child windows
+inherit the bit), `LOCALE_IREADINGLAYOUT` (Windows 7 on; 1 is from right to left), `LOCALESIGNATURE`, and `GetUserDefaultUILanguage` (Windows 2000 on). Since the bit is taken, a program that changes another style
+later still has a window from right to left, and to go back it says so in the tree: ours. Prior knowledge: the numbers of the constants (`0x70`, `0x58`, `WM_STYLECHANGED` 0x7D), that `GetLocaleInfoW` answers 0 on Windows 95, and that before Windows 2000 the language of the
+user stands for that of the interface. That bit 123 of the signature tells the side was read for `docs/rtl.md`. Seen here on Windows 11: a child of a mirrored window has the bit, and after it is taken the mouse, the popups and `ScrollDC` are right (`tests/direction.rs`, `tests/scrolls.rs`).
+A window with the frame of the system loses its mirrored title bar with the bit (measured on 2026-12-24 on Windows 11, by `WM_GETTITLEBARINFOEX`), so such a program attaches to a child of it.
+
+Kept windows and one paint (2026-12-25), ours, from the measures of `docs/native-comparison.md`: the window of a popup that closed stays hidden for the next one, with its image up to 256 KB, one for each surface; and what
+`Ui::popup_cover` says is opaque is painted once, over black. Prior knowledge: a window that is destroyed gives the capture back and one that is hidden may not, so it is given back by hand; windows that are owned go with their owner.

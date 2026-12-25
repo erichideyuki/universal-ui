@@ -302,7 +302,7 @@ impl Passage {
 }
 
 /// How far from its place a layer starts: towards what it opens from; up when it
-/// is in the middle of the window, down when it is at the foot, and to the left
+/// is in the middle of the window, down when it is at the foot, and to the start
 /// for a drawer. A negative one is on the other side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Distance {

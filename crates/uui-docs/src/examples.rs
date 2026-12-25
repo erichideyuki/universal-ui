@@ -125,4 +125,8 @@ examples! {
     "Tokens" {
         part tokens, "Tokens from the app", (720, 0), "The app changes a value of the theme by its name; every component that uses it follows.";
     }
+    "Right to left" {
+        part hebrew, "Hebrew", (720, 0), "The window starts from the right, and so does each line of Hebrew. Numbers, brackets and Latin words keep their own order inside it, as do a path and a telephone number.";
+        part arabic, "Arabic", (720, 0), "The letters join, also where a line breaks, and the digits are of both kinds. Direction, above, turns every example over, and these two back.";
+    }
 }

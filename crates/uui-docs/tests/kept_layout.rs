@@ -41,6 +41,7 @@ enum Step {
     Room(Option<Rect>),
     Scale(Scale),
     Token(Option<Value>),
+    Direction(bool),
 }
 
 type Handler = Box<dyn FnMut(&mut Ui, UiEvent)>;
@@ -67,6 +68,7 @@ impl Tree {
         let mods = Mods::default();
         match *step {
             Step::Move(x, y) => ui.pointer_move(x, y),
+            Step::Direction(rtl) => ui.set_host_direction(rtl),
             Step::Down(x, y) => ui.pointer_down(x, y, 1, Button::Main, mods),
             Step::Up(x, y) => ui.pointer_up(x, y),
             Step::Wheel(x, y, dy) => {
@@ -196,6 +198,7 @@ fn choose(dice: &mut Dice, tree: &Tree, added: &[NodeId], clock: &mut u32) -> St
             1 => Step::Scale(Scale::ONE),
             2 => Step::Token(Some(Value::Px(20))),
             3 => Step::Token(None),
+            4 => Step::Direction(dice.roll(2) == 0),
             _ => Step::Resize(300 + dice.roll(400) as i32, 200 + dice.roll(300) as i32),
         },
         (38, ..) => Step::Room([None, Some([-100, -50, 900, 700])][dice.roll(2)]),
@@ -223,7 +226,9 @@ fn walk(example: usize, theme: usize, seed: u64, steps: usize) {
     let first = kept.nodes();
     let mut dice = Dice(seed);
     let mut clock = 0;
-    let mut done = Vec::new();
+    let turn = Step::Direction(dice.roll(2) == 0);
+    [&mut kept, &mut full].into_iter().for_each(|t| t.act(&turn));
+    let mut done = vec![turn];
     let mut tight = false;
     for _ in 0..steps {
         let added: Vec<NodeId> = kept.nodes().into_iter().filter(|n| !first.contains(n) && kept.ui.get::<Label>(*n).is_some()).collect();
@@ -250,7 +255,18 @@ fn walk(example: usize, theme: usize, seed: u64, steps: usize) {
         let squeezed = tight || was;
         let changed = kept.paint();
         full.paint();
-        let differ: Vec<(i32, i32)> = (0..).zip(kept.pixels.iter().zip(&full.pixels)).filter(|(_, (a, b))| a != b).map(|(i, _)| (i % kept.size.0, i / kept.size.0)).collect();
+        let differing = |kept: &Tree, full: &Tree| -> Vec<(i32, i32)> { (0..).zip(kept.pixels.iter().zip(&full.pixels)).filter(|(_, (a, b))| a != b).map(|(i, _)| (i % kept.size.0, i / kept.size.0)).collect() };
+        let mut differ = differing(&kept, &full);
+        if !differ.is_empty() && !squeezed && full.ui.needs_paint() {
+            // on its way something may be seen in another moment: the host fades what has a surface of its own, and
+            // a change where the full tree painted before fades, and shows at once where the other did not. In the end they are the same
+            clock += 3000;
+            for t in [&mut kept, &mut full] {
+                t.act(&Step::Tick(clock));
+                t.paint();
+            }
+            differ = differing(&kept, &full);
+        }
         if let Some(first) = differ.first() {
             if squeezed {
                 kept.ui.relayout();

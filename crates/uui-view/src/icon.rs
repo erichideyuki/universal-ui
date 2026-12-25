@@ -4,7 +4,7 @@
 
 use uui_controls::{Icon, draw_icon};
 use uui_core::shape::{inset, intersect};
-use uui_core::{ColorRole, Extent, Measure, Paint, Size, State, Widget};
+use uui_core::{ColorRole, Extent, Measure, Paint, Size, State, Target, Widget, upright};
 
 use crate::len::Len;
 
@@ -15,11 +15,12 @@ pub struct Glyph {
     icon: Icon,
     side: Len,
     filled: bool,
+    upright: bool,
 }
 
 /// An icon of the size the theme gives them. An [`Icon`] alone is the same.
 pub fn icon(icon: Icon) -> Glyph {
-    Glyph { icon, side: Size::Icon.into(), filled: false }
+    Glyph { icon, side: Size::Icon.into(), filled: false, upright: false }
 }
 
 impl Glyph {
@@ -32,6 +33,13 @@ impl Glyph {
     /// Its outline is filled (a star that is on).
     pub fn filled(mut self, on: bool) -> Glyph {
         self.filled = on;
+        self
+    }
+
+    /// It is never turned over: an arrow that means the right side of the screen, and not the end of
+    /// the line, which is at the left in a window from right to left.
+    pub fn upright(mut self) -> Glyph {
+        self.upright = true;
         self
     }
 
@@ -56,7 +64,8 @@ impl Widget for Glyph {
         // curves of an icon leave its square by a pixel
         let clip = cx.target.clip();
         cx.target.set_clip(intersect(clip, inset(cx.rect, -1)));
-        draw_icon(cx.target, self.icon, r, side, color, self.filled);
+        let draw = |t: &mut dyn Target| draw_icon(t, self.icon, r, side, color, self.filled);
+        if self.upright { upright(cx.target, r, draw) } else { draw(cx.target) }
         cx.target.set_clip(clip);
     }
 

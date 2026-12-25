@@ -160,6 +160,12 @@ The program runs off-screen and writes text and image; the test compares them. N
 
 Less frequent than the round, and it does not fail a round: it produces measures.
 
+- **[D] (2026-12-24) Not slower than native:** drawing the same thing, we may not be slower than the native controls of the
+  system. The measure is the w9x theme against the classic controls, on Windows 11 and in Windows 95, and the Windows 10/11 theme
+  against those with visual styles; the other themes are measured in the same scenes against our w9x, and Material may cost
+  a little more, for its shadows. How to run it and where we stand: `docs/native-comparison.md`.
+- **[D] (2026-12-24) Paused:** simulations of a 486 or a Pentium 100, so that a test ends sooner. The Windows 95 of the emulator runs
+  at 400,000 instructions a millisecond instead, about 7 times a Pentium 233. The method below stays for when they are back.
 - Method already used: Rust-DOS with fixed `cycles` (Pentium 100 = 25,000 instructions per ms), counting
   instructions per operation (`/time`), and, on the real Windows 95, timing by screen capture every 34 ms
   (`poc/janela/comparacao/medir.py`). Memory on the i586 VM. On the web, private memory of headless Chrome

@@ -53,3 +53,9 @@ SVG, is prior knowledge; how it is done is of each target, and one that cannot a
 
 Ours: `polygon16` for the outline of a wave or of a round shape. Only the sides that cross a row are looked at for it, and a row in several pieces is added up
 piece by piece. Every pixel is what the definition by samples gives, which `tests/shapes.rs` checks.
+
+## 2026-12-24: `Mirror`, `upright`, `Target::mask_back` and `mirrored`
+
+Ours, designed in `docs/rtl.md` §2: a target turned over, left for right, for windows that read from right to left. No code of a toolkit was
+read for it. That such windows are drawn turned over, and that images may keep their pixels in them, comes from the published pages named in "Sources" of
+that document. In a mirrored window of Windows bitmaps turn over by default; here they do not, and that is our choice, for the Windows themes too.

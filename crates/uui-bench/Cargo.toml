@@ -23,3 +23,8 @@ uui-text-web = { path = "../uui-text-web" }
 
 [target.'cfg(windows)'.dependencies]
 uui-text-gdi = { path = "../uui-text-gdi" }
+
+# the comparison with the controls of the system: `examples/native.rs`
+[target.'cfg(windows)'.dev-dependencies]
+uui-platform-win32 = { path = "../uui-platform-win32" }
+uui-theme-era = { path = "../uui-theme-era" }

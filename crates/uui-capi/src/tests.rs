@@ -195,6 +195,33 @@ fn the_room_of_a_page_is_inside_the_frame_of_the_tabs() {
 }
 
 #[test]
+fn a_surface_turns_over() {
+    let s = loose();
+    let row = uui_component_create(s, 0, KINDS.iter().find(|k| k.name == "RowK").unwrap().id).cast_unsigned();
+    let [a, b] = ["ButtonK", "CheckBoxK"].map(|n| uui_component_create(s, row, KINDS.iter().find(|k| k.name == n).unwrap().id).cast_unsigned());
+    with(s, true, |t| {
+        t.ui().resize(400, 100);
+        Ok(())
+    })
+    .unwrap();
+    let place = |c| {
+        let mut r = [0; 4];
+        assert_eq!(unsafe { uui_rect(s, c, &mut r) }, 0);
+        r
+    };
+    let before = [place(a), place(b)];
+    assert!(int(s, 0, props::DIRECTION) == 2 && before[0][2] <= before[1][0]);
+    assert_eq!(uui_set_int(s, 0, props::DIRECTION, 1), 0);
+    assert_eq!([place(a), place(b)], before.map(|r| [400 - r[2], r[1], 400 - r[0], r[3]]));
+    assert_eq!(int(s, 0, props::DIRECTION), 1);
+    for n in [0, 2] {
+        uui_set_int(s, 0, props::DIRECTION, n);
+        assert_eq!(([place(a), place(b)], int(s, 0, props::DIRECTION)), (before, n));
+    }
+    uui_surface_destroy(s);
+}
+
+#[test]
 fn a_loading_indicator_is_busy_until_it_has_a_value() {
     let style = || themes::make(themes::DEFAULT, false, None);
     let mut ui = uui_core::Ui::new(uui_core::Env::new(style(), style(), Box::new(text::Shared::new())), uui_core::Stack);

@@ -9,4 +9,5 @@ publish = false
 description = "Text interface of universal-ui: font description, metrics and the TextEngine trait every text engine implements"
 
 [dependencies]
+uui-bidi = { path = "../uui-bidi" }
 uui-scene = { path = "../uui-scene" }

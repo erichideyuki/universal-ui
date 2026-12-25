@@ -24,13 +24,19 @@ dependencies = [
  "uui-inputs",
  "uui-lists",
  "uui-navigation",
+ "uui-platform-win32",
  "uui-render-soft",
  "uui-scene",
  "uui-surfaces",
  "uui-text",
  "uui-text-gdi",
  "uui-text-web",
+ "uui-theme-era",
 ]
+
+[[package]]
+name = "uui-bidi"
+version = "0.0.0"
 
 [[package]]
 name = "uui-capi"
@@ -67,10 +73,12 @@ dependencies = [
 name = "uui-core"
 version = "0.0.0"
 dependencies = [
+ "uui-bidi",
  "uui-render-soft",
  "uui-scene",
  "uui-testkit",
  "uui-text",
+ "uui-text-web",
  "uui-theme",
 ]
 
@@ -90,6 +98,7 @@ dependencies = [
  "uui-surfaces",
  "uui-testkit",
  "uui-text",
+ "uui-text-gdi",
  "uui-text-web",
  "uui-theme-era",
  "uui-theme-ios",
@@ -107,6 +116,8 @@ dependencies = [
  "uui-core",
  "uui-overlays",
  "uui-testkit",
+ "uui-text",
+ "uui-text-web",
 ]
 
 [[package]]
@@ -128,7 +139,11 @@ dependencies = [
  "uui-overlays",
  "uui-render-soft",
  "uui-testkit",
+ "uui-theme-era",
+ "uui-theme-ios",
+ "uui-theme-macos",
  "uui-theme-material",
+ "uui-theme-winui",
 ]
 
 [[package]]
@@ -198,6 +213,7 @@ dependencies = [
 name = "uui-text"
 version = "0.0.0"
 dependencies = [
+ "uui-bidi",
  "uui-scene",
 ]
 
@@ -205,6 +221,7 @@ dependencies = [
 name = "uui-text-gdi"
 version = "0.0.0"
 dependencies = [
+ "uui-bidi",
  "uui-scene",
  "uui-text",
 ]
@@ -213,6 +230,7 @@ dependencies = [
 name = "uui-text-web"
 version = "0.0.0"
 dependencies = [
+ "uui-bidi",
  "uui-scene",
  "uui-text",
 ]

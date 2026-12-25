@@ -15,7 +15,9 @@ reasons: [`../../docs/estrutura-e-fronteira.md`](../../docs/estrutura-e-fronteir
   passes the guest's value times 64.
 - Advances and the height of a capital (`FontMetrics::cap64`) are also in 1/64 of a pixel: our choice, so that a line
   has its real width and a label its real middle at any scale.
-- No code, table or comment from another project was consulted or copied. No dependency besides `uui-scene`.
+- No code, table or comment from another project was consulted or copied. No dependency besides `uui-scene` and `uui-bidi`.
+- `Text::each`: a Hebrew or Arabic letter and the marks after it are one thing to draw (`docs/rtl.md` §3). The test of what a
+  mark is comes from `uui-bidi`.
 
 ## Prior knowledge declared
 

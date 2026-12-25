@@ -24,6 +24,9 @@ macro_rules! bytes {
 }
 
 /// How a box is arranged, and how it arranges what is inside it.
+///
+/// `left`, and `l` in a name, are the side where a line starts: the right one in a window from right to left. The
+/// names with `start` and `s` do the same. There is no name for a side of the screen.
 pub trait Arranged: Sized {
     #[doc(hidden)]
     fn put_lens(self, at: &[usize], v: Len) -> Self;
@@ -481,6 +484,10 @@ pub trait Worded: Sized {
             text_center Align::Centre;
             /// At the end of its line.
             text_right Align::End;
+            /// The same as [`Worded::text_left`].
+            text_start Align::Start;
+            /// The same as [`Worded::text_right`].
+            text_end Align::End;
         }
         flow {
             /// Texts break in lines: the default.

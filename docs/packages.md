@@ -121,8 +121,8 @@ Second round, with an API still to be reviewed by Eric. Root cargo workspace, no
 
 | layer | built | not built |
 |---|---|---|
-| foundation | `uui-scene`, `uui-theme`, `uui-text` | |
-| engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple, the movement and its settings, and the `Pacer`, which says when a frame is painted: `motion.md`), `uui-render-soft`, `uui-text-web`, `uui-text-gdi` (one glyph for each character, without shaping), `uui-platform-win32` (a tree in a window of a host), `uui-access-win32` (UI Automation and MSAA) | GPU and GDI renderers; text with DirectWrite, on Linux and on macOS, and complex scripts; hosts for X11, Wayland and macOS; accessibility on macOS and Linux, high contrast |
+| foundation | `uui-scene`, `uui-theme`, `uui-text`, `uui-bidi` (order and joined letters of text from right to left: `rtl.md`) | |
+| engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple, the movement and its settings, and the `Pacer`, which says when a frame is painted: `motion.md`), `uui-render-soft`, `uui-text-web`, `uui-text-gdi` (one glyph for each character, or for a Hebrew or Arabic letter with its marks, without shaping), `uui-platform-win32` (a tree in a window of a host), `uui-access-win32` (UI Automation and MSAA) | GPU and GDI renderers; text with DirectWrite, on Linux and on macOS, and complex scripts; hosts for X11, Wayland and macOS; accessibility on macOS and Linux, high contrast |
 | themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-winui` (WinUI 3), `uui-theme-ios`, `uui-theme-material` (Material, from the published tokens, with two options: dense and Material 3 Expressive) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
 | components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation`; `uui-view` (boxes styled in the code) | grid, list virtualizer, time and colour pickers |
 | bindings | `uui-capi` (`uui.dll`), `bindings/winforms` | web elements, React, Angular, Vue, Node, Java; the generator |
@@ -134,7 +134,8 @@ Differences from the plan above, **[P]** until Eric confirms them:
 - Layout is a module of `uui-core`, not `uui-layout`. Tooltips and scrolling are also in `uui-core`.
 - `uui-access-win32` is new: the accessibility of a window on Windows, for any host that has a window handle.
 - `uui-testkit` (tests without a window, reference images) and `uui-docs` (the documentation page) are new. So is
-  `uui-bench`: times, memory and a hash of the pixels of every example in every theme (`tecnica-de-desenho.md` §7.1).
+  `uui-bench`: times, memory and a hash of the pixels of every example in every theme (`tecnica-de-desenho.md` §7.1). With `rtl` it measures windows from right to left,
+  with `arabic` the same screen in Arabic, and with `web` the text engine of the page.
 - `uui-text-gdi` is the text engine of `uui.dll` and `poc/leitor`. What it does and does not do: `tecnica-de-desenho.md` §5.
 - The window frame (`WindowFrame`) is in `uui-navigation`, beside the scaffold.
 - `uui-core` keeps the layout between changes (2026-12-23), and only what changed is measured again. `uui-docs/tests/kept_layout.rs` compares it with a full one

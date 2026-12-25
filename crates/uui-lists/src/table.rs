@@ -341,7 +341,7 @@ impl Table {
         intersect([a, p.head[1], b, p.head[3]], p.head)
     }
 
-    /// The column whose right edge can be dragged here.
+    /// The column whose end edge can be dragged here.
     fn edge_at(&self, env: &Env, p: &Places, x: i32, y: i32) -> Option<usize> {
         if !self.resizable || !contains(p.head, x, y) {
             return None;
@@ -382,7 +382,7 @@ impl Table {
     /// The bar at the bottom scrolled the columns from where `before` is.
     fn went_sideways(&self, cx: &mut EventCx<'_>, p: &Places, before: &ScrollBar) {
         let [rows, all] = p.sideways();
-        self.across.scrolled(cx, before, p.across, p.total, all, rows);
+        self.across.scrolled_clear(cx, before, p.across, p.total, all, rows);
     }
 
     /// Rows first, then headers, cells row by row, and the row of the headers.
@@ -436,9 +436,9 @@ impl Table {
         let old = marks(&before, |i| self.mark(i));
         f(self, cx);
         if !before.same_place(&self.rows_in(cx.env, body)) {
-            scrolled(cx, &self.down, &bar, &before, &mut self.hot);
+            scrolled(cx, &self.down, &bar, &before, &mut self.hot, true);
         }
-        changed(cx, &before, &old, &self.rows_in(cx.env, body), |i| self.mark(i));
+        changed(cx, &before, &old, &self.rows_in(cx.env, body), |i| self.mark(i), true);
     }
 
     /// The row to be shown pressed or activated is painted again even when
@@ -712,7 +712,7 @@ impl Widget for Table {
             if let Some(used) = self.down.event(cx.env, p.body, rows.content(), event) {
                 // a wheel at the limit moves nothing
                 if used {
-                    scrolled(cx, &self.down, &down, &rows, &mut self.hot);
+                    scrolled(cx, &self.down, &down, &rows, &mut self.hot, true);
                 }
                 return used;
             }
@@ -739,7 +739,7 @@ impl Widget for Table {
                 }
                 self.over_edge = self.edge_at(cx.env, &p, x, y).is_some();
                 let over = if rows.glides() { None } else { rows.at(x, y) };
-                hover(cx, &rows, &mut self.hot, over);
+                hover(cx, &rows, &mut self.hot, over, false, true);
                 true
             }
             Event::Up { x, y, .. } => {
@@ -754,7 +754,7 @@ impl Widget for Table {
             }
             Event::Leave => {
                 self.over_edge = false;
-                hover(cx, &rows, &mut self.hot, None);
+                hover(cx, &rows, &mut self.hot, None, false, true);
                 true
             }
             Event::Focus(true) => {

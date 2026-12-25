@@ -44,11 +44,14 @@ other sections of the W3C were written from knowledge of the published texts, an
 | `flex_col` and `flex_row` turn `flex` on; a component does not shrink and grows only when told | |
 | `h_flex` and `v_flex` | see below |
 | widths of `from_width` are of the window, not of the container | it costs nothing in the arrangement |
+- `ps`, `pe`, `ms`, `me`, `start`, `end`, `text_start` and `text_end` are the names Tailwind has for the side where a line starts and the one where it ends (MIT;
+  only the names, 2026-12-24). Here `pl`, `left` and the like mean the same, which is ours: `docs/rtl.md` §2. `Glyph::upright` is ours.
 - `transition()`: the name, the 150 ms and the curve `cubic-bezier(0.4, 0, 0.2, 1)` are those of Tailwind (MIT, `packages/tailwindcss/theme.css`, v4.1.0, commit
   8f631d0d8ac9c26c0b6af89eb065deeebdde6915, read on 2026-12-23): two values, no code. That it moves only the colours of the box itself is ours.
 
 ## Prior knowledge, to be replaced
 
+- The names of Tailwind with start and end: known, and given in `docs/rtl.md`; its page was not opened for them.
 - `h_flex` and `v_flex` as names for a centred row and a column: known from applications of GPUI, and asked for in the
   task. They are not in the two crates that were read, and no code of them was.
 

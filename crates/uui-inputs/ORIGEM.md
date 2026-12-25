@@ -15,6 +15,7 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | ChipField: Enter adds, Backspace at the start removes the last | behaviour of `universal-material` `chip-field` (read, not copied) |
 | type-ahead with a 1000 ms pause, one letter moves on | behaviour of `universal-material` `select` (read, not copied) |
 | editing keys (word jumps with Ctrl, Shift extends, Ctrl+A/C/X/V), double and triple click | common desktop editing; no source document |
+| the direction of a text, its order, what an arrow crosses and what a word is | `uui-bidi` and `docs/rtl.md` §3 and §4 |
 | Chip: filter, removable, Delete and Backspace | `docs/temas.md` section 3.2 (filter chip as toggle); removal keys are our choice |
 
 ## Our choices, to be reviewed
@@ -31,7 +32,7 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | drop button: as far from the border as the height the theme gives it leaves in `Size::Select`, from one line to 4 | |
 | inside label: above the value, the two in the middle of the box (filled), or on the border with a notch 4 before and 4 after (outlined) | |
 | password character; a password is never copied or cut | U+2022 |
-| Meta with arrows goes to the ends; the caret moves by `char` | |
+| Meta with arrows goes to the ends; the caret moves by `char`, but in Hebrew and Arabic by a letter with its marks (`uui_core::unit`) | |
 | SearchField: Enter emits `Click`; clear button only with text | |
 | NumberField: hold repeat delay and interval; page | 400 ms, 60 ms; 10 |
 | NumberField: spin buttons 3/4 of `Size::IconButtonWidth` wide, glyph 3/4 of `Size::Icon`; no wheel, so that a page scroll is not caught | |
@@ -53,7 +54,10 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | a required field is told, not drawn: the mark in the label is the app's | |
 | activating a Select or a ComboBox opens it; a DateField only takes the focus | |
 | Chip: a chosen filter shows a check mark in the place of its icon; padding `Size::Gap`, inner gap half of it | |
-| ChipField: Left at the start walks into the chips; smallest typing room | 60 |
+| in a text drawn against the window the arrows go where they point: `docs/rtl.md` §4. An arrow that is held keeps its sense through paragraphs of both directions; an empty line goes as the window | |
+| the bullets of a password go as the window | |
+| at rest a field shows the start of its text, also when that is at the far side; a caret before a line that fills the area is drawn inside it | |
+| ChipField: the arrow to the start, at that side of the text, walks into the chips; smallest typing room | 60 |
 | SegmentedButton: equal widths; with `multiple`, arrows move and Space toggles; in a single choice, to give the focus to a segment is to choose it | |
 - Movement (2026-12-23): the label goes from the middle of the field to its place with its size in whole pixels, since text is not scaled; the gap in the border
   opens a quarter faster than the label comes; the placeholder comes, with an opacity, in the last quarter of the way. The line of an error is uncovered from the top; one that goes is
@@ -65,3 +69,8 @@ None known.
 - A text area that scrolls moves its lines with their pixels (2026-12-24, ours). For that a line looks the same wherever it is: the letters of the lines just
   out of view that are higher or lower than their line show in it.
 - The text of a field is measured for a caret or a selection only when there is one, and is not copied to be painted (2026-12-23, ours).
+- An edit in a paragraph with letters from right to left paints all of its lines again: one letter may turn over or join the others (2026-12-24, ours).
+- 2026-12-24, ours: a press or a drag beside the letters of a line goes to the end of the line on that side; the keys cross a secret text by one character; the caret told to the host is the one drawn (`AccessText::x`).
+- A key in a field of one line paints from the first place where the line is not what was painted last, and all of the line when it scrolled or has text from right to left (2026-12-25, ours). That a letter may leave its
+  place by a few pixels is prior knowledge of fonts; 4 of them are painted at each side, and the height of the line when the text is not ASCII: a combining accent goes over the letter before it, and may be as wide as both (prior knowledge, tried with the fonts of Windows).
+- The two constants of the random numbers of `tests/rtl.rs` are those of a common linear congruential generator (prior knowledge).

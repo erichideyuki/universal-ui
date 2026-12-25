@@ -10,7 +10,7 @@
 
 use ubox_ui_era::{Frame10Colors, Frame10Style};
 use uui_scene::shape::{blend, centred, inset, intersect};
-use uui_scene::{Axis, Scale, fit, mid};
+use uui_scene::{Axis, Scale, fit, mid, upright};
 use uui_theme::{BorderKind, CaptionButton, ColorRef, Place, Rect, Rgb, State, Target, rgb};
 
 use super::draw::{Point, cross, cut, dent, layer, outline, triangle};
@@ -359,7 +359,7 @@ fn restore_glyph(t: &mut dyn Target, r: Rect, d: i32, s: i32, title: i32, ink: R
 
 /// A question mark of 6 by 9 cells of `cell16` (in 1/16 of a pixel) in the
 /// middle of `room`. Where the parities differ, the columns part by one pixel in
-/// the middle and the stem is one pixel shorter.
+/// the middle and the stem is one pixel shorter. It never turns over.
 fn question(t: &mut dyn Target, room: Rect, cell16: i32, ink: Rgb) {
     // row, and the columns it goes from and to
     const RUNS: [(i32, i32, i32); 9] = [(0, 1, 5), (1, 0, 2), (1, 4, 6), (2, 4, 6), (3, 3, 5), (4, 2, 4), (5, 2, 4), (7, 2, 4), (8, 2, 4)];
@@ -370,7 +370,9 @@ fn question(t: &mut dyn Target, room: Rect, cell16: i32, ink: Rgb) {
     let left = |n: i32| x + half - at(3 - n);
     let right = |n: i32| x + half + part + at(n - 3);
     let row = |n: i32| y + at(n) - if n > 4 { less } else { 0 };
-    for (j, from, to) in RUNS {
-        t.fill([if from < 4 { left(from.min(3)) } else { right(from) }, row(j), if to > 2 { right(to) } else { left(to) }, row(j + 1)], ink);
-    }
+    upright(t, room, |t| {
+        for (j, from, to) in RUNS {
+            t.fill([if from < 4 { left(from.min(3)) } else { right(from) }, row(j), if to > 2 { right(to) } else { left(to) }, row(j + 1)], ink);
+        }
+    });
 }

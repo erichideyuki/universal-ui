@@ -33,3 +33,6 @@ uui-view = { path = "../uui-view" }
 
 [dev-dependencies]
 uui-testkit = { path = "../uui-testkit" }
+
+[target.'cfg(windows)'.dev-dependencies]
+uui-text-gdi = { path = "../uui-text-gdi" }

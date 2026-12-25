@@ -4,10 +4,11 @@
 //! editable text with selection and caret, and the blink of the caret.
 
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use uui_core::shape::{intersect, is_empty};
 use uui_core::*;
+
+use crate::edit::Place;
 
 /// Width of a field that was not given one, in logical pixels.
 pub(crate) const WIDTH: i32 = 200;
@@ -270,99 +271,100 @@ impl Frame {
     }
 }
 
-/// The line `start..end` of `text`, its line break included, in a row of the
-/// screen with its first letter at `left`.
-pub(crate) fn access_line(env: &mut Env, text: &str, (start, end): (usize, usize), left: i32, (top, bottom): (i32, i32)) -> AccessLine {
-    let line = &text[start..end];
-    let shown = line.trim_end_matches('\n');
-    let bytes = env.edges(TextRole::Body, shown);
-    let mut edges: Vec<i32> = shown.char_indices().map(|(i, _)| left + bytes[i]).collect();
-    let right = left + bytes[shown.len()];
-    // a line break has no width
-    edges.extend(line[shown.len()..].chars().map(|_| right));
-    edges.push(right);
-    AccessLine { start, end, rect: [left, top, right, bottom], edges }
-}
-
-/// Horizontal distance from the start of `text` to the byte `at`.
-pub(crate) fn x_of(env: &mut Env, text: &str, at: usize) -> i32 {
-    env.edges(TextRole::Body, text)[at]
-}
-
-/// The byte position nearest to `x` pixels from the start of `text`.
-pub(crate) fn byte_at(env: &mut Env, text: &str, x: i32) -> usize {
-    let edges = env.edges(TextRole::Body, text);
-    for (i, c) in text.char_indices() {
-        if x < (edges[i] + edges[i + c.len_utf8()] + 1) / 2 {
-            return i;
-        }
-    }
-    text.len()
-}
-
 /// Scroll of a line that keeps the caret inside `room`, starting at `from`.
-pub(crate) fn scroll_for(env: &Env, from: i32, caret: i32, text: i32, room: i32) -> i32 {
+fn scroll_for(env: &Env, from: i32, caret: i32, text: i32, room: i32) -> i32 {
     // the caret stands after the last letter
     let room = room - env.stroke(1);
     from.max(caret - room).min(caret).clamp(0, (text - room).max(0))
 }
 
-/// Where the caret of a line painted by [`Line`] is.
-pub(crate) fn caret_rect(env: &mut Env, area: Rect, scroll: i32, text: &str, at: usize) -> Rect {
-    let x = area[0] - scroll + x_of(env, text, at);
-    let (top, bottom) = env.letters(TextRole::Body, area);
-    [x, top, x + env.stroke(1), bottom]
-}
-
-/// One line of editable text.
+/// One line of editable text and where it is.
 pub(crate) struct Line<'a> {
-    pub text: &'a str,
+    pub run: Run<'a>,
     pub area: Rect,
     pub scroll: i32,
-    /// Byte range shown as selected.
-    pub selection: (usize, usize),
-    /// Byte position of a caret to show.
-    pub caret: Option<usize>,
-    pub color: Rgb,
     /// One of several lines: the selection reaches the next one.
     pub joined: bool,
+    /// It was broken to be as wide as its area, and its last spaces hang.
+    pub hangs: bool,
 }
 
-impl Line<'_> {
-    pub fn paint(&self, cx: &mut Paint<'_>) {
+impl<'a> Line<'a> {
+    /// The line of a field that has only one. At rest it has no scroll of its own and shows the start of its
+    /// text, which is far from that of the line when the text goes against the window.
+    pub fn alone(env: &mut Env, run: Run<'a>, area: Rect, scroll: Option<i32>) -> Line<'a> {
+        let rest = |env: &mut Env| if env.is_text_rtl(run) == env.is_rtl() { 0 } else { (env.width(TextRole::Body, run) - area[2] + area[0]).max(0) };
+        Line { run, area, scroll: scroll.unwrap_or_else(|| rest(env)), joined: false, hangs: false }
+    }
+
+    pub fn map(&self, env: &mut Env) -> LineMap {
+        env.line_map(TextRole::Body, self.run, self.area[2] - self.area[0])
+    }
+
+    /// The scroll that shows the caret.
+    pub fn follow(&self, env: &Env, map: &LineMap, (at, leading): Place) -> Option<i32> {
+        Some(scroll_for(env, self.scroll, map.x_of(at, leading), map.width(), self.area[2] - self.area[0]))
+    }
+
+    /// The place in the line nearest to a pixel of the window.
+    pub fn place_at(&self, env: &mut Env, x: i32) -> Place {
+        self.map(env).byte_at(self.run.as_str(), x - self.area[0] + self.scroll)
+    }
+
+    /// Where the caret is.
+    pub fn caret_rect(&self, env: &mut Env, place: Place) -> Rect {
+        let map = self.map(env);
+        self.caret_in(env, &map, place)
+    }
+
+    fn caret_in(&self, env: &mut Env, map: &LineMap, (at, leading): Place) -> Rect {
+        let (thick, x) = (env.stroke(1), self.area[0] - self.scroll + map.x_of(at, leading));
+        // at the far edge of a full line it would be out of the area; one from left to right in a window that goes so has nothing there
+        let x = if map.is_plain() && !env.is_rtl() { x } else { x.min(self.area[2] - thick) };
+        let (top, bottom) = env.letters(TextRole::Body, self.area);
+        [x, top, x + thick, bottom]
+    }
+
+    /// For assistive technology: `text` is the line with its line break, `at` its first byte in the whole one.
+    pub fn access(&self, env: &mut Env, text: &str, at: usize) -> AccessLine {
+        self.map(env).access(text, at, self.area[0] - self.scroll, (self.area[1], self.area[3]))
+    }
+
+    /// Paints it, with the bytes `a..b` selected, and a caret when there is one to show. Tells its width when that was needed.
+    pub fn paint(&self, cx: &mut Paint<'_>, (a, b): (usize, usize), caret: Option<Place>, color: Rgb) -> Option<i32> {
         let old = cx.target.clip();
         // a font may paint outside its line: only the sides cut it
         let clip = intersect(old, [self.area[0], old[1], self.area[2], old[3]]);
         if is_empty(clip) {
-            return;
+            return None;
         }
         let (top, bottom) = cx.env.letters(TextRole::Body, self.area);
         let left = self.area[0] - self.scroll;
-        let (a, b) = self.selection;
         // measured only for what needs it: most fields have not the focus
-        let edges = if a != b || self.caret.is_some() { cx.env.edges(TextRole::Body, self.text) } else { Vec::new() };
-        let width = cx.env.width(TextRole::Body, self.text);
-        // the room past the text is for a last letter that leans out
-        let whole = [left, self.area[1], (left + width).max(self.area[2]), self.area[3]];
+        let map = (a != b || caret.is_some()).then(|| self.map(cx.env));
+        // nothing else is cut with dots
+        let whole = [left, self.area[1], if self.hangs { self.area[2] } else { left + UNBOUNDED }, self.area[3]];
         cx.target.set_clip(clip);
-        cx.env.draw_text(cx.target, TextRole::Body, self.text, whole, Align::Start, self.color);
-        if a != b {
+        cx.env.draw_text(cx.target, TextRole::Body, self.run, whole, Align::Start, color);
+        if let Some(map) = &map {
             let end = if self.joined { top + self.area[3] - self.area[1] } else { bottom };
-            let mark = intersect(clip, [left + edges[a], top, left + edges[b], end]);
-            if !is_empty(mark) {
-                let (back, over) = (cx.color(ColorRole::Selection), cx.color(ColorRole::OnSelection));
-                cx.target.set_clip(mark);
-                cx.target.fill(mark, back);
-                cx.env.draw_text(cx.target, TextRole::Body, self.text, whole, Align::Start, over);
-                cx.target.set_clip(clip);
+            for (from, to) in map.spans(a, b) {
+                let mark = intersect(clip, [left + from, top, left + to, end]);
+                if !is_empty(mark) {
+                    let (back, over) = (cx.color(ColorRole::Selection), cx.color(ColorRole::OnSelection));
+                    cx.target.set_clip(mark);
+                    cx.target.fill(mark, back);
+                    cx.env.draw_text(cx.target, TextRole::Body, self.run, whole, Align::Start, over);
+                }
+            }
+            cx.target.set_clip(clip);
+            if let Some(place) = caret {
+                let r = self.caret_in(cx.env, map, place);
+                cx.target.fill(r, color);
             }
         }
-        if let Some(at) = self.caret {
-            let x = left + edges[at];
-            let thick = cx.env.stroke(1);
-            cx.target.fill([x, top, x + thick, bottom], self.color);
-        }
         cx.target.set_clip(old);
+        map.map(|m| m.width())
     }
 }
 

@@ -11,7 +11,7 @@ use uui_controls::{Icon, draw_icon, draw_turning};
 use uui_core::shape::{centred, contains, inset, intersect};
 use uui_core::*;
 
-use crate::rows::{border, frame_clips, highlight, hover, paint_frame, row_pad, row_state, scrolled, target};
+use crate::rows::{border, frame_clips, highlight, hover, is_clear, paint_frame, redraw_row, row_pad, row_state, scrolled, target};
 
 /// A node of a [`Tree`]. The `id` is chosen by the app and must be unique in
 /// the tree.
@@ -236,6 +236,13 @@ impl Tree {
         [x, q[1], x + column, q[3]]
     }
 
+    /// No row that is or was in view is so deep that it paints below the bar.
+    fn is_clear(&self, env: &Env, before: &Rows, now: &Rows) -> bool {
+        let (lines, row) = (self.lines(), now.area());
+        let deep = before.shown().chain(now.shown()).filter_map(|i| lines.all.get(i)).map(|l| l.depth).max().unwrap_or(0);
+        self.fold.is_none_or(|f| !f.moves(env)) && is_clear(env, row, Tree::mark(env, row, deep)[2] - row[0])
+    }
+
     /// Scrolls to a line, without choosing it.
     fn show(&mut self, cx: &mut EventCx<'_>, line: usize) {
         let (before, bar) = (self.rows(cx.env, cx.rect), self.bar);
@@ -243,7 +250,8 @@ impl Tree {
         let now = self.rows(cx.env, cx.rect);
         cx.reveal(now.rect(line));
         if !before.same_place(&now) {
-            scrolled(cx, &self.bar, &bar, &before, &mut self.hot);
+            let clear = self.is_clear(cx.env, &before, &now);
+            scrolled(cx, &self.bar, &bar, &before, &mut self.hot, clear);
         }
     }
 
@@ -259,9 +267,10 @@ impl Tree {
         }
         self.show(cx, position);
         let now = self.rows(cx.env, cx.rect);
+        let clear = self.is_clear(cx.env, &now, &now);
         // with nothing selected, the focus was on the first line
-        cx.redraw_in(now.rect(old.unwrap_or(0)));
-        cx.redraw_in(now.rect(position));
+        redraw_row(cx, &now, old.unwrap_or(0), clear);
+        redraw_row(cx, &now, position, clear);
     }
 
     fn expand(&mut self, cx: &mut EventCx<'_>, id: u32, on: bool) {
@@ -333,7 +342,8 @@ impl Tree {
                 }
                 cx.emit(Action::Click);
                 // the theme may draw the press moving
-                cx.redraw_in(self.rows(cx.env, cx.rect).rect(a));
+                let rows = self.rows(cx.env, cx.rect);
+                redraw_row(cx, &rows, a, self.is_clear(cx.env, &rows, &rows));
                 true
             }
             _ => {
@@ -448,7 +458,8 @@ impl Widget for Tree {
         {
             // a wheel at the limit moves nothing
             if used {
-                scrolled(cx, &self.bar, &before, &rows, &mut self.hot);
+                let clear = self.is_clear(cx.env, &rows, &self.rows(cx.env, cx.rect));
+                scrolled(cx, &self.bar, &before, &rows, &mut self.hot, clear);
             }
             return used;
         }
@@ -473,11 +484,13 @@ impl Widget for Tree {
             }
             Event::Move { x, y } => {
                 let over = if rows.glides() { None } else { rows.at_rest().at(x, y) };
-                hover(cx, &rows, &mut self.hot, over);
+                let clear = self.is_clear(cx.env, &rows, &rows);
+                hover(cx, &rows, &mut self.hot, over, false, clear);
                 true
             }
             Event::Leave => {
-                hover(cx, &rows, &mut self.hot, None);
+                let clear = self.is_clear(cx.env, &rows, &rows);
+                hover(cx, &rows, &mut self.hot, None, false, clear);
                 true
             }
             Event::Key(key, _) => self.key(cx, key),

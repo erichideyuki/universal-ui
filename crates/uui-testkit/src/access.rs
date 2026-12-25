@@ -27,7 +27,7 @@ pub fn assert_accessible(ui: &mut Ui) {
 /// - a current item that is not there, an error with no reason;
 /// - a rectangle that is empty, out of the window, or out of its component;
 /// - a text field without its text, a caret inside a character, lines with
-///   holes, or a wrong count of edges;
+///   holes, or a wrong count of edges or of cells;
 /// - a label said again by the control after it.
 pub fn access_problems(ui: &mut Ui) -> Vec<String> {
     let mut out = Vec::new();
@@ -163,8 +163,12 @@ fn check_text(ui: &mut Ui, id: NodeId, n: &AccessNode, bad: &mut dyn FnMut(Strin
         if l.edges.len() != line.chars().count() + 1 {
             bad(format!("line {i}, {line:?}, has {} edges", l.edges.len()));
         }
-        if l.edges.windows(2).any(|w| w[0] > w[1]) {
-            bad(format!("the edges of line {i} go back: {:?}", l.edges));
+        if l.cells.is_empty() {
+            if l.rtl || l.edges.windows(2).any(|w| w[0] > w[1]) {
+                bad(format!("the edges of line {i} go back: {:?}", l.edges));
+            }
+        } else if l.cells.len() != line.chars().count() || l.cells.iter().any(|c| c[0] > c[1]) {
+            bad(format!("line {i}, {line:?}, has the cells {:?}", l.cells));
         }
         at = l.end;
     }

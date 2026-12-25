@@ -85,6 +85,12 @@ impl<P: Pixel> Tree<P> {
         Tree { ui, handler, pixels: vec![P::default(); (size.0 * size.1) as usize], size, bands: Bands::new(), slides: Vec::new(), changed: Vec::new(), moves: 0 }
     }
 
+    /// The same, from the side that the dice say.
+    fn turned(mut self, rtl: bool) -> Tree<P> {
+        self.ui.set_host_direction(rtl);
+        self
+    }
+
     fn pump(&mut self) {
         while let Some(event) = self.ui.poll() {
             (self.handler)(&mut self.ui, event);
@@ -220,7 +226,8 @@ fn choose_scroll<P: Pixel>(dice: &mut Dice, tree: &Tree<P>, down: &mut Option<(i
         0..=6 => Step::Wheel(x, y, [48, 48, 48, -48, -48, 1, -3, 7, 16, -400, 400][dice.roll(11)]),
         // the bar is at the end side
         7..=9 => {
-            (*down, *drags) = (Some((r[2] - 1 - dice.roll(12) as i32, y)), true);
+            let by = dice.roll(12) as i32;
+            (*down, *drags) = (Some((if tree.ui.is_rtl() { r[0] + by } else { r[2] - 1 - by }, y)), true);
             Step::Down(down.unwrap().0, y)
         }
         // the one at the bottom, and a drag of what is there: text is chosen
@@ -244,7 +251,7 @@ fn each(take: impl Fn(usize, usize) -> bool, run: impl Fn(usize, usize) -> Optio
             s.spawn(|| {
                 while let Some((example, theme)) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).copied() {
                     if let Some(what) = run(example, theme) {
-                        failures.lock().unwrap().push(format!("{} in {}: {what}", example_of(example).id, name(theme)));
+                        failures.lock().unwrap().push(format!("{} in {}, rtl {}: {what}", example_of(example).id, name(theme), is_rtl(example, theme)));
                     }
                 }
             });
@@ -265,6 +272,11 @@ fn takes(example: usize, theme: usize, turn: usize) -> bool {
 
 fn seed() -> u64 {
     std::env::var("UUI_SEED").ok().and_then(|n| n.parse().ok()).unwrap_or(1)
+}
+
+/// The walk of an example in a theme goes from right to left: half of them do. `UUI_RTL` says it for all, 0 or 1.
+fn is_rtl(example: usize, theme: usize) -> bool {
+    std::env::var("UUI_RTL").map_or_else(|_| Dice(seed() * 41 + (example * 50 + theme) as u64).roll(2) == 0, |v| v == "1")
 }
 
 fn differ<P: Pixel>(a: &[P], b: &[P], width: i32) -> Option<String> {
@@ -292,7 +304,7 @@ fn dump<P: Pixel>(example: usize, (width, height): (i32, i32), got: &[P], want: 
 fn a_moment_painted_in_parts_is_the_whole_moment() {
     each(|e, t| takes(e, t, 0), |example, theme| {
         let scale = [Scale::ONE, Scale::ratio(5, 4), Scale::ratio(2, 1)][(example + theme) % 3];
-        let mut tree = Tree::<u32>::new(example, theme, scale, true);
+        let mut tree = Tree::<u32>::new(example, theme, scale, true).turned(is_rtl(example, theme));
         let mut dice = Dice(seed() * 1000 + (example * 50 + theme) as u64);
         let (mut clock, mut down, mut done) = (100, None, Vec::new());
         tree.tick(clock);
@@ -324,7 +336,7 @@ fn a_moment_painted_in_parts_is_the_whole_moment() {
 /// Answers how many times pixels were moved.
 fn scrolls<P: Pixel>(example: usize, theme: usize, motion: bool) -> Result<usize, String> {
     let scale = [Scale::ONE, Scale::ratio(2, 1), Scale::ratio(5, 4)][(example + theme) % 3];
-    let mut tree = Tree::<P>::build(example, theme, scale, motion, true);
+    let mut tree = Tree::<P>::build(example, theme, scale, motion, true).turned(is_rtl(example, theme));
     let mut dice = Dice(seed() * 1300 + (example * 50 + theme) as u64);
     let (mut clock, mut down, mut drags, mut done) = (100, None, false, Vec::new());
     tree.tick(clock);
@@ -458,7 +470,7 @@ fn a_text_that_scrolls_while_it_is_edited_paints_little() {
 fn what_comes_to_rest_is_what_never_moved() {
     // the example of the settings changes those that this test sets
     each(|e, t| example_of(e).id != "motion" && takes(e, t, 1), |example, theme| {
-        let (mut on, mut off) = (Tree::<u32>::new(example, theme, Scale::ONE, true), Tree::<u32>::new(example, theme, Scale::ONE, false));
+        let [mut on, mut off] = [true, false].map(|motion| Tree::<u32>::new(example, theme, Scale::ONE, motion).turned(is_rtl(example, theme)));
         let mut dice = Dice(seed() * 77 + (example * 50 + theme) as u64);
         let (mut clock, mut down, mut done) = (100, None, Vec::new());
         // a caret would be there or not by when it began
@@ -518,7 +530,7 @@ fn what_comes_to_rest_is_what_never_moved() {
 #[test]
 fn a_pointer_that_stands_still_lights_what_is_under_it() {
     each(|e, t| takes(e, t, 2), |example, theme| {
-        let mut tree = Tree::<u32>::new(example, theme, Scale::ONE, false);
+        let mut tree = Tree::<u32>::new(example, theme, Scale::ONE, false).turned(is_rtl(example, theme));
         let mut dice = Dice(seed() * 31 + (example * 50 + theme) as u64);
         let (mut at, mut down, mut done, mut waits) = ((0, 0), None, Vec::new(), false);
         tree.paint();

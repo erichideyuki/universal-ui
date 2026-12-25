@@ -6,9 +6,9 @@ use alloc::format;
 use alloc::string::String;
 use core::cell::Cell;
 
-use uui_core::{Access, AccessAction, Action, Animation, Button as Pointer, Common, Event, EventCx, Extent, Key, Measure, ONE, Paint, Part, Rect, Role, Size, State, Widget, fit, mid, shape};
+use uui_core::{Access, AccessAction, Action, Animation, Button as Pointer, Common, Env, Event, EventCx, Extent, Key, Measure, ONE, Paint, Part, Rect, Role, Size, State, Widget, filled, fit, mid, shape};
 
-use crate::common::middle;
+use crate::common::{middle, ring as paint_ring};
 
 /// Width of a slider or a progress bar that was not given one, in logical pixels.
 const LENGTH: i32 = 160;
@@ -130,6 +130,9 @@ impl Widget for Slider {
         cx.common(Common::SliderTrack { value }, [r[0], track.0, r[2], track.0 + track.1], state.without(State::FOCUSED));
         let x = Slider::thumb_at(value.into(), r, tw);
         cx.common(Common::SliderThumb, [x, thumb.0, x + tw, thumb.0 + thumb.1], state);
+        // at the ends its shadow leaves the component, which has to be known before it gets there
+        let far = cx.env.scale().px(cx.env.style.reach(part));
+        cx.reaches([r[0] - far, r[1], r[2] + far, r[3]]);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
@@ -206,6 +209,8 @@ pub struct Progress {
     waves: Cell<Option<(u16, u16)>>,
     /// It was last painted busy: the value that comes is of something else.
     was_busy: Cell<bool>,
+    /// How far a bar was filled when it was last painted.
+    drawn: Cell<Option<u16>>,
 }
 
 /// The wave of the done part, coming and going.
@@ -214,7 +219,7 @@ const WAVE: u8 = 1;
 impl Progress {
     /// A bar at zero.
     pub fn bar(name: &str) -> Progress {
-        Progress { name: name.into(), ring: false, value: Some(0), length: None, waves: Cell::new(None), was_busy: Cell::new(false) }
+        Progress { name: name.into(), ring: false, value: Some(0), length: None, waves: Cell::new(None), was_busy: Cell::new(false), drawn: Cell::new(None) }
     }
 
     /// A ring at zero. A theme without rings shows a bar.
@@ -253,9 +258,19 @@ impl Progress {
     /// The done part on its way to its new length, painted as `part` in `area`; `None` when busy.
     pub(crate) fn shown(&self, cx: &mut Paint<'_>, part: Common, area: Rect) -> Option<u16> {
         let was_busy = self.was_busy.replace(self.value.is_none());
+        let bar = matches!(part, Common::Progress { .. }) && self.waves.get().is_none();
         let (to, part) = (self.value?.into(), Part::Common(part));
-        let now = if was_busy { cx.put(VALUE, Animation::Progress, part, to, area) } else { cx.value(VALUE, Animation::Progress, part, to, area) };
+        let now = match () {
+            () if was_busy => cx.put(VALUE, Animation::Progress, part, to, area),
+            () if bar => cx.filled(VALUE, Animation::Progress, part, to, area),
+            () => cx.value(VALUE, Animation::Progress, part, to, area),
+        };
         Some(now.clamp(0, 1000) as u16)
+    }
+
+    /// Where a bar is in the rectangle of the component.
+    fn place(&self, env: &Env, r: Rect) -> Rect {
+        middle(r, r[0], r[2] - r[0], env.size(Size::Progress).min(r[3] - r[1]))
     }
 
     /// The done part is a wave now, or will be when it gets there.
@@ -282,9 +297,10 @@ impl Widget for Progress {
         let r = if ring {
             shape::square(r, i32::MAX)
         } else {
-            middle(r, r[0], r[2] - r[0], cx.size(Size::Progress).min(r[3] - r[1]))
+            self.place(cx.env, r)
         };
         let value = self.shown(cx, if ring { Common::ProgressRing { value: 0 } } else { Common::Progress { value: 0 } }, r);
+        self.drawn.set(value.filter(|_| !ring && self.waves.get().is_none()));
         let swing = value.filter(|_| self.waves.get().is_some()).map(|value| {
             let part = if ring { Common::ProgressRingWave { value, swing: 0, clock: 0 } } else { Common::ProgressWave { value, swing: 0, clock: 0 } };
             (i64::from(cx.share(WAVE, Animation::Progress, Part::Common(part), self.waves(), r).clamp(0, ONE)) * 1000 / i64::from(ONE)) as u16
@@ -297,7 +313,22 @@ impl Widget for Progress {
             (true, Some(value)) => Common::ProgressRing { value },
             (true, None) => Common::ProgressRingBusy { clock },
         };
-        cx.common(part, r, cx.state);
+        if ring {
+            paint_ring(cx, part, r);
+        } else {
+            cx.common(part, r, cx.state);
+        }
+    }
+
+    fn painted(&self) -> Option<i32> {
+        self.drawn.get().map(i32::from)
+    }
+
+    fn changed(&self, env: &Env, r: Rect, painted: i32) -> Option<Rect> {
+        let to = self.value.filter(|_| !self.ring)?;
+        // with what is asked for now
+        self.drawn.set(Some(to));
+        Some(filled(env, self.place(env, r), painted, to.into()))
     }
 
     fn animates(&self) -> bool {

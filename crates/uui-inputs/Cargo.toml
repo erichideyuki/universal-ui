@@ -15,3 +15,5 @@ uui-overlays = { path = "../uui-overlays" }
 
 [dev-dependencies]
 uui-testkit = { path = "../uui-testkit" }
+uui-text = { path = "../uui-text" }
+uui-text-web = { path = "../uui-text-web" }

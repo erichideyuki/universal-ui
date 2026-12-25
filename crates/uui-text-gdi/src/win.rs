@@ -118,5 +118,7 @@ pub unsafe fn text_metrics_a(dc: Handle) -> [i32; 16] {
     let mut tm = [0; 16];
     // SAFETY: 64 bytes, more than the structure has.
     unsafe { GetTextMetricsA(dc, &mut tm) };
+    // its four characters are half as long: the kind of font and its characters go to where the wide one has them
+    (tm[13], tm[14]) = (tm[12], tm[13]);
     tm
 }

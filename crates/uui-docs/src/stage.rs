@@ -2,11 +2,11 @@
 
 //! One running example.
 
-use uui_core::shape::{self, Brush, Smoothing};
+use uui_core::shape::{self, Brush, Corners, Smoothing};
 use uui_navigation::WindowFrame;
 use uui_scene::{Axis, Mask, MaskDepth};
 use uui_text::TextEngine;
-use uui_core::{AccessNode, Action, Arrange, ColorRole, Env, Extent, Flex, Measure, NodeId, Paint, Rect, Scroll, Slide, Target, Token, Ui, UiEvent, Value, Widget};
+use uui_core::{AccessNode, Action, Arrange, ColorRole, Env, Extent, Flex, Measure, Mirror, NodeId, Paint, Rect, Scroll, Slide, Target, Token, Ui, UiEvent, Value, Widget};
 use uui_render_soft::{Bands, Pixel, Pixels};
 use uui_text_web::WebText;
 
@@ -41,7 +41,8 @@ impl Widget for Desktop {
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        wallpaper(cx.target, cx.rect);
+        let turned = cx.target.mirrored();
+        desktop(cx.target, cx.rect, turned);
     }
 }
 
@@ -120,6 +121,7 @@ impl Stage {
     }
 
     fn start(mut ui: Ui, handler: Handler, choice: &Choice, desktop: bool, width: i32, height: i32) -> Stage {
+        ui.set_host_direction(choice.rtl);
         ui.set_scale(choice.scale);
         ui.resize(width, height);
         Stage { ui, handler, desktop, size: (width, height), tokens: Vec::new(), nodes: Vec::new(), last: None, window: None, asked: Vec::new() }
@@ -132,6 +134,7 @@ impl Stage {
             style.set_token(name, Some(*value));
             frame.set_token(name, Some(*value));
         }
+        self.ui.set_host_direction(choice.rtl);
         self.ui.set_scale(choice.scale);
         self.ui.set_styles(style, frame);
     }
@@ -194,8 +197,16 @@ impl Stage {
     pub fn paint<P: Pixel>(&mut self, bands: &mut Bands<P>, screen: &mut impl Screen<P>) -> Vec<Rect> {
         let (mut slides, mut changed) = (Vec::new(), Vec::new());
         self.ui.take_slides(P::TILE, &mut slides, &mut changed);
-        // the corners cut below do not go along: the frame paints its border there, over the content
-        changed.extend(slides.iter().filter(|s| !screen.slide(s)).map(|s| s.area));
+        for s in &slides {
+            if !screen.slide(s) {
+                changed.push(s.area);
+                continue;
+            }
+            // the corners cut below do not go along
+            for b in self.corners().iter().flat_map(|c| c.2).map(|b| shape::intersect(b, s.area)).filter(|b| !shape::is_empty(*b)) {
+                changed.extend([b, shape::intersect([b[0] + s.dx, b[1] + s.dy, b[2] + s.dx, b[3] + s.dy], s.area)].into_iter().filter(|r| !shape::is_empty(*r)));
+            }
+        }
         let back = self.ui.env.style.color(ColorRole::Window);
         bands.paint(self.size, &changed, back, |t| self.draw(t), |r, pixels, stride| screen.put(r, pixels, stride));
         changed
@@ -209,18 +220,20 @@ impl Stage {
         self.cut_corners(t);
     }
 
+    /// The window in the example, its rounded corners and the squares they are in, on the screen.
+    fn corners(&self) -> Option<(Rect, Corners, [Rect; 4])> {
+        let id = self.ui.children(self.ui.root()).first().copied().filter(|_| self.desktop)?;
+        let (mut c, r) = (self.ui.get::<WindowFrame>(id)?.corners(&self.ui.env), self.ui.rect(id));
+        if self.ui.is_rtl() {
+            c = c.mirrored();
+        }
+        Some((r, c, c.squares(r)))
+    }
+
     /// Gives the window its shape, as a compositor does: puts the desktop back
     /// outside its rounded corners.
     fn cut_corners(&self, t: &mut dyn Target) {
-        let Some(id) = self.ui.children(self.ui.root()).first().copied().filter(|_| self.desktop) else { return };
-        let Some(window) = self.ui.get::<WindowFrame>(id) else { return };
-        let (c, r) = (window.corners(&self.ui.env), self.ui.rect(id));
-        let blocks = [
-            [r[0], r[1], r[0] + c.tl, r[1] + c.tl],
-            [r[2] - c.tr, r[1], r[2], r[1] + c.tr],
-            [r[2] - c.br, r[3] - c.br, r[2], r[3]],
-            [r[0], r[3] - c.bl, r[0] + c.bl, r[3]],
-        ];
+        let Some((r, c, blocks)) = self.corners() else { return };
         let all = [0, 0, self.size.0, self.size.1];
         for block in blocks {
             let b = shape::intersect(shape::intersect(block, all), t.clip());
@@ -230,7 +243,7 @@ impl Stage {
             let len = ((b[2] - b[0]) * (b[3] - b[1])) as usize;
             let (mut cover, mut desk) = (vec![0u32; len], vec![0u32; len]);
             shape::fill_round(&mut Pixels::part(&mut cover, b, self.size), r, c, Brush::Solid(0xFF), Smoothing::Smooth);
-            wallpaper(&mut Pixels::part(&mut desk, b, self.size), all);
+            desktop(&mut Pixels::part(&mut desk, b, self.size), all, t.mirrored());
             for (i, (cover, desk)) in (0..).zip(cover.iter().zip(&desk)).filter(|(_, (cover, _))| **cover < 255) {
                 let (x, y) = (b[0] + i % (b[2] - b[0]), b[1] + i / (b[2] - b[0]));
                 t.mask(x, y, &Mask { width: 1, height: 1, stride: 1, depth: MaskDepth::A8, bits: &[255 - *cover as u8] }, *desk);
@@ -256,6 +269,11 @@ impl Stage {
 /// `id` is `at` or below it.
 fn holds(ui: &Ui, at: NodeId, id: NodeId) -> bool {
     at == id || ui.children(at).iter().any(|c| holds(ui, *c, id))
+}
+
+/// The desktop is a picture: it stays as it is where the rest is turned over.
+fn desktop(t: &mut dyn Target, r: Rect, turned: bool) {
+    if turned { wallpaper(&mut Mirror { target: t, sum: r[0] + r[2] }, r) } else { wallpaper(t, r) }
 }
 
 /// Soft diagonal bands, so that a translucent frame has something behind it.

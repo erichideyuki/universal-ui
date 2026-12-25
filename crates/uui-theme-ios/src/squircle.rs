@@ -11,7 +11,7 @@
 //! as in `uui_scene::shape`.
 
 use uui_scene::shape::{Brush, Corners, Smoothing, blend_round, fill_round, inset, intersect, is_empty, stroke_round};
-use uui_scene::{Mask, MaskDepth, Rect, Rgb, Target};
+use uui_scene::{Mask, MaskDepth, Rect, Rgb, Scale, Target};
 
 /// Longest corner, in pixels: its cube in sixteenths fits 32 bits.
 const LONGEST: i32 = 80;
@@ -189,6 +189,15 @@ impl Target for Veil<'_> {
         self.target.bounds()
     }
 
+    fn scale(&self) -> Scale {
+        self.target.scale()
+    }
+
+    // `mask_back` stays as it is: it comes back to `mask`, which has the opacity
+    fn mirrored(&self) -> bool {
+        self.target.mirrored()
+    }
+
     fn clip(&self) -> Rect {
         self.target.clip()
     }
@@ -238,5 +247,43 @@ impl Target for Veil<'_> {
 
     fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: uui_scene::Axis) {
         self.target.gradient(r, from, to, axis);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+    use std::{vec, vec::Vec};
+    use uui_render_soft::Pixels;
+    use uui_scene::{Mirror, Offset, upright};
+
+    const W: i32 = 60;
+
+    fn paint(f: impl FnOnce(&mut dyn Target)) -> Vec<u32> {
+        let mut data = vec![0xFF_FFFF; (W * 30) as usize];
+        f(&mut Pixels::new(&mut data, W, 30));
+        data
+    }
+
+    /// In a mirrored window a veil has the same opacity, on fills and on rows of coverage, and what is upright in it is only moved.
+    #[test]
+    fn a_veil_in_a_mirrored_window_keeps_its_opacity() {
+        let place = [5, 3, 31, 27];
+        let shapes = |t: &mut dyn Target| {
+            fill_round(t, [6, 4, 30, 14], Corners { tl: 5, tr: 0, br: 2, bl: 4 }, Brush::Solid(0xFF), Smoothing::Smooth);
+            stroke_round(t, [6, 15, 30, 26], Corners::left(5), 2, 0xAA_0000, Smoothing::Smooth);
+        };
+        let veiled = |t: &mut dyn Target, up: bool| {
+            let t = &mut Veil { target: t, alpha: 90 };
+            if up { upright(t, place, shapes) } else { shapes(t) }
+        };
+        let plain = paint(|t| veiled(t, false));
+        let turned: Vec<u32> = plain.chunks(W as usize).flat_map(|r| r.iter().rev().copied()).collect();
+        assert_eq!(paint(|t| veiled(&mut Mirror { target: t, sum: W }, false)), turned);
+        let moved = paint(|t| veiled(&mut Offset { target: t, x: place[0] + place[2] - W, y: 0 }, false));
+        assert_eq!(paint(|t| veiled(&mut Mirror { target: t, sum: W }, true)), moved);
+        assert_ne!(turned, moved);
     }
 }

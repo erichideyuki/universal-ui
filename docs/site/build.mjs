@@ -40,11 +40,12 @@ const PORTED = [
   ['uui-theme-material', 'androidx (Compose Material 3 and graphics-shapes), https://github.com/androidx/androidx, Material Web, https://github.com/material-components/material-web, and Material Components for Android, https://github.com/material-components/material-components-android: movement, shadows, loading indicator and waves of the theme Material. Changed: written again in integers; the outlines of the loading indicator are tables made by a port of graphics-shapes. The second licence is of universal-material, after which the ripple was written.'],
   ['uui-theme', 'Material library of Flutter, https://github.com/flutter/flutter: times and curves of the busy progress. Changed: written again in integers.'],
   ['uui-view', 'GPUI, https://github.com/zed-industries/zed: names, scales and model of the boxes styled in the code. Changed: written again for this engine.'],
+  ['uui-bidi', 'Unicode Character Database, https://www.unicode.org/ucd/: classes, mirrored characters and forms of the characters, for text written from right to left. Changed: put in tables.'],
 ];
 // a file that has something of another project says so in its first line
 for (const crate of readdirSync(join(root, 'crates'))) {
   const src = join(root, 'crates', crate, 'src');
-  const ported = readdirSync(src, { recursive: true }).some((file) => file.endsWith('.rs') && /SPDX-License-Identifier:.*(Apache|BSD|MIT)/.test(readFileSync(join(src, file), 'utf8').split('\n', 1)[0]));
+  const ported = readdirSync(src, { recursive: true }).some((file) => file.endsWith('.rs') && /SPDX-License-Identifier:.*(Apache|BSD|MIT|Unicode)/.test(readFileSync(join(src, file), 'utf8').split('\n', 1)[0]));
   if (ported && !PORTED.some(([name]) => name === crate)) throw new Error('the licences of the page do not have ' + crate);
 }
 const notices = PORTED.map(([crate, about]) => {

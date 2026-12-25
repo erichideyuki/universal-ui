@@ -9,5 +9,6 @@ publish = false
 description = "Text engine of universal-ui over GDI, for Windows"
 
 [dependencies]
+uui-bidi = { path = "../uui-bidi" }
 uui-scene = { path = "../uui-scene" }
 uui-text = { path = "../uui-text" }

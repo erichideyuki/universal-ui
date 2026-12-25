@@ -18,3 +18,4 @@ Our choices, to be reviewed:
 - One text engine for each thread, because a form has a surface for each control.
 - Material takes the nearest of its palettes for an accent.
 - Names of months given by the host are kept for as long as the program runs, once for each language.
+- `UUI_SURFACE_DIRECTION` (2026-12-24, version 1.1): what the window says is worth less than what the caller writes, as in `UUI_SURFACE_MOTION`.

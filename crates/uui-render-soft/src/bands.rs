@@ -45,8 +45,9 @@ impl<P: Pixel> Default for Bands<P> {
 }
 
 impl<P: Pixel> Bands<P> {
-    /// Rows of a strip, at most, when nobody says another number.
-    pub const ROWS: i32 = 64;
+    /// Rows of a strip, at most, when nobody says another number: a scroll bar goes to the screen in one copy, for on
+    /// Windows the call costs more than the pixels.
+    pub const ROWS: i32 = 1024;
     /// Bytes of a strip, at most, when nobody says another number.
     pub const BYTES: usize = 64 * 1024;
 

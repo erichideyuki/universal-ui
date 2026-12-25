@@ -58,6 +58,8 @@ W3C pages read on 2026-12-22.
   answer to a key not to wait. While rows glide none is lit under the pointer. All ours.
 - Scrolling (2026-12-24): the rows of a table or of a tree go along with their pixels as those of a list; from side to side the headers go with the rows. While a
   branch opens or closes all is painted. From one header to another by the keyboard only the two are painted. All ours.
+- What is painted (2026-12-25): the frame only around the view, a step of the wheel only the rows that came in and the thumb (all of the bar where a row may paint below it; the bar beside a row that changes, too), and nothing for the pointer in a theme whose
+  rows do not light up (`Style::lights_rows`). All ours.
 
 ## Prior knowledge, to be replaced
 

@@ -6,12 +6,13 @@
 use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use uui_controls::{Icon, draw_icon};
 use uui_core::{Button as Pointer, shape::contains, *};
 
-use crate::edit::{Edited, Editor};
-use crate::field::{Blink, Frame, Line, access_line, byte_at, caret_rect, scroll_for, x_of};
+use crate::edit::{Edited, Editor, Place};
+use crate::field::{Blink, Frame, Line};
 
 /// Character shown for each one of a password.
 const BULLET: char = '•';
@@ -41,10 +42,27 @@ pub struct TextField {
     trailing: Option<(Icon, String)>,
     /// Space kept at the end of the box for the owner's own buttons.
     pub(crate) reserve: Reserve,
-    scroll: i32,
+    /// While it is written in.
+    scroll: Option<i32>,
     dragging: bool,
     blink: Blink,
     over: bool,
+    /// How the line was when it was last painted with its caret.
+    drawn: Cell<Option<Drawn>>,
+}
+
+/// What of a line that is written in is on the screen, and what a key may have left there since.
+#[derive(Clone, Copy, Debug)]
+struct Drawn {
+    empty: bool,
+    /// Its letters stay in their places. An accent of its own goes over the letter before it.
+    ascii: bool,
+    scroll: Option<i32>,
+    /// From the first byte of the caret and the selection to the last one.
+    from: usize,
+    to: usize,
+    /// Of the text.
+    width: i32,
 }
 
 impl TextField {
@@ -59,10 +77,11 @@ impl TextField {
             leading: None,
             trailing: None,
             reserve: Reserve::None,
-            scroll: 0,
+            scroll: None,
             dragging: false,
             blink: Blink::default(),
             over: false,
+            drawn: Cell::new(None),
         }
     }
 
@@ -95,6 +114,13 @@ impl TextField {
     /// the others, in the way of the app.
     pub fn required(mut self) -> TextField {
         self.frame.required = true;
+        self
+    }
+
+    /// The direction the text is written in, where its first letter does not tell it: that of a path
+    /// or of a code. The side it is aligned to is that of the window.
+    pub fn direction(mut self, direction: Direction) -> TextField {
+        self.editor.direction = direction;
         self
     }
 
@@ -157,7 +183,7 @@ impl TextField {
     /// Replaces the text; the caret goes to the end.
     pub fn set_text(&mut self, text: &str) {
         self.editor.set(text);
-        self.scroll = 0;
+        self.scroll = None;
     }
 
     /// Byte range of the selection; empty at the caret.
@@ -230,6 +256,12 @@ impl TextField {
         if self.password { self.editor.text()[..at].chars().count() * BULLET.len_utf8() } else { at }
     }
 
+    /// Where the caret is in the text as painted.
+    fn caret(&self) -> Place {
+        let (at, leading) = self.editor.place();
+        (self.to_shown(at), leading)
+    }
+
     fn typed_position(&self, shown: usize) -> usize {
         if !self.password {
             return shown;
@@ -256,28 +288,73 @@ impl TextField {
         a
     }
 
-    /// Scrolls so that the caret shows.
-    fn follow(&mut self, env: &mut Env, r: Rect) {
+    /// The line with `shown` in a field at `r`.
+    fn line<'a>(&self, env: &mut Env, shown: &'a str, r: Rect) -> Line<'a> {
+        // bullets go with the window: they tell nothing of the text
+        let direction = match self.password {
+            true if env.is_rtl() => Direction::Rtl,
+            true => Direction::Ltr,
+            false => self.editor.direction,
+        };
         let area = self.area(env, r);
-        let shown = self.shown();
-        let caret = x_of(env, &shown, self.to_shown(self.editor.caret()));
-        let width = env.width(TextRole::Body, &shown);
-        self.scroll = scroll_for(env, self.scroll, caret, width, area[2] - area[0]);
+        Line::alone(env, Run::from(shown).direction(direction), area, self.scroll)
     }
 
-    fn position_at(&self, env: &mut Env, r: Rect, x: i32) -> usize {
-        let area = self.area(env, r);
+    /// Scrolls so that the caret shows.
+    fn follow(&mut self, env: &mut Env, r: Rect) -> LineMap {
         let shown = self.shown();
-        let at = byte_at(env, &shown, x - area[0] + self.scroll);
-        self.typed_position(at)
+        let line = self.line(env, &shown, r);
+        let map = line.map(env);
+        let scroll = line.follow(env, &map, self.caret());
+        self.scroll = scroll;
+        map
+    }
+
+    fn position_at(&self, env: &mut Env, r: Rect, x: i32) -> Place {
+        let (at, leading) = self.line(env, &self.shown(), r).place_at(env, x);
+        (self.typed_position(at), leading)
     }
 
     fn done(&mut self, cx: &mut EventCx<'_>, edited: Edited) {
         if edited == Edited::Changed {
             cx.emit(Action::Edit);
         }
-        self.follow(cx.env, cx.rect);
-        self.blink.restart(cx);
+        let map = self.follow(cx.env, cx.rect);
+        self.blink.show(cx);
+        match self.rewritten(cx.env, cx.rect, &map, edited == Edited::Changed) {
+            Some(r) => cx.redraw_only(r),
+            None => cx.redraw(),
+        }
+    }
+
+    /// The line as it is now.
+    fn now(&self, width: i32) -> Drawn {
+        let ((a, b), caret) = (self.editor.selection(), self.editor.caret());
+        let text = self.editor.text();
+        Drawn { empty: text.is_empty(), ascii: text.is_ascii(), scroll: self.scroll, from: self.to_shown(a.min(caret)), to: self.to_shown(b.max(caret)), width }
+    }
+
+    /// Where the line is not what was painted; `None` when more than the line may have changed. `map` is of the line
+    /// now, and the scroll that of [`TextField::follow`].
+    fn rewritten(&self, env: &mut Env, r: Rect, map: &LineMap, changed: bool) -> Option<Rect> {
+        let old = self.drawn.get()?;
+        let (area, now) = (self.area(env, r), self.now(map.width()));
+        if now.empty != old.empty {
+            return None;
+        }
+        let both = Drawn { from: old.from.min(now.from), to: old.to.max(now.to), ascii: old.ascii && now.ascii, ..old };
+        self.drawn.set(Some(both));
+        let (top, bottom) = env.letters(TextRole::Body, area);
+        let (mut left, mut right) = (area[0], area[2]);
+        // what goes from the start of the window stays where it was up to the first change
+        if map.is_plain() && !env.is_rtl() && now.scroll == old.scroll {
+            let x = area[0] - now.scroll.unwrap_or(0);
+            left = left.max(x + map.x_of(both.from, true));
+            right = right.min(x + if changed { old.width.max(now.width) } else { map.x_of(both.to, true) } + env.stroke(1));
+        }
+        // letters may leave their place by a few pixels
+        let more = if both.ascii { env.px(2) } else { bottom - top };
+        Some([left - more, area[1].min(top), right + more, area[3].max(bottom)])
     }
 }
 
@@ -321,10 +398,13 @@ impl Widget for TextField {
         if !resting {
             let shown = self.shown();
             let (from, to) = self.editor.selection();
-            let caret = (cx.focused && self.blink.shown() && !state.has(State::DISABLED)).then(|| self.to_shown(self.editor.caret()));
+            let caret = (cx.focused && self.blink.shown() && !state.has(State::DISABLED)).then(|| self.caret());
             let selection = if cx.focused { (self.to_shown(from), self.to_shown(to)) } else { (0, 0) };
-            let scroll = if cx.focused { self.scroll } else { 0 };
-            Line { text: &shown, area, scroll, selection, caret, color, joined: false }.paint(cx);
+            let line = self.line(cx.env, &shown, r);
+            let width = line.paint(cx, selection, caret, color);
+            self.drawn.set(cx.focused.then(|| self.now(width.unwrap_or_else(|| line.map(cx.env).width()))));
+        } else {
+            self.drawn.set(None);
         }
         if let (Some((icon, _)), Some(q)) = (&self.trailing, self.trailing_rect(cx.env, r)) {
             let hot = State::NONE.when(state.has(State::DISABLED), State::DISABLED).when(self.over && cx.state.has(State::HOT), State::HOT);
@@ -393,14 +473,13 @@ impl Widget for TextField {
                 } else {
                     self.blink.stop();
                     self.dragging = false;
-                    self.scroll = 0;
+                    self.scroll = None;
                     cx.redraw();
                 }
                 true
             }
             Event::Tick => {
-                let (area, shown) = (self.area(cx.env, cx.rect), self.shown());
-                let caret = caret_rect(cx.env, area, self.scroll, &shown, self.to_shown(self.editor.caret()));
+                let caret = self.line(cx.env, &self.shown(), cx.rect).caret_rect(cx.env, self.caret());
                 self.blink.tick(cx, caret);
                 true
             }
@@ -418,8 +497,10 @@ impl Widget for TextField {
     }
 
     fn paste(&mut self, cx: &mut EventCx<'_>, text: &str) {
-        if !self.read_only && self.editor.insert(text) {
-            self.done(cx, Edited::Changed);
+        if !self.read_only {
+            // the same text in place of the selection still moves the caret
+            let edited = if self.editor.insert(text) { Edited::Changed } else { Edited::Moved };
+            self.done(cx, edited);
         }
     }
 
@@ -434,12 +515,9 @@ impl Widget for TextField {
     }
 
     fn access_text(&self, env: &mut Env, r: Rect) -> Option<AccessText> {
-        let (area, shown) = (self.area(env, r), self.shown());
-        let (from, to) = self.editor.selection();
-        let caret = self.to_shown(self.editor.caret());
-        let anchor = self.to_shown(if self.editor.caret() == from { to } else { from });
-        let line = access_line(env, &shown, (0, shown.len()), area[0] - self.scroll, (area[1], area[3]));
-        Some(AccessText { anchor, caret, lines: alloc::vec![line] })
+        let shown = self.shown();
+        let line = self.line(env, &shown, r);
+        Some(AccessText { anchor: self.to_shown(self.editor.anchor()), caret: self.caret().0, x: line.caret_rect(env, self.caret())[0], lines: alloc::vec![line.access(env, &shown, 0)] })
     }
 }
 

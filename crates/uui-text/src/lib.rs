@@ -10,13 +10,27 @@
 //!
 //! Line breaking, prefixes, ellipses and tabs are the caller's rules, not the
 //! engine's. Sizes and advances are in 1/64 of a display pixel, added without
-//! rounding; the other measures are whole pixels. This crate is a skeleton: types and the trait only.
+//! rounding; the other measures are whole pixels. An engine draws from left to
+//! right what it gets, in the order it gets it: the order and the joined letters of a text written from right to
+//! left are the caller's too (`uui-bidi`), and only the marks over Hebrew and Arabic letters are the engine's.
 
 #![no_std]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+extern crate alloc;
+
+use alloc::string::String;
+use core::ops::Range;
+
 pub use uui_scene::{Rgb, Target};
+
+/// No Hebrew or Arabic letter: true for most of what is drawn, of which nothing
+/// more is asked.
+#[inline]
+fn is_alone(c: char) -> bool {
+    c < '\u{590}' || ('\u{900}'..'\u{FB1D}').contains(&c)
+}
 
 /// Text as the caller holds it: UTF-8 (the library's apps) or UTF-16 (a
 /// Unicode-inside personality). Malformed UTF-16 from a guest passes through
@@ -36,6 +50,54 @@ impl Text<'_> {
         match self {
             Text::Utf8(s) => s.len(),
             Text::Utf16(s) => s.len(),
+        }
+    }
+
+    /// Calls `f` for each thing drawn as one: its code units, its character and,
+    /// for a Hebrew or Arabic one with marks after it, the whole of it; otherwise that is empty.
+    #[inline]
+    pub fn each(&self, mut f: impl FnMut(Range<usize>, char, &str)) {
+        match self {
+            Text::Utf8(s) => {
+                let (mut rest, mut at) = (s.chars(), 0);
+                while let Some(c) = rest.next() {
+                    let mut to = at + c.len_utf8();
+                    if is_alone(c) {
+                        f(at..to, c, "");
+                        at = to;
+                        continue;
+                    }
+                    let mut whole = "";
+                    if uui_bidi::is_base(c) {
+                        let marks = uui_bidi::marks(rest.as_str());
+                        if marks > 0 {
+                            to += marks;
+                            (rest, whole) = (s[to..].chars(), &s[at..to]);
+                        }
+                    }
+                    f(at..to, c, whole);
+                    at = to;
+                }
+            }
+            Text::Utf16(s) => {
+                let mut rest = char::decode_utf16(s.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).peekable();
+                let (mut whole, mut at) = (String::new(), 0);
+                while let Some(c) = rest.next() {
+                    let mut to = at + c.len_utf16();
+                    whole.clear();
+                    if !is_alone(c) && uui_bidi::is_base(c) {
+                        while let Some(mark) = rest.next_if(|c| uui_bidi::is_mark(*c)) {
+                            if whole.is_empty() {
+                                whole.push(c);
+                            }
+                            whole.push(mark);
+                            to += mark.len_utf16();
+                        }
+                    }
+                    f(at..to, c, &whole);
+                    at = to;
+                }
+            }
         }
     }
 }
@@ -118,7 +180,7 @@ pub trait TextEngine {
     /// Draws `text` with its baseline at `baseline` and its origin at `x`.
     /// Each glyph goes to the pixel nearest to the sum of the advances before it.
     /// `dx`, when given, fixes the advance of each code unit, in whole pixels,
-    /// instead of the font's own.
+    /// instead of the font's own; what is [drawn as one](Text::each) takes the sum of its units.
     #[allow(clippy::too_many_arguments)]
     fn draw(
         &mut self,
@@ -130,4 +192,35 @@ pub trait TextEngine {
         dx: Option<&[i32]>,
         color: Rgb,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::*;
+
+    fn seen(text: Text<'_>) -> Vec<(Range<usize>, char, String)> {
+        let mut out = Vec::new();
+        text.each(|r, c, whole| out.push((r, c, whole.into())));
+        out
+    }
+
+    #[test]
+    fn marks_go_with_a_hebrew_or_arabic_letter() {
+        let text = "ae\u{301}\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{1F600}\u{FEFB}\u{64E}";
+        let expected = ["a", "e", "\u{301}", "\u{5E9}\u{5C1}\u{5B8}", "\u{5DC}", "\u{1F600}", "\u{FEFB}\u{64E}"];
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let (mut at, mut at16) = (0, 0);
+        for ((a, b), e) in seen(Text::Utf8(text)).into_iter().zip(seen(Text::Utf16(&wide))).zip(expected) {
+            let whole = if e.chars().count() > 1 { e } else { "" };
+            let (to, to16) = (at + e.len(), at16 + e.encode_utf16().count());
+            assert_eq!(a, (at..to, e.chars().next().unwrap(), whole.into()));
+            assert_eq!(b, (at16..to16, e.chars().next().unwrap(), whole.into()));
+            (at, at16) = (to, to16);
+        }
+        assert_eq!((at, at16), (text.len(), wide.len()));
+        // half a pair, as a guest may send
+        assert_eq!(seen(Text::Utf16(&[0xD800, 0x41])).len(), 2);
+    }
 }

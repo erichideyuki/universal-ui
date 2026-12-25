@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use uui_core::{Access, AccessAction, AccessNode, Button, Checked, Cursor, Key, Live, Micros, Mods, NodeId, Pacer, Popup, Rect, Role, Scale, Slide, TextRole, Value};
+use uui_core::{Access, AccessAction, AccessLine, AccessNode, Button, Checked, Cursor, Key, Live, Micros, Mods, NodeId, Pacer, Popup, Rect, Role, Scale, Slide, TextRole, Value};
 
 use uui_render_soft::{Bands, Rgba};
 
@@ -164,10 +164,10 @@ pub extern "C" fn uui_catalogue() -> usize {
 }
 
 /// Chooses the theme for [`uui_open`] and [`uui_restyle`], and how many pixels
-/// of the canvas make a logical one, in 1/65536.
+/// of the canvas make a logical one, in 1/65536. `rtl` is what the page says of its direction.
 #[unsafe(no_mangle)]
-pub extern "C" fn uui_choose(style: usize, frame: usize, dark: bool, scheme: usize, low: bool, scale: u32) {
-    page(|p| p.choice = Choice { style, frame, dark, scheme, low, scale: Scale::ratio(scale, 1 << 16) });
+pub extern "C" fn uui_choose(style: usize, frame: usize, dark: bool, scheme: usize, low: bool, scale: u32, rtl: bool) {
+    page(|p| p.choice = Choice { style, frame, dark, scheme, low, rtl, scale: Scale::ratio(scale, 1 << 16) });
 }
 
 /// Gives the chosen theme to a stage, which keeps the tokens changed.
@@ -560,8 +560,9 @@ fn units(text: &str, byte: usize) -> i32 {
 ///
 /// `node` and `item` name a line while it exists. A component that Tab stops at
 /// has `stop`; one that opened something has in `opens` the node of it. A field
-/// has `text`: left, top and height of its first line, and then where each of
-/// the others begins, in UTF-16 units.
+/// has `text`: left (right, from right to left), top and height of its first line, and then where each of
+/// the others begins, in UTF-16 units. One whose text goes against the window has `dir` too, "auto" when its lines
+/// are of both kinds, and `far`, the other end of the first line.
 #[unsafe(no_mangle)]
 pub extern "C" fn uui_access(id: usize) -> usize {
     page(|p| {
@@ -595,7 +596,15 @@ pub extern "C" fn uui_access(id: usize) -> usize {
                         && let Some(l) = t.lines.first()
                     {
                         let value = n.access.value.as_deref().unwrap_or_default();
-                        _ = write!(out, ",\"text\":[{},{},{}", l.rect[0], l.rect[1], l.rect[3] - l.rect[1]);
+                        let rtl = s.ui.is_rtl();
+                        let (start, far) = if rtl { (2, 0) } else { (0, 2) };
+                        // an empty line has no direction
+                        let written = |l: &&AccessLine| !value.get(l.start..l.end).unwrap_or_default().trim_end_matches('\n').is_empty();
+                        if t.lines.iter().filter(written).any(|l| l.rtl != rtl) {
+                            let both = t.lines.iter().filter(written).any(|l| l.rtl == rtl);
+                            _ = write!(out, ",\"dir\":\"{}\",\"far\":{}", if both { "auto" } else if rtl { "ltr" } else { "rtl" }, l.rect[far]);
+                        }
+                        _ = write!(out, ",\"text\":[{},{},{}", l.rect[start], l.rect[1], l.rect[3] - l.rect[1]);
                         t.lines[1..].iter().for_each(|l| _ = write!(out, ",{}", units(value, l.start)));
                         out.push(']');
                     }

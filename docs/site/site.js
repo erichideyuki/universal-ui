@@ -22,7 +22,7 @@ const THEME_PAGES = [
 let ex = null; // exports of the engine
 let catalogue = null;
 let open = []; // stages on the page
-const look = { theme: 'xp-like', frame: '', scheme: 0, zoom: 0, dark: false, low: false, tokens: {}, motion: {} }; // tokens: what the panel changed, by theme and name; motion: its tokens, of every theme
+const look = { theme: 'xp-like', frame: '', direction: '', scheme: 0, zoom: 0, dark: false, low: false, tokens: {}, motion: {} }; // tokens: what the panel changed, by theme and name; motion: its tokens, of every theme
 
 // ----- text between the page and the engine -----
 
@@ -94,11 +94,20 @@ const text = {
     new Int32Array(ex.memory.buffer, at, 4).set([f.ascent, f.descent, f.cap, f.cell]);
   },
   glyph(font, code, bits, capacity, at) {
-    const c = String.fromCodePoint(code);
+    text.draw(font, String.fromCodePoint(code), bits, capacity, at);
+  },
+  // A Hebrew or Arabic letter with its marks.
+  cluster(font, ptr, len, bits, capacity, at) {
+    text.draw(font, read(ptr, len), bits, capacity, at);
+  },
+  draw(font, c, bits, capacity, at) {
     const { css, cell: CELL } = fonts[font];
     // A new size clears the canvas and its font.
     if (pen.canvas.width < CELL) pen.canvas.width = pen.canvas.height = CELL;
     pen.font = css;
+    // The place given is the left edge, whatever the page and the letter say; the change of size forgot this too.
+    pen.textAlign = 'left';
+    pen.direction = 'ltr';
     const advance = Math.round(pen.measureText(c).width * 64);
     const x = Math.round(CELL * 0.3), y = Math.round(CELL * 0.65);
     pen.clearRect(0, 0, CELL, CELL);
@@ -229,8 +238,9 @@ const selection = (el) => (el.selectionDirection === 'backward' ? [el.selectionE
 
 // Messages that appeared: the regions are in the page from the start, because a screen reader only follows the ones it
 // already knew. role=alert needs none.
-function announce(text, how) {
+function announce(text, how, lang) {
   const line = $(how).appendChild(document.createElement('div'));
+  if (lang) line.lang = lang;
   line.textContent = text;
   setTimeout(() => line.remove(), 10000);
 }
@@ -238,6 +248,26 @@ function announce(text, how) {
 const DO = { focus: 0, activate: 1, increase: 2, decrease: 3, set: 4, expand: 5, collapse: 6 };
 // For the elements that are not lines of the engine.
 const attribute = (el, name, value) => { if (el.getAttribute(name) !== value) value === null ? el.removeAttribute(name) : el.setAttribute(name, value); };
+// The examples whose text is not in English: their language, and they go from right to left when nothing else is chosen.
+const LANGUAGE = { hebrew: 'he', arabic: 'ar' };
+
+// How far a field that goes from right to left is scrolled, from its start. Browsers count it in three ways: below 0 now, and
+// before that from the left end, or above 0. A field out of the page's way says which.
+let counts = null;
+function scrollField(el, far) {
+  if (getComputedStyle(el).direction !== 'rtl') { el.scrollLeft = far; return; }
+  if (!counts) {
+    const probe = document.body.appendChild(document.createElement('input'));
+    probe.dir = 'rtl';
+    probe.style.cssText = 'position:absolute;top:0;left:0;width:20px;visibility:hidden';
+    probe.value = 'x'.repeat(99);
+    const start = probe.scrollLeft;
+    probe.scrollLeft = -1;
+    counts = start > 0 ? (el, far) => el.scrollWidth - el.clientWidth - far : probe.scrollLeft < 0 ? (el, far) => -far : (el, far) => far;
+    probe.remove();
+  }
+  el.scrollLeft = counts(el, far);
+}
 let stages = 0; // how many there were, for the ids of the elements
 
 // ----- a running example -----
@@ -271,6 +301,7 @@ class Stage {
     this.canvas.addEventListener('contextrestored', () => { if (this.id >= 0) { ex.uui_repaint(this.id); this.wake(); } });
     this.mirror = this.el.appendChild(document.createElement('div'));
     this.mirror.className = 'mirror';
+    if (LANGUAGE[example.id]) this.mirror.lang = LANGUAGE[example.id];
     this.root = { el: this.mirror, rect: [0, 0], role: '' };
     this.notes = this.el.appendChild(document.createElement('div'));
     this.notes.hidden = true; // descriptions of items, only pointed at
@@ -291,7 +322,11 @@ class Stage {
   fit() {
     this.old = false;
     let [w, h] = this.size();
-    choose(this.pinned, this.scale);
+    // what the page says of this place, when nobody chose; the canvas and the elements go by pixels from the left
+    const says = look.direction || (LANGUAGE[this.example.id] ? 'rtl' : getComputedStyle(this.el.parentNode).direction);
+    this.rtl = says === 'rtl';
+    attribute(this.mirror, 'dir', this.rtl ? 'rtl' : null);
+    choose(this.pinned, this.scale, this.rtl);
     if (this.id < 0) this.id = ex.uui_open(this.example.index, w, h);
     else ex.uui_restyle(this.id);
     this.tokens();
@@ -532,7 +567,7 @@ class Stage {
     // The region tells it; the element would tell it again.
     if (role === 'status') set('aria-live', 'off');
     if (role === 'alert') { if (n.live === 'polite') set('aria-live', 'polite'); }
-    else if (n.live && !first && says && says !== said) announce(says, n.live);
+    else if (n.live && !first && says && says !== said) announce(says, n.live, this.mirror.lang);
 
     if (role === 'button') set('aria-pressed', n.checked);
     else set('aria-checked', n.checked);
@@ -570,7 +605,7 @@ class Stage {
     if (role === 'tabpanel') set('aria-labelledby', node.tab ? node.tab.el.id : null);
     if (node.arrow) this.arrow(node, popup);
     if (field && role === 'combobox') set('aria-autocomplete', n.popup === 'dialog' ? 'none' : 'list');
-    if (field) set('placeholder', n.placeholder);
+    if (field) { set('placeholder', n.placeholder); set('dir', n.dir); }
     if (parent && kind === 'div' && !parent.isBox) { parent.isBox = true; parent.el.classList.add('box'); }
 
     this.describeBy(node, role === 'dialog' ? n.value || n.description : n.description, set);
@@ -591,14 +626,14 @@ class Stage {
     }
   }
 
-  // At the end of the box of the field, a square of its height.
+  // At the end of the box of the field, on the left when it goes from right to left: a square of its height.
   arrow(node, popup) {
     const { arrow, n, el } = node, t = n.text || [0, n.rect[1], n.rect[3] - n.rect[1]], side = t[2];
     const from = (node.parent || this.root).rect;
     for (const [name, value] of [
       ['aria-label', el.getAttribute('aria-label')], ['aria-haspopup', el.getAttribute('aria-haspopup')], ['aria-expanded', String(Boolean(n.expanded))],
       ['aria-controls', popup ? popup.el.id : null], ['aria-disabled', n.disabled ? 'true' : null],
-      ['style', 'left:' + (n.rect[2] - from[0] - side) + 'px;top:' + (t[1] - from[1]) + 'px;width:' + side + 'px;height:' + side + 'px'],
+      ['style', 'left:' + ((this.rtl ? n.rect[0] : n.rect[2] - side) - from[0]) + 'px;top:' + (t[1] - from[1]) + 'px;width:' + side + 'px;height:' + side + 'px'],
     ]) attribute(arrow, name, value);
   }
 
@@ -646,19 +681,29 @@ class Stage {
   }
 
   // Puts the text of a field under the one the engine draws. How far it scrolled comes from where the first line
-  // went from where it is when nothing is scrolled.
+  // went from where it is when nothing is scrolled. Places are from the side the window starts from.
   inset(node) {
     const { n } = node, t = n.text;
     if (!t) return '';
-    const x = t[0] - n.rect[0], y = t[1] - n.rect[1], width = n.rect[2] - n.rect[0];
+    const from = (x) => (this.rtl ? n.rect[2] - x : x - n.rect[0]);
+    const x = from(t[0]), y = t[1] - n.rect[1], width = n.rect[2] - n.rect[0];
+    // An element aligns by its own direction, and the engine by that of the window.
+    const align = n.dir ? ';text-align:' + (this.rtl ? 'right' : 'left') : '';
     const home = node.home || (node.home = [x, y]);
     if (!n.focused || x > home[0]) home[0] = x;
     if (!n.focused || y > home[1]) home[1] = y;
     node.scroll = [home[0] - x, home[1] - y];
     const wrap = this.wrap(n.value || '', t.slice(3));
     const right = wrap ? Math.max(0, width - home[0] - wrap) : home[0];
+    const pad = (end, start, bottom) => ';padding:' + home[1] + 'px ' + (this.rtl ? start : end) + 'px ' + bottom + 'px ' + (this.rtl ? end : start) + 'px;line-height:' + t[2] + 'px' + align;
+    if (n.dir && !n.multiline) {
+      // Its text starts at the other side and scrolls from there: what goes out of the field on each side is the scroll.
+      const back = width - from(n.far);
+      node.scroll = [Math.max(0, -back), 0];
+      return pad(Math.max(0, back), Math.max(0, x), 0);
+    }
     const bottom = n.multiline ? 0 : Math.max(0, n.rect[3] - n.rect[1] - home[1] - t[2]);
-    return ';padding:' + home[1] + 'px ' + right + 'px ' + bottom + 'px ' + home[0] + 'px;line-height:' + t[2] + 'px';
+    return pad(right, home[0], bottom);
   }
 
   // A width at which the browser breaks a text where the engine did: a screen reader reads the lines of the browser.
@@ -700,7 +745,7 @@ class Stage {
     node.at = [anchor, caret];
     const now = selection(node.el);
     if (now[0] !== anchor || now[1] !== caret) node.el.setSelectionRange(Math.min(anchor, caret), Math.max(anchor, caret), caret < anchor ? 'backward' : 'forward');
-    if (node.scroll) [node.el.scrollLeft, node.el.scrollTop] = node.scroll;
+    if (node.scroll) { scrollField(node.el, node.scroll[0]); node.el.scrollTop = node.scroll[1]; }
   }
 
   // The line that has the DOM focus, by the focus of the engine; and in `active` the one it points at.
@@ -1120,11 +1165,11 @@ function styleSheet(main) {
 
 const themeIndex = (id) => Math.max(0, catalogue.themes.findIndex((t) => t.id === id));
 
-function choose(pinned, scale) {
+function choose(pinned, scale, rtl) {
   const own = pinned || look;
   const style = themeIndex(own.theme);
   const frame = own.frame ? themeIndex(own.frame) : style;
-  ex.uui_choose(style, frame, own.dark ? 1 : 0, own.scheme || 0, look.low ? 1 : 0, Math.round(scale * 65536));
+  ex.uui_choose(style, frame, own.dark ? 1 : 0, own.scheme || 0, look.low ? 1 : 0, Math.round(scale * 65536), rtl ? 1 : 0);
 }
 
 function showLook() {
@@ -1141,6 +1186,7 @@ function showLook() {
   $('dark').checked = look.dark;
   $('low').checked = look.low;
   $('zoom').value = String(look.zoom);
+  $('direction').value = look.direction;
   showMotion();
   saveLook();
 }
@@ -1305,6 +1351,7 @@ function start() {
   change('frame', (el) => el.value);
   change('scheme', (el) => Number(el.value));
   change('zoom', (el) => Number(el.value));
+  change('direction', (el) => el.value);
   change('dark', (el) => el.checked);
   change('low', (el) => el.checked);
   change('motion-of-all', (el) => {
@@ -1326,6 +1373,9 @@ function start() {
   });
   // A style sheet may give other tokens to a dark page.
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refit);
+  // The direction of the page may change while it is open, and the engine only knows what it is told.
+  const turned = new MutationObserver(refit);
+  for (const el of [document.documentElement, document.body]) turned.observe(el, { attributes: true, attributeFilter: ['dir'] });
   // The address says which page it is, so this link cannot be left to the browser.
   $('skip').addEventListener('click', (e) => { e.preventDefault(); $('main').focus(); });
   window.addEventListener('hashchange', () => { show(); $('main').focus({ preventScroll: true }); });

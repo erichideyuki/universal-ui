@@ -8,6 +8,10 @@
 //!   uui-bench hash FILE [WAY...]          a hash of the pixels of every example,
 //!                                         in every theme, after the same input
 //!
+//! With `rtl` the window goes from right to left, and `hash` has the examples in Hebrew and Arabic too; with `arabic`
+//! the texts of `time` are in Arabic, of about the same length. With `web`, `time` measures the text engine of the page, whose
+//! glyphs are blocks out of a browser.
+//!
 //! What scrolls is moved on the screen, as a window can; with `paints` it is all painted.
 //!
 //! `WAY` is how a window is painted: `whole` (a buffer of the window is kept),
@@ -74,7 +78,29 @@ struct Options {
     still: bool,
     /// The host cannot move pixels.
     paints: bool,
+    /// From right to left.
+    rtl: bool,
+    /// `time` with the text engine of the page, whose glyphs are blocks here.
+    web: bool,
+    /// The texts of `time`.
+    words: &'static Words,
 }
+
+/// Texts of the same screen in two languages; numbers go after them.
+struct Words {
+    setting: &'static str,
+    name: &'static str,
+    value: &'static str,
+    enabled: &'static str,
+    always: &'static str,
+    change: &'static str,
+    /// Of the list, the table, the tree and the side bar.
+    rows: [&'static str; 5],
+    line: [&'static str; 2],
+}
+
+const ENGLISH: Words = Words { setting: "Setting", name: "Name", value: "Value", enabled: "Enabled", always: "Always", change: "Change", rows: ["Row number", "Column", "Cell", "Node number", "Place number"], line: ["Line number", " of a text that is there to be scrolled"] };
+const ARABIC: Words = Words { setting: "إعداد", name: "الاسم", value: "قيمة", enabled: "مفعل", always: "دائما", change: "تغيير", rows: ["صف رقم", "عمود", "خلية", "عقدة رقم", "مكان رقم"], line: ["السطر رقم", " من نص موجود هنا ليمرر إلى أعلى وأسفل"] };
 
 impl Options {
     fn host<P: Pixel>(self, width: i32, height: i32) -> Host<P> {
@@ -85,13 +111,16 @@ impl Options {
 }
 
 fn main() {
-    let mut options = Options { way: Way::Bands, strip: (Bands::<u32>::ROWS, Bands::<u32>::BYTES), still: false, paints: false };
+    let mut options = Options { way: Way::Bands, strip: (Bands::<u32>::ROWS, Bands::<u32>::BYTES), still: false, paints: false, rtl: false, web: false, words: &ENGLISH };
     let mut format = "32".to_owned();
     let mut rest = Vec::new();
     for arg in std::env::args().skip(1) {
         match (arg.as_str(), arg.split_once('=')) {
             ("still", _) => options.still = true,
             ("paints", _) => options.paints = true,
+            ("rtl", _) => options.rtl = true,
+            ("web", _) => options.web = true,
+            ("arabic", _) => (options.rtl, options.words) = (true, &ARABIC),
             ("whole", _) => options.way = Way::Whole,
             ("walk", _) => options.way = Way::Walk,
             ("bands", _) => options.way = Way::Bands,
@@ -115,7 +144,7 @@ fn run<P: Pixel>(options: Options, args: &[String]) {
             let all = ["w9x", "xp-like-era", "w10", "material"].map(String::from);
             time::<P>(options, if args.len() > 1 { &args[1..] } else { &all[..] });
         }
-        _ => eprintln!("uui-bench time [WAY...] [THEME...] | uui-bench hash FILE [WAY...] [still]"),
+        _ => eprintln!("uui-bench time [WAY...] [THEME...] | uui-bench hash FILE [WAY...] [still]; both take rtl, and time arabic and web"),
     }
 }
 
@@ -125,13 +154,14 @@ const FRAMES: [u32; 8] = [0, 30, 90, 160, 300, 520, 800, 1400];
 
 /// The pixels after each step of the same input, in one number each.
 fn walk<P: Pixel>(options: Options, example: usize, theme: usize, dark: bool, scale: Scale) -> String {
-    let choice = Choice { style: theme, frame: theme, dark, scale, ..Choice::default() };
+    let choice = Choice { style: theme, frame: theme, dark, scale, rtl: options.rtl, ..Choice::default() };
     let (style, frame) = make(&choice);
     let e = &EXAMPLES[example];
     let mut ui = Ui::new(Env::new(style, frame, Box::<uui_text_web::WebText>::default()), Flex::column().pad(16).gap(12));
     let root = ui.root();
     let mut handler = (e.build)(&mut ui, root);
     ui.set_system_motion(!options.still);
+    ui.set_host_direction(options.rtl);
     ui.set_scale(scale);
     let (w, h) = (scale.px(e.size.0.min(720)), scale.px(if e.size.1 == 0 { 420 } else { e.size.1 }));
     ui.resize(w, h);
@@ -191,7 +221,8 @@ fn fnv(pixels: impl Iterator<Item = u32>) -> u64 {
 
 fn hash<P: Pixel>(options: Options, file: &str) {
     let mut jobs = Vec::new();
-    for example in 0..EXAMPLES.len() {
+    // without `rtl` the file is that of before there was any
+    for example in (0..EXAMPLES.len()).filter(|e| options.rtl || EXAMPLES[*e].area != "Right to left") {
         for (theme, info) in THEMES.iter().enumerate() {
             for dark in [false, true] {
                 for scale in [Scale::ONE, Scale::ratio(3, 2)] {
@@ -224,11 +255,13 @@ fn hash<P: Pixel>(options: Options, file: &str) {
 
 // ----- time -----
 
-fn text() -> Box<dyn TextEngine> {
+fn text(options: Options) -> Box<dyn TextEngine> {
     #[cfg(windows)]
-    return Box::<uui_text_gdi::Gdi>::default();
-    #[cfg(not(windows))]
-    return Box::<uui_text_web::WebText>::default();
+    if !options.web {
+        return Box::<uui_text_gdi::Gdi>::default();
+    }
+    _ = options;
+    Box::<uui_text_web::WebText>::default()
 }
 
 struct Dialog {
@@ -239,11 +272,19 @@ struct Dialog {
     row: NodeId,
 }
 
+/// A text with its number, in one allocation.
+fn numbered(text: &str, i: usize) -> String {
+    let mut out = String::with_capacity(32);
+    _ = write!(out, "{text} {i}");
+    out
+}
+
 /// A window of 800 × 600 with `n` controls in rows, in a scrolling area.
-fn dialog(theme: usize, n: usize) -> Dialog {
+fn dialog(theme: usize, n: usize, options: Options) -> Dialog {
+    let words = options.words;
     let choice = Choice { style: theme, frame: theme, ..Choice::default() };
     let (style, frame) = make(&choice);
-    let mut ui = Ui::new(Env::new(style, frame, text()), Flex::column());
+    let mut ui = Ui::new(Env::new(style, frame, text(options)), Flex::column());
     let root = ui.root();
     let scroll = ui.add(root, Scroll::new());
     ui.set_grow(scroll, 1);
@@ -252,38 +293,43 @@ fn dialog(theme: usize, n: usize) -> Dialog {
     for i in 0..n.div_ceil(5) {
         let row = ui.add(page, Flex::row().gap(12));
         first.get_or_insert(row);
-        ui.add(row, Label::new(&format!("Setting {i}")));
-        let f = ui.add(row, TextField::new("Name").text(&format!("Value {i}")).width(180));
+        ui.add(row, Label::new(&numbered(words.setting, i)));
+        let f = ui.add(row, TextField::new(words.name).text(&numbered(words.value, i)).width(180));
         field.get_or_insert(f);
-        boxes.push(ui.add(row, CheckBox::new("Enabled").checked(i % 2 == 0)));
-        ui.add(row, Switch::new("Always"));
-        ui.add(row, Button::new("Change"));
+        boxes.push(ui.add(row, CheckBox::new(words.enabled).checked(i % 2 == 0)));
+        ui.add(row, Switch::new(words.always));
+        ui.add(row, Button::new(words.change));
     }
+    ui.set_host_direction(options.rtl);
+    ui.set_system_motion(!options.still);
     ui.resize(800, 600);
     Dialog { ui, boxes, field: field.expect("a field"), row: first.expect("a row") }
 }
 
 /// The same window with nothing but one component, that scrolls.
-fn alone(theme: usize, what: impl Widget, motion: bool) -> Dialog {
+fn alone(theme: usize, what: impl Widget, options: Options) -> Dialog {
     let (style, frame) = make(&Choice { style: theme, frame: theme, ..Choice::default() });
-    let mut ui = Ui::new(Env::new(style, frame, text()), Flex::column());
+    let mut ui = Ui::new(Env::new(style, frame, text(options)), Flex::column());
     let root = ui.root();
     let row = ui.add(root, what);
     ui.set_grow(row, 1);
-    ui.set_system_motion(motion);
+    ui.set_system_motion(!options.still);
+    ui.set_host_direction(options.rtl);
     ui.resize(800, 600);
     Dialog { ui, boxes: Vec::new(), field: row, row }
 }
 
 /// Each component that paints its own rows, with `n` of them.
-fn components(theme: usize, n: usize, motion: bool) -> [(&'static str, Dialog); 5] {
-    let list = List::new((0..n).map(|i| ListItem::new(&format!("Row number {i}")))).selected(3);
-    let columns = (0..4).map(|c| Column::new(&format!("Column {c}"), 180)).collect();
-    let table = (0..n).fold(Table::new(columns), |t, i| t.row((0..4).map(|c| format!("Cell {i} {c}"))));
-    let tree = Tree::new((0..n as u32).map(|i| TreeNode::new(i, &format!("Node number {i}"))).collect());
-    let bar = SideBar::new("Places", (0..n).map(|i| NavItem::new(Icon::Folder, &format!("Place number {i}"))).collect()).expanded();
-    let story: String = (0..n).map(|i| format!("Line number {i} of a text that is there to be scrolled\n")).collect();
-    [("list ", alone(theme, list, motion)), ("table ", alone(theme, table, motion)), ("tree ", alone(theme, tree, motion)), ("side ", alone(theme, bar, motion)), ("text ", alone(theme, TextArea::new("Story").text(&story).rows(200), motion))]
+fn components(theme: usize, n: usize, options: Options) -> [(&'static str, Dialog); 5] {
+    let Words { rows: [row, column, cell, node, place], line, .. } = options.words;
+    let list = List::new((0..n).map(|i| ListItem::new(&format!("{row} {i}")))).selected(3);
+    let columns = (0..4).map(|c| Column::new(&format!("{column} {c}"), 180)).collect();
+    let table = (0..n).fold(Table::new(columns), |t, i| t.row((0..4).map(|c| format!("{cell} {i} {c}"))));
+    let tree = Tree::new((0..n as u32).map(|i| TreeNode::new(i, &format!("{node} {i}"))).collect());
+    let bar = SideBar::new("Places", (0..n).map(|i| NavItem::new(Icon::Folder, &format!("{place} {i}"))).collect()).expanded();
+    let story: String = (0..n).map(|i| format!("{} {i}{}\n", line[0], line[1])).collect();
+    let text = TextArea::new("Story").text(&story).rows(200);
+    [("list ", alone(theme, list, options)), ("table ", alone(theme, table, options)), ("tree ", alone(theme, tree, options)), ("side ", alone(theme, bar, options)), ("text ", alone(theme, text, options))]
 }
 
 struct Sample {
@@ -337,8 +383,7 @@ fn time<P: Pixel>(options: Options, names: &[String]) {
             for _ in 0..10 {
                 let calls = CALLS.load(Relaxed);
                 let start = Instant::now();
-                let mut d = dialog(theme, n);
-                d.ui.set_system_motion(!options.still);
+                let mut d = dialog(theme, n, options);
                 let mut host = options.host::<P>(800, 600);
                 host.present(&mut d.ui);
                 firsts.micros.push(start.elapsed().as_secs_f64() * 1e6);
@@ -346,8 +391,7 @@ fn time<P: Pixel>(options: Options, names: &[String]) {
             }
             report(name, n, "create", firsts);
             let base = LIVE.load(Relaxed);
-            let mut d = dialog(theme, n);
-            d.ui.set_system_motion(!options.still);
+            let mut d = dialog(theme, n, options);
             let mut host = options.host::<P>(800, 600);
             host.present(&mut d.ui);
             let live = LIVE.load(Relaxed) - base - host.screen_bytes();
@@ -383,9 +427,11 @@ fn time<P: Pixel>(options: Options, names: &[String]) {
             report(name, n, "toggle", s);
             // the first frame of it, when what was on its way before is over
             let mut clock = 1_000_000;
+            // beside the rows, at the side they start from
+            let away = if options.rtl { 797 } else { 2 };
             let hover = |d: &mut Dialog, i: usize| {
                 let r = d.ui.rect(d.boxes[(i / 2) % 8]);
-                d.ui.pointer_move(if i.is_multiple_of(2) { r[0] + 4 } else { 2 }, (r[1] + r[3]) / 2);
+                d.ui.pointer_move(if i.is_multiple_of(2) { r[0] + 4 } else { away }, (r[1] + r[3]) / 2);
             };
             let mut rest = |d: &mut Dialog, host: &mut Host<P>| {
                 clock += 1000;
@@ -421,7 +467,7 @@ fn time<P: Pixel>(options: Options, names: &[String]) {
             });
             report(name, n, "tab", s);
             if n > 50 {
-                let mut others = components(theme, n, !options.still);
+                let mut others = components(theme, n, options);
                 for (what, d) in [("", &mut d)].into_iter().chain(others.iter_mut().map(|(what, d)| (*what, d))) {
                     // a turn of the wheel, and the frame where it has come to its place
                     let step = |d: &mut Dialog, i: usize| {
@@ -446,6 +492,14 @@ fn time<P: Pixel>(options: Options, names: &[String]) {
                     report(name, n, &format!("{what}glide"), s);
                 }
             }
+            // texts whose order was worked out, in a paint of all and in one that keeps the layout
+            let resolves = [Ui::relayout as fn(&mut Ui), |ui| ui.activate(true)].map(|act| {
+                act(&mut d.ui);
+                let before = d.ui.env.resolves();
+                host.present(&mut d.ui);
+                d.ui.env.resolves() - before
+            });
+            println!("{name:12} {n:4} texts from right to left worked out: {} to paint all, {} to repaint", resolves[0], resolves[1]);
             // the clock with nothing to do
             let start = Instant::now();
             for i in 0..2000u32 {

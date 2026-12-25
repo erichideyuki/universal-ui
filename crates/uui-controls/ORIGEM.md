@@ -57,9 +57,16 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 - Movement (2026-12-23): the slider asks for its value with `Animation::Selection` after a click or a key, and is with the pointer in a drag. The arrow of
   something that folds goes from one drawing to the other point by point (`draw_turning`): a quarter of a turn from right to down, and over from down to up. Of a
   branch higher than the view only as much as fits in it counts for the time (`Fold::shown`). All ours; how long it takes is of the theme.
+- Right to left (2026-12-24, `docs/rtl.md` §5). Which icons turn over (`Icon::mirrors`): Back, Left, Right, Reply, ReplyAll, Forward,
+  Undo, Redo and Rows from `matchTextDirection` in Flutter's `icons.dart` (BSD-3, read, nothing copied); Mute and Article from Apple's Human
+  Interface Guidelines, "Right to left"; Exit and SideBar are ours. Rings are upright and bars are not: Flutter's `progress_indicator.dart`.
+- A ZWNJ parts the initials of an avatar when the first is an Arabic letter: what U+200C is for in the Unicode Standard. Ours to put it there.
+
 
 ## Prior knowledge, to be replaced
 
 None known.
 - An item that was under the pointer in a press is not after it goes up somewhere else (`Track`, 2026-12-24, ours).
 - `RadioGroup` moves the places it noted when the tree moves the group without arranging it again (2026-12-23, ours).
+- Check boxes, switches and radio buttons are painted again only at the mark when the pointer or a press changes them, and a bar only where it was filled (2026-12-25, ours).
+- The two constants of the random numbers of `tests/walk/mod.rs` are those of a common linear congruential generator (prior knowledge).

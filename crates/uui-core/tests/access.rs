@@ -213,7 +213,7 @@ fn the_check_finds_each_fault() {
         (Role::TextField, |_| (), "no text to follow"),
         (Role::TextField, |t| {
             t.access.value = Some("é".into());
-            t.text = Some(AccessText { anchor: 0, caret: 1, lines: vec![AccessLine { start: 0, end: 2, rect: [0; 4], edges: vec![0] }] });
+            t.text = Some(AccessText { anchor: 0, caret: 1, x: 0, lines: vec![AccessLine { start: 0, end: 2, rect: [0; 4], edges: vec![0], ..AccessLine::default() }] });
         }, "caret, 1"),
     ] {
         let got = with(role, change);

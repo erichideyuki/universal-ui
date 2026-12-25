@@ -7,13 +7,16 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
+use uui_bidi::Direction;
 use uui_text::{FontId, FontMetrics, FontSpec, Smoothing, Text, TextEngine};
 
+use crate::line::{LineMap, Resolved, Run};
 use crate::shape::{contains, inset, intersect, is_empty};
 use crate::motion::{NodeMotion, same_kind};
-use crate::{Animation, CaptionShape, ColorRef, Drawn, Fade, Ink, InkStep, Moving, NodeId, Part, Rect, Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Token, Value, Words, ONE, between, mid, nearest, rgb};
+use crate::{Animation, CaptionShape, ColorRef, Drawn, Fade, Ink, InkStep, Moving, NodeId, Part, Rect, Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Token, Value, Words, ONE, between, mid, nearest, rgb, upright};
 
-/// Horizontal alignment.
+/// Horizontal alignment. The start is the side the window reads from, whatever the
+/// direction of the text: the right one from right to left.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub enum Align {
@@ -23,6 +26,17 @@ pub enum Align {
     End,
     /// Fills the available space.
     Stretch,
+}
+
+/// How many paragraphs that are not plain are kept: a layout measures the texts of a row more than once.
+const KEPT: usize = 8;
+
+/// A text that is not plain, broken in lines.
+struct Wrapped {
+    text: String,
+    /// The direction it was given, that of the window, the font and the width.
+    how: (Direction, bool, FontId, i32),
+    lines: Vec<(usize, usize)>,
 }
 
 /// Most presses shown at a time.
@@ -83,6 +97,15 @@ pub struct Env {
     text: Box<dyn TextEngine>,
     /// Lists used again, so that drawing a text asks no memory.
     spare: (Vec<i32>, String),
+    /// The last texts that are not drawn as they are written; none until there is one.
+    #[allow(clippy::vec_box)] // each text takes one out and puts it back
+    resolved: Vec<Box<Resolved>>,
+    /// The last text of several paragraphs broken in lines that is not plain.
+    wrapped: Option<Box<Wrapped>>,
+    /// How many were worked out.
+    resolves: u32,
+    /// The window goes from right to left ([`crate::Ui::set_direction`]).
+    pub(crate) rtl: bool,
     /// Those of the controls, and then those of the frame.
     fonts: [Option<FontId>; 2 * TextRole::ALL.len()],
     /// Those of a text on its way from the size of a role to that of another, with
@@ -145,7 +168,7 @@ pub struct JoinedCaption {
 impl Env {
     /// The controls and the frame may use different themes.
     pub fn new(style: Box<dyn Style>, frame: Box<dyn Style>, text: Box<dyn TextEngine>) -> Env {
-        Env { style, frame, scale: Scale::ONE, inks: RefCell::default(), watched: Cell::default(), text, spare: Default::default(), fonts: [None; 2 * TextRole::ALL.len()], between: Vec::new(), clock: 0, system_motion: true, ticked: false, hurried: false, frames: 1, motion: RefCell::default(), painting: Cell::default(), faded: Cell::default(), moving: RefCell::default(), probing: Cell::default(), anchored: Cell::default(), grown: Cell::default(), active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
+        Env { style, frame, scale: Scale::ONE, inks: RefCell::default(), watched: Cell::default(), text, spare: Default::default(), resolved: Vec::new(), wrapped: None, resolves: 0, rtl: false, fonts: [None; 2 * TextRole::ALL.len()], between: Vec::new(), clock: 0, system_motion: true, ticked: false, hurried: false, frames: 1, motion: RefCell::default(), painting: Cell::default(), faded: Cell::default(), moving: RefCell::default(), probing: Cell::default(), anchored: Cell::default(), grown: Cell::default(), active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
     }
 
     /// Replaces both themes; fonts are opened again when used.
@@ -164,6 +187,25 @@ impl Env {
         for font in self.fonts.iter_mut().filter_map(Option::take).chain(self.between.drain(..).map(|f| f.2)) {
             self.text.close(font);
         }
+        self.forget_advances();
+    }
+
+    /// The number of a font that was closed may be given to another.
+    fn forget_advances(&mut self) {
+        self.resolved.iter_mut().for_each(|r| r.font = None);
+        self.wrapped = None;
+    }
+
+    /// The window goes from right to left. What a component sees does not
+    /// change with it: small x is always the start.
+    pub fn is_rtl(&self) -> bool {
+        self.rtl
+    }
+
+    /// How many texts with letters from right to left had their order worked out until
+    /// now: a measure of what they cost.
+    pub fn resolves(&self) -> u32 {
+        self.resolves
     }
 
     /// Display pixels per logical pixel.
@@ -255,6 +297,7 @@ impl Env {
         if self.between.len() == Env::BETWEEN {
             let old = self.between.remove(0).2;
             self.text.close(old);
+            self.forget_advances();
         }
         let look = self.look(role, false);
         let font = self.open_font(&look, height * 64);
@@ -340,36 +383,89 @@ impl Env {
         out
     }
 
-    /// Where each byte of a line starts, from its left, and where the line
-    /// ends: one more than the bytes of `text`. It is where [`Env::draw_text`]
-    /// puts them, so a caret or a selection drawn from it fits the letters.
-    pub fn edges(&mut self, role: TextRole, text: &str) -> Vec<i32> {
-        let mut at = 0;
-        let mut out = Vec::with_capacity(text.len() + 1);
-        let advances = self.advances(role, text, false);
-        for x in &advances {
-            out.push(nearest64(at));
-            at += *x;
+    /// The paragraph of a text that is not plain, with the advances in `font`. It is to be put back.
+    fn resolve(&mut self, font: FontId, run: &Run<'_>) -> Box<Resolved> {
+        let mut r = self.paragraph(run);
+        if r.font != Some(font) {
+            let advances = self.advances_of(font, r.paragraph.shown());
+            r.advances.clear();
+            r.advances.extend(r.paragraph.glyphs().iter().map(|g| advances[g.from as usize..g.to as usize].iter().sum::<i32>()));
+            r.font = Some(font);
+            self.spare.0 = advances;
         }
-        out.push(nearest64(at));
-        self.spare.0 = advances;
-        out
+        r
+    }
+
+    fn paragraph(&mut self, run: &Run<'_>) -> Box<Resolved> {
+        let (text, direction) = run.paragraph();
+        if let Some(i) = self.resolved.iter().position(|r| r.is(text, direction, self.rtl)) {
+            return self.resolved.remove(i);
+        }
+        if self.resolved.len() == KEPT {
+            self.resolved.remove(0);
+        }
+        self.resolves = self.resolves.wrapping_add(1);
+        Box::new(Resolved::new(text, direction, self.rtl))
+    }
+
+    /// The text is drawn from right to left: its first letter is of a script that is, or
+    /// it was told so.
+    pub fn is_text_rtl<'a>(&mut self, text: impl Into<Run<'a>>) -> bool {
+        self.run_is_rtl(&text.into())
+    }
+
+    fn run_is_rtl(&mut self, run: &Run<'_>) -> bool {
+        if run.is_plain() {
+            return false;
+        }
+        let r = self.paragraph(run);
+        let rtl = r.paragraph.is_rtl();
+        self.resolved.push(r);
+        rtl
+    }
+
+    /// Where the characters of a line are, for a caret, a press and a
+    /// selection: where [`Env::draw_text`] puts them. `room` is the width of the area of a
+    /// [`Run::line`], for what hangs.
+    pub fn line_map<'a>(&mut self, role: TextRole, text: impl Into<Run<'a>>, room: i32) -> LineMap {
+        self.map_run(role, &text.into(), room)
+    }
+
+    fn map_run(&mut self, role: TextRole, run: &Run<'_>, room: i32) -> LineMap {
+        let font = self.font(role, false);
+        if run.is_plain() {
+            let advances = self.advances_of(font, run.as_str());
+            let map = LineMap::plain(run, &advances, room, self.rtl);
+            self.spare.0 = advances;
+            return map;
+        }
+        let mut r = self.resolve(font, run);
+        let map = r.map(run, room);
+        self.resolved.push(r);
+        map
     }
 
     /// Width of a line of text, rounded up.
-    pub fn width(&mut self, role: TextRole, text: &str) -> i32 {
-        self.width_in(role, text, false)
+    pub fn width<'a>(&mut self, role: TextRole, text: impl Into<Run<'a>>) -> i32 {
+        self.width_in(role, &text.into(), false)
     }
 
     /// Width in the fonts of the frame theme.
-    pub fn frame_width(&mut self, role: TextRole, text: &str) -> i32 {
-        self.width_in(role, text, true)
+    pub fn frame_width<'a>(&mut self, role: TextRole, text: impl Into<Run<'a>>) -> i32 {
+        self.width_in(role, &text.into(), true)
     }
 
-    fn width_in(&mut self, role: TextRole, text: &str, frame: bool) -> i32 {
-        let advances = self.advances(role, text, frame);
-        let width = width64(&advances);
-        self.spare.0 = advances;
+    fn width_in(&mut self, role: TextRole, run: &Run<'_>, frame: bool) -> i32 {
+        let font = self.font(role, frame);
+        if run.is_plain() {
+            let advances = self.advances_of(font, run.as_str());
+            let width = width64(&advances);
+            self.spare.0 = advances;
+            return width;
+        }
+        let r = self.resolve(font, run);
+        let width = up64(r.width64(r.glyphs(run)));
+        self.resolved.push(r);
         width
     }
 
@@ -410,10 +506,41 @@ impl Env {
     /// Breaks `text` in lines of at most `width` pixels, at spaces and at the
     /// line breaks it already has. A word wider than a line is broken too. The
     /// lines are byte ranges without the line break; the space where a line was
-    /// broken stays at its end, and may hang past the edge.
-    pub fn wrap(&mut self, role: TextRole, text: &str, width: i32) -> Vec<(usize, usize)> {
+    /// broken stays at its end, and may hang past the edge. Draw each with [`Run::line`].
+    pub fn wrap<'a>(&mut self, role: TextRole, text: impl Into<Run<'a>>, width: i32) -> Vec<(usize, usize)> {
+        self.wrap_run(role, &text.into(), width.saturating_mul(64))
+    }
+
+    fn wrap_run(&mut self, role: TextRole, run: &Run<'_>, width: i32) -> Vec<(usize, usize)> {
+        if run.is_plain() {
+            return self.wrap_plain(role, run.as_str(), width);
+        }
+        let (whole, direction, font) = (run.as_str(), run.paragraph().1, self.font(role, false));
+        let how = (direction, self.rtl, font, width);
+        if let Some(w) = self.wrapped.as_ref().filter(|w| w.how == how && w.text == whole) {
+            return w.lines.clone();
+        }
+        let (mut lines, mut start) = (Vec::new(), 0);
+        for text in whole.split('\n') {
+            let part = Run::from(text).direction(direction);
+            if part.is_plain() {
+                lines.extend(self.wrap_plain(role, text, width).iter().map(|l| (start + l.0, start + l.1)));
+            } else {
+                let r = self.resolve(font, &part);
+                r.wrap(width, |a, b| lines.push((start + a, start + b)));
+                self.resolved.push(r);
+            }
+            start += text.len() + 1;
+        }
+        // a text area breaks its text again at each event and at each paint
+        if whole.contains('\n') {
+            self.wrapped = Some(Box::new(Wrapped { text: whole.into(), how, lines: lines.clone() }));
+        }
+        lines
+    }
+
+    fn wrap_plain(&mut self, role: TextRole, text: &str, width: i32) -> Vec<(usize, usize)> {
         let advances = self.advances(role, text, false);
-        let width = width.saturating_mul(64);
         let mut lines = Vec::new();
         let (mut start, mut used, mut space) = (0, 0, None);
         for (i, c) in text.char_indices() {
@@ -441,57 +568,82 @@ impl Env {
     }
 
     /// Draws one line inside `r`, its capitals centred vertically, cut with an ellipsis
-    /// when it does not fit.
-    pub fn draw_text(&mut self, t: &mut dyn Target, role: TextRole, text: &str, r: Rect, align: Align, color: Rgb) {
-        self.draw_in(t, role, text, r, align, color, false);
+    /// when it does not fit. A text with letters from right to left is put in order first.
+    pub fn draw_text<'a>(&mut self, t: &mut dyn Target, role: TextRole, text: impl Into<Run<'a>>, r: Rect, align: Align, color: Rgb) {
+        self.draw_in(t, role, &text.into(), r, align, color, false);
     }
 
     /// The same, in the fonts of the frame theme.
-    pub fn draw_frame_text(&mut self, t: &mut dyn Target, role: TextRole, text: &str, r: Rect, align: Align, color: Rgb) {
-        self.draw_in(t, role, text, r, align, color, true);
+    pub fn draw_frame_text<'a>(&mut self, t: &mut dyn Target, role: TextRole, text: impl Into<Run<'a>>, r: Rect, align: Align, color: Rgb) {
+        self.draw_in(t, role, &text.into(), r, align, color, true);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_in(&mut self, t: &mut dyn Target, role: TextRole, text: &str, r: Rect, align: Align, color: Rgb, frame: bool) {
+    fn draw_in(&mut self, t: &mut dyn Target, role: TextRole, run: &Run<'_>, r: Rect, align: Align, color: Rgb, frame: bool) {
         let font = self.font(role, frame);
         let baseline = self.baseline_in(role, r, frame);
-        self.draw_font(t, font, baseline, text, r, align, color);
+        self.draw_font(t, font, baseline, run, r, align, color);
     }
 
     /// Draws a label on its way from one place and role to another, `share` of it, both at the
     /// start of their rectangles: its size goes in whole pixels, and its place with it. At the ends it is
     /// [`Env::draw_text`].
-    pub fn draw_between(&mut self, t: &mut dyn Target, from: (TextRole, Rect), to: (TextRole, Rect), share: i32, text: &str, color: Rgb) {
+    pub fn draw_between<'a>(&mut self, t: &mut dyn Target, from: (TextRole, Rect), to: (TextRole, Rect), share: i32, text: impl Into<Run<'a>>, color: Rgb) {
+        self.draw_on_its_way(t, from, to, share, &text.into(), color);
+    }
+
+    fn draw_on_its_way(&mut self, t: &mut dyn Target, from: (TextRole, Rect), to: (TextRole, Rect), share: i32, run: &Run<'_>, color: Rgb) {
         if share <= 0 || share >= ONE {
             let (role, r) = if share <= 0 { from } else { to };
-            return self.draw_text(t, role, text, r, Align::Start, color);
+            return self.draw_in(t, role, run, r, Align::Start, color, false);
         }
         let height = |env: &Env, role| env.scale.px64(env.look(role, false).size);
         let height = (between(height(self, from.0), height(self, to.0), share) + 32) >> 6;
         let baseline = between(self.baseline(from.0, from.1), self.baseline(to.0, to.1), share);
         let r = core::array::from_fn(|i| between(from.1[i], to.1[i], share));
         let font = self.font_between(if share < ONE / 2 { from.0 } else { to.0 }, height.max(1));
-        self.draw_font(t, font, baseline, text, r, Align::Start, color);
+        self.draw_font(t, font, baseline, run, r, Align::Start, color);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_font(&mut self, t: &mut dyn Target, font: FontId, baseline: i32, text: &str, r: Rect, align: Align, color: Rgb) {
+    fn draw_font(&mut self, t: &mut dyn Target, font: FontId, baseline: i32, run: &Run<'_>, r: Rect, align: Align, color: Rgb) {
         let m = self.text.metrics(font);
         let old = t.clip();
         // accents and descenders may leave a tight rectangle, and still show
         let clip = intersect(old, [r[0], r[1].min(baseline - m.ascent), r[2], r[3].max(baseline + m.descent)]);
-        if is_empty(r) || is_empty(clip) || text.is_empty() {
+        if is_empty(r) || is_empty(clip) || run.as_str().is_empty() {
             return;
         }
-        let room = r[2] - r[0];
-        let adv = self.advances_of(font, text);
-        let mut width = width64(&adv);
+        let (room, plain) = (r[2] - r[0], run.is_plain());
         let mut cut = core::mem::take(&mut self.spare.1);
         cut.clear();
+        let width = if plain { self.fit(font, run, room, &mut cut) } else { self.order(font, run, room, &mut cut) };
+        let shown = if cut.is_empty() && plain { run.as_str() } else { &cut };
+        let x = match align {
+            Align::Start | Align::Stretch => r[0],
+            Align::Centre => mid(r[0], r[2], width),
+            Align::End => r[2] - width,
+        };
+        t.set_clip(clip);
+        upright(t, [x, r[1], x + width, r[3]], |t| self.text.draw(t, font, x, baseline, Text::Utf8(shown), None, color));
+        t.set_clip(old);
+        self.spare.1 = cut;
+    }
+
+    fn dots(&mut self, font: FontId) -> i32 {
+        let mut dots = [0; "…".len()];
+        self.text.advances(font, Text::Utf8("…"), &mut dots);
+        dots.iter().sum()
+    }
+
+    /// The width of a plain run in `room`, and in `cut` what is drawn when that is not all of it.
+    fn fit(&mut self, font: FontId, run: &Run<'_>, room: i32, cut: &mut String) -> i32 {
+        let text = run.as_str();
+        let adv = self.advances_of(font, text);
+        let kept = run.kept(&adv, room);
+        let mut width = width64(&adv[..kept]);
         if width > room {
-            let mut dots = [0; "…".len()];
-            self.text.advances(font, Text::Utf8("…"), &mut dots);
-            let mut used = dots.iter().sum::<i32>();
+            let mut used = self.dots(font);
             for (i, c) in text.char_indices() {
                 if used + adv[i] > room * 64 {
                     break;
@@ -500,18 +652,37 @@ impl Env {
                 cut.push(c);
             }
             cut.push('…');
-            width = (used + 63) >> 6;
+            width = up64(used);
+        } else if kept < text.len() {
+            cut.push_str(&text[..kept]);
         }
-        let shown = if cut.is_empty() { text } else { &cut };
-        let x = match align {
-            Align::Start | Align::Stretch => r[0],
-            Align::Centre => mid(r[0], r[2], width),
-            Align::End => r[2] - width,
-        };
-        t.set_clip(clip);
-        self.text.draw(t, font, x, baseline, Text::Utf8(shown), None, color);
-        t.set_clip(old);
-        self.spare = (adv, cut);
+        self.spare.0 = adv;
+        width
+    }
+
+    /// The same for a run that is not: `out` has it in the order it is drawn, from left to right.
+    fn order(&mut self, font: FontId, run: &Run<'_>, room: i32, out: &mut String) -> i32 {
+        let mut r = self.resolve(font, run);
+        let mut glyphs = r.kept(run, room);
+        let mut width = r.width64(glyphs.clone());
+        let cut = up64(width) > room;
+        if cut {
+            let dots = self.dots(font);
+            (glyphs, width) = r.cut(glyphs, room * 64 - dots);
+            width += dots;
+        }
+        r.paragraph.line(glyphs, &mut r.line);
+        // the end of a text from right to left is at its left
+        let rtl = r.paragraph.is_rtl();
+        if cut && rtl {
+            out.push('…');
+        }
+        out.push_str(r.line.text());
+        if cut && !rtl {
+            out.push('…');
+        }
+        self.resolved.push(r);
+        up64(width)
     }
 
     /// Paints a part of the control theme, or the nearest one it has. One whose
@@ -648,7 +819,12 @@ impl Env {
     /// Draws the label of a part with its colour and emboss, shifted as much
     /// as the theme shifts the content in this state.
     #[allow(clippy::too_many_arguments)]
-    pub fn label_text(&mut self, t: &mut dyn Target, role: TextRole, part: Part, state: State, text: &str, r: Rect, align: Align) {
+    pub fn label_text<'a>(&mut self, t: &mut dyn Target, role: TextRole, part: Part, state: State, text: impl Into<Run<'a>>, r: Rect, align: Align) {
+        self.label_run(t, role, part, state, &text.into(), r, align);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn label_run(&mut self, t: &mut dyn Target, role: TextRole, part: Part, state: State, run: &Run<'_>, r: Rect, align: Align) {
         let (dx, dy) = self.label_shift(part, r, state);
         let (look, moves) = self.look_of(part, state);
         let r = [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy];
@@ -658,9 +834,9 @@ impl Env {
         }
         if let Some(light) = look.emboss {
             let d = self.scale.stroke(1);
-            self.draw_text(t, role, text, [r[0] + d, r[1] + d, r[2] + d, r[3] + d], align, rgb(light));
+            self.draw_in(t, role, run, [r[0] + d, r[1] + d, r[2] + d, r[3] + d], align, rgb(light), false);
         }
-        self.draw_text(t, role, text, r, align, rgb(look.color));
+        self.draw_in(t, role, run, r, align, rgb(look.color), false);
     }
 }
 
@@ -680,10 +856,15 @@ fn paint_part(style: &dyn Style, t: &mut dyn Target, part: Part, r: Rect, state:
 }
 
 /// 1/64 of a pixel to the nearest pixel, as the text engine places glyphs.
-const fn nearest64(v: i32) -> i32 {
+pub(crate) const fn nearest64(v: i32) -> i32 {
     (v + 32) >> 6
 }
 
+/// 1/64 of a pixel to pixels, up.
+pub(crate) const fn up64(v: i32) -> i32 {
+    (v + 63) >> 6
+}
+
 fn width64(advances: &[i32]) -> i32 {
-    (advances.iter().sum::<i32>() + 63) >> 6
+    up64(advances.iter().sum())
 }

@@ -10,14 +10,14 @@ use core::any::Any;
 use core::cell::{Cell, RefCell};
 
 use crate::corners::{Cut, Thin};
-use crate::shape::{contains, inset, intersect, is_empty};
+use crate::shape::{contains, inset, intersect, is_empty, mirrored};
 use crate::env::{INKS, LiveInk, Reach};
 use crate::env::JoinedCaption;
 use crate::motion::{Look, NodeMotion, Phase, Settled, Way, Wish, beside, join, surface_of};
-use crate::still::{Still, area_of, gather};
+use crate::still::{Cover, Still, area_of, gather};
 use uui_scene::{BLENDED, PATTERNED};
 
-use crate::{Access, AccessAction, AccessItem, AccessNode, AccessText, Action, Align, Animation, Button, Cursor, Env, Event, Extent, InkStep, Key, Mods, Motion, ONE, Part, Rect, Role, Offset, Scale, Scaled, Size, State, Style, Target, TextRole, Token, UiEvent, Value, mid};
+use crate::{Access, AccessAction, AccessItem, AccessNode, AccessText, Action, Align, Animation, Button, Cursor, Direction, Env, Event, Extent, InkStep, Key, Mirror, Mods, Motion, ONE, Part, Rect, Role, Run, Offset, Scale, Scaled, Size, State, Style, Target, TextRole, Token, UiEvent, Value, mid};
 
 /// Identifies a node; a removed node's id never becomes valid again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -124,6 +124,25 @@ pub trait Widget: Any {
     /// comes, leaves, presses or releases, and when it emits an [`Action`].
     fn repaints_items(&self) -> bool {
         false
+    }
+
+    /// What of it was last painted, in one number for [`Widget::changed`]. The tree asks before the app changes the
+    /// component, because the app may put another in its place.
+    fn painted(&self) -> Option<i32> {
+        None
+    }
+
+    /// What to paint in its rectangle `r` after a change by [`Ui::get_mut`]: from `painted` to how it is. `None` is all of it.
+    fn changed(&self, env: &Env, r: Rect, painted: i32) -> Option<Rect> {
+        let _ = (env, r, painted);
+        None
+    }
+
+    /// The part of `r` that shows the pointer, a press and what an [`Action`] tells, with what the
+    /// theme may paint around it. The rest changes only with the focus.
+    fn state_rect(&self, env: &Env, r: Rect) -> Rect {
+        let _ = env;
+        r
     }
 
     /// Children are cut at its rectangle.
@@ -394,7 +413,8 @@ impl Pass<'_> {
     }
 }
 
-/// Where a layer goes.
+/// Where a layer goes. Left and right are those of a window from left to right: in one from
+/// right to left everything here is turned over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
     /// Below the rectangle, aligned to its left; above it when there is no
@@ -413,8 +433,20 @@ pub enum Anchor {
     Bottom,
     /// The left edge, whole height (navigation drawer).
     LeftEdge,
-    /// At a point (context menu).
+    /// At a point (context menu): the pixel in its corner.
     At(i32, i32),
+}
+
+impl Anchor {
+    /// The same in a window of this width that reads the other way.
+    fn turned(self, width: i32) -> Anchor {
+        match self {
+            Anchor::Below { r, match_width } => Anchor::Below { r: mirrored(r, width), match_width },
+            Anchor::Beside(r) => Anchor::Beside(mirrored(r, width)),
+            Anchor::At(x, y) => Anchor::At(width - 1 - x, y),
+            Anchor::Centre | Anchor::Bottom | Anchor::LeftEdge => self,
+        }
+    }
 }
 
 /// How a layer behaves.
@@ -511,6 +543,8 @@ struct OpenLayer {
     pending_focus: bool,
     /// While it opens.
     way: Option<Way>,
+    /// What of it is opaque, in this rectangle ([`Cover`]); `None` until it is asked.
+    cover: Option<(Rect, Rect)>,
 }
 
 enum Request {
@@ -529,6 +563,10 @@ enum Request {
 }
 
 /// The tree and its state.
+///
+/// Inside it, x grows from the side the window reads from, for the layout and for every component.
+/// Its public functions take and give what is on the screen, x to the right: each turns that over
+/// when the window goes from right to left, and nothing in here calls one that does.
 pub struct Ui {
     /// Themes and text.
     pub env: Env,
@@ -538,10 +576,16 @@ pub struct Ui {
     layers: Vec<OpenLayer>,
     leaving: Vec<Leaving>,
     size: Extent,
-    /// Where layers may go, when that is not the window.
+    /// Where layers may go, when that is not the window; and as the host said it.
     room: Option<Rect>,
+    given_room: Option<Rect>,
+    /// What the app says of the direction, and what the host does.
+    direction: Direction,
+    host_rtl: bool,
     /// What is being painted: the window, or one popup.
     surface: Rect,
+    /// [`Env::spill`] during a paint.
+    margin: i32,
     dirty_layout: bool,
     /// Number of layouts done, not 0 while one runs.
     run: u32,
@@ -551,11 +595,16 @@ pub struct Ui {
     moving: Vec<NodeId>,
     /// Lists used again, so that a paint or an event asks no memory.
     changes: Vec<Change>,
+    /// Nodes that will tell what of them changed, and what they had painted ([`Widget::changed`]).
+    touched: Vec<(NodeId, i32)>,
     spare: Vec<Vec<Rect>>,
     spare_layers: Cell<Vec<(NodeId, Layer, Option<Way>)>>,
     /// What changed since the last paint, in few rectangles, once the pixels of `shifts`
     /// are in their new places.
     damage: Vec<Rect>,
+    /// The lowest place where something is to be painted, 0 for the root and then the layers: since the last
+    /// frame, and in this one.
+    lowest: (usize, usize),
     shifts: Vec<Shift>,
     /// The component that told that its rows scrolled ([`ScrollBar::scrolled`]).
     scrolled: Option<NodeId>,
@@ -564,6 +613,9 @@ pub struct Ui {
     hot: Option<NodeId>,
     captured: Option<NodeId>,
     pointer: (i32, i32),
+    /// It stands still on the screen and has another place in the tree: what is under it
+    /// is to be told, though nothing there moved.
+    pointer_turned: bool,
     /// The component that the wheel scrolled last, and whether it glides: where it comes to rest
     /// something else is under the pointer.
     glided: Option<(NodeId, bool)>,
@@ -592,22 +644,28 @@ impl Ui {
             leaving: Vec::new(),
             size: (0, 0),
             room: None,
+            given_room: None,
+            direction: Direction::Auto,
+            host_rtl: false,
             surface: [0; 4],
+            margin: 0,
             dirty_layout: true,
             run: 0,
             waiting: Vec::new(),
             moving: Vec::new(),
             changes: Vec::new(),
+            touched: Vec::new(),
             spare: Vec::new(),
             spare_layers: Cell::default(),
             damage: Vec::new(),
+            lowest: (0, 0),
             shifts: Vec::new(),
             scrolled: None,
             focus: None,
             show_focus: false,
             hot: None,
             captured: None,
-            pointer: (AWAY, AWAY), glided: None,
+            pointer: (AWAY, AWAY), pointer_turned: false, glided: None,
             tip: None,
             tip_shown: None,
             tip_gone: None,
@@ -798,7 +856,10 @@ impl Ui {
         {
             n.motion.set(Some(m));
         }
-        self.damage_whole(id);
+        match self.node(id).and_then(|n| n.widget.as_ref()?.painted()) {
+            Some(painted) => self.touched.push((id, painted)),
+            None => self.damage_whole(id),
+        }
         // what goes out of it may take something from it, or may be cut now
         if let Some((rect, bound)) = self.node(id).map(|n| (n.place.rect.get(), n.place.bound.get()))
             && bound != rect
@@ -809,8 +870,12 @@ impl Ui {
         widget.downcast_mut()
     }
 
-    /// Rectangle of a node after the last layout.
+    /// Rectangle of a node after the last layout, on the screen.
     pub fn rect(&self, id: NodeId) -> Rect {
+        self.turned(self.rect_of(id))
+    }
+
+    fn rect_of(&self, id: NodeId) -> Rect {
         self.node(id).map_or([0; 4], |n| n.place.rect.get())
     }
 
@@ -862,6 +927,75 @@ impl Ui {
             self.env.set_scale(scale);
             self.forget_reach();
             self.relayout();
+        }
+    }
+
+    // ----- direction -----
+
+    /// Which way the window goes: `Auto`, as the host says, or always one. From right to left all of it is turned over,
+    /// left for right, but for text, images and what the themes keep as it is. Light layers close.
+    pub fn set_direction(&mut self, direction: Direction) {
+        self.direction = direction;
+        self.turn();
+    }
+
+    /// The host tells that the program, or the page, says it goes from right to left. It is
+    /// not the language of the system: a program that was not translated stays as it is.
+    pub fn set_host_direction(&mut self, rtl: bool) {
+        self.host_rtl = rtl;
+        self.turn();
+    }
+
+    /// The window goes from right to left now.
+    pub fn is_rtl(&self) -> bool {
+        self.env.rtl
+    }
+
+    fn turn(&mut self) {
+        let rtl = match self.direction {
+            Direction::Auto => self.host_rtl,
+            Direction::Ltr => false,
+            Direction::Rtl => true,
+        };
+        if self.env.rtl != rtl {
+            self.dismiss_light();
+            self.forget_motion();
+            // it stays where it is on the screen
+            if self.pointer != (AWAY, AWAY) {
+                self.pointer.0 = self.size.0 - 1 - self.pointer.0;
+                self.pointer_turned = true;
+            }
+            self.env.rtl = rtl;
+            self.room = self.given_room.map(|r| self.turned(r));
+            self.forget_reach();
+            self.relayout();
+        }
+    }
+
+    /// A rectangle from the tree to the screen, or back. That of what is hidden is the same.
+    fn turned(&self, r: Rect) -> Rect {
+        if self.env.rtl && r != [0; 4] { mirrored(r, self.size.0) } else { r }
+    }
+
+    /// The same for a pixel.
+    fn turned_x(&self, x: i32) -> i32 {
+        if self.env.rtl { self.size.0 - 1 - x } else { x }
+    }
+
+    fn turn_damage(&self, damage: &mut [Rect]) {
+        if self.env.rtl {
+            damage.iter_mut().for_each(|r| *r = mirrored(*r, self.size.0));
+        }
+    }
+
+    /// Runs `paint` on the target of the host, turned over when the window is.
+    fn on_target(&mut self, t: &mut dyn Target, paint: impl FnOnce(&mut Ui, &mut dyn Target)) {
+        self.margin = self.env.spill();
+        if self.env.rtl {
+            let sum = self.size.0;
+            paint(self, &mut Mirror { target: t, sum });
+        } else {
+            paint(self, t);
         }
     }
 
@@ -981,13 +1115,16 @@ impl Ui {
                 self.env.moving.get_mut().swap_remove(at);
                 continue;
             };
-            let r = self.rect(id);
+            let r = self.rect_of(id);
             let mut areas = self.spare.pop().unwrap_or_default();
             let all = m.step(&self.env, (r[0], r[1]), |r| areas.push(r));
             let goes_on = m.moves();
             m.listed = goes_on;
             self.nodes[id.index as usize].motion.set(Some(m));
             let room = self.room_of(id);
+            if !areas.is_empty() {
+                self.note_change(id);
+            }
             areas.drain(..).for_each(|r| self.damage_rect(intersect(r, room)));
             self.give_back(areas);
             if all {
@@ -1002,14 +1139,14 @@ impl Ui {
         for i in 0..self.layers.len() {
             let l = &self.layers[i];
             let Some(way) = l.way else { continue };
-            let next = self.step_way(way, self.rect(l.root), l.how.anchor, l.how.modal, self.floats(i));
+            let next = self.step_way(way, self.rect_of(l.root), l.how.anchor, l.how.modal, self.floats(i));
             self.layers[i].way = next;
         }
         let mut i = 0;
         while i < self.leaving.len() {
             let l = &self.leaving[i];
             let float = self.room.is_some() && !l.how.modal;
-            if let Some(way) = self.step_way(l.way, self.rect(l.root), l.how.anchor, l.how.modal, float) {
+            if let Some(way) = self.step_way(l.way, self.rect_of(l.root), l.how.anchor, l.how.modal, float) {
                 self.leaving[i].way = way;
                 i += 1;
             } else {
@@ -1098,7 +1235,7 @@ impl Ui {
         let Some(n) = self.node(id) else { return };
         n.place.first.set(0);
         if let Some(mut m) = n.motion.take() {
-            let (r, mut areas) = (self.rect(id), self.spare.pop().unwrap_or_default());
+            let (r, mut areas) = (self.rect_of(id), self.spare.pop().unwrap_or_default());
             m.forget_parts(&self.env, (r[0], r[1]), |r| areas.push(r));
             self.nodes[id.index as usize].motion.set(Some(m));
             areas.drain(..).for_each(|r| self.damage_seen(id, r));
@@ -1123,10 +1260,12 @@ impl Ui {
     fn damage_all(&mut self) {
         self.damage.clear();
         self.shifts.clear();
+        self.lowest.0 = 0;
+        self.layers.iter_mut().for_each(|l| l.cover = None);
         self.damage.push(self.window());
         for i in 0..self.layers.len() {
             if self.floats(i) {
-                self.damage_rect(self.popup_rect(self.rect(self.layers[i].root)));
+                self.damage_rect(self.popup_rect(self.rect_of(self.layers[i].root)));
             }
         }
         for i in 0..self.leaving.len() {
@@ -1237,6 +1376,7 @@ impl Ui {
             return None;
         }
         let mut still = Still::new(area, by, self.env.scale(), [(); 2].map(|()| self.spare.pop().unwrap_or_default()));
+        still.mirrored = self.env.rtl;
         self.env.probing.set(true);
         let (mut inherited, mut above, mut fades) = (State::NONE, Inherited::default(), false);
         for i in 0..path.len() {
@@ -1289,7 +1429,7 @@ impl Ui {
     }
 
     /// Paints a node without what is in it, on what notes where things stand.
-    fn probe(&mut self, id: NodeId, state: State, inherited: Inherited, over: bool, still: &mut Still) {
+    fn probe(&mut self, id: NodeId, state: State, inherited: Inherited, over: bool, still: &mut dyn Target) {
         let n = &self.nodes[id.index as usize];
         let (rect, clip) = (n.place.rect.get(), still.clip());
         let Some(widget) = n.widget.as_ref().filter(|w| w.paints()) else { return };
@@ -1374,7 +1514,7 @@ impl Ui {
 
     /// Marks a node and what it may paint around itself.
     fn damage_node(&mut self, id: NodeId) {
-        let r = self.rect(id);
+        let r = self.rect_of(id);
         if !is_empty(r) {
             let r = inset(r, -self.reach(id).out);
             self.damage_seen(id, r);
@@ -1401,8 +1541,8 @@ impl Ui {
         }
         for i in 0..self.children(id).len() {
             let child = self.children(id)[i];
-            let r = inset(self.rect(child), -self.reach(child).out);
-            if !is_empty(self.rect(child)) && intersect(r, done) != r {
+            let r = inset(self.rect_of(child), -self.reach(child).out);
+            if !is_empty(self.rect_of(child)) && intersect(r, done) != r {
                 self.damage_seen(child, r);
             }
             self.damage_below(child, done);
@@ -1417,10 +1557,25 @@ impl Ui {
         }
     }
 
+    /// Something of a node changed: it is painted also where a layer covers it, to know how it is.
+    fn note_change(&mut self, id: NodeId) {
+        if self.lowest.0 > 0 {
+            self.lowest.0 = self.lowest.0.min(self.layer_of(id).map_or(0, |l| l + 1));
+        }
+    }
+
     /// Marks what shows of a rectangle that a node paints in.
     fn damage_seen(&mut self, id: NodeId, r: Rect) {
         let window = intersect(r, self.everywhere());
-        if !is_empty(window) && !self.damage.iter().any(|d| intersect(*d, window) == window) {
+        if is_empty(window) {
+            return;
+        }
+        self.note_change(id);
+        // its surface may be another one now
+        if let Some(l) = self.layers.iter_mut().find(|l| l.root == id && l.cover.is_some_and(|c| intersect(c.1, r) == c.1)) {
+            l.cover = None;
+        }
+        if !self.damage.iter().any(|d| intersect(*d, window) == window) {
             self.damage_rect(self.seen_of(id, r));
         }
     }
@@ -1447,7 +1602,7 @@ impl Ui {
         // a new state paints farther than was asked for: the rest comes next,
         // from as far as it can be, since this paint was cut
         if farther {
-            self.damage_seen(id, inset(self.rect(id), -self.env.spill()));
+            self.damage_seen(id, inset(self.rect_of(id), -self.env.spill()));
         }
     }
 
@@ -1458,8 +1613,16 @@ impl Ui {
     /// After a change of the pointer or an action: a widget that repaints its
     /// items has already asked for what it needs.
     fn damage_change(&mut self, id: NodeId) {
-        if !self.node(id).and_then(|n| n.widget.as_ref()).is_some_and(|w| w.repaints_items()) {
+        let Some((n, w)) = self.node(id).and_then(|n| Some((n, n.widget.as_ref()?))) else { return };
+        if w.repaints_items() {
+            return;
+        }
+        let r = n.place.rect.get();
+        let part = w.state_rect(&self.env, r);
+        if part == r || is_empty(r) {
             self.damage_node(id);
+        } else {
+            self.damage_seen(id, inset(part, -self.reach(id).item));
         }
     }
 
@@ -1496,7 +1659,9 @@ impl Ui {
     pub fn take_damage(&mut self) -> Vec<Rect> {
         self.gather_damage();
         self.drop_shifts();
-        core::mem::take(&mut self.damage)
+        let mut damage = core::mem::take(&mut self.damage);
+        self.turn_damage(&mut damage);
+        damage
     }
 
     /// The same in a list of the host, whose memory is used again at every
@@ -1506,6 +1671,7 @@ impl Ui {
         self.drop_shifts();
         out.clear();
         out.append(&mut self.damage);
+        self.turn_damage(out);
     }
 
     /// The same for a host that can move pixels on the screen: what scrolled is moved, and only
@@ -1556,6 +1722,10 @@ impl Ui {
         }
         damage.clear();
         damage.append(&mut self.damage);
+        self.turn_damage(damage);
+        if self.env.rtl {
+            slides.iter_mut().for_each(|s| (s.area, s.dx) = (mirrored(s.area, self.size.0), -s.dx));
+        }
     }
 
     /// Nobody moves the pixels: they are painted.
@@ -1573,12 +1743,13 @@ impl Ui {
                 let id = self.moving[i];
                 if self.moves(id) {
                     let out = self.nodes[id.index as usize].reach.map_or(self.env.spill(), |r| r.out);
-                    self.damage_seen(id, inset(self.rect(id), -out));
+                    self.damage_seen(id, inset(self.rect_of(id), -out));
                 }
             }
         }
         self.move_ink();
         self.step_motion();
+        self.lowest = (usize::MAX, self.lowest.0);
     }
 
     /// A node that is painted again at every tick: not one that is scrolled away or outside the window, which would only keep the host awake.
@@ -1645,6 +1816,7 @@ impl Ui {
                     self.end_ink(at);
                     continue;
                 }
+                self.note_change(id);
                 self.damage_rect(r);
             }
             at += 1;
@@ -1653,7 +1825,7 @@ impl Ui {
 
     /// Where a node can be seen to paint. A part of it may be larger: the row of a table is as wide as all its columns.
     fn room_of(&self, id: NodeId) -> Rect {
-        self.seen_of(id, inset(self.rect(id), -self.reach(id).out))
+        self.seen_of(id, inset(self.rect_of(id), -self.reach(id).out))
     }
 
     /// After a layout: a press shown in what moved away, or shows no more, ends,
@@ -1709,13 +1881,21 @@ impl Ui {
 
     /// Opens a layer above the screen; what happens in it is told to `owner`
     /// ([`Event::Layer`]), or comes out as events when there is none.
+    ///
+    /// Its anchor is on the screen, as [`Ui::rect`] tells it; [`EventCx::open`] takes one as the
+    /// component sees it.
     pub fn open_layer(&mut self, widget: Box<dyn Widget>, how: Layer, owner: Option<NodeId>) -> NodeId {
+        let how = if self.env.rtl { Layer { anchor: how.anchor.turned(self.size.0), ..how } } else { how };
+        self.open(widget, how, owner)
+    }
+
+    fn open(&mut self, widget: Box<dyn Widget>, how: Layer, owner: Option<NodeId>) -> NodeId {
         self.cancel();
         let part = widget.surface().unwrap_or_else(|| surface_of(how.anchor, how.modal));
         let root = self.insert(None, widget);
         let previous_focus = self.focus;
         let way = self.passes(Way::new(part, true, [0; 4]));
-        self.layers.push(OpenLayer { root, owner, how, previous_focus, pending_focus: how.takes_focus, way });
+        self.layers.push(OpenLayer { root, owner, how, previous_focus, pending_focus: how.takes_focus, way, cover: None });
         if how.takes_focus {
             // what is behind hears no more keys, even with nothing to focus here
             self.focus_on(None);
@@ -1734,6 +1914,7 @@ impl Ui {
     pub fn close_layer(&mut self, root: NodeId) {
         let Some(at) = self.layers.iter().position(|l| l.root == root) else { return };
         let layer = self.layers.remove(at);
+        self.lowest.0 = 0;
         if layer.how.modal {
             self.damage_all();
         } else {
@@ -1812,9 +1993,10 @@ impl Ui {
     /// }
     /// ```
     pub fn set_layer_room(&mut self, room: Option<Rect>) {
-        if self.room != room {
+        if self.given_room != room {
             let other = self.room.is_some() != room.is_some();
-            self.room = room;
+            self.given_room = room;
+            self.room = room.map(|r| self.turned(r));
             if other {
                 // the layers go from one surface to another
                 self.damage_all();
@@ -1844,16 +2026,18 @@ impl Ui {
                 // before its first frame it is as it starts
                 let look = way.map(|w| Way { start: w.start.or(Some(self.env.clock)), ..w }.look(&self.env, body, anchor));
                 let (light, takes_focus) = how.filter(|_| !leaving).map_or((false, false), |h| (h.light, h.takes_focus));
-                all.push(PopupLayer { root, rect, body, light, takes_focus, leaving, opacity: look.map_or(255, |l| l.opacity), offset: look.map_or((0, 0), |l| l.offset) });
+                let (dx, dy) = look.map_or((0, 0), |l| l.offset);
+                let offset = (if self.env.rtl { -dx } else { dx }, dy);
+                all.push(PopupLayer { root, rect: self.turned(rect), body: self.turned(body), light, takes_focus, leaving, opacity: look.map_or(255, |l| l.opacity), offset });
             }
         };
         for i in 0..=self.layers.len() {
             for l in self.leaving.iter().filter(|l| self.goes_after(l, i) && self.room.is_some() && !l.how.modal) {
-                add(Some(l.name), self.rect(l.root), Some(l.how), l.how.anchor, Some(l.way), true);
+                add(Some(l.name), self.rect_of(l.root), Some(l.how), l.how.anchor, Some(l.way), true);
             }
             if i < self.layers.len() && self.floats(i) {
                 let l = &self.layers[i];
-                add(Some(l.root), self.rect(l.root), Some(l.how), l.how.anchor, l.way, false);
+                add(Some(l.root), self.rect_of(l.root), Some(l.how), l.how.anchor, l.way, false);
             }
         }
         if self.room.is_some()
@@ -1881,8 +2065,14 @@ impl Ui {
         if self.size != (width, height) {
             self.dismiss_light();
             self.forget_motion();
+            if self.env.rtl && self.pointer != (AWAY, AWAY) {
+                // it stays where it is on the screen
+                self.pointer_turned |= width != self.size.0;
+                self.pointer.0 += width - self.size.0;
+            }
             self.size = (width, height);
             self.env.window = self.size;
+            self.room = self.given_room.map(|r| self.turned(r));
             self.relayout();
         }
     }
@@ -1918,7 +2108,7 @@ impl Ui {
         // 0 is of the nodes never placed
         self.run = self.run.wrapping_add(1).max(1);
         for i in 0..self.inks.len() {
-            self.inks[i].1.place = self.rect(self.inks[i].0);
+            self.inks[i].1.place = self.rect_of(self.inks[i].0);
         }
         let (window, spill) = (self.window(), self.env.spill());
         let changes = RefCell::new(core::mem::take(&mut self.changes));
@@ -2021,15 +2211,15 @@ impl Ui {
         if p.place.noted.get() == self.run || !p.widget.as_ref().is_some_and(|w| w.scrolls()) {
             return false;
         }
-        let seen = p.children.iter().filter(|c| !is_empty(self.rect(**c))).count();
-        seen == changes.iter().filter(|c| c.by == changes[at].by && parent(c.id) == Some(id) && !is_empty(self.rect(c.id))).count()
+        let seen = p.children.iter().filter(|c| !is_empty(self.rect_of(**c))).count();
+        seen == changes.iter().filter(|c| c.by == changes[at].by && parent(c.id) == Some(id) && !is_empty(self.rect_of(c.id))).count()
     }
 
     /// The host is to move the pixels of all the children of a component that scrolls. False when
     /// they are to be painted.
     fn slide_children(&mut self, id: NodeId, by: (i32, i32)) -> bool {
-        let view = self.rect(id);
-        let Some(r) = self.children(id).iter().map(|c| self.rect(*c)).filter(|r| !is_empty(*r)).reduce(join) else { return false };
+        let view = self.rect_of(id);
+        let Some(r) = self.children(id).iter().map(|c| self.rect_of(*c)).filter(|r| !is_empty(*r)).reduce(join) else { return false };
         // they go along one side, and what is after them there stays: the bar
         let area = match by {
             (0, _) => [view[0], view[1], r[2], view[3]],
@@ -2069,8 +2259,14 @@ impl Ui {
 
     /// Lays out if something changed.
     pub fn layout(&mut self) {
+        while let Some((id, painted)) = self.touched.pop() {
+            match self.node(id).and_then(|n| n.widget.as_ref()?.changed(&self.env, n.place.rect.get(), painted)) {
+                Some(r) => self.damage_seen(id, r),
+                None => self.damage_whole(id),
+            }
+        }
         if self.dirty_layout {
-            let at = |ui: &Ui| (ui.hot, ui.hot.map(|id| ui.rect(id)));
+            let at = |ui: &Ui| (ui.hot, ui.hot.map(|id| ui.rect_of(id)));
             let was = at(self);
             self.run_layout();
             // what is under a pointer that stands still may be another thing
@@ -2079,8 +2275,8 @@ impl Ui {
             if self.hot_for(over) != self.hot {
                 self.hover(over);
             }
-            // it is in another place, or what is in it is
-            if at(self) != was || self.hot.and_then(|id| self.node(id)).is_some_and(|n| n.place.around.get() == self.run) {
+            // it is in another place, or what is in it is, or the pointer is
+            if core::mem::take(&mut self.pointer_turned) || at(self) != was || self.hot.and_then(|id| self.node(id)).is_some_and(|n| n.place.around.get() == self.run) {
                 self.tell_pointer(over, layer);
             }
         }
@@ -2110,12 +2306,14 @@ impl Ui {
     pub fn paint(&mut self, t: &mut dyn Target) {
         self.layout();
         self.drop_shifts();
-        // what a part painted before this one found out stays to be painted
-        let clip = t.clip();
-        self.damage.retain(|d| intersect(*d, clip) != *d);
-        self.surface = self.everywhere();
-        self.paint_layers(t, Which::All);
-        self.paint_tips(t);
+        self.on_target(t, |ui, t| {
+            // what a part painted before this one found out stays to be painted
+            let clip = t.clip();
+            ui.damage.retain(|d| intersect(*d, clip) != *d);
+            ui.surface = ui.everywhere();
+            ui.paint_layers(t, Which::All);
+            ui.paint_tips(t);
+        });
     }
 
     /// Paints only what is in the window: the screen and the modal layers. The
@@ -2126,10 +2324,12 @@ impl Ui {
         self.layout();
         self.drop_shifts();
         self.surface = self.window();
-        self.paint_layers(t, Which::Window);
-        if self.room.is_none() {
-            self.paint_tips(t);
-        }
+        self.on_target(t, |ui, t| {
+            ui.paint_layers(t, Which::Window);
+            if ui.room.is_none() {
+                ui.paint_tips(t);
+            }
+        });
     }
 
     /// Paints one of [`Ui::popups`], in window coordinates: with
@@ -2140,6 +2340,10 @@ impl Ui {
     /// [`PopupLayer::offset`].
     pub fn paint_popup(&mut self, root: Option<NodeId>, t: &mut dyn Target) {
         self.layout();
+        self.on_target(t, |ui, t| ui.paint_one(root, t));
+    }
+
+    fn paint_one(&mut self, root: Option<NodeId>, t: &mut dyn Target) {
         let Some(root) = root else {
             let gone = self.tip_shown.is_none();
             let Some(tip) = self.tip_shown.take().or_else(|| self.tip_gone.take()) else { return };
@@ -2151,8 +2355,8 @@ impl Ui {
         };
         let open = self.layers.iter().find(|l| l.root == root).map(|l| (l.root, l.how, l.way));
         let Some((id, how, way)) = open.or_else(|| self.leaving.iter().find(|l| l.name == root).map(|l| (l.root, l.how, Some(l.way)))) else { return };
-        self.surface = self.popup_rect(self.rect(id));
-        let look = self.look(way, self.rect(id), how.anchor).map(as_popup);
+        self.surface = self.popup_rect(self.rect_of(id));
+        let look = self.look(way, self.rect_of(id), how.anchor).map(as_popup);
         self.paint_layer(&mut Scaled::new(t, self.env.scale()), id, Layer { modal: false, ..how }, look);
     }
 
@@ -2163,20 +2367,62 @@ impl Ui {
     /// Paints the screen and the layers.
     fn paint_layers(&mut self, t: &mut dyn Target, which: Which) {
         let t = &mut Scaled::new(t, self.env.scale());
-        let whole = t.clip();
-        self.paint_node(t, self.root, State::NONE, Inherited::default());
-        t.set_clip(whole);
         let floats = |modal: bool| which == Which::Window && self.room.is_some() && !modal;
         let mut order = self.spare_layers.take();
+        order.push((self.root, Layer { anchor: Anchor::Centre, modal: false, light: false, takes_focus: false }, None));
         for i in 0..=self.layers.len() {
             order.extend(self.leaving.iter().filter(|l| self.goes_after(l, i) && !floats(l.how.modal)).map(|l| (l.root, l.how, Some(l.way))));
             order.extend(self.layers.get(i).filter(|l| !floats(l.how.modal)).map(|l| (l.root, l.how, l.way)));
         }
-        for (root, how, way) in order.drain(..) {
-            let look = self.look(way, self.rect(root), how.anchor);
-            self.paint_layer(t, root, how, look);
+        let first = self.first_seen(t.clip(), &order);
+        for (i, (root, how, way)) in order.drain(..).enumerate().skip(first) {
+            let look = self.look(way, self.rect_of(root), how.anchor);
+            // what it dims is covered too
+            self.paint_layer(t, root, Layer { modal: how.modal && i > first, ..how }, look);
         }
         self.spare_layers.set(order);
+    }
+
+    /// The place in `order` of the layer that covers all of `whole` with something opaque, when nothing changed below it: what is
+    /// there needs no paint. 0, the root, when there is none.
+    fn first_seen(&mut self, whole: Rect, order: &[(NodeId, Layer, Option<Way>)]) -> usize {
+        let inside = |r: Rect| intersect(r, whole) == whole;
+        for (i, (root, _, way)) in order.iter().enumerate().skip(1).rev() {
+            let r = self.rect_of(*root);
+            if way.is_none()
+                && inside(r)
+                && let Some(at) = self.layers.iter().position(|l| l.root == *root)
+                && self.lowest.0.min(self.lowest.1) > at
+                // one that comes or goes changes with the clock
+                && order[..i].iter().all(|l| l.2.is_none())
+                && inside(self.cover_of(at, r))
+            {
+                return i;
+            }
+        }
+        0
+    }
+
+    /// What a layer covers with something opaque, in its place `all`.
+    fn cover_of(&mut self, at: usize, all: Rect) -> Rect {
+        if let Some(c) = self.layers[at].cover.filter(|c| c.0 == all) {
+            return c.1;
+        }
+        let (mut cover, root) = (Cover::new(all, self.env.scale()), self.layers[at].root);
+        self.env.probing.set(true);
+        self.probe(root, self.state_of(root, State::NONE), Inherited::default(), false, &mut cover);
+        self.env.probing.set(false);
+        self.layers[at].cover = Some((all, cover.covered));
+        cover.covered
+    }
+
+    /// The part of one of [`Ui::popups`] that is opaque, in window coordinates: a surface that keeps the opacity of
+    /// each pixel needs to find it out only around that. Empty when it is not known, as while the popup opens or closes.
+    pub fn popup_cover(&mut self, root: Option<NodeId>) -> Rect {
+        self.layout();
+        let Some(at) = self.layers.iter().position(|l| Some(l.root) == root && l.way.is_none()) else { return [0; 4] };
+        let r = self.cover_of(at, self.rect_of(self.layers[at].root));
+        self.turned(r)
     }
 
     /// Paints one layer, on its way when there is a `look`.
@@ -2195,7 +2441,7 @@ impl Ui {
             self.paint_node(t, root, State::NONE, Inherited::default());
             return t.set_clip(whole);
         };
-        let r = self.rect(root);
+        let r = self.rect_of(root);
         let (spill, bound) = (self.env.spill(), self.node(root).map_or(r, |n| n.place.bound.get()));
         let t = &mut Offset { target: t, x: -look.offset.0, y: -look.offset.1 };
         in_group(t, inset(bound, -spill), look.opacity, &mut |t| {
@@ -2238,12 +2484,9 @@ impl Ui {
     fn paint_node(&mut self, t: &mut dyn Target, id: NodeId, inherited: State, above: Inherited) {
         let Some(node) = self.nodes.get(id.index as usize) else { return };
         let (rect, outer) = (node.place.rect.get(), t.clip());
-        if !node.visible || is_empty(rect) || is_empty(intersect(outer, inset(node.place.bound.get(), -self.env.spill()))) {
-            return;
-        }
-        let Some(widget) = node.widget.as_ref() else { return };
-        let mine = !is_empty(intersect(outer, inset(rect, -self.reach(id).out)));
-        if !mine && widget.clips() {
+        let Some(widget) = node.widget.as_ref().filter(|_| self.is_near(id, outer)) else { return };
+        let mine = widget.paints() && !is_empty(intersect(outer, inset(rect, -self.reach(id).out)));
+        if !mine && widget.clips() && is_empty(intersect(outer, rect)) {
             return;
         }
         let state = self.state_of(id, inherited);
@@ -2251,11 +2494,11 @@ impl Ui {
         let mut child_rects = Vec::new();
         if mine {
             child_rects = self.spare.pop().unwrap_or_default();
-            child_rects.extend(node.children.iter().map(|c| self.rect(*c)));
+            child_rects.extend(node.children.iter().map(|c| self.rect_of(*c)));
         }
         let focused = self.focus == Some(id);
         let all = self.surface;
-        let around = intersect(inset(rect, -self.env.spill()), all);
+        let around = intersect(inset(rect, -self.margin), all);
         let whole = intersect(around, outer) == around;
         if mine {
             let node = &self.nodes[id.index as usize];
@@ -2304,6 +2547,9 @@ impl Ui {
             let below = self.nodes[id.index as usize].widget.as_ref().map_or(above, |w| w.inherit(&self.env, state, above));
             for i in 0..self.nodes[id.index as usize].children.len() {
                 let child = self.nodes[id.index as usize].children[i];
+                if !self.is_near(child, t.clip()) {
+                    continue;
+                }
                 let nested = self.nodes[id.index as usize].widget.as_ref().is_some_and(|w| w.card_under(&self.env, rect, child));
                 self.paint_node(t, child, state.only(State::DISABLED.with(State::NESTED)).when(nested, State::NESTED), below);
             }
@@ -2326,6 +2572,12 @@ impl Ui {
             self.know(id, outer);
         }
         self.give_back(child_rects);
+    }
+
+    /// Something of a node, or of what is in it, may be painted in a clip.
+    fn is_near(&self, id: NodeId, clip: Rect) -> bool {
+        let Some(n) = self.nodes.get(id.index as usize) else { return false };
+        n.visible && !is_empty(n.place.rect.get()) && !is_empty(intersect(clip, inset(n.place.bound.get(), -self.margin)))
     }
 
     /// Of the state of a node, what the tree knows.
@@ -2439,7 +2691,7 @@ impl Ui {
             let gone = m.glided(&self.env);
             self.nodes[id.index as usize].motion.set(Some(m));
             for (area, rows, by) in gone.into_iter().flatten() {
-                let r = self.rect(id);
+                let r = self.rect_of(id);
                 self.rows_scrolled(id, moved(area, (r[0], r[1])), moved(rows, (r[0], r[1])), by, false);
             }
         }
@@ -2451,7 +2703,7 @@ impl Ui {
             });
             self.glided = (glides || !was).then_some((id, glides || was));
             if was && !glides && self.captured.is_none() {
-                self.pointer_move(self.pointer.0, self.pointer.1);
+                self.point(self.pointer.0, self.pointer.1);
             }
         }
         if let Some((_, since)) = self.tip
@@ -2557,20 +2809,21 @@ impl Ui {
         None
     }
 
-    /// Sends an event to one node, without going up to its parents.
+    /// Sends an event to one node, without going up to its parents. The event is as a
+    /// component gets it: nothing in it is turned over.
     pub fn send(&mut self, id: NodeId, event: Event) -> bool {
         self.with_widget(id, |widget, cx| widget.event(cx, event)).unwrap_or(false)
     }
 
     fn with_widget<R>(&mut self, id: NodeId, f: impl FnOnce(&mut dyn Widget, &mut EventCx<'_>) -> R) -> Option<R> {
-        let (rect, size, reach) = (self.rect(id), self.size, self.reach(id));
+        let (rect, size, reach) = (self.rect_of(id), self.size, self.reach(id));
         let mut widget = self.node_mut(id).and_then(|n| n.widget.take())?;
         let (mut out, mut requests, mut relayout, mut only) = (Vec::new(), Vec::new(), false, false);
         let (mut arrange, mut scrolled) = (false, Vec::new());
         let (mut redraw, mut child_rects) = (self.spare.pop().unwrap_or_default(), self.spare.pop().unwrap_or_default());
         self.env.motion.replace(self.nodes[id.index as usize].motion.take());
         let children = &self.nodes[id.index as usize].children;
-        child_rects.extend(children.iter().map(|c| self.rect(*c)));
+        child_rects.extend(children.iter().map(|c| self.rect_of(*c)));
         let result = f(
             &mut *widget,
             &mut EventCx {
@@ -2588,6 +2841,7 @@ impl Ui {
                 scrolled: &mut scrolled,
                 only: &mut only,
                 reach,
+                shows_focus: self.show_focus && self.focus == Some(id),
             },
         );
         if widget.animates() && !self.moving.contains(&id) {
@@ -2630,7 +2884,7 @@ impl Ui {
         for request in requests {
             match request {
                 Request::Open(widget, inside, how) => {
-                    let root = self.open_layer(widget, how, Some(id));
+                    let root = self.open(widget, how, Some(id));
                     if let Some(inside) = inside {
                         self.insert(Some(root), inside);
                         self.layout();
@@ -2683,12 +2937,12 @@ impl Ui {
 
     /// Scrolls the ancestors of `id` until `r`, a rectangle inside it, shows.
     fn reveal(&mut self, id: NodeId, r: Rect) {
-        let base = self.rect(id);
+        let base = self.rect_of(id);
         let mut at = self.node(id).and_then(|n| n.parent);
         while let Some(parent) = at {
             // each scroll moves the node, so its place is read again
             self.layout();
-            let now = self.rect(id);
+            let now = self.rect_of(id);
             let (dx, dy) = (now[0] - base[0], now[1] - base[1]);
             self.send(parent, Event::Reveal([r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy]));
             at = self.node(parent).and_then(|n| n.parent);
@@ -2725,7 +2979,11 @@ impl Ui {
                 State::DISABLED
             };
             if let Some(cursor) = n.widget.as_ref().and_then(|w| w.cursor_in(state, n.place.rect.get(), x, y)) {
-                return cursor;
+                return match cursor {
+                    Cursor::SizeDown if self.env.rtl => Cursor::SizeUp,
+                    Cursor::SizeUp if self.env.rtl => Cursor::SizeDown,
+                    _ => cursor,
+                };
             }
             at = n.parent;
         }
@@ -2790,6 +3048,10 @@ impl Ui {
             self.damage_light(old);
         }
         if let Some(new) = hot {
+            if self.captured == hot {
+                // in a press it was told of moves also over what is cut of it: the item there was not painted as hot
+                self.send(new, Event::Leave);
+            }
             self.damage_light(new);
         }
     }
@@ -2831,6 +3093,10 @@ impl Ui {
 
     /// The pointer moved.
     pub fn pointer_move(&mut self, x: i32, y: i32) {
+        self.point(self.turned_x(x), y);
+    }
+
+    fn point(&mut self, x: i32, y: i32) {
         self.layout();
         self.pointer = (x, y);
         let over = self.target_at(x, y).0;
@@ -2851,11 +3117,15 @@ impl Ui {
 
     /// A button went down.
     pub fn pointer_down(&mut self, x: i32, y: i32, count: u8, button: Button, mods: Mods) {
+        self.press(self.turned_x(x), y, count, button, mods);
+    }
+
+    fn press(&mut self, x: i32, y: i32, count: u8, button: Button, mods: Mods) {
         if button == Button::Main {
             // the host did not tell that it went up: it was out of the window
             self.cancel();
         }
-        self.pointer_move(x, y);
+        self.point(x, y);
         self.drop_tip();
         self.set_show_focus(false);
         let (id, layer) = self.target_at(x, y);
@@ -2908,10 +3178,11 @@ impl Ui {
 
     /// Main button up.
     pub fn pointer_up(&mut self, x: i32, y: i32) {
+        let x = self.turned_x(x);
         self.pointer = (x, y);
         self.release_ink();
         if let Some(id) = self.release() {
-            let inside = contains(self.rect(id), x, y);
+            let inside = contains(self.rect_of(id), x, y);
             self.send(id, Event::Up { x, y, inside });
         }
         self.layout();
@@ -2924,13 +3195,14 @@ impl Ui {
     /// Wheel over a point; true when something used it, so that the host may
     /// scroll what is outside when nothing did.
     pub fn wheel(&mut self, x: i32, y: i32, dy: i32) -> bool {
+        let x = self.turned_x(x);
         self.layout();
         self.scrolled = None;
         let Some(used) = self.target_at(x, y).0.and_then(|id| self.bubble(id, Event::Wheel(dy))) else { return false };
         if self.scrolled == Some(used) {
             // it told how far, and what goes with it is known
         } else if self.node(used).and_then(|n| n.widget.as_ref()).is_some_and(|w| w.scrolls()) {
-            let r = self.rect(used);
+            let r = self.rect_of(used);
             self.rows_scrolled(used, r, [0; 4], (0, 0), true);
         } else {
             // the rows went from under the press it was showing
@@ -2938,13 +3210,19 @@ impl Ui {
             self.forget_parts(used);
         }
         // something else is under the pointer
-        self.pointer_move(x, y);
+        self.point(x, y);
         self.glided = Some((used, false));
         true
     }
 
-    /// Key down; true when something used it.
+    /// Key down; true when something used it. `Left` and `Right` are those of the
+    /// keyboard: from right to left the components get the other one.
     pub fn key(&mut self, key: Key, mods: Mods) -> bool {
+        let key = match key {
+            Key::Left if self.env.rtl => Key::Right,
+            Key::Right if self.env.rtl => Key::Left,
+            _ => key,
+        };
         self.key_down(key, mods, true)
     }
 
@@ -3054,7 +3332,7 @@ impl Ui {
             (Some(i), true) => (i + order.len() - 1) % order.len(),
         };
         self.focus_on(Some(order[next]));
-        let r = self.rect(order[next]);
+        let r = self.rect_of(order[next]);
         self.reveal(order[next], r);
         true
     }
@@ -3084,8 +3362,8 @@ impl Ui {
     /// What shows of a rectangle of a component, which may be scrolled away or
     /// go past the window; empty when nothing does.
     pub fn visible_part(&self, id: NodeId, r: Rect) -> Rect {
-        let seen = self.seen_of(id, r);
-        if is_empty(seen) { [0; 4] } else { seen }
+        let seen = self.seen_of(id, self.turned(r));
+        if is_empty(seen) { [0; 4] } else { self.turned(seen) }
     }
 
     /// The nearest ancestor that cuts its children, such as one that scrolls:
@@ -3122,6 +3400,9 @@ impl Ui {
             if let Some(first) = out.get_mut(from).filter(|n| Some(n.id) == holds) {
                 first.focused = true;
             }
+        }
+        if self.env.rtl {
+            out.iter_mut().for_each(|n| n.rect = mirrored(n.rect, self.size.0));
         }
         out
     }
@@ -3226,7 +3507,7 @@ impl Ui {
         let focused = self.focus == Some(id);
         if action == AccessAction::Focus && focused {
             self.set_show_focus(true);
-            let r = self.rect(id);
+            let r = self.rect_of(id);
             self.reveal(id, r);
         }
         if self.send(id, Event::Access(item, action)) {
@@ -3242,7 +3523,7 @@ impl Ui {
             AccessAction::Reveal => {
                 let r = match item {
                     Some(item) => self.items_of(id).into_iter().find(|i| i.index == item).map(|i| i.rect),
-                    None => Some(self.rect(id)),
+                    None => Some(self.rect_of(id)),
                 };
                 r.is_some_and(|r| {
                     self.reveal(id, r);
@@ -3258,7 +3539,7 @@ impl Ui {
     pub fn access_write(&mut self, id: NodeId, text: &str) -> bool {
         let access = |ui: &Ui| ui.node(id).and_then(|n| n.widget.as_ref()).map(|w| w.access_in(&ui.env));
         let Some(Access { value: Some(old), read_only: false, .. }) = access(self) else { return false };
-        if self.access_text(id).is_none() || !self.access_do(id, None, AccessAction::Select(0, old.len())) {
+        if self.text_of(id).is_none() || !self.access_do(id, None, AccessAction::Select(0, old.len())) {
             return false;
         }
         self.with_widget(id, |widget, cx| widget.paste(cx, text));
@@ -3268,6 +3549,20 @@ impl Ui {
 
     /// The text of a field, with its caret; `None` in a component without one.
     pub fn access_text(&mut self, id: NodeId) -> Option<AccessText> {
+        let mut text = self.text_of(id)?;
+        if self.env.rtl {
+            let width = self.size.0;
+            text.x = width - text.x;
+            for line in &mut text.lines {
+                line.rect = mirrored(line.rect, width);
+                line.edges.iter_mut().for_each(|x| *x = width - *x);
+                line.cells.iter_mut().for_each(|c| *c = [width - c[1], width - c[0]]);
+            }
+        }
+        Some(text)
+    }
+
+    fn text_of(&mut self, id: NodeId) -> Option<AccessText> {
         self.layout();
         let n = self.nodes.get(id.index as usize).filter(|n| n.generation == id.generation)?;
         n.widget.as_ref()?.access_text(&mut self.env, n.place.rect.get())
@@ -3670,6 +3965,12 @@ impl Paint<'_> {
         self.asks(Wish { area, from: Some(to), ..Wish::new(key, animation, part, to) })[0]
     }
 
+    /// As [`Paint::value`], of how far a bar in `area` is filled, in thousandths of its length: only what
+    /// is filled, or not any more, is painted while it moves, and the round ends.
+    pub fn filled(&mut self, key: u8, animation: Animation, part: Part, to: i32, area: Rect) -> i32 {
+        self.asks(Wish { area, fills: true, ..Wish::new(key, animation, part, to) })[0]
+    }
+
     /// As [`Paint::value`], of a number that moves what is in `area`: rows that
     /// glide, or make room. While it moves other things are at each place in it, and
     /// none of them is taken for the one that was there.
@@ -3716,7 +4017,7 @@ impl Paint<'_> {
     }
 
     /// Draws one line of text, its capitals centred vertically in `r`.
-    pub fn text(&mut self, role: TextRole, text: &str, r: Rect, align: Align, color: crate::Rgb) {
+    pub fn text<'a>(&mut self, role: TextRole, text: impl Into<Run<'a>>, r: Rect, align: Align, color: crate::Rgb) {
         self.env.draw_text(self.target, role, text, r, align, color);
     }
 
@@ -3742,7 +4043,7 @@ impl Paint<'_> {
 
     /// Draws the label of a part in the theme's look: colour, emboss, and the
     /// shift of a pushed part.
-    pub fn label_text(&mut self, role: TextRole, part: crate::Common, state: State, text: &str, r: Rect, align: Align) {
+    pub fn label_text<'a>(&mut self, role: TextRole, part: crate::Common, state: State, text: impl Into<Run<'a>>, r: Rect, align: Align) {
         self.env.label_text(self.target, role, Part::Common(part), state, text, r, align);
     }
 }
@@ -3770,6 +4071,8 @@ pub struct EventCx<'a> {
     scrolled: &'a mut Vec<(usize, Rect, Rect, (i32, i32))>,
     only: &'a mut bool,
     reach: Reach,
+    /// It has the focus, and that is shown.
+    pub shows_focus: bool,
 }
 
 impl EventCx<'_> {

@@ -16,6 +16,9 @@ pub enum Key {
     Space,
     Escape,
     Tab,
+    /// What a widget gets as `Left` goes towards the start of the window, and as `Right`
+    /// towards its end: from right to left the tree changes the two over. Only a text turns
+    /// them back, when its direction is not that of the window.
     Left,
     Right,
     Up,
@@ -70,7 +73,8 @@ pub enum Cursor {
     SizeUp,
 }
 
-/// What a widget receives. Positions are in window pixels.
+/// What a widget receives. Positions are in window pixels, from the side the window
+/// reads from: in one from right to left, x grows to the left.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -268,6 +272,8 @@ pub struct AccessText {
     pub anchor: usize,
     /// The caret.
     pub caret: usize,
+    /// Where the caret is drawn, across. Where text of two directions meets it may be away from the edge of its byte.
+    pub x: i32,
     /// The lines as wrapped; at least one.
     pub lines: Vec<AccessLine>,
 }
@@ -281,8 +287,26 @@ pub struct AccessLine {
     pub end: usize,
     /// Its rectangle; it may be scrolled out of the field.
     pub rect: Rect,
-    /// Left edge of each character and, last, the right edge of the last one.
+    /// The place of the caret before each character and, last, after the last
+    /// one. From left to right they are the left edge of each and the right edge of the last.
     pub edges: Vec<i32>,
+    /// It is written from right to left.
+    pub rtl: bool,
+    /// Left and right of each character, those of one cluster the same; empty when they
+    /// are between the edges, one after the other.
+    pub cells: Vec<[i32; 2]>,
+}
+
+impl AccessLine {
+    /// Left and right of the character `n` of the line. After the last one both are the place of the caret there.
+    pub fn cell(&self, n: usize) -> (i32, i32) {
+        if let Some(c) = self.cells.get(n) {
+            return (c[0], c[1]);
+        }
+        let edge = |n| self.edges.get(n).or(self.edges.last()).copied().unwrap_or(self.rect[0]);
+        let (a, b) = (edge(n), edge(n + 1));
+        (a.min(b), a.max(b))
+    }
 }
 
 /// State of a check box.

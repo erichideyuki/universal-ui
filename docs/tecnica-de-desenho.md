@@ -423,7 +423,7 @@ Em paralelo, sem depender dos passos acima:
 
 **What a host calls.** `uui_render_soft::Bands<P>`, one for the whole program:
 `bands.paint(size, &ui.take_damage(), back, |t| ui.paint(t), |rect, pixels, stride| copy)`. Each dirty rectangle is painted
-in a buffer of at most 64 rows and 64 KB (`Bands::with(rows, bytes)`), and each strip goes to the host when it is ready. A
+in a buffer of at most 64 KB and 1,024 rows (`Bands::with(rows, bytes)`), and each strip goes to the host when it is ready. A
 rectangle that fits in one strip is drawn straight in it. `P` is the format of the screen: `u32` (`0x00RRGGBB`), `Rgba`
 (canvas) or `Rgb565` (gradients and images dithered). `Pixels<P>` is still there for a whole image.
 

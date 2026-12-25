@@ -62,3 +62,10 @@ is shortened to `learn`; "read" is the date on which the page was read for this 
   told right after; whether messages arrive during it was not measured.
 - That an apartment has to be initialised before `ProviderOptions_UseComThreading` counts.
 - Heading level, landmark and "is dialog" properties for the roles of those names.
+
+## From right to left (2026-12-24)
+
+After `docs/rtl.md` section 6. Published (learn.microsoft.com, read on 2026-12-24): `FlowDirections` (0 as usual, 1 from right to left) and `UiaGetReservedMixedAttributeValue`; the number of
+`UIA_TextFlowDirectionsAttributeId` (40028) is in "Text Attribute Identifiers". The flow is not supported while no line of the text goes from right to left, an empty range has that of its line, and a search gives the first stretch of
+lines: ours. A client of .NET (`System.Windows.Automation`), on a window out of the screen, got the flow of each line, the mixed value for all of them, and the four searches, on Windows 11 on 2026-12-24. Characters and words are those of
+`uui_core::unit`, as in the keys of the fields. No screen reader was tried with Hebrew or Arabic.

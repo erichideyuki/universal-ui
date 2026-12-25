@@ -87,6 +87,8 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 | `docs\accessibility.md` (this repository) | how accessibility works on the web and on Windows, what NVDA reads, what an app has to do, and the known gaps |
 | `docs\tokens.md` (this repository) | the tokens an app can change: names, values, priority, CSS variables, density and ripple |
 | `docs\motion.md` (this repository) | how things move: the settings and their order, how a component moves something, how a theme says how, the pace of the frames, cost |
+| `docs\native-comparison.md` (this repository) | our themes against the native controls of Windows 11 and Windows 95 in the same scenes: ratios, how to run it, where we are slower and why |
+| `docs\rtl.md` (this repository) | text and windows from right to left: the mirror at the door of `Ui`, order and joined letters, keys, themes, hosts, tests, cost and what stays out |
 | `docs\styling.md` (this repository) | boxes styled in the code with chained methods (`uui-view`): what there is, states, accessibility, cost and what is left out |
 | `docs\scaffold.md` (this repository) | the scaffold model: panes, `scaffold-spacing`, appbars in rows and columns, title bar and rail toggle; examples and open questions |
 | `docs\site\` (this repository) | documentation page with live examples of every component in every theme; how to build, serve and test it: `docs\packages.md` §6 |
@@ -124,15 +126,14 @@ documentation and code.
 
 ## Approved decisions
 
-- **Licence (2026-12-05):** MPL-2.0, the same as the UniversalBox
-  (`..\universal-box\docs\projeto\11-licencas-e-clean-room.md`), without the "Incompatible With Secondary Licenses"
-  notice. The official text is in `LICENSE`, and the manifests (`Cargo.toml`, `package.json`) declare `MPL-2.0`.
-  Reason, the same as the UniversalBox's: not to prevent anyone from publishing an app that uses the library.
+- **Licence (2026-12-05):** MPL-2.0, without the "Incompatible With Secondary Licenses" notice. The official text is in
+  `LICENSE`, and the manifests (`Cargo.toml`, `package.json`) declare `MPL-2.0`. Reason: not to prevent anyone from
+  publishing an app that uses the library.
   - **Third-party code (2026-12-08):** from another UI library or any other project, it is copied or ported only
     under a licence compatible with MPL-2.0 (MIT, Apache-2.0, BSD, MPL; WinUI 3 is MIT, GPUI is Apache-2.0), with the
     notice and attribution kept in the file and in ORIGEM.
   - **Incompatible or unclear licence:** it does not go in (Slint is GPL-3.0/Royalty-free/commercial: design study
-    only, no copying).
+    only, no copying). Wine (LGPL) and Darling (GPL) may be read, but never copied or ported here.
   - **New dependency:** only with a compatible licence.
 
   Workflow F's sceptics review this (`docs\workflows.md`).
@@ -270,6 +271,10 @@ documentation and code.
   `docs\styling.md`. The API is a first version, open to review.
 - **Rendering for weak hardware:** no buffer of the size of the window, and no layout or paint of what did not change. Slint
   is looked at only through its published documentation. Measures: `docs\tecnica-de-desenho.md` §7.1 and `uui-bench`.
+- **Not slower than native [D] (2026-12-24):** drawing the same thing, we may not be slower than the native controls (our w9x theme
+  against the classic ones). Material may be a little slower than our other themes, for its shadows. Simulations of a 486 or a
+  Pentium 100 are paused. Measures, and where we are still slower: `docs\native-comparison.md`.
+- **Right to left** (2026-12-24) is always part of the library, never an option of the build (2026-12-25), with the size it costs: `docs\rtl.md`.
 - **Windows Forms** is the first wrapper: `bindings\winforms`, over the C interface of `crates\uui-capi`.
 
 ## Motion [D] (2026-12-23)

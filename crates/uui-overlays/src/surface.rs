@@ -57,7 +57,7 @@ impl Widget for Popover {
     }
 }
 
-/// A modal side panel at the left edge; its children are a column. Escape or a
+/// A modal side panel at the start edge; its children are a column. Escape or a
 /// press on the dimmed area closes it.
 #[derive(Clone, Debug, Default)]
 pub struct Drawer {

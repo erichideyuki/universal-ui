@@ -10,7 +10,7 @@
 use alloc::vec::Vec;
 
 use uui_scene::shape::{Brush, Corners, Smoothing, blend_round, fill_round, inset, intersect, isqrt, line16, stroke_round};
-use uui_scene::{Mask, MaskDepth, mid};
+use uui_scene::{Mask, MaskDepth, mid, upright};
 use uui_theme::{Moving, ONE, Rect, Rgb, State, Target, between, quarter_turn};
 
 use crate::Material;
@@ -285,6 +285,9 @@ impl Material {
 
     /// The mark of a check box, drawn from its start up to a share of its length. `dash` is how far it is from a check to a dash.
     pub(crate) fn mark(&self, t: &mut dyn Target, r: Rect, size: i32, color: Rgb, dash: i32, share: i32) {
+        if t.mirrored() {
+            return upright(t, r, |t| self.mark(t, r, size, color, dash, share));
+        }
         let size = size.min(r[2] - r[0]).min(r[3] - r[1]);
         let (ox, oy) = ((r[0] + r[2]) * 8 - size * 8, (r[1] + r[3]) * 8 - size * 8);
         let p = |a: (i32, i32), b: (i32, i32)| (ox + between(a.0 * size, b.0 * size, dash), oy + between(a.1 * size, b.1 * size, dash));
@@ -328,6 +331,10 @@ impl Material {
 
     /// A glyph in a square of `size` pixels in the middle of `r`.
     pub(crate) fn glyph(&self, t: &mut dyn Target, g: Glyph, r: Rect, size: i32, color: Rgb) {
+        // these two are the same in a window from right to left
+        if matches!(g, Glyph::Check | Glyph::Help) && t.mirrored() {
+            return upright(t, r, |t| self.glyph(t, g, r, size, color));
+        }
         let size = size.min(r[2] - r[0]).min(r[3] - r[1]);
         // the drawing lives in a box of 16 units, centred
         let (ox, oy) = ((r[0] + r[2]) * 8 - size * 8, (r[1] + r[3]) * 8 - size * 8);

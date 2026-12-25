@@ -94,6 +94,8 @@ pub struct Choice {
     pub scheme: usize,
     /// Low-resolution corners, in Material.
     pub low: bool,
+    /// From right to left: what the host of the page says.
+    pub rtl: bool,
     /// Display pixels per logical pixel.
     pub scale: Scale,
 }

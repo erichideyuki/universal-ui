@@ -135,6 +135,11 @@ the colour table (the public `COLOR_*` constants); `Part::Edge` (the host test n
 
 - The idea of a grey button with an accent label (the "gray" style of UIKit's button configurations).
 
+## Right to left (2026-12-24)
+
+Ticks and the `?` of the Help button are not turned over; all else is, bevels too (`docs/rtl.md` §5). Sources: a measure of `DrawFrameControl` and
+`DrawEdge` on Windows 11, in a memory DC with `LAYOUT_RTL`, and Apple's Human Interface Guidelines, "Right to left". On real iOS it was not measured.
+
 ## Licence of the ported values
 
 ```text

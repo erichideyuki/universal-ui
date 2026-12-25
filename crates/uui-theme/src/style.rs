@@ -200,7 +200,7 @@ pub enum Common {
     Field {
         /// Its look.
         kind: FieldKind,
-        /// Start and width, from the left of the rectangle, of the gap a label
+        /// Start and width, from the start of the rectangle, of the gap a label
         /// opens in the top border. Themes with the label above ignore it.
         notch: Option<(i16, i16)>,
     },
@@ -647,12 +647,13 @@ pub enum GroupTitle {
     },
 }
 
-/// Side of the window where the caption buttons go.
+/// Side of the window where the caption buttons go, in one that reads from left to right. From right to
+/// left it is the other one: `Left` is the start, and `Right` the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
-    /// Left.
+    /// The start.
     Left,
-    /// Right.
+    /// The end.
     Right,
 }
 
@@ -682,7 +683,7 @@ pub struct CaptionShape {
     pub height: i32,
     /// Side of the buttons.
     pub side: Side,
-    /// Buttons from left to right.
+    /// Buttons from the start to the end.
     pub order: &'static [CaptionButton],
     /// A lone system-menu box at the start (3.11).
     pub system_box: bool,
@@ -996,6 +997,12 @@ pub trait Style: Theme {
     /// stay inside; `None` is that of a field.
     fn list_line(&self) -> Option<i32> {
         None
+    }
+
+    /// The row under the pointer looks different ([`State::HOT`] of [`Common::ListRow`]). A theme that says no saves
+    /// its paint at every move of the pointer.
+    fn lights_rows(&self) -> bool {
+        true
     }
 
     /// Secondary text over a selected row whose label keeps its colour; `None`

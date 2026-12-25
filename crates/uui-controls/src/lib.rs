@@ -30,7 +30,7 @@ pub use button::{Button, Fab, IconButton, ToolGroup};
 pub use deco::{Avatar, Badge, Divider};
 pub use icon::*;
 pub use item::ListItem;
-pub use label::Label;
+pub use label::{Label, draw_lines};
 pub use loading::LoadingIndicator;
 pub use range::{Progress, Slider};
 pub use toggle::{CheckBox, RadioGroup, Switch};

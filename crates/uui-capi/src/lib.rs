@@ -34,14 +34,14 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, Once};
 
-use uui_core::{Scale, Value};
+use uui_core::{Direction, Scale, Value};
 use uui_platform_win32::{Content, Mode, Options, Surface};
 
 use tree::{Queue, Told, Tree};
 
 /// Version of the interface: the high half changes when something breaks, the
 /// low one when something is added.
-const VERSION: u32 = 1 << 16;
+const VERSION: u32 = 1 << 16 | 1;
 
 /// Answers of the functions; 0 or more is success.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -306,6 +306,7 @@ pub unsafe extern "C" fn uui_surface_create(options: *const SurfaceOptions, out:
                 access: if o.flags & MSAA != 0 { Mode::Msaa } else { Mode::Auto },
                 quiet: o.flags & QUIET != 0,
                 scale: None,
+                direction: Direction::Auto,
                 told: Some(Rc::new(tell)),
             };
             Held::Window(Surface::attach(o.hwnd, Box::new(tree), options))
