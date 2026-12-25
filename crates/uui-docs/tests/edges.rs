@@ -3,13 +3,14 @@
 //! What a random walk over many trees found at the edges: components with less room than they want, a part wider than what
 //! shows of it, and a layer that closes while it is pressed. A paint of what changed gives the image of a whole one.
 
-use uui_controls::{Button as Command, Icon, ListItem, Switch};
-use uui_core::{Button, ColorRole, Env, Flex, Key, Mods, NodeId, Rect, Scale, Scroll, Slide, Style, Ui};
+use uui_controls::{Button as Command, CheckBox, Icon, Label, ListItem, Switch};
+use uui_core::{Button, ColorRole, Env, Flex, Key, Mods, NodeId, Rect, Scale, Scroll, Slide, Style, Target, Ui, Value};
 use uui_docs::{Choice, THEMES, make};
 use uui_lists::{Column, List, Table, Tree, TreeNode};
 use uui_navigation::{NavItem, SideBar, TaskGroup, TaskItem, TaskPane};
 use uui_overlays::Snackbar;
-use uui_render_soft::{Bands, slide};
+use uui_render_soft::{Bands, Pixels, slide};
+use uui_surfaces::{Expander, GroupBox};
 use uui_testkit::Lively;
 
 fn themes() -> impl Iterator<Item = (&'static str, Box<dyn Style>)> {
@@ -67,6 +68,155 @@ impl Window {
         self.ui.relayout();
         self.paint();
         part.iter().zip(&self.pixels).filter(|(a, b)| a != b).count()
+    }
+}
+
+impl Window {
+    /// The first clip whose paint is not what a whole one has there.
+    fn differs(&mut self, clips: impl Iterator<Item = Rect>) -> Option<Rect> {
+        let (w, h) = self.size;
+        let back = self.ui.env.style.color(ColorRole::Window);
+        let mut paint = |pixels: &mut Vec<u32>, clip: Rect| {
+            let mut t = Pixels::new(pixels, w, h);
+            t.set_clip(clip);
+            t.fill(clip, back);
+            self.ui.paint(&mut t);
+        };
+        let mut whole = vec![0; (w * h) as usize];
+        paint(&mut whole, [0, 0, w, h]);
+        clips.into_iter().find(|clip| {
+            let mut part = whole.clone();
+            paint(&mut part, *clip);
+            part != whole
+        })
+    }
+}
+
+/// The body of an expander on its way is drawn up under the round corners of its header.
+#[test]
+fn a_header_painted_alone_has_the_body_under_its_corners() {
+    let mut wrong = Vec::new();
+    for (id, _) in themes() {
+        for scale in [Scale::ONE, Scale::ratio(3, 2), Scale::ratio(2, 1)] {
+            let mut w = Window::new(theme(id), scale, (scale.px(260), scale.px(160)), Flex::column().pad(8), |ui, root| {
+                let e = ui.add(root, Expander::new("Expander"));
+                ui.add(e, CheckBox::new("In"));
+            });
+            w.ui.set_system_motion(true);
+            w.ui.tick(1000);
+            w.paint();
+            let r = w.ui.rect(w.ui.children(w.ui.root())[0]);
+            for turn in 0..2 {
+                w.ui.pointer_down(r[0] + 20, r[1] + 10, 1, Button::Main, Mods::default());
+                w.ui.pointer_up(r[0] + 20, r[1] + 10);
+                for clock in (0..320).step_by(40) {
+                    w.ui.tick(1000 + turn * 2000 + clock);
+                    w.paint();
+                    let width = w.size.0;
+                    if let Some(clip) = w.differs((r[3] - scale.px(20)..=r[3]).map(|y| [0, 0, width, y])) {
+                        wrong.push(format!("{id} at {scale:?}, {turn}, {clock}: {clip:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What has less room than it needs may draw past it: a column of pixels painted alone has the same.
+#[test]
+fn what_is_squeezed_is_the_same_column_by_column() {
+    let mut wrong = Vec::new();
+    for (id, _) in themes() {
+        for scale in [Scale::ONE, Scale::ratio(3, 1)] {
+            for width in (scale.px(1)..30).chain([40]) {
+                let size = (scale.px(20) + width, scale.px(200));
+                let mut w = Window::new(theme(id), scale, size, Flex::column().pad(10), |ui, root| {
+                    ui.add(root, Command::new("Go"));
+                    // in less, the box of a check goes farther than its reach tells in some themes: known, and not looked at here
+                    if width >= scale.px(10) {
+                        ui.add(root, CheckBox::new("On"));
+                        ui.add(root, Switch::new("On"));
+                    }
+                    let group = ui.add(root, GroupBox::new("Group"));
+                    ui.add(group, Label::new("In"));
+                });
+                w.ui.set_system_motion(false);
+                w.paint();
+                let columns = (0..size.0).map(|x| [x, 0, x + 1, size.1]);
+                if let Some(clip) = w.differs(columns.chain((0..size.1).map(|y| [0, y, size.0, size.1]))) {
+                    wrong.push(format!("{id} at {scale:?}, {width}: {clip:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The bar is not painted at all when what is painted is beside it, so it may not go out of its place: arrows would, in one too
+/// thin for them.
+#[test]
+fn a_bar_stays_in_its_place() {
+    let mut wrong = Vec::new();
+    for (id, _) in themes() {
+        for thick in 1..20 {
+            let mut w = Window::new(theme(id), Scale::ONE, (80, 90), Flex::column().pad(8), |ui, root| {
+                assert!(ui.set_token("uui.size.scroll-bar", Some(Value::Px(thick))));
+                let list = ui.add(root, List::new((0..40).map(|i| ListItem::new(&format!("Row {i}")))));
+                ui.set_grow(list, 1);
+            });
+            w.ui.set_system_motion(false);
+            w.paint();
+            if let Some(clip) = w.differs((0..80).flat_map(|x| [[x, 0, x + 1, 90], [0, 0, x + 1, 90]])) {
+                wrong.push(format!("{id}, {thick} thick: {clip:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What the bar shows of the pointer comes little by little from when it changed, also when it was not painted then.
+#[test]
+fn a_bar_out_of_the_paint_keeps_its_state() {
+    let run = |first: Rect| {
+        let mut w = Window::new(theme("winui"), Scale::ONE, (80, 90), Flex::column().pad(8), |ui, root| {
+            let list = ui.add(root, List::new((0..40).map(|i| ListItem::new(&format!("Row {i}")))));
+            ui.set_grow(list, 1);
+        });
+        w.ui.set_system_motion(true);
+        w.ui.tick(1000);
+        w.paint();
+        w.ui.pointer_move(68, 45);
+        w.ui.take_damage();
+        for (clock, clip) in [(1016, first), (1500, [0, 0, 80, 90])] {
+            w.ui.tick(clock);
+            w.changed = vec![clip];
+            w.paint_changed();
+        }
+        let now = w.pixels.clone();
+        w.ui.tick(3000);
+        w.paint();
+        assert!(w.pixels != now, "it is not on its way");
+        now
+    };
+    assert!(run([0, 0, 40, 90]) == run([0, 0, 80, 90]));
+}
+
+/// The frame of a group stays in the group where it is painted without the title too: the tree would take what goes
+/// farther than before as something to paint again.
+#[test]
+fn what_changes_in_a_group_is_painted_once() {
+    for (id, style) in themes() {
+        let mut w = Window::new(style, Scale::ONE, (200, 160), Flex::column().pad(20), |ui, root| {
+            let group = ui.add(root, GroupBox::new("Group"));
+            ui.add(group, CheckBox::new("On"));
+        });
+        w.ui.set_system_motion(false);
+        w.paint();
+        assert!(!w.ui.needs_paint(), "{id}");
+        w.changed = vec![[0, 60, 200, 160]];
+        w.paint_changed();
+        assert!(!w.ui.needs_paint(), "{id}, after a part of it");
     }
 }
 

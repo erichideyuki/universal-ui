@@ -74,3 +74,4 @@ None known.
 - A key in a field of one line paints from the first place where the line is not what was painted last, and all of the line when it scrolled or has text from right to left (2026-12-25, ours). That a letter may leave its
   place by a few pixels is prior knowledge of fonts; 4 of them are painted at each side, and the height of the line when the text is not ASCII: a combining accent goes over the letter before it, and may be as wide as both (prior knowledge, tried with the fonts of Windows).
 - The two constants of the random numbers of `tests/rtl.rs` are those of a common linear congruential generator (prior knowledge).
+- Where the box and the text of a one-line field are is worked out once in a paint and once in an edit (2026-12-25, ours).

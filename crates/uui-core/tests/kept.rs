@@ -175,3 +175,182 @@ fn a_wake_comes_once() {
     ui.tick(2000);
     assert!(!ui.needs_paint());
 }
+
+/// A bar that tells what of it changed. When it is `busy` it moves all the time.
+struct Bar {
+    size: Extent,
+    /// What it answers when it may be only 10 wide.
+    tight: i32,
+    value: i32,
+    busy: bool,
+    drawn: Cell<i32>,
+}
+
+impl Bar {
+    fn new(size: Extent) -> Bar {
+        Bar { size, tight: size.1, value: 10, busy: false, drawn: Cell::new(0) }
+    }
+}
+
+impl Widget for Bar {
+    fn measure(&self, _: &mut Measure<'_>, max: Extent) -> Extent {
+        if max.0 == 10 { (10, self.tight) } else { self.size }
+    }
+    fn paint(&self, cx: &mut Paint<'_>) {
+        self.drawn.set(self.value);
+        cx.target.fill(cx.rect, 0x808080);
+        cx.target.fill([cx.rect[0], cx.rect[1], cx.rect[0] + self.value, cx.rect[3]], 0xFF);
+    }
+    fn painted(&self) -> Option<i32> {
+        Some(self.drawn.get())
+    }
+    fn changed(&self, _: &Env, r: Rect, painted: i32) -> Option<Rect> {
+        (!self.busy).then(|| [r[0] + painted.min(self.value), r[1], r[0] + painted.max(self.value), r[3]])
+    }
+    fn animates(&self) -> bool {
+        self.busy
+    }
+}
+
+/// Holds one component, and counts how often it is laid out.
+struct Holder(Asked);
+
+impl Widget for Holder {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        self.0.0.0.set(self.0.0.0.get() + 1);
+        cx.kids().next().map_or((0, 0), |child| cx.child(child, max))
+    }
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        self.0.0.1.set(self.0.0.1.get() + 1);
+        cx.kids().next().into_iter().for_each(|child| cx.place(child, r));
+    }
+}
+
+fn laid_out(asked: &Asked) -> (u32, u32) {
+    let (measured, arranged, _) = asked.take();
+    (measured, arranged)
+}
+
+/// A bar in a holder over a box, in a column.
+fn bar() -> (Ui, [NodeId; 2], Asked) {
+    let mut ui = uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (200, 100), Flex::column());
+    let asked = Asked::default();
+    let holder = ui.add(ui.root(), Holder(asked.clone()));
+    let bar = ui.add(holder, Bar::new((60, 10)));
+    let below = ui.add(ui.root(), Spacer(20));
+    paint(&mut ui);
+    asked.take();
+    (ui, [bar, below], asked)
+}
+
+#[test]
+fn a_change_that_asks_for_the_same_size_lays_nothing_out() {
+    let (mut ui, [bar, below], asked) = bar();
+    assert!(!ui.needs_paint());
+    ui.get_mut::<Bar>(bar).unwrap().value = 25;
+    // before anybody lays it out
+    assert!(ui.needs_paint());
+    assert_eq!(paint(&mut ui), [[10, 0, 25, 10]]);
+    assert_eq!(laid_out(&asked), (0, 0));
+    assert!(!ui.needs_paint());
+    // twice before a paint, and back
+    ui.get_mut::<Bar>(bar).unwrap().value = 40;
+    ui.get_mut::<Bar>(bar).unwrap().value = 20;
+    assert_eq!(paint(&mut ui), [[20, 0, 25, 10]]);
+    assert_eq!(laid_out(&asked), (0, 0));
+    // another size moves what is below
+    ui.get_mut::<Bar>(bar).unwrap().size.1 = 30;
+    paint(&mut ui);
+    assert!(laid_out(&asked).0 > 0);
+    assert_eq!((ui.rect(bar)[3], ui.rect(below)[1]), (30, 30));
+    // gone before it was looked at
+    ui.get_mut::<Bar>(bar);
+    ui.remove(bar);
+    paint(&mut ui);
+    assert_eq!(ui.rect(below)[1], 0);
+}
+
+#[test]
+fn a_size_for_the_host_has_the_last_change() {
+    let (mut ui, [bar, _], _) = bar();
+    let root = ui.root();
+    // the sizes of these limits are kept
+    let ask = |ui: &mut Ui| [ui.measure(root, (200, UNBOUNDED)).1, ui.measure(root, (200, 100)).1, ui.measure(bar, (200, UNBOUNDED)).1];
+    assert_eq!(ask(&mut ui), [30, 30, 10]);
+    ui.get_mut::<Bar>(bar).unwrap().size.1 = 30;
+    assert_eq!(ask(&mut ui), [50, 50, 30]);
+}
+
+#[test]
+fn a_change_without_a_layout_may_start_to_move() {
+    let (mut ui, [bar, _], asked) = bar();
+    ui.tick(1000);
+    ui.get_mut::<Bar>(bar).unwrap().busy = true;
+    paint(&mut ui);
+    assert_eq!(laid_out(&asked), (0, 0));
+    assert!(ui.needs_paint());
+    ui.get_mut::<Bar>(bar).unwrap().busy = false;
+    paint(&mut ui);
+    assert!(!ui.needs_paint());
+}
+
+/// As high as its child is in each of these widths: more than the sizes that are kept.
+struct Tries(Vec<i32>);
+
+impl Widget for Tries {
+    fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
+        let child = cx.children()[0];
+        (60, self.0.iter().map(|w| cx.child(child, (*w, UNBOUNDED)).1).sum())
+    }
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        let child = cx.children()[0];
+        cx.place(child, [r[0], r[1], r[0] + 60, r[1] + 10]);
+    }
+}
+
+#[test]
+fn a_size_that_is_not_kept_any_more_counts() {
+    for widths in (1..12).map(|n| (1..=n).map(|w| 10 * w).collect::<Vec<_>>()) {
+        let mut ui = uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (200, 200), Flex::column());
+        let all = 10 * widths.len() as i32;
+        let tries = ui.add(ui.root(), Tries(widths));
+        let bar = ui.add(tries, Bar::new((60, 10)));
+        let below = ui.add(ui.root(), Spacer(5));
+        paint(&mut ui);
+        assert_eq!(ui.rect(below)[1], all);
+        ui.get_mut::<Bar>(bar).unwrap().tight = 17;
+        paint(&mut ui);
+        assert_eq!(ui.rect(below)[1], all + 7);
+    }
+}
+
+/// It tells what changed of it, and has a child whose place depends on it.
+struct Shelf {
+    left: i32,
+}
+
+impl Widget for Shelf {
+    fn measure(&self, _: &mut Measure<'_>, _: Extent) -> Extent {
+        (100, 20)
+    }
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        for child in cx.children() {
+            cx.place(child, [r[0] + self.left, r[1], r[0] + self.left + 10, r[3]]);
+        }
+    }
+    fn paint(&self, _: &mut Paint<'_>) {}
+    fn painted(&self) -> Option<i32> {
+        Some(0)
+    }
+}
+
+#[test]
+fn a_component_with_children_is_laid_out_again() {
+    let mut ui = uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (200, 100), Flex::column());
+    let shelf = ui.add(ui.root(), Shelf { left: 0 });
+    let child = ui.add(shelf, Spacer(1));
+    paint(&mut ui);
+    ui.get_mut::<Shelf>(shelf).unwrap().left = 30;
+    ui.layout();
+    assert_eq!(ui.rect(child)[0], 30);
+}

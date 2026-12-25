@@ -579,7 +579,10 @@ impl Env {
 
     /// The theme shows this bit of a part coming or going.
     fn fades(&self, part: Part, frame: bool, bit: State) -> bool {
-        [(false, true), (false, false), (true, true), (true, false)].iter().any(|(shape, on)| self.how_bit(part, frame, bit, *shape, *on).is_some())
+        let theme = self.theme(frame);
+        [animation_of(part, bit), Animation::Shape]
+            .into_iter()
+            .any(|animation| self.moves(animation) && [true, false].into_iter().any(|on| theme.moves(Change { animation, part, state: bit, on }).is_some()))
     }
 
     /// The value a component asks, on its way to the one it wants. `corner` and

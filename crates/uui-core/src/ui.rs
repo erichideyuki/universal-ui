@@ -128,6 +128,9 @@ pub trait Widget: Any {
 
     /// What of it was last painted, in one number for [`Widget::changed`]. The tree asks before the app changes the
     /// component, because the app may put another in its place.
+    ///
+    /// After [`Ui::get_mut`], one without children that answers it is measured again for the limits it was asked
+    /// for: with the same answers nothing is laid out. So all that is around it may depend on its size only.
     fn painted(&self) -> Option<i32> {
         None
     }
@@ -265,6 +268,15 @@ struct Node {
     place: Place,
 }
 
+impl Node {
+    /// Something of it, or of what is in it, may be painted in a clip: `near` is that clip with the margin of the
+    /// tree around it.
+    fn is_near(&self, near: Rect) -> bool {
+        let b = self.place.bound.get();
+        b[1] < near[3] && b[3] > near[1] && b[0] < near[2] && b[2] > near[0] && self.visible && !is_empty(self.place.rect.get())
+    }
+}
+
 /// What the layout worked out for a node, kept while nothing at or below it
 /// changes. The passes see the tree shared, so it is all in cells.
 #[derive(Default)]
@@ -277,6 +289,8 @@ struct Place {
     sizes: [Cell<Option<(Extent, Extent)>>; Place::SIZES],
     /// Where the next one goes.
     next: Cell<u8>,
+    /// One of them took the place of another, which is not known any more.
+    dropped: Cell<bool>,
     /// Its children are where [`Widget::arrange`] puts them in `rect`.
     arranged: Cell<bool>,
     /// What the window frame around it said then.
@@ -304,6 +318,8 @@ impl Place {
 
     fn forget(&self) {
         self.sizes.iter().for_each(|s| s.set(None));
+        self.next.set(0);
+        self.dropped.set(false);
         self.arranged.set(false);
     }
 
@@ -318,7 +334,9 @@ impl Place {
 
     fn keep(&self, max: Extent, size: Extent) {
         let at = usize::from(self.next.get());
-        self.sizes[at].set(Some((max, size)));
+        if self.sizes[at].replace(Some((max, size))).is_some() {
+            self.dropped.set(true);
+        }
         self.next.set(((at + 1) % Place::SIZES) as u8);
     }
 }
@@ -846,9 +864,8 @@ impl Ui {
     }
 
     /// The component, to be changed; the layout is redone and the component
-    /// painted again.
+    /// painted again. One that answers [`Widget::painted`] is laid out again only when it asks for another size.
     pub fn get_mut<W: Widget>(&mut self, id: NodeId) -> Option<&mut W> {
-        self.invalidate(id);
         if let Some(n) = self.node(id)
             && let Some(m) = n.motion.take()
             // when nobody sees it change it is as it is when it shows again
@@ -858,7 +875,10 @@ impl Ui {
         }
         match self.node(id).and_then(|n| n.widget.as_ref()?.painted()) {
             Some(painted) => self.touched.push((id, painted)),
-            None => self.damage_whole(id),
+            None => {
+                self.invalidate(id);
+                self.damage_whole(id);
+            }
         }
         // what goes out of it may take something from it, or may be cut now
         if let Some((rect, bound)) = self.node(id).map(|n| (n.place.rect.get(), n.place.bound.get()))
@@ -1702,6 +1722,8 @@ impl Ui {
     /// - The picture that moves is the one on the screen, with all that is over it:
     ///   `damage` counts with that. So it is all or nothing: a host that cannot move
     ///   one (part of the window is under another, say) adds its `area` to what it paints.
+    /// - `damage` may have places inside an `area`, such as the row under the pointer. Where the pixels that move are
+    ///   seen while they do, a host leaves these out of the move, or they would change twice.
     /// - `tile` is the side of the block by which the screen dithers gradients and images, as
     ///   `uui_render_soft::Pixel::TILE`, and 1 where it does not. An area with any of them
     ///   moves only by whole blocks, and is painted otherwise.
@@ -2084,6 +2106,7 @@ impl Ui {
         if self.node(id).is_none() {
             return (0, 0);
         }
+        self.look_at_touched();
         // the sizes kept on the way are of another moment
         for i in 0..self.env.moving.get_mut().len() {
             let id = self.env.moving.get_mut()[i];
@@ -2257,14 +2280,42 @@ impl Ui {
         self.node(id).is_some() && self.closest(id, |_, n| !n.visible || n.place.leaving.get() || is_empty(n.place.rect.get())).is_none()
     }
 
-    /// Lays out if something changed.
-    pub fn layout(&mut self) {
+    /// What the app changed in place is painted, and laid out when it asks for another size.
+    fn look_at_touched(&mut self) {
         while let Some((id, painted)) = self.touched.pop() {
             match self.node(id).and_then(|n| n.widget.as_ref()?.changed(&self.env, n.place.rect.get(), painted)) {
                 Some(r) => self.damage_seen(id, r),
                 None => self.damage_whole(id),
             }
+            if !self.asks_the_same(id) {
+                self.invalidate(id);
+            }
         }
+    }
+
+    /// A component that the app changed answers the sizes that it did, all of them: nothing around it moves.
+    fn asks_the_same(&mut self, id: NodeId) -> bool {
+        if self.node(id).is_none() {
+            return false;
+        }
+        let Node { widget: Some(widget), children, place, .. } = &self.nodes[id.index as usize] else { return false };
+        if !children.is_empty() || place.dropped.get() {
+            return false;
+        }
+        // a layout would note it
+        let starts = widget.animates() && !self.moving.contains(&id);
+        let (changes, moving) = (RefCell::default(), RefCell::default());
+        let pass = &Pass { nodes: &self.nodes, run: self.run, changes: &changes, moving: &moving, ends: None };
+        let same = place.sizes.iter().filter_map(Cell::get).all(|(max, size)| widget.measure(&mut Measure { pass, env: &mut self.env, id }, max) == size);
+        if starts {
+            self.moving.push(id);
+        }
+        same
+    }
+
+    /// Lays out if something changed.
+    pub fn layout(&mut self) {
+        self.look_at_touched();
         if self.dirty_layout {
             let at = |ui: &Ui| (ui.hot, ui.hot.map(|id| ui.rect_of(id)));
             let was = at(self);
@@ -2293,6 +2344,7 @@ impl Ui {
     /// True when something must be painted again.
     pub fn needs_paint(&self) -> bool {
         self.dirty_layout
+            || !self.touched.is_empty()
             || !self.damage.is_empty()
             || !self.shifts.is_empty()
             || self.ink_moves()
@@ -2484,7 +2536,7 @@ impl Ui {
     fn paint_node(&mut self, t: &mut dyn Target, id: NodeId, inherited: State, above: Inherited) {
         let Some(node) = self.nodes.get(id.index as usize) else { return };
         let (rect, outer) = (node.place.rect.get(), t.clip());
-        let Some(widget) = node.widget.as_ref().filter(|_| self.is_near(id, outer)) else { return };
+        let Some(widget) = node.widget.as_ref().filter(|_| node.is_near(inset(outer, -self.margin))) else { return };
         let mine = widget.paints() && !is_empty(intersect(outer, inset(rect, -self.reach(id).out)));
         if !mine && widget.clips() && is_empty(intersect(outer, rect)) {
             return;
@@ -2494,7 +2546,7 @@ impl Ui {
         let mut child_rects = Vec::new();
         if mine {
             child_rects = self.spare.pop().unwrap_or_default();
-            child_rects.extend(node.children.iter().map(|c| self.rect_of(*c)));
+            child_rects.extend(node.children.iter().map(|c| self.nodes[c.index as usize].place.rect.get()));
         }
         let focused = self.focus == Some(id);
         let all = self.surface;
@@ -2545,9 +2597,11 @@ impl Ui {
         if !is_empty(t.clip()) {
             let before = t.anchored().filter(|_| scrolls).map(core::mem::take);
             let below = self.nodes[id.index as usize].widget.as_ref().map_or(above, |w| w.inherit(&self.env, state, above));
+            // each child gives the clip back as it was
+            let near = inset(t.clip(), -self.margin);
             for i in 0..self.nodes[id.index as usize].children.len() {
                 let child = self.nodes[id.index as usize].children[i];
-                if !self.is_near(child, t.clip()) {
+                if !self.nodes[child.index as usize].is_near(near) {
                     continue;
                 }
                 let nested = self.nodes[id.index as usize].widget.as_ref().is_some_and(|w| w.card_under(&self.env, rect, child));
@@ -2572,12 +2626,6 @@ impl Ui {
             self.know(id, outer);
         }
         self.give_back(child_rects);
-    }
-
-    /// Something of a node, or of what is in it, may be painted in a clip.
-    fn is_near(&self, id: NodeId, clip: Rect) -> bool {
-        let Some(n) = self.nodes.get(id.index as usize) else { return false };
-        n.visible && !is_empty(n.place.rect.get()) && !is_empty(intersect(clip, inset(n.place.bound.get(), -self.margin)))
     }
 
     /// Of the state of a node, what the tree knows.
@@ -2766,7 +2814,9 @@ impl Ui {
         if !node.visible || node.place.leaving.get() || (!inside && node.widget.as_ref().is_some_and(|w| w.clips())) {
             return None;
         }
-        node.children.iter().rev().find_map(|c| self.hit(*c, x, y)).or(inside.then_some(id))
+        // most of them are somewhere else
+        let near = |c: &&NodeId| contains(self.nodes[c.index as usize].place.bound.get(), x, y);
+        node.children.iter().rev().filter(near).find_map(|c| self.hit(*c, x, y)).or(inside.then_some(id))
     }
 
     /// The node under a point, looking at the layers first, and the layer it
@@ -2820,10 +2870,9 @@ impl Ui {
         let mut widget = self.node_mut(id).and_then(|n| n.widget.take())?;
         let (mut out, mut requests, mut relayout, mut only) = (Vec::new(), Vec::new(), false, false);
         let (mut arrange, mut scrolled) = (false, Vec::new());
-        let (mut redraw, mut child_rects) = (self.spare.pop().unwrap_or_default(), self.spare.pop().unwrap_or_default());
+        let mut redraw = self.spare.pop().unwrap_or_default();
         self.env.motion.replace(self.nodes[id.index as usize].motion.take());
         let children = &self.nodes[id.index as usize].children;
-        child_rects.extend(children.iter().map(|c| self.rect_of(*c)));
         let result = f(
             &mut *widget,
             &mut EventCx {
@@ -2832,7 +2881,7 @@ impl Ui {
                 rect,
                 window: size,
                 children,
-                child_rects: &child_rects,
+                nodes: &self.nodes,
                 out: &mut out,
                 requests: &mut requests,
                 redraw: &mut redraw,
@@ -2868,7 +2917,6 @@ impl Ui {
         }
         redraw.drain(..).for_each(|r| self.damage_seen(id, r));
         self.give_back(redraw);
-        self.give_back(child_rects);
         if relayout {
             self.damage_whole(id);
             self.invalidate(id);
@@ -3911,7 +3959,7 @@ impl Paint<'_> {
             }
             return;
         }
-        let mut target = Cut { target: self.target, clips };
+        let mut target = Cut::new(self.target, clips);
         paint(&mut Paint { target: &mut target, env: self.env, rect: self.rect, child_rects: self.child_rects, state: self.state, focused: self.focused, inherited: self.inherited });
     }
 
@@ -4060,8 +4108,7 @@ pub struct EventCx<'a> {
     pub window: Extent,
     /// Its children.
     pub children: &'a [NodeId],
-    /// Their rectangles.
-    pub child_rects: &'a [Rect],
+    nodes: &'a [Node],
     out: &'a mut Vec<Action>,
     requests: &'a mut Vec<Request>,
     redraw: &'a mut Vec<Rect>,
@@ -4076,6 +4123,11 @@ pub struct EventCx<'a> {
 }
 
 impl EventCx<'_> {
+    /// The rectangle of one of its children, in their order.
+    pub fn child_rect(&self, i: usize) -> Option<Rect> {
+        Some(self.nodes[self.children.get(i)?.index as usize].place.rect.get())
+    }
+
     /// Tells the app, or the owner of the layer, what happened.
     pub fn emit(&mut self, action: Action) {
         self.out.push(action);

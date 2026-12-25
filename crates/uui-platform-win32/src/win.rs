@@ -202,6 +202,11 @@ unsafe extern "system" {
     pub fn SelectObject(dc: Handle, object: Handle) -> Handle;
     pub fn DeleteObject(object: Handle) -> i32;
     pub fn GdiFlush() -> i32;
+    pub fn BitBlt(dc: Handle, x: i32, y: i32, w: i32, h: i32, from: Handle, sx: i32, sy: i32, how: u32) -> i32;
+    pub fn GetClipBox(dc: Handle, rect: *mut [i32; 4]) -> i32;
+    pub fn SaveDC(dc: Handle) -> i32;
+    pub fn RestoreDC(dc: Handle, saved: i32) -> i32;
+    pub fn ExcludeClipRect(dc: Handle, left: i32, top: i32, right: i32, bottom: i32) -> i32;
 }
 
 #[link(name = "imm32")]

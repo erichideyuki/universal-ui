@@ -84,7 +84,8 @@ impl Reach {
 /// component converts its own constants, and the measures the app gave it, with
 /// [`Env::px`] and [`Env::stroke`]: each one once, before adding.
 pub struct Env {
-    /// Theme of the controls. Ask measures to [`Env::size`], not to it.
+    /// Theme of the controls. Ask measures to [`Env::size`], not to it, and
+    /// change it with [`Env::set_styles`].
     pub style: Box<dyn Style>,
     /// Theme of the window frame.
     pub frame: Box<dyn Style>,
@@ -95,6 +96,9 @@ pub struct Env {
     /// Rectangle of the node being painted, and how far its parts went.
     watched: Cell<(Rect, Reach)>,
     text: Box<dyn TextEngine>,
+    /// What the theme answered: its sizes, and then the lines of its roles, in display pixels. They are asked again
+    /// and again, and stay until the theme, a token or the scale changes ([`Env::close_fonts`]).
+    measures: [Cell<i32>; Env::MEASURES],
     /// Lists used again, so that drawing a text asks no memory.
     spare: (Vec<i32>, String),
     /// The last texts that are not drawn as they are written; none until there is one.
@@ -130,6 +134,8 @@ pub struct Env {
     /// The last parts painted there that are on their way, for their labels: a row and
     /// the mark in it.
     faded: Cell<[Option<(Part, Fade)>; 2]>,
+    /// There is one in it, which is seldom.
+    fading: Cell<bool>,
     /// Nodes with something on its way.
     pub(crate) moving: RefCell<Vec<NodeId>>,
     /// What stands still is only looked for ([`crate::still`]): nothing that moves changes.
@@ -166,9 +172,41 @@ pub struct JoinedCaption {
 }
 
 impl Env {
+    const MEASURES: usize = Size::ALL.len() + TextRole::ALL.len();
+    const UNKNOWN: i32 = i32::MIN;
+
+    /// One of [`Env::measures`].
+    #[inline]
+    fn measure(&self, at: usize) -> i32 {
+        match self.measures[at].get() {
+            Env::UNKNOWN => self.ask(at),
+            known => {
+                debug_assert_eq!(known, self.told(at), "the theme was changed without `Env::set_styles` or `Env::set_token`");
+                known
+            }
+        }
+    }
+
+    /// Asks the theme for it, and keeps it.
+    #[cold]
+    #[inline(never)]
+    fn ask(&self, at: usize) -> i32 {
+        let v = self.told(at);
+        self.measures[at].set(v);
+        v
+    }
+
+    /// What the theme answers now.
+    fn told(&self, at: usize) -> i32 {
+        self.scale.px(match Size::ALL.get(at) {
+            Some(size) => self.style.size(*size),
+            None => self.style.text(TextRole::ALL[at - Size::ALL.len()]).line,
+        })
+    }
+
     /// The controls and the frame may use different themes.
     pub fn new(style: Box<dyn Style>, frame: Box<dyn Style>, text: Box<dyn TextEngine>) -> Env {
-        Env { style, frame, scale: Scale::ONE, inks: RefCell::default(), watched: Cell::default(), text, spare: Default::default(), resolved: Vec::new(), wrapped: None, resolves: 0, rtl: false, fonts: [None; 2 * TextRole::ALL.len()], between: Vec::new(), clock: 0, system_motion: true, ticked: false, hurried: false, frames: 1, motion: RefCell::default(), painting: Cell::default(), faded: Cell::default(), moving: RefCell::default(), probing: Cell::default(), anchored: Cell::default(), grown: Cell::default(), active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
+        Env { style, frame, scale: Scale::ONE, measures: [const { Cell::new(Env::UNKNOWN) }; Env::MEASURES], inks: RefCell::default(), watched: Cell::default(), text, spare: Default::default(), resolved: Vec::new(), wrapped: None, resolves: 0, rtl: false, fonts: [None; 2 * TextRole::ALL.len()], between: Vec::new(), clock: 0, system_motion: true, ticked: false, hurried: false, frames: 1, motion: RefCell::default(), painting: Cell::default(), faded: Cell::default(), fading: Cell::default(), moving: RefCell::default(), probing: Cell::default(), anchored: Cell::default(), grown: Cell::default(), active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
     }
 
     /// Replaces both themes; fonts are opened again when used.
@@ -183,7 +221,9 @@ impl Env {
         self.frame.set_scale(self.scale);
     }
 
+    /// The theme changes: nothing that it answered stays.
     fn close_fonts(&mut self) {
+        self.measures.iter().for_each(|m| m.set(Env::UNKNOWN));
         for font in self.fonts.iter_mut().filter_map(Option::take).chain(self.between.drain(..).map(|f| f.2)) {
             self.text.close(font);
         }
@@ -261,7 +301,7 @@ impl Env {
 
     /// A measure of the control theme.
     pub fn size(&self, size: Size) -> i32 {
-        self.scale.px(self.style.size(size))
+        self.measure(size as usize)
     }
 
     /// Shape of the caption of the frame theme.
@@ -330,7 +370,9 @@ impl Env {
 
     /// Starts to note how far the parts of a node go.
     pub(crate) fn watch(&self, r: Rect) {
-        self.faded.set([None; 2]);
+        if self.fading.replace(false) {
+            self.faded.set([None; 2]);
+        }
         self.watched.set((r, Reach::default()));
     }
 
@@ -377,9 +419,13 @@ impl Env {
 
     fn advances_of(&mut self, font: FontId, text: &str) -> Vec<i32> {
         let mut out = core::mem::take(&mut self.spare.0);
-        out.clear();
+        // what is left of another text does not matter: `TextEngine::advances` writes all of it
         out.resize(text.len(), 0);
+        if cfg!(debug_assertions) {
+            out.fill(i32::MIN);
+        }
         self.text.advances(font, Text::Utf8(text), &mut out);
+        debug_assert!(!out.contains(&i32::MIN), "the text engine did not write every advance of {text:?}");
         out
     }
 
@@ -494,7 +540,7 @@ impl Env {
 
     /// Line height of a role.
     pub fn line(&self, role: TextRole) -> i32 {
-        self.scale.px(self.style.text(role).line)
+        self.measure(Size::ALL.len() + role as usize)
     }
 
     /// Height of what holds one line of text: the measure of the theme, or the
@@ -692,8 +738,8 @@ impl Env {
             paint_part(&*self.style, t, part, r, state);
             return t.set_clip(old);
         }
-        self.note_reach(&*self.style, resolve(&*self.style, part, state).0, r, t.clip());
-        let (own, at) = resolve(&*self.style, part, state);
+        let ((own, at), clip) = (resolve(&*self.style, part, state), t.clip());
+        self.note_reach(&*self.style, own, r, clip);
         let fade = self.fade_of(own, r, at, false);
         let mut inks = self.inks.borrow_mut();
         if !inks.is_empty() {
@@ -722,10 +768,14 @@ impl Env {
             }
         }
         drop(inks);
+        // its state is noted, for when it shows
+        if is_empty(clip) {
+            return;
+        }
         if !fade.is_rest() {
             return self.style.draw_moving(t, own, r, &Moving { fade, inks: &[] });
         }
-        paint_part(&*self.style, t, part, r, state);
+        draw_own(&*self.style, t, own, r, at);
     }
 
     /// The container of a layer that grows is painted where it is now. The
@@ -740,6 +790,10 @@ impl Env {
     /// How far the state of a part has come, which its label asks next.
     fn fade_of(&self, part: Part, r: Rect, state: State, frame: bool) -> Fade {
         let fade = self.fade(part, r, state, frame);
+        if fade.is_rest() && !self.fading.get() {
+            return fade;
+        }
+        self.fading.set(true);
         let [a, b] = self.faded.get();
         let other = |f: &(Part, Fade)| !same_kind(f.0, part);
         if !fade.is_rest() {
@@ -774,6 +828,9 @@ impl Env {
     fn look_of(&self, part: Part, state: State) -> (crate::Label, bool) {
         let (part, state) = resolve(&*self.style, part, state);
         let colors = self.style.default_colors();
+        if !self.fading.get() {
+            return (self.style.label(part, state, colors), false);
+        }
         match self.faded.get().into_iter().flatten().find(|f| same_kind(f.0, part)).map(|f| f.1.to(state)).filter(|f| !f.is_rest()) {
             Some(fade) => (self.style.label_moving(part, &fade, colors), true),
             None => (self.style.label(part, state, colors), false),
@@ -811,7 +868,11 @@ impl Env {
 
     /// How far the theme moves the label or the icon of a part in this state.
     pub fn label_shift(&self, part: Part, r: Rect, state: State) -> (i32, i32) {
+        // a theme without the part may draw it as a pushed one
         let (part, state) = resolve(&*self.style, part, state);
+        if !state.has(State::PUSHED) {
+            return (0, 0);
+        }
         let (rest, now) = (self.style.content(part, r, state.without(State::PUSHED)), self.style.content(part, r, state));
         (now[0] - rest[0], now[1] - rest[1])
     }
@@ -849,8 +910,12 @@ fn resolve(style: &dyn Style, part: Part, state: State) -> (Part, State) {
 }
 
 fn paint_part(style: &dyn Style, t: &mut dyn Target, part: Part, r: Rect, state: State) {
-    let colors: &[ColorRef] = style.default_colors();
     let (part, state) = resolve(style, part, state);
+    draw_own(style, t, part, r, state);
+}
+
+fn draw_own(style: &dyn Style, t: &mut dyn Target, part: Part, r: Rect, state: State) {
+    let colors: &[ColorRef] = style.default_colors();
     let drawn = style.draw(t, part, r, state, colors);
     debug_assert!(drawn == Drawn::Done || !matches!(part, Part::Common(c) if style.draws(c) && nearest(part, state).is_some()), "{}: {part:?} is in `draws` but was not drawn", style.name());
 }

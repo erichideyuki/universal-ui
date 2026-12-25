@@ -54,7 +54,14 @@ impl Scale {
 
     /// A size, a gap or a padding, in display pixels. What is not zero does
     /// not become zero.
+    #[inline]
     pub const fn px(self, v: i32) -> i32 {
+        if self.0 == Scale::ONE.0 { v } else { self.scaled(v) }
+    }
+
+    /// Not in every place that asks: it is not short.
+    #[inline(never)]
+    const fn scaled(self, v: i32) -> i32 {
         match self.times(v, 1) {
             0 if v > 0 => 1,
             0 if v < 0 => -1,
@@ -67,7 +74,7 @@ impl Scale {
         if v <= 0 {
             return 0;
         }
-        if v >= UNLIMITED {
+        if v >= UNLIMITED || self.0 == Scale::ONE.0 {
             return v;
         }
         let p = limited((v as i64 * self.0 as i64) >> 16);
@@ -139,6 +146,15 @@ mod tests {
         assert_eq!([100, 125, 150, 175, 200].map(|p| Scale::ratio(p, 100).stroke(2)), [2, 2, 3, 3, 4]);
         assert_eq!(s.px16(9), 180);
         assert_eq!(s.logical(28), 22);
+    }
+
+    /// It is answered without a calculation, which would give the same.
+    #[test]
+    fn one_to_one_changes_nothing() {
+        for v in [0, 1, 2, 100, 4096, 70_000, UNLIMITED - 1, UNLIMITED, UNLIMITED + 1, i32::MAX] {
+            assert_eq!([Scale::ONE.px(v), Scale::ONE.scaled(v), Scale::ONE.stroke(v)], [v; 3]);
+            assert_eq!([Scale::ONE.px(-v), Scale::ONE.scaled(-v), Scale::ONE.stroke(-v)], [-v, -v, 0]);
+        }
     }
 
     #[test]

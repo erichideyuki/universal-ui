@@ -1039,3 +1039,40 @@ fn a_press_is_not_shown_little_by_little_in_a_hurry() {
     let _ = shot_ui(&mut ui, (200, 100));
     assert!(ui.needs_paint());
 }
+
+/// Notes the rectangles of its children in every event.
+struct Counts(std::rc::Rc<std::cell::RefCell<Vec<Option<Rect>>>>);
+
+impl Widget for Counts {
+    fn measure(&self, _: &mut Measure<'_>, max: Extent) -> Extent {
+        max
+    }
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        for (i, child) in cx.children().into_iter().enumerate() {
+            cx.place(child, [r[0], r[1] + 10 * i as i32, r[2], r[1] + 10 * i as i32 + 10]);
+        }
+    }
+    fn event(&mut self, cx: &mut EventCx<'_>, _: Event) -> bool {
+        *self.0.borrow_mut() = (0..=cx.children.len()).map(|i| cx.child_rect(i)).collect();
+        true
+    }
+}
+
+#[test]
+fn an_event_has_the_rectangles_of_the_children() {
+    let seen = std::rc::Rc::default();
+    let mut ui = ui(Box::new(Plain::default()), Box::new(Plain::default()), (100, 100), Counts(std::rc::Rc::clone(&seen)));
+    let root = ui.root();
+    let ids = [1, 2, 3].map(|n| ui.add(root, Spacer(n)));
+    ui.layout();
+    ui.send(root, Event::Tick);
+    let row = |i: i32| Some([0, 10 * i, 100, 10 * i + 10]);
+    assert_eq!(seen.take(), [row(0), row(1), row(2), None]);
+    ui.remove(ids[0]);
+    // until the layout they are where they were
+    ui.send(root, Event::Tick);
+    assert_eq!(seen.take(), [row(1), row(2), None]);
+    ui.layout();
+    ui.send(root, Event::Tick);
+    assert_eq!(seen.take(), [row(0), row(1), None]);
+}

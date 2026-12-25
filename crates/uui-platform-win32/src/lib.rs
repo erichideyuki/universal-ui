@@ -151,6 +151,11 @@ struct Window {
     /// What had the focus before the menu bar, or before the keyboard left.
     before: Cell<Option<NodeId>>,
     caret: Cell<Option<Rect>>,
+    /// The input is a move of the pointer with no button held, which leaves the caret where it is unless something is
+    /// painted for it.
+    hovers: Cell<bool>,
+    /// Something was painted or moved since the caret was looked for.
+    drawn: Cell<bool>,
     popups: RefCell<Vec<popup::Popup>>,
     /// The window of one that closed, hidden, for the next one.
     spare: Cell<Option<popup::Popup>>,
@@ -266,6 +271,8 @@ impl Surface {
             alt: Cell::default(),
             before: Cell::default(),
             caret: Cell::default(),
+            hovers: Cell::default(),
+            drawn: Cell::default(),
             popups: RefCell::default(),
             spare: Cell::default(),
             changed: RefCell::default(),
@@ -559,6 +566,7 @@ impl Window {
         content.ui().take_slides(1, slides, damage);
         let told = damage.len();
         if !damage.is_empty() || !slides.is_empty() {
+            self.drawn.set(true);
             // SAFETY: the DC of our window, given back.
             unsafe {
                 let dc = GetDC(self.handle);
@@ -579,6 +587,7 @@ impl Window {
         // the system lets nothing be painted out of what it asks for: what
         // changed meanwhile is asked for with it
         let damage = self.content.try_borrow_mut().map(|mut c| c.ui().take_damage()).unwrap_or_default();
+        self.drawn.set(self.drawn.get() || !damage.is_empty());
         for r in &damage {
             // SAFETY: our window.
             unsafe { InvalidateRect(self.handle, r, 0) };
@@ -606,8 +615,13 @@ impl Window {
     }
 
     /// The caret of the system, never shown: a magnifier and an old screen
-    /// reader follow it.
+    /// reader follow it. To look for it measures all the text of the field, which is too much for every move of the
+    /// pointer.
     fn place_caret(&self) {
+        if self.hovers.get() && !self.drawn.get() {
+            return;
+        }
+        self.drawn.set(false);
         let caret = match self.content.try_borrow_mut() {
             Ok(mut c) if self.focused.get() => caret_of(c.ui()),
             _ => None,
@@ -739,7 +753,9 @@ impl Window {
         match message {
             WM_MOUSEMOVE => {
                 track_leave(hwnd);
+                self.hovers.set(!self.pressed.get());
                 self.input(|c| c.ui().pointer_move(x, y));
+                self.hovers.set(false);
             }
             WM_LBUTTONUP => {
                 // the capture goes first: what the press does may run a loop of

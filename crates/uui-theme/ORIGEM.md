@@ -56,6 +56,8 @@ of a textbook, in integers, with the exponential and the sine by their series; a
 Material 3 and iOS give springs as a damping ratio and a stiffness is their published notation; no values of theirs are here. Three settings, with `auto` the
 default, are Eric's (2026-12-23). The words are those of CSS and of common settings.
 
+`Tuning::moves` looks only at the last token that is set, since those of movement are the last ones, and `Tuning::text_or` only for those of its role (2026-12-25, ours).
+
 The licence of what `src/motion.rs` has of Flutter:
 
 ```text

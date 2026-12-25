@@ -64,6 +64,7 @@ unsafe extern "system" {
     fn ClientToScreen(hwnd: Handle, point: *mut [i32; 2]) -> i32;
     fn InvalidateRect(hwnd: Handle, r: *const Rect, erase: i32) -> i32;
     fn UpdateWindow(hwnd: Handle) -> i32;
+    fn GetCaretPos(point: *mut [i32; 2]) -> i32;
     fn GetDC(hwnd: Handle) -> Handle;
     fn ReleaseDC(hwnd: Handle, dc: Handle) -> i32;
 }
@@ -195,6 +196,28 @@ impl Screen {
         // SAFETY: the messages of this thread.
         while unsafe { PeekMessageW(&mut m, 0, 0, 0, 1) } != 0 {
             unsafe { DispatchMessageW(&m) };
+        }
+    }
+
+    /// Where the field with the focus has its caret.
+    fn caret(&self) -> Option<[i32; 2]> {
+        self.surface.read(|c| {
+            let text = c.ui().focus().and_then(|id| c.ui().access_text(id))?;
+            let last = text.lines.len() - 1;
+            let line = text.lines.iter().enumerate().find(|(i, l)| text.caret >= l.start && (text.caret < l.end || *i == last))?.1;
+            Some([text.x, line.rect[1]])
+        })?
+    }
+
+    /// The caret of the system, which a magnifier follows, is there too. While something moves it is not asked: the
+    /// clock went on meanwhile.
+    fn check_caret(&self) -> Result<(), String> {
+        let mut now = [0, 0];
+        // SAFETY: writes one point.
+        unsafe { GetCaretPos(&mut now) };
+        match self.caret() {
+            Some(own) if own != now && self.surface.read(|c| c.ui().needs_paint()) == Some(false) => Err(format!("the caret of the system is at {now:?}, and that of the field at {own:?}")),
+            _ => Ok(()),
         }
     }
 
@@ -439,7 +462,7 @@ fn walk(example: usize, theme: usize, seed: u64) -> Result<(), String> {
                 _ => s.run(),
             }
         }
-        s.check(over.map_or(NOTHING, |o| o.1)).map_err(|what| format!("{} in {}, rtl {rtl}, seed {seed}: {what}; after {:?}", EXAMPLES[example].id, THEMES[theme].id, &done[done.len().saturating_sub(8)..]))?;
+        s.check(over.map_or(NOTHING, |o| o.1)).and_then(|()| s.check_caret()).map_err(|what| format!("{} in {}, rtl {rtl}, seed {seed}: {what}; after {:?}", EXAMPLES[example].id, THEMES[theme].id, &done[done.len().saturating_sub(8)..]))?;
     }
     Ok(())
 }
@@ -470,4 +493,96 @@ fn a_window_that_scrolls_has_the_pixels_of_a_whole_paint() {
     let wrong = wrong.into_inner().unwrap();
     println!("{} walks", pairs.len());
     assert!(wrong.is_empty(), "{} of {} walks:\n{}", wrong.len(), pairs.len(), wrong.join("\n"));
+}
+
+/// A text area of 300 lines that has the focus, with others below it.
+fn long_text() -> Screen {
+    let at = |id: &str| EXAMPLES.iter().position(|e| e.id == id).unwrap();
+    let s = screen(at("text_areas"), 0, false, false);
+    let text: String = (0..300).map(|i| format!("The line {i} of a text that is long\n")).collect();
+    s.surface.pretend_focus();
+    s.surface.input(|c| {
+        let ui = c.ui();
+        ui.focus_on(None);
+        ui.tab(false);
+        ui.paste(&text);
+    });
+    s.check_caret().unwrap();
+    assert!(s.caret().is_some());
+    s
+}
+
+#[test]
+fn the_caret_of_the_system_follows_the_one_that_is_seen() {
+    let s = long_text();
+    let same = |what: &str| s.check_caret().unwrap_or_else(|e| panic!("{what}: {e}"));
+    let mut last = s.caret();
+    let mut moved = |what: &str| {
+        same(what);
+        assert_ne!(std::mem::replace(&mut last, s.caret()), s.caret(), "{what} did not move it");
+    };
+    s.send(0x102, 'a' as usize, 0, 0);
+    moved("a letter");
+    // Home, up and right
+    for key in [0x24, 0x26, 0x27] {
+        s.send(0x100, key, 0, 0);
+        moved("a key");
+    }
+    s.wheel(100, 60, 120);
+    moved("the wheel");
+    s.surface.input(|c| c.ui().focus_on(None));
+    assert_eq!(s.caret(), None);
+    s.surface.enter(false);
+    same("the focus back");
+    s.surface.input(|c| c.ui().set_scale(Scale::ratio(3, 2)));
+    moved("another scale");
+    s.surface.input(|c| c.ui().set_scale(Scale::ONE));
+    moved("the scale back");
+    // the program changes it, and the system asks for the paint before what follows the change
+    s.surface.change(|c| c.ui().type_char('b'));
+    // SAFETY: our window.
+    unsafe {
+        InvalidateRect(s.hwnd, null(), 0);
+        UpdateWindow(s.hwnd);
+    }
+    s.run();
+    moved("a change that the system painted");
+    // SAFETY: a message to our window: `WM_SIZE`, narrower.
+    unsafe { SetWindowPos(s.hwnd, 0, 0, 0, s.size.0 / 2, s.size.1, 0x16) };
+    same("another size");
+    // the program changes it, and a move of the pointer that changes nothing comes first
+    s.send(0x200, 0, 5, 5);
+    s.surface.change(|c| c.ui().type_char('c'));
+    s.send(0x200, 0, 6, 5);
+    moved("a change before a move");
+    // and the same after the system painted it
+    s.surface.change(|c| c.ui().type_char('d'));
+    // SAFETY: our window.
+    unsafe {
+        InvalidateRect(s.hwnd, null(), 0);
+        UpdateWindow(s.hwnd);
+    }
+    s.send(0x200, 0, 5, 5);
+    moved("a change that was painted before a move");
+    // a press selects from the caret, and a drag takes the caret along
+    let r = s.surface.read(|c| c.ui().focus().map(|id| c.ui().rect(id))).flatten().unwrap();
+    s.send(0x201, 1, r[0] + 30, r[1] + 50);
+    moved("a press");
+    s.send(0x200, 1, r[0] + 90, r[1] + 50);
+    moved("a drag");
+    s.send(0x202, 0, r[0] + 90, r[1] + 50);
+    s.wheel(r[0] + 30, r[1] + 50, -120);
+    moved("the wheel, the other way");
+}
+
+/// How long the window takes for a move of the pointer that changes nothing: `cargo test --release -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measure"]
+fn a_move_beside_a_long_text() {
+    let s = long_text();
+    let turn = |n: i32| (0..n).for_each(|i| s.send(0x200, 0, 5 + i % 2, 5));
+    turn(100);
+    let start = std::time::Instant::now();
+    turn(1000);
+    println!("{:?} a move", start.elapsed() / 1000);
 }

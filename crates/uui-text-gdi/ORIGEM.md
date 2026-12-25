@@ -41,5 +41,6 @@ Our choices, to be reviewed:
   has them: measured on 2026-12-24, GDI puts letters of another font in "MS Sans Serif", and at 13 pixels bold they are thin and a he looks like a het. The numbers, and where the ANSI structure has these two bytes, are prior knowledge, and a test
   compares both structures.
 - Direct places for U+0590 to U+06FF, U+FB50 to U+FBFF and U+FE70 to U+FEFF, 1,376 bytes for each font that meets one of them.
+- The advances of ASCII in a table of 512 bytes for each font, filled as its glyphs are drawn (2026-12-25, ours).
 
 Prior knowledge: `MS Shell Dlg` as a name every Windows gives to its dialog font.

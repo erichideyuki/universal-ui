@@ -28,6 +28,7 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | focus that Tab would give to a hidden child opens the panel | |
 | no header-to-header arrow keys (optional in the accordion pattern) | |
 - Movement (2026-12-23): the body is laid out whole and uncovered from the top. While it closes it takes no pointer and no focus and is not told. Ours.
+- What is painted below the title of a group is its frame alone, without the measures of the title (2026-12-25), unless the group has no room for a title. Ours.
 
 ## Prior knowledge, to be replaced
 

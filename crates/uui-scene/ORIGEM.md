@@ -59,3 +59,8 @@ piece by piece. Every pixel is what the definition by samples gives, which `test
 Ours, designed in `docs/rtl.md` §2: a target turned over, left for right, for windows that read from right to left. No code of a toolkit was
 read for it. That such windows are drawn turned over, and that images may keep their pixels in them, comes from the published pages named in "Sources" of
 that document. In a mirrored window of Windows bitmaps turn over by default; here they do not, and that is our choice, for the Windows themes too.
+
+## 2026-12-25: one to one
+
+Ours: `Scale::px` and `Scale::stroke` answer at once when the scale is one to one, with the same numbers. The rest of `px` is not copied into every place that
+asks.

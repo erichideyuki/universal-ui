@@ -390,3 +390,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Ticks and the `?` of the Help button are not turned over; all else is, bevels too (`docs/rtl.md` §5). Sources: a measure of `DrawFrameControl` and
 `DrawEdge` on Windows 11, in a memory DC with `LAYOUT_RTL`, and Apple's Human Interface Guidelines, "Right to left". Flutter turns its `help` icon over; one rule for
 all themes here.
+
+## Cost of the two shadows (2026-12-25)
+
+Ours, and the same numbers as before (`a_shadow_is_as_dark_as_its_distances_say`): beside a corner the distance of a column starts from that of the one before and what it grew there, a shadow ends where it has no opacity left, and the
+division by the blur is a multiplication by its reciprocal, a common algorithm. Prior knowledge: on a processor of the time of Windows 95 a division costs several multiplications.

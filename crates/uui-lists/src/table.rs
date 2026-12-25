@@ -618,15 +618,19 @@ impl Table {
 
     /// Where what a cell holds starts and ends, in a column from `a` to `b`: the first and the last
     /// keep the distance of a row to the ends of the fill.
-    fn inside(&self, env: &Env, c: usize, a: i32, b: i32) -> (i32, i32) {
-        let (gap, end) = (env.size(Size::Gap), env.size(Size::ListInset) + env.size(Size::RowPad));
+    fn inside(&self, (gap, end): (i32, i32), c: usize, a: i32, b: i32) -> (i32, i32) {
         (a + if c == 0 { end } else { gap }, b - if c + 1 == self.columns.len() { end } else { gap })
+    }
+
+    /// The distances of [`Table::inside`]: between two columns, and at the ends.
+    fn pads(env: &Env) -> (i32, i32) {
+        (env.size(Size::Gap), env.size(Size::ListInset) + env.size(Size::RowPad))
     }
 
     fn paint_rows(&self, cx: &mut Paint<'_>, p: &Places) {
         let clip = intersect(cx.target.clip(), [p.head[0], p.body[1], p.head[2], p.body[3]]);
         cx.target.set_clip(clip);
-        let rows = self.rows_in(cx.env, p.body);
+        let (rows, pads) = (self.rows_in(cx.env, p.body), Table::pads(cx.env));
         for at in rows.painted(clip) {
             let data = self.order[at];
             let q = rows.rect(at);
@@ -638,7 +642,7 @@ impl Table {
             cx.common(Common::ListRow, fill, st);
             for (c, (a, b)) in self.spans(cx.env, p).enumerate().filter(|(_, (a, b))| *a < clip[2] && *b > clip[0]) {
                 let text = self.rows[data].get(c).map_or("", |s| s);
-                let (from, to) = self.inside(cx.env, c, a, b);
+                let (from, to) = self.inside(pads, c, a, b);
                 cx.label_text(TextRole::Body, Common::ListRow, st, text, [from, q[1], to, q[3]], self.columns[c].align);
             }
         }
@@ -649,7 +653,7 @@ impl Table {
         let base = cx.state.only(State::ACTIVE.with(State::DISABLED).with(State::NESTED));
         // one that has the focus may paint a little over its neighbours
         let reach = cx.px(2);
-        let (above_bar, role) = (p.head[2] < p.body[2], cx.env.style.header_text());
+        let (above_bar, role, pads) = (p.head[2] < p.body[2], cx.env.style.header_text(), Table::pads(cx.env));
         for (c, (a, b)) in self.spans(cx.env, p).enumerate().filter(|(_, (a, b))| !is_empty(clip) && *a < clip[2] + reach && *b > clip[0] - reach) {
             let column = &self.columns[c];
             let st = base
@@ -658,7 +662,7 @@ impl Table {
             let q = [a, p.head[1], b, p.head[3]];
             let part = Common::ColumnHeader(Place::of(c, self.columns.len() + usize::from(above_bar)));
             cx.common(part, q, st);
-            let (from, mut to) = self.inside(cx.env, c, a, b);
+            let (from, mut to) = self.inside(pads, c, a, b);
             if let Some((sorted, ascending)) = self.sort
                 && sorted == c
             {
@@ -697,7 +701,7 @@ impl Widget for Table {
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let inner = paint_frame(cx, self.framed);
-        let clips = frame_clips(cx.env, self.framed, inner);
+        let clips = frame_clips(cx, self.framed, inner);
         cx.in_clips(&clips, |cx| self.paint_inside(cx, inner));
     }
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {

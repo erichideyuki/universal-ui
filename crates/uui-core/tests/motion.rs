@@ -860,3 +860,81 @@ fn a_layer_that_covers_its_anchor_grows_from_the_near_side() {
     assert_eq!(grows(Anchor::At(0, 40)), (30, true, false));
     assert_eq!(grows(Anchor::At(0, 150)), (30, false, true));
 }
+
+/// Two rows; the second may be chosen.
+struct Pair {
+    on: bool,
+}
+
+impl Widget for Pair {
+    fn measure(&self, _: &mut Measure<'_>, max: Extent) -> Extent {
+        (max.0, 80)
+    }
+    fn paint(&self, cx: &mut Paint<'_>) {
+        let r = cx.rect;
+        for (top, on) in [(0, false), (50, self.on)] {
+            let (row, state) = ([r[0], r[1] + top, r[2], r[1] + top + 20], State::NONE.when(on, State::HOT));
+            cx.common(Common::ListRow, row, state);
+            cx.label_text(TextRole::Body, Common::ListRow, state, "x", row, Align::Start);
+        }
+    }
+}
+
+/// A part that is out of what is painted is not drawn, but what it is told of its state counts from then on.
+#[test]
+fn a_part_out_of_the_clip_keeps_its_state() {
+    let run = |parts: [Rect; 2]| {
+        let mut s = Screen::new(Flex::column());
+        let id = s.ui.add(s.ui.root(), Pair { on: false });
+        s.after(0);
+        s.ui.get_mut::<Pair>(id).unwrap().on = true;
+        s.ui.take_damage();
+        let whole = |s: &mut Screen, clip: Rect| {
+            let mut t = Pixels::new(&mut s.pixels, SIZE.0, SIZE.1);
+            t.set_clip(clip);
+            t.fill(clip, 0xFFFFFF);
+            s.ui.paint(&mut t);
+        };
+        // the frame where it changes, in two parts: the first row alone, and then the rest or less
+        for clip in parts {
+            whole(&mut s, clip);
+        }
+        s.ui.tick(s.clock + 50);
+        whole(&mut s, [0, 0, SIZE.0, SIZE.1]);
+        s.at(100, 60)
+    };
+    let all = [0, 0, SIZE.0, SIZE.1];
+    let half = run([all, all]);
+    assert!(half != 0xFFFFFF && half != HOT, "{half:06x}");
+    assert_eq!(run([[0, 0, SIZE.0, 20], [0, 0, SIZE.0, 30]]), half);
+}
+
+/// A label with no part under it.
+struct Alone;
+
+impl Widget for Alone {
+    fn measure(&self, _: &mut Measure<'_>, max: Extent) -> Extent {
+        (max.0, 20)
+    }
+    fn paint(&self, cx: &mut Paint<'_>) {
+        cx.target.fill(cx.rect, 0xFFFFFF);
+        cx.label_text(TextRole::Body, Common::ListRow, State::NONE, "x", cx.rect, Align::Start);
+    }
+}
+
+/// The label of a part goes with the part of its own component, and not with that of the one painted before it.
+#[test]
+fn a_label_without_a_part_does_not_go_with_that_of_another() {
+    let mut s = Screen::new(Flex::column());
+    let root = s.ui.root();
+    let id = s.ui.add(root, Rows { count: 1, chosen: vec![0], ..Rows::default() });
+    s.ui.add(root, Alone);
+    s.after(0);
+    let label = |s: &mut Screen| shot(SIZE.0, SIZE.1, 0xFFFFFF, |t| s.ui.paint(t)).pixels[(20 * SIZE.0) as usize..].iter().copied().min();
+    let rest = label(&mut s);
+    s.ui.get_mut::<Rows>(id).unwrap().chosen.clear();
+    s.after(0);
+    s.after(50);
+    assert!(!s.rests());
+    assert_eq!(label(&mut s), rest);
+}

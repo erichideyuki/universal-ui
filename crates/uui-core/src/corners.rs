@@ -4,9 +4,11 @@
 
 use alloc::vec::Vec;
 
+use uui_scene::shape::{Brush, Smoothing, polygon_bounds};
 use uui_scene::{Axis, Image, Mask, Pattern8};
 
 use crate::shape::{Corners, Shape, intersect, is_empty};
+use crate::still::area_of;
 use crate::{Rect, Rgb, Scale, Target};
 
 /// Pixels a corner leaves out of the row `from` rows away from the edge. A
@@ -37,20 +39,46 @@ pub fn corner_clips(r: Rect, corners: Corners, touched: bool) -> Vec<Rect> {
     all
 }
 
+fn inside(r: Rect, of: Rect) -> bool {
+    r[0] >= of[0] && r[1] >= of[1] && r[2] <= of[2] && r[3] <= of[3]
+}
+
 /// A target that paints only inside `clips`, which do not overlap. What is drawn
 /// is said once: only the operations that cross from one clip to another are
 /// split, so that those away from the corners cost what they did.
 pub(crate) struct Cut<'a> {
-    pub target: &'a mut dyn Target,
-    pub clips: &'a [Rect],
+    target: &'a mut dyn Target,
+    clips: &'a [Rect],
+    /// The largest of them, where most of what is drawn is.
+    middle: Rect,
+    /// The clip of the target.
+    clip: Rect,
 }
 
-impl Cut<'_> {
+impl<'a> Cut<'a> {
+    pub fn new(target: &'a mut dyn Target, clips: &'a [Rect]) -> Cut<'a> {
+        let clip = target.clip();
+        Cut { target, clips, middle: clips.iter().copied().max_by_key(|c| area_of(*c)).unwrap_or([0; 4]), clip }
+    }
+
+    /// One of the clips has all that shows of `r`, which may go on whole.
+    fn holds(&self, r: Rect) -> bool {
+        let seen = intersect(r, self.clip);
+        inside(seen, self.middle) || self.clips.iter().any(|c| inside(seen, *c))
+    }
+
     fn each(&mut self, r: Rect, mut op: impl FnMut(&mut dyn Target)) {
-        let whole = self.target.clip();
+        // without looking at what shows of it: the target does that too
+        if inside(r, self.middle) {
+            return op(self.target);
+        }
+        let whole = self.clip;
         let seen = intersect(r, whole);
         if is_empty(seen) {
             return;
+        }
+        if inside(seen, self.middle) {
+            return op(self.target);
         }
         for clip in self.clips {
             let part = intersect(seen, *clip);
@@ -80,11 +108,12 @@ impl Target for Cut<'_> {
     }
 
     fn clip(&self) -> Rect {
-        self.target.clip()
+        self.clip
     }
 
     fn set_clip(&mut self, clip: Rect) {
         self.target.set_clip(clip);
+        self.clip = self.target.clip();
     }
 
     fn fill(&mut self, r: Rect, color: Rgb) {
@@ -117,6 +146,25 @@ impl Target for Cut<'_> {
 
     fn gradient(&mut self, r: Rect, from: Rgb, to: Rgb, axis: Axis) {
         self.each(r, |t| t.gradient(r, from, to, axis));
+    }
+
+    fn veil(&mut self, r: Rect, color: Rgb, alpha: u8) {
+        self.each(r, |t| t.veil(r, color, alpha));
+    }
+
+    fn shape(&mut self, shape: &Shape) -> bool {
+        // what is not the same to the last bit whole and by its rows goes always by rows, or it would depend on what is
+        // painted now: a gradient, which a target of few colours dithers when it is whole, and an arc turned over
+        let differs = match shape {
+            Shape::Fill(_, _, brush, _) => !matches!(brush, Brush::Solid(_)),
+            _ => matches!(shape, Shape::Arc(..) | Shape::Sweep(..)),
+        };
+        !differs && self.holds(shape.bounds()) && self.target.shape(shape)
+    }
+
+    fn polygon(&mut self, points: &[(i32, i32)], color: Rgb, smoothing: Smoothing) -> bool {
+        // the same of one turned over
+        !self.mirrored() && self.holds(polygon_bounds(points)) && self.target.polygon(points, color, smoothing)
     }
 
     // what is out of the clips does not change, so it mixes with itself
@@ -266,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_letter_is_readable_through_a_cut_in_a_mirrored_window() {
-        check(|t, f| f(&mut Cut { target: t, clips: &[[0, 0, 11, 12], [11, 0, 18, 5], [11, 5, 18, 12], [18, 0, W, 12]] }));
+        check(|t, f| f(&mut Cut::new(t, &[[0, 0, 11, 12], [11, 0, 18, 5], [11, 5, 18, 12], [18, 0, W, 12]])));
     }
 
     #[test]

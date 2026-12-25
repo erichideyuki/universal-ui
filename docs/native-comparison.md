@@ -1,18 +1,22 @@
 # Our themes against the native controls
 
 Rule (Eric, 2026-12-24): **drawing the same thing, we may not be slower than the native controls.** Material may be a little slower than
-our other themes, because it draws more (shadows). Measured on 2026-12-24 ("before", the engine of commit `68d5eba`) and again on 2026-12-25, after the fixes told in the end. A ratio is **ours / native**: below 1 we are faster.
+our other themes, because it draws more (shadows). Measured on 2026-12-24 ("before", the engine of commit `68d5eba`) and again on 2026-12-25, after the fixes told in the end. In the evening of 2026-12-25 the
+walk of the engine was made cheaper (cause 10) and Windows 95 and the w9x and Windows 10/11 themes on Windows 11 were measured again, with commit `d562d08` in the same rounds. A ratio is **ours / native**: below 1 we are faster.
 
 ## Where we stand
 
 - **Windows 11: the rule is met** where both sides draw the same thing: w9x against the classic controls, and the Windows 10/11 theme against visual styles. Every scene is below 1, in a window and in memory. The
-  nearest ones: a whole list of w9x in memory (0.88 to 0.95) and a list that opens in a window of its own (0.9 to 0.95, was 2.3 to 2.7). A step of the wheel in w9x is 0.4 (list), 0.2 (table) and 0.5 (tree); it was up to 1.7.
+  nearest ones: a whole list of w9x in memory (0.88 to 0.96) and a list that opens in a window of its own (0.9 to 0.95, was 2.3 to 2.7). A step of the wheel in w9x is 0.4 (list), 0.2 (table) and 0.5 to 0.6 (tree); it was up to 1.7.
 - **Windows 11, the other themes** draw something else than the classic controls (smooth text, round corners, a lit row), so the rule does not say much there. Against them they are above 1 in a wheel step of a tree (1.2 to 1.4),
   in the open list of iOS (1.5), and in memory in a whole list (1.2 to 1.4), a whole tree (1.0 to 1.2) and an open list (up to 3.1, that of iOS, with more than twice the pixels).
-- **Windows 95: the rule is not met.** With w9x every small input and every whole paint is still slower: 1.9 to 3.6 in small inputs, 1.3 to 3.2 in what opens and closes, 8 in a wheel step of a list box and 1.9 in one of a list view, 2.5 in a whole
-  form. A whole list or tree is 6 to 23 times what the card does, and 1.5 to 2.0 times what the processor would need for the native control. Faster only in filling and showing 500 rows of a list view or a tree (0.5 to 0.6), and in the wheel of the
-  tree, which is not a fair comparison.
+- **Windows 95: the rule is not met, and we are nearer.** With w9x small inputs are 1.3 to 2.5 times native (they were 1.9 to 3.6), what opens and closes 1.1 to 2.7, a wheel step of a list box 6.8 and of a list view 1.6, a whole form 2.4. A whole
+  list or tree is 5.8 to 22 times what the card does, and 1.5 to 1.9 times what the processor would need for the native control. Faster only in filling and showing 500 rows of a list view or a tree (0.4 to 0.6), and in the wheel of the tree, which is
+  not a fair comparison.
+- **The walk of the engine alone** (all but the drawing) was above the whole native control in Windows 95 in most small inputs. Now it is below it in a bar, a menu, a combo box list and all whole paints but two, and still above in a press (1.3), a
+  letter (1.3), a check box (1.7), and a list box, painted again (1.4) or scrolled (2.0).
 - **What would change Windows 95:** large fills by GDI, straight to the screen, were tried in a copy: 32 to 40 % less in a whole list or tree, 13 % in a table, nothing in a form. It helps and is not enough (see the end).
+  Letters straight to the screen too were tried later: a form then is faster than native, but it flickers, and that is not accepted (`tecnica-de-desenho.md` §3.2).
 
 ## What is compared and how
 
@@ -79,9 +83,27 @@ The ratios are of the lowest of all the rounds of a side, so they are not always
 | field | 17 | 5.8 | **0.32 to 0.36** | 0.35 to 0.36 |
 | progress | 20 | 6.0 | **0.31 to 0.33** | 0.32 to 0.34 |
 | list of a combo box | 57 | 17 | **0.30 to 0.48** | 0.55 to 0.61 |
-| list | 171 | 106 | **0.88 to 0.95** | 1.4 to 1.6 |
+| list | 171 | 106 | **0.88 to 0.96** | 1.4 to 1.6 |
 | table | 391 | 152 | **0.37 to 0.40** | 0.5 to 0.7 |
 | tree | 177 | 109 | **0.78 to 0.79** | 1.2 to 1.3 |
+
+**After the cheaper walk** (2 runs of 7 rounds, `d562d08` in the same rounds; times are 10th percentiles in us, the ratio of the lowest of each side):
+
+| | window: before | now | **ratio** | memory: before | now | **ratio** |
+|---|---|---|---|---|---|---|
+| form | 456 to 462 | 457 to 461 | **0.14** | 278 to 292 | 279 to 292 | **0.22 to 0.23** |
+| button pressed | 16.9 to 17.1 | 16.8 | **0.20** | 4.3 to 4.5 | 4.3 to 4.6 | **0.21 to 0.22** |
+| check box | 32 to 33 | 32 | **0.37 to 0.38** | 4.0 to 4.2 | 3.7 to 3.9 | **0.17 to 0.18** |
+| field | 16.0 to 16.3 | 15.5 | **0.25** | 5.3 to 5.5 | 5.1 to 5.3 | **0.32 to 0.33** |
+| progress | 14.4 to 14.7 | 13.8 to 13.9 | **0.65** | 5.5 to 5.9 | 5.7 to 5.9 | **0.32 to 0.34** |
+| list of a combo box | 56 to 58 | 54 to 56 | **0.28 to 0.31** | 16.1 to 16.6 | 15.3 to 16.1 | **0.45 to 0.46** |
+| list: wheel, whole paint | 48 to 49 | 51 to 52 | **0.42** | 97 to 102 | 94 to 97 | **0.96** |
+| table: wheel, whole paint | 55 to 57 | 58 | **0.25** | 140 to 147 | 133 to 137 | **0.35 to 0.37** |
+| tree: wheel, whole paint | 48 to 49 | 51 to 52 | **0.56** | 99 to 103 | 96 to 100 | **0.77 to 0.79** |
+
+- The walk is a small part of the time on this machine, so there is little to see: up to 8 % less, and nothing in a whole form.
+- **A wheel step in a window is 3 to 7 % slower, on purpose:** what is painted next is not moved any more, so that no pixel is seen with what was there before (cause 11).
+- The Windows 10/11 theme did the same against visual styles: 0 to 6 % less, a wheel step 2 to 7 % more, and the ratios of the table below, but for the open list in memory, 0.65 (the native one took 57 us and not 95).
 
 `opt-level = 2` in place of `"s"` was measured before the fixes only: 15 to 25 % less in most paints in memory, about 10 % in a window.
 
@@ -149,52 +171,68 @@ paint of the whole form, and the whole paint of the tree was 284 in four runs an
 costs the same 5.8 us as one of 100 x 20). "Processor" is the native control painted by `WM_PRINT` in memory, and its copy. A real
 machine is between the two. **Do not turn the native times into those of a real machine:** they have no time of the card. Ours may be, because the processor does nearly all of it.
 
-| | native | w9x before | w9x now | **card**, before | **card**, now | **processor**, now |
-|---|---|---|---|---|---|---|
-| form, made and painted | 5,203 | 11,204 | 11,295 | 2.2 | 2.2 | - |
-| form, painted again | 2,656 | 6,371 | 6,513 | 2.4 | **2.5** | **1.3** |
-| button pressed | 38 | 132 | 114 | 3.4 | **3.0** | **1.8** |
-| button released | 45 | 136 | 118 | 3.0 | **2.6** | **1.8** |
-| check box toggled (2 paints) | 61 | 342 | 219 | 5.6 | **3.6** | **1.5** |
-| a letter in a field | 49 | 195 | 135 | 4.0 | **2.8** | **1.5** |
-| progress | 64 | 200 | 119 | 3.1 | **1.9** | **1.0** |
-| combo box list opens / closes | 350 / 313 | 811 / 405 | 770 / 394 | 2.3 / 1.3 | **2.2 / 1.3** | - |
-| menu opens / closes | 280 / 151 | 970 / 493 | 896 / 463 | 3.5 / 3.3 | **3.2 / 3.1** | - |
-| list box, painted again | 272 | 6,645 | 6,186 | 24 | **23** | **2.0** |
-| list box, wheel | 85 | 2,049 | 701 | 24 | **8.2** | - |
-| list view, made and filled | 22,723 | 14,297 | 13,747 | 0.6 | **0.6** | - |
-| list view, painted again | 1,205 | 8,006 | 7,415 | 6.6 | **6.2** | **1.5** |
-| list view, wheel | 529 | 2,564 | 1,009 | 4.8 | **1.9** | - |
-| tree, made and filled | 21,686 | 10,245 | 9,778 | 0.5 | **0.5** | - |
-| tree, painted again | 283 | 5,810 | 5,366 | 20 | **19** | **1.5** |
-| tree, wheel | 2,364 | 2,049 | 731 | not comparable (0.9) | not comparable (0.3) | - |
+| | native | w9x, first | w9x, `d562d08` | w9x now | **card**, first | `d562d08` | **now** | **processor**, now |
+|---|---|---|---|---|---|---|---|---|
+| form, made and painted | 5,203 | 11,204 | 11,321 | 11,044 | 2.2 | 2.2 | **2.1** | - |
+| form, painted again | 2,656 | 6,371 | 6,523 | 6,246 | 2.4 | 2.5 | **2.4** | **1.2** |
+| button pressed | 38 | 132 | 114 | 95 | 3.4 | 3.0 | **2.5** | **1.5** |
+| button released | 45 | 136 | 118 | 100 | 3.0 | 2.6 | **2.2** | **1.5** |
+| check box toggled (2 paints) | 61 | 342 | 219 | 155 | 5.6 | 3.6 | **2.5** | **1.1** |
+| a letter in a field | 49 | 195 | 135 | 93 | 4.0 | 2.8 | **1.9** | **1.0** |
+| progress | 64 | 200 | 119 | 83 | 3.1 | 1.9 | **1.3** | **0.7** |
+| combo box list opens / closes | 350 / 313 | 811 / 405 | 770 / 394 | 655 / 359 | 2.3 / 1.3 | 2.2 / 1.3 | **1.9 / 1.1** | - |
+| menu opens / closes | 280 / 151 | 970 / 493 | 896 / 463 | 722 / 401 | 3.5 / 3.3 | 3.2 / 3.1 | **2.6 / 2.7** | - |
+| list box, painted again | 272 | 6,645 | 6,188 | 5,913 | 24 | 23 | **22** | **1.9** |
+| list box, wheel | 85 | 2,049 | 701 | 577 | 24 | 8.2 | **6.8** | - |
+| list view, made and filled | 22,723 | 14,297 | 13,608 | 12,928 | 0.6 | 0.6 | **0.6** | - |
+| list view, painted again | 1,205 | 8,006 | 7,416 | 7,016 | 6.6 | 6.2 | **5.8** | **1.5** |
+| list view, wheel | 529 | 2,564 | 1,008 | 860 | 4.8 | 1.9 | **1.6** | - |
+| tree, made and filled | 21,686 | 10,245 | 9,782 | 9,685 | 0.5 | 0.5 | **0.4** | - |
+| tree, painted again | 283 | 5,810 | 5,370 | 5,164 | 20 | 19 | **18** | **1.5** |
+| tree, wheel | 2,364 | 2,049 | 731 | 623 | not comparable (0.9) | (0.3) | not comparable (0.3) | - |
 
-"Now" is one round of each: the emulator counts instructions, and the rounds of ours differed by less than 1 %. The processor ratios of the small controls are the old ones, less the time that was gained.
+"Now" and `d562d08` are two rounds of each, less than 1 % apart (a press 5 %: two builds of the same code differ as much). The native times are those of the first measure; two new rounds gave the same, but for the whole paint of the list view, 1,205 and about
+2,340. The processor ratios of the small controls are the old ones, less the time that was gained.
+
+**The walk alone:** the same inputs with a target that draws nothing, so events, tree, state, layout, sizes and colours of the theme and measures of text. About 23 of each input is Windows itself (the DC and `GdiFlush`). us, and times the whole native control:
+
+| | native | w9x, `d562d08` | **w9x now** | macOS | Material |
+|---|---|---|---|---|---|
+| form, painted again | 2,656 | 853 | **580 (0.2)** | 719 to 546 | 738 to 547 |
+| button pressed / released | 38 / 45 | 67 / 68 | **51 / 53 (1.3 / 1.2)** | 67 to 55 | 80 to 57 |
+| check box toggled | 61 | 166 | **103 (1.7)** | 165 to 116 | 180 to 123 |
+| a letter | 49 | 106 | **63 (1.3)** | 94 to 65 | 94 to 65 |
+| progress | 64 | 76 | **40 (0.6)** | 75 to 40 | 74 to 39 |
+| combo box list opens / closes | 350 / 313 | 280 / 120 | **165 / 85 (0.5 / 0.3)** | 452 to 214 | 1,004 to 549 |
+| menu opens / closes | 280 / 151 | 380 / 170 | **207 / 109 (0.7 / 0.7)** | 477 to 230 | 934 to 463 |
+| list box, all / wheel | 272 / 85 | 696 / 296 | **389 / 169 (1.4 / 2.0)** | 1,250 / 825 to 488 / 438 | 954 / 633 to 388 / 385 |
+| list view, all / wheel | 1,205 / 529 | 1,030 / 384 | **616 / 231 (0.5 / 0.4)** | 1,556 / 923 to 696 / 494 | 1,140 / 690 to 551 / 418 |
+| tree, all / wheel | 283 / 2,364 | 508 / 285 | **298 / 174 (1.1 / 0.1)** | 1,127 / 789 to 381 / 426 | 1,006 / 589 to 358 / 372 |
 
 - **Processor, small controls:** the paint of the control in memory (button 49, check box 51, field 70, bar 87) and the time of our own copy of that place. It has no messages, so the true ratio is a little lower.
 - **The step of the tree is not a win.** It is three `WM_VSCROLL` of one line, without dotted lines. It costs 8 whole paints of the same tree; with its drawing off it costs 70 us, so the cost is
-  in how it draws while it scrolls, and `TVM_SETSCROLLTIME` of 0 does not change it. With one paint of all in the end it is 1,276, and ours is then 0.6 times that (it was 1.6).
+  in how it draws while it scrolls, and `TVM_SETSCROLLTIME` of 0 does not change it. With one paint of all in the end it is 1,276, and ours is then 0.5 times that (it was 1.6).
 - **The build is already the fast one.** `opt-level = 2` is used here; with the `"s"` of the release profile we were 1.2 to 1.7 times slower still, before the fixes.
 - `WM_PRINT` leaves out the labels of the form.
 
-**The other themes, times the native controls ("card").** Lists with the rows of the native ones (13, 14 and 16 pixels; Material does not go below 17). In brackets, before.
+**The other themes, times the native controls ("card").** Lists with the rows of the native ones (13, 14 and 16 pixels; Material does not go below 17). In brackets, `d562d08`.
 
 | | macOS | iOS | WinUI 3 | Material | Material dense |
 |---|---|---|---|---|---|
-| form, painted again | 4.9 (4.8) | 8.2 (8.2) | 6.8 (6.7) | 4.1 (4.1) | 4.1 (4.1) |
-| button pressed | 3.9 (4.5) | 5.7 (6.2) | 5.7 (6.2) | 9.3 (9.7) | 9.3 (9.7) |
-| check box toggled | 6.7 (9.5) | 21 (24) | 7.8 (12) | 12 (15) | 11 (13) |
-| a letter in a field | 4.4 (8.8) | 3.2 (17) | 3.7 (7.2) | 2.8 (4.4) | 2.7 (4.4) |
-| combo box list opens | 15 (15) | 41 (42) | 30 (30) | 12 (13) | 11 (11) |
-| menu opens | 17 (17) | 41 (42) | 23 (23) | 13 (14) | 12 (12) |
-| progress | 1.9 (15) | 1.9 (12) | 1.6 (12) | 1.9 (6.6) | 1.9 (6.6) |
-| list, painted again / wheel | 31 / 32 (32 / 60) | 28 / 37 (27 / 51) | 24 / 24 (24 / 34) | 27 / 27 (27 / 55) | 27 / 27 (27 / 55) |
-| table, painted again / wheel | 8.0 / 5.6 (8.6 / 9.7) | 7.3 / 6.6 (7.3 / 7.8) | 6.2 / 4.5 (6.0 / 5.8) | 6.6 / 4.8 (6.6 / 8.2) | 6.8 / 5.1 (6.6 / 8.2) |
-| tree, painted again | 27 (29) | 22 (23) | 20 (20) | 25 (25) | 25 (25) |
+| form, painted again | 4.8 (4.9) | 8.2 (8.2) | 6.7 (6.8) | 4.0 (4.1) | 4.0 (4.1) |
+| button pressed | 3.6 (4.0) | 5.3 (5.8) | 5.4 (5.8) | 8.9 (9.4) | 8.9 (9.4) |
+| check box toggled | 5.8 (6.7) | 20 (21) | 7.1 (7.8) | 11 (12) | 9.8 (11) |
+| a letter in a field | 3.8 (4.4) | 2.7 (3.2) | 3.2 (3.7) | 2.2 (2.8) | 2.2 (2.8) |
+| combo box list opens | 13 (15) | 35 (41) | 26 (30) | 11 (12) | 9.7 (11) |
+| menu opens | 14 (17) | 35 (41) | 20 (23) | 12 (13) | 11 (12) |
+| progress | 1.4 (1.9) | 1.3 (1.8) | 1.0 (1.5) | 1.3 (1.9) | 1.3 (1.9) |
+| list, painted again / wheel | 24 / 20 (31 / 32) | 26 / 27 (28 / 37) | 22 / 17 (24 / 25) | 21 / 17 (27 / 27) | 21 / 17 (27 / 27) |
+| table, painted again / wheel | 6.4 / 3.6 (8.0 / 5.6) | 6.7 / 4.4 (7.2 / 6.6) | 5.8 / 3.1 (6.2 / 4.5) | 5.3 / 2.6 (6.6 / 4.8) | 5.5 / 3.0 (6.8 / 5.1) |
+| tree, painted again | 20 (27) | 21 (22) | 18 (20) | 19 (25) | 19 (25) |
 
-The numbers of before are the product of two rounded ones. A step of the tree is 0.9 to 1.2 there.
+A step of the tree is 0.6 to 0.8 there (0.9 to 1.2).
 
-Where their time goes, from the instructions counted by function: in the open list of macOS, masks 28 % and the shadow 17 %; in that of WinUI 3, masks 22 %,
+Where their time went before that, from the instructions counted by function: in the open list of macOS, masks 28 % and the shadow 17 %; in that of WinUI 3, masks 22 %,
 translucent layers 18 % and the shadow 11 %; in a wheel step, masks of smooth text 58 % (macOS) and 44 % (Material).
 
 ## The causes, and what is left
@@ -208,16 +246,23 @@ translucent layers 18 % and the shadow 11 %; in a wheel step, masks of smooth te
    touching its memory for the first time took 40 to 60 us of 250.
 - **5. A wheel step on Windows 95:** the damage of cause 1. 2,049 to 701 us in the list box.
 - **6. Small inputs on Windows 95:** only the box, the text or the part of a bar that changed is painted (a check box 882 pixels, not 9,984; a letter 375, not 4,466; a step of a bar 1,344, not 8,832), and the nodes outside it are skipped.
+- **10. The walk of the engine**, for every theme and host (evening of 2026-12-25). It went to 53 to 78 % in the inputs of w9x, and to 34 to 76 % in whole paints of w9x, macOS and Material. What was asked again and again is kept or not asked: sizes and lines of the theme, the fade of a state when nothing
+   fades, children and hits by their bounds, the advances of ASCII, the layout after a change that keeps the size; a shape that is all inside one clip of a round frame goes on whole; the shadows of the themes divide less. The pixels are the same in every example and theme, in 10 ways of
+   painting, and in 4,725 random walks against `d562d08`, but for a scroll bar of w9x or 3.11 too small for its arrows, which went past it. Memory: -2 to +4 KB in the bench. The program for Windows 95 went from 1,210 to 1,154 KB, the page from 1,574 to 1,579.
+- **11. Pixels seen with what was there before, in a step of the wheel on Windows:** the row under the pointer and the thumb were moved with the rest and then painted. They are left out of the move now. It costs 2 to 3 us a step.
 
 **Left:**
 
-- **4. Whole paints on Windows 95: every pixel is written by us and then copied.** 5,241 of the 6,513 us of the form are paint and 1,257 the copy. For the native controls the card fills, and the emulator counts nothing for it. See the trial below.
-- **6. Small inputs on Windows 95** are still 1.9 to 3.6 times native. Of the 114 us of a press, 70 are our paint of the whole button and the walk to it, 16 the copy of 2,573 pixels; the native control writes a few lines on the card. A click
+- **4. Whole paints on Windows 95: every pixel is written by us and then copied.** 4,972 of the 6,246 us of the form are paint (557 of them the walk) and 1,257 the copy. For the native controls the card fills, and the emulator counts nothing for it. See the trial below.
+- **6. Small inputs on Windows 95** are still 1.3 to 2.5 times native. Of the 95 us of a press, about 23 are Windows (the DC and `GdiFlush`), 28 the walk, 28 the drawing of the whole button, 16 the copy of 2,573 pixels; the native control writes a few lines on the card. A click
    on a check box paints twice.
 - **7. Menus and lists on Windows 95:** what opens is painted with what is around it. Not painting what a popup covers was tried when it opens, and cost as much as it saved.
 - **8. The other themes, in a step of a tree or a list and in whole lists:** smooth text, mixed pixel by pixel, where the classic controls write letters of one bit; and the row under the pointer, painted where it was and where it is. An open list of iOS or
    WinUI 3 has a shadow and round corners too, and about twice the pixels.
-- **9. The form of w9x on Windows 95 is 2 % slower than before** (6,371 to 6,513). The cause was not looked for.
+- **9.** The form of w9x on Windows 95, 2 % slower after the first fixes, is 2 % faster than at the start.
+- **12. What the walk still has**, by the instructions of w9x: a whole list is mostly the rows (theme, text and measures of each), a wheel step paints three rectangles and goes through the tree for each. A press makes three deliveries of events and two searches for what is under
+   the pointer, a click on a check box six and three.
+- **13. The fill of the renderer runs at two speeds**, 2.5 times apart, in different builds of the same code on Windows 11, whatever the change; the addresses of the buffers do not matter. How the loop falls in the program is the likely cause; it was not proved. A real window may have it.
 
 **A trial of large fills by GDI (2026-12-25, thrown away).** In a copy of the renderer, the list of what is drawn was put in cells of 64 x 16; rectangles of four cells or more of one colour went to the screen with `ExtTextOut`, and only the rest was
 painted in strips and copied. The pixels were the same in every example and theme. Windows 95, w9x, us:
@@ -234,7 +279,7 @@ painted in strips and copied. The pixels were the same in every example and them
 - It pays where there is a lot of one colour, and costs where there is not: a form has no large empty places, so it would have to stay as it is (one look at the cells tells). Cells of 16 x 8 were worse in all but the table and the wheel.
 - The trial looks through all of the list for each piece that is left, so something better than this can be made; but with three fourths of the pixels gone, two thirds of the time of a list are still there. That is the walk, the list of
   what is drawn and the letters. **So fills alone do not meet the rule in Windows 95.** They take a list and a tree to 0.9 to 1.3 times what the processor needs for the native control, and still to 11 to 15 times what the card does.
-- To get near the card, the letters have to go straight to the screen too, which is the GDI renderer planned in `tecnica-de-desenho.md`. Not measured. On a real card the native times are higher than here, since fills and letters are not free there.
+- To get near the card, the letters have to go straight to the screen too, which is the GDI renderer planned in `tecnica-de-desenho.md`. That was measured in a second trial, told there in §3.2: a list 3.0 and a form 0.9 times native. It was refused because it flickers. On a real card the native times are higher than here, since fills and letters are not free there.
 
 `opt-level = 2` for the renderer is a separate choice: about 10 % in a window, for a larger file (the w9x and all the other themes with it go from 1.2 to 1.9 MB with the `dll` profile, part of it because that one unwinds).
 
@@ -250,6 +295,7 @@ target/release/examples/native rounds=7 way=window classic w9x "macos rows"    #
 target/release/examples/native_ours w9x split                                  # where our time goes
 
 poc/w95/versus.sh /d/tmp/w95-versus "w9x w9x.s macos.rows" 400000 2            # Windows 95; needs the emulator, see poc/w95/README.md
+poc/w95/one.sh out.txt ours95 theme:w9x way:walk n:20                          # the walk alone; rows:9x with the other themes
 ```
 
 - Two or three sides in each run. With nine, the first and the last ones got the quiet moments of the machine and the ratios were wrong by half.
@@ -260,6 +306,8 @@ poc/w95/versus.sh /d/tmp/w95-versus "w9x w9x.s macos.rows" 400000 2            #
 
 ## Limits
 
+- `uui-bench` in a build with the slow fill (cause 13) says 2.5 times more for a whole paint of the same engine. Compare two versions in more than one format (`32`, `canvas`, `565`) before believing it. In 565, with neither slow, the cheaper walk is 0.91 (median of 114
+  operations; the worst 1.01, whole paints of 500 components 0.74 to 0.78).
 - One machine, one version of Windows 11, one emulator. No Windows between 95 and 11 was measured.
 - The emulator gives every instruction the same cost: no cache and no slow memory of a card.
 - The Windows 95 comparison left out 16 bits and hover this time; an earlier run in 16 bits gave nearly the same ratios.

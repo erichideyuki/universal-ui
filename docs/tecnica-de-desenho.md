@@ -153,6 +153,25 @@ não só ao tema do host. Os temas de época são quase só `fill`, `pattern` e 
 - numa DC de memória compatível (um DDB, que num driver acelerado pode ficar na memória da placa), com um `BitBlt`
   no fim.
 
+**Trial of 2026-12-25, in a copy, thrown away.** Fills, patterns, runs of letters and small kept images straight to the window, in Windows 95 (emulator, w9x), against the native controls:
+
+| scene | strips | GDI | | scene | strips | GDI |
+|---|---|---|---|---|---|---|
+| form, all | 2.6 | 0.9 | | button pressed | 3.0 | 2.4 |
+| list, all / wheel | 23 / 8.2 | 3.0 / 4.0 | | check box | 3.6 | 3.2 |
+| table, all / wheel | 6.2 / 1.9 | 1.2 / 0.9 | | a letter | 2.7 | 2.6 |
+| tree, all | 19 | 2.4 | | menu opens and closes | 3.1 | 2.0 |
+
+- The emulator counts nothing for the card, so the gain is smaller on a real machine: whole paints 0.8 to 1.0 by the processor alone (1.3 to 2.0 with the strips of that day), small inputs no gain (estimates).
+- The ratios are of the rounds of the trial, before the cheaper walk; those of `native-comparison.md` differ from them by 0.1.
+- It pays in w9x and w311 only. In themes with smooth text a menu opens 36 to 53 % slower, and on Windows 11 a form takes 7 times longer: there it stays off.
+- What was left was mostly the walk of the engine (67 of the 93 us of a press), not the drawing. The walk was made cheaper after the trial, for every theme and host: that of a press takes 51 now, and the whole press 95 (by strips) (`native-comparison.md`).
+- **It flickers:** 4 % of the pixels painted after an input change colour more than once, and 1.5 % in a whole paint. **Not accepted (Eric, 2026-12-25).** It may come back only with no flicker, for example drawn in a bitmap of the screen's format
+  and shown with one copy. That was not measured in the trial.
+- **Shape (Eric, 2026-12-25):** GDI only in host crates. One place, common to all hosts, decides what goes to the system from what the host says it can do; a host that offers nothing keeps the strips as they are. On paper it fits X11;
+  Wayland and the web would offer nothing.
+- Found by the review, for the next time: a kept pattern brush keeps its first origin in Windows 95; colours differ from ours in 16 bits; kept images and fonts need a number that is unique in the program.
+
 ### 3.3 GPU (`uui-render-d3d11`, `uui-render-wgpu`, opcionais)
 
 - **Crates à parte:** um app que não os pede não os liga. O software continua no binário como reserva.
@@ -490,7 +509,8 @@ the layout does it when all of them went the same way; one that paints its own r
 - Damage that was waiting goes along. Steps of one frame add up. At most 4 areas; one inside another, a step larger than the area, a layer or an ancestor on its way, and three fourths or more to be painted are damage.
 - **Gradients and images** are dithered by place in 16 bits, so with one in what moves only steps of whole blocks of 4 are moved; a pattern anchored at the window needs 8. In 32 bits any step is. A gradient, an image or a pattern *under* what moves is always painted.
 
-- **On Windows** (`uui-platform-win32`) the pixels of the window are moved with `ScrollDC`, on the DC that is painted next. What came from under another window, or was still to be asked for by the system, is
+- **On Windows** (`uui-platform-win32`) the pixels of the window are moved with `ScrollDC`, on the DC that is painted next. What is painted next (the row under the pointer, the thumb) is left out of the move, so that no pixel is seen with what was there before: one `BitBlt` with those places
+  out of the clip, and only when all of the area shows; where a window is over a part of it, all of it is painted. In a move with nothing to leave out, as follows. What came from under another window, or was still to be asked for by the system, is
   painted; the whole area is, with child windows in it, a window over it (or over a panel it is in) that the system does not take out of its DC, or a mirrored window. `WM_PAINT` and `WM_PRINTCLIENT` never move anything. A popup moves its kept image:
   `Slide::root` says which surface. For 800 × 600 on Windows 11 the move takes 13 to 15 µs, the copy of the whole window 430 to 450 and that of a strip of 48 rows 42.
 

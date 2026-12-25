@@ -288,6 +288,28 @@ fn a_row_starts_where_the_one_before_ends_at_every_scale() {
     }
 }
 
+/// Away from the round corners of the frame the rows are painted without going around them, so each row and each
+/// column of pixels alone is asked for here.
+#[test]
+fn what_is_painted_beside_the_corners_of_the_frame_is_the_same() {
+    for scale in SCALES {
+        for corner in [0, 3, 12] {
+            each(30, |name, make| {
+                let mut s = make(scale, &[("uui.corner.field", corner), ("uui.corner.menu", corner), ("uui.corner.card", corner)]);
+                s.ui.wheel(50, scale.px(60), 7);
+                let whole = shot_ui(&mut s.ui, s.size);
+                let (w, h) = s.size;
+                let mut lines = |clips: &mut dyn Iterator<Item = Rect>| shot(w, h, 0x00FF_00FF, |t| for clip in clips {
+                    t.set_clip(clip);
+                    s.ui.paint(t);
+                });
+                assert!(lines(&mut (0..h).map(|y| [0, y, w, y + 1])).pixels == whole.pixels, "{name}, rows, {corner} at {scale:?}");
+                assert!(lines(&mut (0..w).map(|x| [x, 0, x + 1, h])).pixels == whole.pixels, "{name}, columns, {corner} at {scale:?}");
+            });
+        }
+    }
+}
+
 #[test]
 fn height_of_one_two_and_three_lines() {
     let height = |lines, tokens: &[(&str, i32)], scale| {

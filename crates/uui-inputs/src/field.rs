@@ -136,13 +136,14 @@ impl Frame {
     pub fn boxes(&self, env: &Env, r: Rect, boxed: i32) -> Boxes {
         let head = self.head(env);
         let top = r[1] + head;
-        let bottom = (top + boxed).min(r[3] - self.foot(env));
+        let foot = self.foot(env);
+        let bottom = (top + boxed).min(r[3] - foot);
         let inside = self.inside(env);
         let pad = env.size(Size::FieldPad);
         Boxes {
             label: if inside { [r[0], r[1], r[0], r[1]] } else { [r[0], r[1], r[2], top] },
             boxed: [r[0], top, r[2], bottom],
-            helper: [r[0] + if inside { pad } else { 0 }, bottom, r[2], r[3].min(bottom + self.foot(env))],
+            helper: [r[0] + if inside { pad } else { 0 }, bottom, r[2], r[3].min(bottom + foot)],
             inside,
         }
     }

@@ -274,6 +274,9 @@ documentation and code.
 - **Not slower than native [D] (2026-12-24):** drawing the same thing, we may not be slower than the native controls (our w9x theme
   against the classic ones). Material may be a little slower than our other themes, for its shadows. Simulations of a 486 or a
   Pentium 100 are paused. Measures, and where we are still slower: `docs\native-comparison.md`.
+- **No flicker [D] (2026-12-25):** what is on the screen never shows a step of a paint, in any host or theme, whatever the gain in speed. A way of drawing that writes on the screen in parts (GDI straight to the window) is not
+  accepted as the trial left it.
+- **Drawing by the system [D] (2026-12-25):** GDI is of Windows only and another system has another technique, so this goes behind an adapter that themes and components do not see. Not built: `docs\tecnica-de-desenho.md` §3.2.
 - **Right to left** (2026-12-24) is always part of the library, never an option of the build (2026-12-25), with the size it costs: `docs\rtl.md`.
 - **Windows Forms** is the first wrapper: `bindings\winforms`, over the C interface of `crates\uui-capi`.
 

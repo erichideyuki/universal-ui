@@ -83,6 +83,8 @@ struct Font {
     /// Where in `glyphs` each character is, plus one: those of ASCII, most of
     /// what is measured, without a search; and the others.
     quick: [u32; 128],
+    /// Their advances, in 1/64 of a pixel; -1 of one that was not asked yet.
+    steps: [i32; 128],
     /// The same for Hebrew, Arabic and its joined forms (`near`), with room
     /// only after the first of them.
     near: Vec<u16>,
@@ -177,7 +179,7 @@ impl Font {
                 max_width: tm[6],
                 cap64: 0,
             };
-            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, western, margin, metrics, glyphs: Vec::new(), quick: [0; 128], near: Vec::new(), others: BTreeMap::new(), marked: Vec::new() };
+            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, western, margin, metrics, glyphs: Vec::new(), quick: [0; 128], steps: [-1; 128], near: Vec::new(), others: BTreeMap::new(), marked: Vec::new() };
             f.metrics.cap64 = f.rasterize("H").height * 64;
             // Unicode has no character with this number
             f.none = Some(f.rasterize("\u{FFFF}")).filter(|g| !g.bits.is_empty());
@@ -212,7 +214,10 @@ impl Font {
             self.glyphs.push(g);
             at = self.glyphs.len() as u32;
             match (near, u16::try_from(at)) {
-                _ if c.is_ascii() => self.quick[c as usize] = at,
+                _ if c.is_ascii() => {
+                    self.quick[c as usize] = at;
+                    self.steps[c as usize] = self.glyphs[at as usize - 1].advance * 64;
+                }
                 (Some(n), Ok(at)) => {
                     self.near.resize(NEAR, 0);
                     self.near[n] = at;
@@ -221,6 +226,15 @@ impl Font {
             }
         }
         at
+    }
+
+    /// The advance of each byte of a text of ASCII; false when it is not.
+    fn ascii(&mut self, text: &str, mut each: impl FnMut(usize, i32)) -> bool {
+        for (i, b) in text.bytes().enumerate() {
+            let Some(&step) = self.steps.get(usize::from(b)) else { return false };
+            each(i, if step >= 0 { step } else { self.glyph(b.into()).advance * 64 });
+        }
+        true
     }
 
     /// The glyph of a letter with its marks, which is `whole`, or of a character
@@ -388,8 +402,13 @@ impl TextEngine for Gdi {
     }
 
     fn advances(&mut self, font: FontId, text: Text<'_>, out: &mut [i32]) {
-        out.fill(0);
         let f = self.font(font);
+        if let Text::Utf8(s) = text
+            && f.ascii(s, |i, step| out[i] = step)
+        {
+            return;
+        }
+        out.fill(0);
         text.each(|r, c, whole| out[r.start] = f.unit(c, whole).advance * 64);
     }
 
@@ -599,6 +618,23 @@ mod tests {
         let mut seen = Places(Vec::new());
         e.draw(&mut seen, id, 100, 50, Text::Utf8(text), Some(&[10, 0, 7, 0, 5, 0]), 0);
         assert_eq!(seen.0, [100 + first, 117 + left]);
+    }
+
+    /// Those of ASCII come from a table of their own; the others, and a text that has one of them, from the glyphs.
+    #[test]
+    fn the_advances_of_ascii_are_those_of_its_glyphs() {
+        let spec = FontSpec { face: Text::Utf8("Tahoma"), height64: -13 * 64, weight: 400, italic: false, underline: false, strike: false, fixed_pitch: false, smoothing: Smoothing::Mono };
+        let all: String = (0..128u8).map(char::from).collect();
+        // each alone, all together, all again, and with another letter in the middle and at the end
+        let texts = (0..128).map(|i| all[i..=i].to_string()).chain([all.clone(), all.clone(), all.replace('M', "\u{E9}\u{5E9}\u{5C1}m"), format!("{all}\u{416}"), String::new()]);
+        let (mut e, mut other) = (Gdi::default(), Gdi::default());
+        let (id, plain) = (e.open(&spec), other.open(&spec));
+        for text in texts {
+            let (mut out, mut want) = (vec![-9; text.len()], vec![0; text.len()]);
+            e.advances(id, Text::Utf8(&text), &mut out);
+            Text::Utf8(&text).each(|r, c, whole| want[r.start] = other.font(plain).unit(c, whole).advance * 64);
+            assert_eq!(out, want, "{text:?}");
+        }
     }
 
     /// Where each glyph goes.

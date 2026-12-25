@@ -369,19 +369,15 @@ impl Classic {
         let disabled = state.has(State::DISABLED);
         let s = self.stroke(1);
         let d = (r[2] - r[0]).min(r[3] - r[1]);
-        let (fill10, edge10) = self.mark10(state.without(State::MIXED), colors);
-        let inner = if self.flat() {
-            fill10
-        } else if disabled || state.has(State::PUSHED) {
-            c(FACE)
-        } else {
-            c(WINDOW)
-        };
-        // the ring, on the side of the light and on the other
-        let (lit, dark) = match self.era {
-            ClassicEra::W311 => (c(WINDOW_FRAME), c(WINDOW_FRAME)),
-            ClassicEra::W9x => (c(SHADOW), c(LIGHT)),
-            ClassicEra::W10 => (edge10, edge10),
+        let face = if disabled || state.has(State::PUSHED) { FACE } else { WINDOW };
+        // the inside, and the ring on the side of the light and on the other
+        let (inner, lit, dark) = match self.era {
+            ClassicEra::W311 => (c(face), c(WINDOW_FRAME), c(WINDOW_FRAME)),
+            ClassicEra::W9x => (c(face), c(SHADOW), c(LIGHT)),
+            ClassicEra::W10 => {
+                let (fill, edge) = self.mark10(state.without(State::MIXED), colors);
+                (fill, edge, edge)
+            }
         };
         let ink = if self.flat() {
             // the dot is a hole in a full circle

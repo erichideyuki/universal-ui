@@ -332,8 +332,8 @@ impl Tuning {
 
     /// Whether a sort of movement moves, when the system says `system`.
     pub fn moves(&self, animation: Animation, system: bool) -> bool {
-        // asked for every part that is painted
-        if self.set.is_empty() { system } else { self.motion(Token::Animation(animation)).or(self.motion(Token::Motion).or(system)) }
+        // asked for every part that is painted, and the tokens of movement are the last ones
+        if self.set.last().is_none_or(|t| !t.0.is_motion()) { system } else { self.motion(Token::Animation(animation)).or(self.motion(Token::Motion).or(system)) }
     }
 
     /// Takes the tokens of movement of another, where it has none: they are of
@@ -350,7 +350,7 @@ impl Tuning {
     /// change grows and shrinks with the letters, and always holds them.
     pub fn text_or(&self, role: TextRole, own: crate::TextStyle) -> crate::TextStyle {
         let own = crate::TextStyle { line: if own.line < own.size { own.size + own.size / 4 } else { own.line }, ..own };
-        if self.set.is_empty() {
+        if !self.set.iter().any(|t| matches!(t.0, Token::TextSize(r) | Token::TextLine(r) | Token::TextWeight(r) if r == role)) {
             return own;
         }
         let size = self.or(Token::TextSize(role), own.size);
@@ -410,6 +410,33 @@ mod tests {
         // zero needs no unit in a measure
         assert!(t.set(button, Value::parse("0")) && t.get(button) == Some(Value::Px(0)));
         assert!(!t.set(button, Value::parse("1")) && !t.set(Token::TextSize(TextRole::Body), Value::parse("0")));
+    }
+
+    /// `moves` looks only at the last token that is set, and `text_or` only for those of its role.
+    #[test]
+    fn a_shortcut_finds_the_token_wherever_the_others_are() {
+        let mut all: Vec<Token> = Token::all().collect();
+        all.sort();
+        assert!(all.windows(2).all(|w| w[0].is_motion() <= w[1].is_motion()), "those of movement are the last");
+        let value = |t: Token| ["off", "7px", "700", "#010203"].iter().filter_map(|v| Value::parse(v)).find(|v| t.accepts(*v)).unwrap();
+        let own = crate::TextStyle { size: 12, line: 16, weight: 400, faces: &[], smooth: false };
+        for one in &all {
+            for other in &all {
+                let mut t = Tuning::NEW;
+                assert!(t.set(*one, Some(value(*one))) && t.set(*other, Some(value(*other))));
+                let still = |a| [*one, *other].iter().any(|t| *t == Token::Motion || *t == Token::Animation(a));
+                for a in Animation::ALL {
+                    assert_eq!(t.moves(*a, true), !still(*a), "{one:?}, {other:?}, {a:?}");
+                }
+                for role in TextRole::ALL {
+                    let has = |token| [*one, *other].contains(&token);
+                    let got = t.text_or(*role, own);
+                    let (size, line, weight) = (has(Token::TextSize(*role)), has(Token::TextLine(*role)), has(Token::TextWeight(*role)));
+                    assert_eq!((got.size, got.weight), (if size { 7 } else { 12 }, if weight { 700 } else { 400 }), "{one:?}, {other:?}");
+                    assert_eq!(got.line, if line { 7 } else if size { 10 } else { 16 }, "{one:?}, {other:?}");
+                }
+            }
+        }
     }
 
     #[test]

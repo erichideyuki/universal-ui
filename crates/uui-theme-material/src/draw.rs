@@ -81,6 +81,8 @@ struct Soft {
     core: Rect,
     radius: i32,
     blur: i32,
+    /// One over twice the blur, in 1/2^32, rounded up.
+    slope: u32,
     alpha: i32,
 }
 
@@ -88,7 +90,7 @@ impl Soft {
     fn new(r: Rect, radius: i32, [down, blur, spread, alpha]: [i32; 4]) -> Soft {
         // the radius grows as much as the rectangle, so the core does not change
         let core = inset(r, radius).map(|v| v * 16);
-        Soft { core: [core[0], core[1] + down, core[2], core[3] + down], radius: radius * 16 + spread, blur, alpha }
+        Soft { core: [core[0], core[1] + down, core[2], core[3] + down], radius: radius * 16 + spread, blur, slope: u32::MAX / (2 * blur).max(2) as u32 + 1, alpha }
     }
 
     /// Signed distances from the middle of a pixel to the core.
@@ -97,28 +99,46 @@ impl Soft {
         (from - at).max(at - to)
     }
 
-    /// The opacity `dx` beside the core, for columns taken from there out: `last` is the distance of the one before.
-    fn beside(&self, dx: i32, dy: i32, last: &mut i32) -> i32 {
-        if dy <= 0 {
-            return self.shade(dx);
+    /// Tells the opacity of each of `n` columns beside the core, from it out, in a row `dy` above or below it; those
+    /// after the last one told have none.
+    fn beside(&self, dy: i32, n: usize, mut each: impl FnMut(usize, i32)) {
+        if self.blur == 0 || self.alpha == 0 {
+            return;
         }
-        let square = dx * dx + dy * dy;
-        if *last == 0 {
-            *last = isqrt(square as u32) as i32;
+        let dy = dy.max(0);
+        let mut far = isqrt((64 + dy * dy) as u32) as i32;
+        let mut step = 0;
+        for i in 0..n {
+            if far >= self.radius + self.blur {
+                return;
+            }
+            each(i, self.shade(far));
+            // the root for the next column: it grows as much as for this one, or a little more
+            let dx = i as i32 * 16 + 24;
+            let (square, from) = (dx * dx + dy * dy, far);
+            far += step;
+            while far * far > square {
+                far -= 1;
+            }
+            while (far + 1) * (far + 1) <= square {
+                far += 1;
+            }
+            step = far - from;
         }
-        // a few steps cost less than a root
-        while (*last + 1) * (*last + 1) <= square {
-            *last += 1;
-        }
-        self.shade(*last)
     }
 
     /// The opacity at a distance from the core.
     fn shade(&self, out: i32) -> i32 {
         // half at the border, nothing at `blur` from it, along a smooth step
         let left = (self.radius + self.blur - out).clamp(0, 2 * self.blur);
-        let s = left * 256 / (2 * self.blur).max(1);
+        let s = self.share(left);
         self.alpha * (s * s / 256 * (768 - 2 * s) / 256) / 256
+    }
+
+    /// `left * 256 / (2 * blur)`, for a `left` up to `2 * blur`: it is asked for each pixel, and a division is what costs
+    /// the most on old machines.
+    fn share(&self, left: i32) -> i32 {
+        ((u64::from(left as u32 * 256) * u64::from(self.slope)) >> 32) as i32
     }
 }
 
@@ -214,16 +234,15 @@ impl Material {
             large.resize(2 * n, 0);
             large.split_at_mut(n)
         };
+        let both = |a: i32, b: i32| (a + b - a * b / 255) as u8;
         let mut known = None;
         for y in clip[1]..clip[3] {
             let dy = [0, 1].map(|i| Soft::away(soft[i].core[1], soft[i].core[3], y));
-            let both = |[a, b]: [i32; 2]| (a + b - a * b / 255) as u8;
             if known != Some(dy.map(|d| d.max(0))) {
                 known = Some(dy.map(|d| d.max(0)));
-                let mut last = [0; 2];
-                for (i, a) in side.iter_mut().enumerate() {
-                    *a = both([0, 1].map(|k| soft[k].beside(i as i32 * 16 + 8, dy[k], &mut last[k])));
-                }
+                side.fill(0);
+                soft[0].beside(dy[0], n, |i, a| side[i] = a as u8);
+                soft[1].beside(dy[1], n, |i, a| side[i] = both(side[i].into(), a));
                 turned.copy_from_slice(side);
                 turned.reverse();
             }
@@ -236,7 +255,7 @@ impl Material {
             }
             if y < r[1] || y >= r[3] {
                 // straight above and below, the shadow does not change along the row
-                t.veil([left, y, right, y + 1], color, both([0, 1].map(|k| soft[k].shade(dy[k]))));
+                t.veil([left, y, right, y + 1], color, both(soft[0].shade(dy[0]), soft[1].shade(dy[1])));
             }
         }
     }
@@ -367,6 +386,32 @@ impl Material {
                 path(&[(8, 13), (8, 13)]);
             }
             Glyph::System => path(&[(3, 3), (13, 3), (13, 13), (3, 13), (3, 3), (3, 6), (13, 6)]),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shadow_is_as_dark_as_its_distances_say() {
+        for (blur, alpha) in [(0, KEY), (1, KEY), (2, 255), (7, AMBIENT), (32, KEY), (48, AMBIENT), (96, 3), (129, AMBIENT), (192, AMBIENT), (768, 255), (2047, AMBIENT), (192, 0)] {
+            for radius in [0, 5, 16, 200, 4000] {
+                let s = Soft::new([0, 0, 1000, 1000], radius / 16, [0, blur, radius % 16, alpha]);
+                assert!((0..=2 * blur).all(|left| s.share(left) == left * 256 / (2 * blur).max(1)), "{blur}");
+                for dy in [-900, -8, 0, 1, 8, 9, 24, 40, 100, 1000, 3999, 4001, 6000] {
+                    let n = ((radius + blur) / 16 + 9) as usize;
+                    let mut seen = alloc::vec![0; n];
+                    s.beside(dy, n, |i, a| seen[i] = a);
+                    for (i, a) in seen.iter().enumerate() {
+                        let (dx, dy) = (i64::from(i as i32 * 16 + 8), i64::from(dy.max(0)));
+                        let out = ((dx * dx + dy * dy) as u64).isqrt() as i32;
+                        let part = (s.radius + blur - out).clamp(0, 2 * blur) * 256 / (2 * blur).max(1);
+                        assert_eq!(*a, alpha * (part * part / 256 * (768 - 2 * part) / 256) / 256, "blur {blur}, radius {radius}, {i} beside and {dy} below");
+                    }
+                }
+            }
         }
     }
 }

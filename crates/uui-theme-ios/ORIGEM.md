@@ -140,6 +140,10 @@ the colour table (the public `COLOR_*` constants); `Part::Edge` (the host test n
 Ticks and the `?` of the Help button are not turned over; all else is, bevels too (`docs/rtl.md` §5). Sources: a measure of `DrawFrameControl` and
 `DrawEdge` on Windows 11, in a memory DC with `LAYOUT_RTL`, and Apple's Human Interface Guidelines, "Right to left". On real iOS it was not measured.
 
+## Cost of the soft shadow (2026-12-25)
+
+Ours: straight above and below a surface its shadow does not change along a row, so the row is one `Target::veil` and not masks of one level. The same pixels.
+
 ## Licence of the ported values
 
 ```text

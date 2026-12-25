@@ -12,7 +12,7 @@ use uui_controls::{Icon, draw_icon};
 use uui_core::{Button as Pointer, shape::contains, *};
 
 use crate::edit::{Edited, Editor, Place};
-use crate::field::{Blink, Frame, Line};
+use crate::field::{Blink, Boxes, Frame, Line};
 
 /// Character shown for each one of a password.
 const BULLET: char = '•';
@@ -218,7 +218,11 @@ impl TextField {
 
     /// The box, without label and helper, in a field at `r`.
     pub fn box_rect(&self, env: &Env, r: Rect) -> Rect {
-        self.frame.boxes(env, r, self.frame.line_box(env)).boxed
+        self.boxes(env, r).boxed
+    }
+
+    fn boxes(&self, env: &Env, r: Rect) -> Boxes {
+        self.frame.boxes(env, r, self.frame.line_box(env))
     }
 
     fn button_side(env: &Env, boxed: Rect) -> i32 {
@@ -227,7 +231,12 @@ impl TextField {
 
     fn trailing_rect(&self, env: &Env, r: Rect) -> Option<Rect> {
         self.trailing.as_ref()?;
-        let b = self.box_rect(env, r);
+        self.trailing_in(env, self.box_rect(env, r))
+    }
+
+    /// The same, in a box at `b`.
+    fn trailing_in(&self, env: &Env, b: Rect) -> Option<Rect> {
+        self.trailing.as_ref()?;
         let side = Self::button_side(env, b);
         let y = mid(b[1], b[3], side);
         // as far from the end as from the top, up to a point
@@ -242,7 +251,11 @@ impl TextField {
 
     /// The place of the two spin buttons, one above the other, as far from the border as a drop button.
     fn spin_rect(&self, env: &Env, r: Rect) -> Rect {
-        let boxed = self.box_rect(env, r);
+        self.spin_in(env, self.box_rect(env, r))
+    }
+
+    /// The same, in a box at `boxed`.
+    fn spin_in(&self, env: &Env, boxed: Rect) -> Rect {
         let b = self.frame.above_line(env, boxed, shape::inset(boxed, crate::select::button_inset(env)));
         [b[2] - env.size(Size::IconButtonWidth) * 3 / 4, b[1], b[2], b[3]]
     }
@@ -270,19 +283,23 @@ impl TextField {
         self.editor.text().char_indices().nth(n).map_or(self.editor.text().len(), |c| c.0)
     }
 
+    /// Where the text is, in a field at `r`.
     fn area(&self, env: &Env, r: Rect) -> Rect {
-        let b = self.frame.boxes(env, r, self.frame.line_box(env));
-        let mut a = self.frame.value_area(env, &b);
+        self.area_in(env, &self.boxes(env, r))
+    }
+
+    fn area_in(&self, env: &Env, b: &Boxes) -> Rect {
+        let mut a = self.frame.value_area(env, b);
         let gap = env.size(Size::Gap);
         if self.leading.is_some() {
             a[0] += env.size(Size::Icon) + gap;
         }
-        if let Some(q) = self.trailing_rect(env, r) {
+        if let Some(q) = self.trailing_in(env, b.boxed) {
             a[2] = a[2].min(q[0] - gap / 2);
         }
         a[2] = match self.reserve {
             Reserve::None => a[2],
-            Reserve::Spin => self.spin_rect(env, r)[0] - env.px(2),
+            Reserve::Spin => self.spin_in(env, b.boxed)[0] - env.px(2),
             Reserve::Drop => crate::select::drop_rect(env, b.boxed)[0] - env.px(2),
         };
         a
@@ -290,24 +307,28 @@ impl TextField {
 
     /// The line with `shown` in a field at `r`.
     fn line<'a>(&self, env: &mut Env, shown: &'a str, r: Rect) -> Line<'a> {
+        let area = self.area(env, r);
+        self.line_in(env, shown, area)
+    }
+
+    fn line_in<'a>(&self, env: &mut Env, shown: &'a str, area: Rect) -> Line<'a> {
         // bullets go with the window: they tell nothing of the text
         let direction = match self.password {
             true if env.is_rtl() => Direction::Rtl,
             true => Direction::Ltr,
             false => self.editor.direction,
         };
-        let area = self.area(env, r);
         Line::alone(env, Run::from(shown).direction(direction), area, self.scroll)
     }
 
-    /// Scrolls so that the caret shows.
-    fn follow(&mut self, env: &mut Env, r: Rect) -> LineMap {
+    /// Scrolls so that the caret shows. Tells where the text is and its places.
+    fn follow(&mut self, env: &mut Env, r: Rect) -> (Rect, LineMap) {
         let shown = self.shown();
         let line = self.line(env, &shown, r);
-        let map = line.map(env);
+        let (area, map) = (line.area, line.map(env));
         let scroll = line.follow(env, &map, self.caret());
         self.scroll = scroll;
-        map
+        (area, map)
     }
 
     fn position_at(&self, env: &mut Env, r: Rect, x: i32) -> Place {
@@ -319,9 +340,9 @@ impl TextField {
         if edited == Edited::Changed {
             cx.emit(Action::Edit);
         }
-        let map = self.follow(cx.env, cx.rect);
+        let (area, map) = self.follow(cx.env, cx.rect);
         self.blink.show(cx);
-        match self.rewritten(cx.env, cx.rect, &map, edited == Edited::Changed) {
+        match self.rewritten(cx.env, area, &map, edited == Edited::Changed) {
             Some(r) => cx.redraw_only(r),
             None => cx.redraw(),
         }
@@ -334,11 +355,11 @@ impl TextField {
         Drawn { empty: text.is_empty(), ascii: text.is_ascii(), scroll: self.scroll, from: self.to_shown(a.min(caret)), to: self.to_shown(b.max(caret)), width }
     }
 
-    /// Where the line is not what was painted; `None` when more than the line may have changed. `map` is of the line
-    /// now, and the scroll that of [`TextField::follow`].
-    fn rewritten(&self, env: &mut Env, r: Rect, map: &LineMap, changed: bool) -> Option<Rect> {
+    /// Where the line is not what was painted; `None` when more than the line may have changed. `area` and
+    /// `map` are of the line now, and the scroll too, by [`TextField::follow`].
+    fn rewritten(&self, env: &mut Env, area: Rect, map: &LineMap, changed: bool) -> Option<Rect> {
         let old = self.drawn.get()?;
-        let (area, now) = (self.area(env, r), self.now(map.width()));
+        let now = self.now(map.width());
         if now.empty != old.empty {
             return None;
         }
@@ -375,9 +396,9 @@ impl Widget for TextField {
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let r = cx.rect;
-        let b = self.frame.boxes(cx.env, r, self.frame.line_box(cx.env));
+        let b = self.boxes(cx.env, r);
         let state = self.frame.state(cx.state, cx.focused);
-        let area = self.area(cx.env, r);
+        let area = self.area_in(cx.env, &b);
         let empty = self.editor.text().is_empty();
         let pad = cx.size(Size::FieldPad);
         let start = b.boxed[0] + pad + if self.leading.is_some() { cx.size(Size::Icon) + cx.size(Size::Gap) } else { 0 };
@@ -400,13 +421,13 @@ impl Widget for TextField {
             let (from, to) = self.editor.selection();
             let caret = (cx.focused && self.blink.shown() && !state.has(State::DISABLED)).then(|| self.caret());
             let selection = if cx.focused { (self.to_shown(from), self.to_shown(to)) } else { (0, 0) };
-            let line = self.line(cx.env, &shown, r);
+            let line = self.line_in(cx.env, &shown, area);
             let width = line.paint(cx, selection, caret, color);
             self.drawn.set(cx.focused.then(|| self.now(width.unwrap_or_else(|| line.map(cx.env).width()))));
         } else {
             self.drawn.set(None);
         }
-        if let (Some((icon, _)), Some(q)) = (&self.trailing, self.trailing_rect(cx.env, r)) {
+        if let (Some((icon, _)), Some(q)) = (&self.trailing, self.trailing_in(cx.env, b.boxed)) {
             let hot = State::NONE.when(state.has(State::DISABLED), State::DISABLED).when(self.over && cx.state.has(State::HOT), State::HOT);
             cx.common(Common::IconButton(IconButtonKind::Standard), q, hot);
             let color = if state.has(State::DISABLED) { dim } else { cx.label(Common::IconButton(IconButtonKind::Standard), hot) };

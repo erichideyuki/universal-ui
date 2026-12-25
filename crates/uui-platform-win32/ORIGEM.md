@@ -86,3 +86,11 @@ A window with the frame of the system loses its mirrored title bar with the bit 
 
 Kept windows and one paint (2026-12-25), ours, from the measures of `docs/native-comparison.md`: the window of a popup that closed stays hidden for the next one, with its image up to 256 KB, one for each surface; and what
 `Ui::popup_cover` says is opaque is painted once, over black. Prior knowledge: a window that is destroyed gives the capture back and one that is hidden may not, so it is given back by hand; windows that are owned go with their owner.
+
+Pixels that are painted next are left out of the move of what scrolls (2026-12-25), ours: moved, they would be seen for a moment with what was there. `ScrollDC` takes a place it may not write as lost and asks for the paint of
+where it was to go (measured on Windows 11), so then one `BitBlt` moves the area, with those places out of the clip, and only when `GetClipBox` says that all of it shows.
+That `BitBlt` copies right between places of one DC that go over each other, and that the clip box of a DC from `GetDC` tells what another window covers, is prior knowledge of the published interface, as are `ExcludeClipRect`, `SaveDC`
+and `RestoreDC`; no page was read for it. The tests of `src/slide.rs` check both on real windows (`what_is_painted_next_does_not_change_before`).
+
+The caret of the system (2026-12-25), ours: it is looked for after every input but a move of the pointer that painted nothing, because to look for it measures the text of the field. Measured on Windows 11 with the focus in a text area
+of 300 lines: such a move went from 340 to 6 us. After a key it is always looked for: in a field out of view the caret moves and nothing is painted (`tests/scrolls.rs`).

@@ -67,4 +67,16 @@ Also ours, to be reviewed:
   painted between where it was and where it is (`Paint::filled`). A layer is asked once what it covers with one opaque fill (`Cover`, `src/still.rs`); a paint that is all inside that starts at the layer, unless
   something below it changed. Leaving out only the covered part of a larger paint, as when a popup opens, was built, measured and taken out: finding it cost as much as it saved. Culling of what is hidden is a common
   algorithm; no code of a toolkit was read for it.
+- Asking less in an input and in a paint (2026-12-25), ours; what was changed was found by counting the instructions of our own scenes, and no code of a toolkit was read for it:
+  - `Env` keeps the sizes of the theme and the lines of its roles in display pixels, until the theme, a token or the scale changes. A build with debug assertions asks the theme again each time, and stops when it changed behind them;
+  - what is out of the clip is left out earlier: a child by its bound in a paint and under the pointer, and a part of the theme when nothing at all is painted, after its state was noted. Leaving out a part by its reach was
+    built and taken out: an expander on its way draws under the corners of its header, and some parts go past their reach where there is little room;
+  - a scroll bar paints only in its strip, so beside it nothing of it is drawn. In a bar too thin or too short for its arrows they went past it before; that is the one place where pixels changed;
+  - in `Paint::in_clips` what is all inside one of the clips goes on whole. A gradient, an arc and, in a window from right to left, a polygon go always
+    by rows: whole they are not the same to the last bit, and a pixel would depend on what is painted with it;
+  - a component that tells what of it changed (`Widget::painted`) is measured again after `Ui::get_mut`, and laid out again only when it answers another size. Four sizes are kept, so when one
+    was dropped it is laid out;
+  - `EventCx::child_rects`, a list made for each event, is now `EventCx::child_rect(i)`;
+  - tried and taken out: the clip kept in `Scaled` too, one function for all the operations of `Cut`, a loop over the near children only (0 to 2 % each); and one clip alone set as the clip of the target, 7 % of a whole list of w9x: a component then learned another reach than with corners in
+    view, and was painted twice.
 - The two constants of the random numbers of `tests/rtl.rs` are those of a common linear congruential generator (prior knowledge).

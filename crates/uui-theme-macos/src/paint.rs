@@ -121,17 +121,15 @@ fn soft_shadow(t: &mut dyn Target, r: Rect, radius: i32, blur: i32, dy: i32, alp
     }
     // the falloff of `shape::shadow`, for a whole number of pixels
     let level = |d: i32| {
-        let left = i64::from((blur - d.max(0)).max(0));
-        (left * left * i64::from(alpha) / (i64::from(blur) * i64::from(blur))) as u8
+        let left = (blur - d.max(0)).max(0);
+        (left * left * i32::from(alpha) / (blur * blur)) as u8
     };
     let core = inset(cast, radius);
     for y in far[1].max(old[1])..r[1].min(old[3]) {
-        let a = level(cast[1] - y);
-        columns(t, [core[0], y, core[2], y + 1], |_| a);
+        t.veil([core[0], y, core[2], y + 1], 0, level(cast[1] - y));
     }
     for y in r[3].max(old[1])..far[3].min(old[3]) {
-        let a = level(y + 1 - cast[3]);
-        columns(t, [core[0], y, core[2], y + 1], |_| a);
+        t.veil([core[0], y, core[2], y + 1], 0, level(y + 1 - cast[3]));
     }
     columns(t, [far[0], core[1], core[0], core[3]], |x| level(cast[0] - x));
     columns(t, [core[2], core[1], far[2], core[3]], |x| level(x + 1 - cast[2]));

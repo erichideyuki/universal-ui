@@ -48,21 +48,51 @@ fn is_shared(hwnd: Handle) -> bool {
 /// Moves pixels on `dc`, that of a window from `GetDC`, whose corner is at `origin` in the
 /// coordinates of the slide. What has to be painted for it, besides what came in, goes to `damage`.
 ///
+/// What is there already is painted next, so nothing moves to it: the screen is seen, and those pixels
+/// would change twice.
+///
 /// `ScrollDC` and not `ScrollWindowEx`: it moves what is on the DC that is painted next, with the same
 /// clip, and touches no caret, child window or update region.
 pub fn slide(hwnd: Handle, dc: Handle, s: &Slide, origin: (i32, i32), damage: &mut Vec<Rect>) {
     let by = (s.dx, s.dy);
     let area = moved(s.area, (-origin.0, -origin.1));
     let to = intersect(area, moved(area, by));
+    let painted: Vec<Rect> = damage.iter().map(|d| intersect(moved(*d, (-origin.0, -origin.1)), to)).filter(|r| !is_empty(*r)).collect();
     let mut add = |r: Rect| {
         let r = moved(intersect(r, to), origin);
         if !is_empty(r) && !damage.iter().any(|d| intersect(*d, r) == r) {
             damage.push(r);
         }
     };
+    // SAFETY: writes one rectangle. `SIMPLEREGION`
+    let shows_whole = || unsafe {
+        let mut shown = [0; 4];
+        GetClipBox(dc, &mut shown) == 2 && intersect(shown, area) == area
+    };
     let mut lost = [0; 4];
-    // SAFETY: writes one rectangle.
-    if is_shared(hwnd) || unsafe { ScrollDC(dc, s.dx, s.dy, &area, &area, 0, &mut lost) } == 0 {
+    let moves = if is_shared(hwnd) {
+        false
+    } else if painted.is_empty() {
+        // SAFETY: writes one rectangle.
+        unsafe { ScrollDC(dc, s.dx, s.dy, &area, &area, 0, &mut lost) != 0 }
+    } else {
+        // `ScrollDC` would take what it may not write as lost: where it was to go would be painted too. A copy does not
+        // tell what is under another window, so nothing may be
+        shows_whole() && {
+            // SAFETY: a copy in one DC, whose clip is given back as it was. `SRCCOPY`
+            let copied = unsafe {
+                let saved = SaveDC(dc);
+                for r in painted {
+                    ExcludeClipRect(dc, r[0], r[1], r[2], r[3]);
+                }
+                let copied = BitBlt(dc, to[0], to[1], to[2] - to[0], to[3] - to[1], dc, to[0] - by.0, to[1] - by.1, 0x00CC_0020) != 0;
+                RestoreDC(dc, saved);
+                copied
+            };
+            copied && shows_whole()
+        }
+    };
+    if !moves {
         return add(to);
     }
     // the bounds of what came in and of what came from where the window does not show, under another one
@@ -91,11 +121,6 @@ mod tests {
         fn SetLayeredWindowAttributes(hwnd: Handle, key: u32, alpha: u8, flags: u32) -> i32;
         fn ValidateRect(hwnd: Handle, rect: *const Rect) -> i32;
     }
-    #[link(name = "gdi32")]
-    unsafe extern "system" {
-        fn BitBlt(dc: Handle, x: i32, y: i32, w: i32, h: i32, from: Handle, sx: i32, sy: i32, how: u32) -> i32;
-    }
-
     const SIZE: (i32, i32) = (120, 90);
     const POPUP: u32 = 0x9000_0000;
     const CHILD: u32 = 0x5000_0000;
@@ -171,11 +196,17 @@ mod tests {
     /// Moves an area, and checks that all that is wrong after it is in the damage, or will be asked by
     /// the system. How many pixels, besides what came in, have to be painted; `None` where nothing shows.
     fn step(hwnd: Handle, by: (i32, i32), meanwhile: impl FnOnce()) -> Option<i32> {
+        step_around(hwnd, by, &[], meanwhile)
+    }
+
+    /// The same with places that are painted next, which have to stay as they are until then.
+    fn step_around(hwnd: Handle, by: (i32, i32), painted: &[Rect], meanwhile: impl FnOnce()) -> Option<i32> {
         let mut want = picture((by.1 + 99) as u32);
         put(hwnd, &want);
+        let old = want.clone();
         let shows: Vec<bool> = seen(hwnd).iter().zip(&want).map(|p| p.0 == p.1).collect();
         meanwhile();
-        let (mut damage, mut waits) = (Vec::new(), [0; 4]);
+        let (mut damage, mut waits) = (painted.to_vec(), [0; 4]);
         let s = Slide { root: None, area: AREA, dx: by.0, dy: by.1 };
         // SAFETY: the DC of a window, given back; writes one rectangle.
         unsafe {
@@ -188,12 +219,15 @@ mod tests {
         let (now, to) = (seen(hwnd), intersect(AREA, moved(AREA, by)));
         for (i, (x, y)) in (0..SIZE.1).flat_map(|y| (0..SIZE.0).map(move |x| (x, y))).enumerate() {
             let at = |r: &Rect| (r[0]..r[2]).contains(&x) && (r[1]..r[3]).contains(&y);
+            if shows[i] && painted.iter().any(at) {
+                assert_eq!(format!("{:06x}", now[i]), format!("{:06x}", old[i]), "at {x}, {y}, moved {by:?}, painted next");
+            }
             // where nothing came the old pixels stay or not: all of that is painted
             if shows[i] && !damage.iter().any(at) && !at(&waits) && (!at(&AREA) || at(&to)) {
                 assert_eq!(format!("{:06x}", now[i]), format!("{:06x}", want[i]), "at {x}, {y}, moved {by:?}, to paint {damage:?}");
             }
         }
-        shows.contains(&true).then(|| damage.iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum())
+        shows.contains(&true).then(|| damage[painted.len()..].iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum())
     }
 
     const STEPS: [(i32, i32); 5] = [(0, -7), (0, 13), (5, 0), (-9, 0), (0, -59)];
@@ -232,6 +266,30 @@ mod tests {
             let cut = window(form.0, 0, CHILD | CLIP_SIBLINGS, (-20, -30), SIZE);
             assert_eq!((step(cut.0, (0, -7), || {}), step(cut.0, (0, 13), || {})), (Some(0), Some(800)));
         }
+    }
+
+    /// A row under the pointer, a bar over the rows, all, and some that touch and go over each other.
+    const PAINTED: [&[Rect]; 5] = [&[[0, 30, 120, 40]], &[[90, 0, 100, 90]], &[[10, 20, 100, 80]], &[[5, 25, 60, 33], [40, 30, 80, 70], [0, 0, 120, 20], [60, 25, 70, 40]], &[[20, 20, 30, 80], [50, 40, 60, 50], [50, 50, 60, 60]]];
+
+    #[test]
+    fn what_is_painted_next_does_not_change_before() {
+        let hwnd = top(0, 0);
+        for painted in PAINTED {
+            for by in STEPS.into_iter().chain([(3, -4), (-3, -4), (3, 4), (-3, 4), (25, 0), (-25, 0), (25, 13), (-25, -13)]) {
+                let more = step_around(hwnd.0, by, painted, || {});
+                // what comes in on two sides may be told as all
+                assert!(more == Some(0) || by.0 != 0 && by.1 != 0 && more.is_some(), "{painted:?}, {by:?}: {more:?}");
+            }
+        }
+        // something is over a part of what would move: all is painted, once
+        let form = top(0, 0);
+        let list = window(form.0, 0, CHILD | CLIP_SIBLINGS, (0, 0), SIZE);
+        assert_eq!(step_around(list.0, (0, 13), PAINTED[0], || {}), Some(0));
+        let over = window(form.0, 0, CHILD | CLIP_SIBLINGS, (30, 30), (20, 20));
+        // SAFETY: a window of the test goes to the front: SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE.
+        unsafe { SetWindowPos(over.0, 0, 0, 0, 0, 0, 0x13) };
+        put(over.0, &picture(5));
+        assert_eq!(step_around(list.0, (0, 13), PAINTED[0], || {}), Some(90 * (80 - 33)));
     }
 
     /// `WS_EX_COMPOSITED`, a usual way to have less flicker in Windows Forms. The system asks again for

@@ -190,11 +190,11 @@ impl List {
         let (body, small) = if self.lines > 1 { (cx.env.line(TextRole::Body), cx.env.line(TextRole::Small)) } else { (q[3] - q[1], 0) };
         let top = mid(q[1], q[3], body + (self.lines - 1) * small);
         let first = [left, top, right, top + body];
-        let faint = dim(cx, st);
         let mut end = right;
         if let Some(text) = &item.trailing {
             // the label keeps at least half of the line
             let w = cx.env.width(TextRole::Small, text).min((right - left) / 2);
+            let faint = dim(cx, st);
             cx.text(TextRole::Small, text, [right - w, first[1], right, first[3]], Align::End, faint);
             end -= w + gap;
         }
@@ -202,10 +202,12 @@ impl List {
         cx.label_text(role, Common::ListRow, st, &item.label, [left, first[1], end, first[3]], Align::Start);
         let second = first[3];
         if let Some(text) = &item.secondary {
+            let faint = dim(cx, st);
             cx.text(TextRole::Small, text, [left, second, right, second + small], Align::Start, faint);
         }
         if let Some((icon, text)) = &item.tertiary {
             let third = second + small;
+            let faint = dim(cx, st);
             let mut at = left;
             if let Some(icon) = icon {
                 draw_icon(cx.target, *icon, [at, third, at + small, third + small], small, faint, false);
@@ -238,8 +240,8 @@ impl List {
     fn paint_inside(&self, cx: &mut Paint<'_>, view: Rect) {
         let old = cx.target.clip();
         cx.target.set_clip(intersect(old, view));
-        let content = self.rows(cx.env, cx.rect).content();
         let rows = self.rows(cx.env, cx.rect);
+        let content = rows.content();
         self.bar.glide_rows(cx, view, content, view, rows.area());
         cx.in_scroll(|cx| self.paint_rows(cx));
         cx.target.set_clip(old);
@@ -290,7 +292,7 @@ impl Widget for List {
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let view = paint_frame(cx, self.framed);
-        let clips = frame_clips(cx.env, self.framed, view);
+        let clips = frame_clips(cx, self.framed, view);
         cx.in_clips(&clips, |cx| self.paint_inside(cx, view));
     }
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {

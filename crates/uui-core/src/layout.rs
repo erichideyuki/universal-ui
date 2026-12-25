@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use crate::shape::{contains, is_empty};
+use crate::shape::{contains, intersect, is_empty};
 use crate::motion::{Glide, Wish};
 use crate::{Align, Animation, Arrange, Button, Env, Event, EventCx, Extent, Key, Measure, Paint, Part, Rect, ScrollPart, Size, State, UNBOUNDED, Widget, mid};
 
@@ -571,11 +571,14 @@ impl ScrollBar {
         Some(to != now || !matches!(event, Event::Wheel(_)))
     }
 
-    /// Paints the bar at the end edge of the view, when it is needed.
+    /// Paints the bar at the end edge of the view, when it is needed, and nothing out of its strip.
     pub fn paint(&self, cx: &mut Paint<'_>, view: Rect, content: i32) {
         let Some(bar) = self.now(cx.env).bar(cx.env, view, content) else { return };
         let thick = cx.size(Size::ScrollBar);
         let horizontal = self.horizontal;
+        // most of what a step of the wheel paints is beside it, and then nothing is drawn
+        let old = cx.target.clip();
+        cx.target.set_clip(intersect(old, if horizontal { [view[0], view[3] - thick, view[2], view[3]] } else { [view[2] - thick, view[1], view[2], view[3]] }));
         let mut part = |part, from, to| {
             let r = if horizontal { [from, view[3] - thick, to, view[3]] } else { [view[2] - thick, from, view[2], to] };
             let state = cx.state.at_rest().when(self.near || self.grab.is_some(), State::NEAR).when(self.grab.is_some() && part == ScrollPart::Thumb, State::PUSHED);
@@ -588,6 +591,7 @@ impl ScrollBar {
             part(ScrollPart::ArrowStart, start, bar.track.0);
             part(ScrollPart::ArrowEnd, bar.track.1, end);
         }
+        cx.target.set_clip(old);
     }
 }
 
@@ -639,7 +643,7 @@ impl Widget for Scroll {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let Some(child) = cx.child_rects.first() else { return false };
+        let Some(child) = cx.child_rect(0) else { return false };
         let content = child[3] - child[1];
         if let Event::Reveal(r) = event {
             // from the start of the content as it will be

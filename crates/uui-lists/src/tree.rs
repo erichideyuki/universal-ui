@@ -443,7 +443,7 @@ impl Widget for Tree {
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let view = paint_frame(cx, self.framed);
-        let clips = frame_clips(cx.env, self.framed, view);
+        let clips = frame_clips(cx, self.framed, view);
         cx.in_clips(&clips, |cx| self.paint_inside(cx, view));
     }
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {

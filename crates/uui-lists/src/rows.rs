@@ -154,8 +154,14 @@ pub(crate) fn paint_frame(cx: &mut Paint<'_>, framed: bool) -> Rect {
 
 /// The clips that keep rows, headers and bars off the round corners of the
 /// frame, whose inside is `inner`.
-pub(crate) fn frame_clips(env: &Env, framed: bool, inner: Rect) -> Vec<Rect> {
+pub(crate) fn frame_clips(cx: &Paint<'_>, framed: bool, inner: Rect) -> Vec<Rect> {
+    let env = &*cx.env;
     let radius = if framed { env.px(env.style.corner(env.style.list_corner())) } else { 0 };
+    let (clip, middle) = (cx.target.clip(), inset(inner, radius));
+    // there is no corner, or none is painted now
+    if radius <= 0 || clip[1] >= middle[1] && clip[3] <= middle[3] || clip[0] >= middle[0] && clip[2] <= middle[2] {
+        return if is_empty(inner) { Vec::new() } else { alloc::vec![inner] };
+    }
     corner_clips(inner, Corners::all(radius).inner(border(env, framed)), false)
 }
 

@@ -181,6 +181,35 @@ fn paddings_are_converted_once_at_every_scale() {
     }
 }
 
+/// The part of a group below its title is painted without it: painted row by row it is the whole one, also with
+/// letters that leave their line.
+#[test]
+fn a_group_painted_row_by_row_is_the_whole_one() {
+    const SIZE: (i32, i32) = (200, 160);
+    for scale in SCALES {
+        for tokens in [&[][..], &[("uui.text.body.line", 1)], &[("uui.text.body.size", 30)], &[("uui.text.body.size", 30), ("uui.text.body.line", 3)]] {
+            let mut ui = ui();
+            ui.resize(SIZE.0, SIZE.1);
+            let root = ui.root();
+            let group = ui.add(root, GroupBox::new("Ag|j"));
+            ui.add(group, CheckBox::new("One"));
+            tokens.iter().for_each(|(name, v)| assert!(ui.set_token(name, Some(Value::Px(*v)))));
+            ui.set_scale(scale);
+            let whole = shot_ui(&mut ui, SIZE);
+            let rows = shot(SIZE.0, SIZE.1, 0x00FF_00FF, |t| {
+                for y in 0..SIZE.1 {
+                    t.set_clip([0, y, SIZE.0, y + 1]);
+                    ui.paint(t);
+                }
+            });
+            // letters over the top of the group are out of what it may paint
+            let top = ui.rect(group)[1] * SIZE.0;
+            let wrong = (top..SIZE.0 * SIZE.1).find(|i| whole.pixels[*i as usize] != rows.pixels[*i as usize]).map(|i| (i % SIZE.0, i / SIZE.0));
+            assert_eq!(wrong, None, "{tokens:?} at {scale:?}");
+        }
+    }
+}
+
 #[test]
 fn the_pointer_over_a_header_leaves_the_body_alone() {
     let mut ui = ui();

@@ -86,14 +86,22 @@ impl Widget for GroupBox {
             return;
         }
         let line = cx.env.line(TextRole::Body);
-        let pad = cx.size(Size::CardPad);
-        let width = cx.env.width(TextRole::Body, &self.title);
+        let old = cx.target.clip();
         // the line of the frame goes through the middle of the title
         let frame = [r[0], mid(r[1], r[1] + line, cx.env.stroke(1)), r[2], r[3]];
+        let pad = cx.size(Size::CardPad);
+        // what is below the title and its letters is only frame: what changes inside the group is painted with it. In a
+        // group with no room for a title the two sides below go over each other, and smooth corners show it
+        if r[2] - r[0] >= 2 * pad && old[1] >= r[1] + line && old[1] >= cx.env.letters(TextRole::Body, [r[0], r[1], r[2], r[1] + line]).1 {
+            cx.target.set_clip(intersect(old, r));
+            cx.part(Part::GroupBox, frame, state);
+            cx.target.set_clip(old);
+            return;
+        }
+        let width = cx.env.width(TextRole::Body, &self.title);
         let title = [r[0] + pad, r[1], (r[0] + pad + width).min(r[2] - pad), r[1] + line];
         // the frame is painted around the title, so the title needs no background of its own
         let (from, to) = (title[0] - cx.px(2), title[2] + cx.px(2));
-        let old = cx.target.clip();
         for clip in [[r[0], r[1], from, r[3]], [to, r[1], r[2], r[3]], [from, title[3], to, r[3]]] {
             let clip = intersect(old, clip);
             if !is_empty(clip) {
