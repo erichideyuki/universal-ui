@@ -1,6 +1,7 @@
 # Our themes against the native controls
 
-Rule (Eric, 2026-12-24): **drawing the same thing, we may not be slower than the native controls.** Material may be a little slower than
+Rule (Eric, 2026-12-24, changed on 2026-12-25): **the native controls are the yardstick, and a slowness that the user sees is a fault.** A difference that is only measured is accepted: Eric prefers it to complex adapters. On Windows 11 we are
+not slower and stay so; on Windows 95 we are slower, and nothing more is built for it. Material may be a little slower than
 our other themes, because it draws more (shadows). Measured on 2026-12-24 ("before", the engine of commit `68d5eba`) and again on 2026-12-25, after the fixes told in the end. In the evening of 2026-12-25 the
 walk of the engine was made cheaper (cause 10) and Windows 95 and the w9x and Windows 10/11 themes on Windows 11 were measured again, with commit `d562d08` in the same rounds. A ratio is **ours / native**: below 1 we are faster.
 
@@ -10,13 +11,14 @@ walk of the engine was made cheaper (cause 10) and Windows 95 and the w9x and Wi
   nearest ones: a whole list of w9x in memory (0.88 to 0.96) and a list that opens in a window of its own (0.9 to 0.95, was 2.3 to 2.7). A step of the wheel in w9x is 0.4 (list), 0.2 (table) and 0.5 to 0.6 (tree); it was up to 1.7.
 - **Windows 11, the other themes** draw something else than the classic controls (smooth text, round corners, a lit row), so the rule does not say much there. Against them they are above 1 in a wheel step of a tree (1.2 to 1.4),
   in the open list of iOS (1.5), and in memory in a whole list (1.2 to 1.4), a whole tree (1.0 to 1.2) and an open list (up to 3.1, that of iOS, with more than twice the pixels).
-- **Windows 95: the rule is not met, and we are nearer.** With w9x small inputs are 1.3 to 2.5 times native (they were 1.9 to 3.6), what opens and closes 1.1 to 2.7, a wheel step of a list box 6.8 and of a list view 1.6, a whole form 2.4. A whole
+- **Windows 95: we are slower, and that is accepted.** With w9x small inputs are 1.2 to 2.5 times native (they were 1.9 to 3.6), what opens and closes 1.1 to 2.7, a wheel step of a list box 5.3 and of a list view 1.3, a whole form 2.4. A whole
   list or tree is 5.8 to 22 times what the card does, and 1.5 to 1.9 times what the processor would need for the native control. Faster only in filling and showing 500 rows of a list view or a tree (0.4 to 0.6), and in the wheel of the tree, which is
   not a fair comparison.
 - **The walk of the engine alone** (all but the drawing) was above the whole native control in Windows 95 in most small inputs. Now it is below it in a bar, a menu, a combo box list and all whole paints but two, and still above in a press (1.3), a
   letter (1.3), a check box (1.7), and a list box, painted again (1.4) or scrolled (2.0).
-- **What would change Windows 95:** large fills by GDI, straight to the screen, were tried in a copy: 32 to 40 % less in a whole list or tree, 13 % in a table, nothing in a form. It helps and is not enough (see the end).
-  Letters straight to the screen too were tried later: a form then is faster than native, but it flickers, and that is not accepted (`tecnica-de-desenho.md` §3.2).
+- **Does anybody see it in Windows 95?** From the times of this page, w9x, a Pentium 233 / 100: a click or a letter 1 / 2 ms, a wheel step 3 to 5 / 7 to 11, a menu or a list that opens 5 / 11, a whole window painted again 36 to 48 / 83 to 112, and one that opens, made and painted, 68 to 91 / 157 to 211. Only the last
+  two may be seen: when a window opens, is uncovered or changes its size. These are the instructions of the emulator turned into time; a real machine is slower, above all in the copy to the card.
+- **GDI is not the answer:** it was tried three times, helps mostly whole windows, and was dropped with the adapter it asks for (`tecnica-de-desenho.md` §3.2).
 
 ## What is compared and how
 
@@ -104,6 +106,9 @@ The ratios are of the lowest of all the rounds of a side, so they are not always
 - The walk is a small part of the time on this machine, so there is little to see: up to 8 % less, and nothing in a whole form.
 - **A wheel step in a window is 3 to 7 % slower, on purpose:** what is painted next is not moved any more, so that no pixel is seen with what was there before (cause 11).
 - The Windows 10/11 theme did the same against visual styles: 0 to 6 % less, a wheel step 2 to 7 % more, and the ratios of the table below, but for the open list in memory, 0.65 (the native one took 57 us and not 95).
+
+**With strips of 256 KB** in place of 64 KB (3 runs of 3 rounds, by turns with commit `43b9be4`; the lowest 10th percentiles, us): a form painted again 458 to 291 (**0.09** times native), a first paint 1,551 to 1,388 (0.10), a list of a combo box
+56 to 49 (0.24), a wheel step of a list 52 to 45 (**0.36**), of a table 58 to 49 (0.21) and of a tree 51 to 44 (**0.48**). Small inputs did not change. The other tables of this page are from before it. It costs up to 256 KB of memory for each thread that has windows.
 
 `opt-level = 2` in place of `"s"` was measured before the fixes only: 15 to 25 % less in most paints in memory, about 10 % in a window.
 
@@ -264,6 +269,9 @@ translucent layers 18 % and the shadow 11 %; in a wheel step, masks of smooth te
    the pointer, a click on a check box six and three.
 - **13. The fill of the renderer runs at two speeds**, 2.5 times apart, in different builds of the same code on Windows 11, whatever the change; the addresses of the buffers do not matter. How the loop falls in the program is the likely cause; it was not proved. A real window may have it.
 
+**The strip is not cleared any more** (2026-12-25, night): after a small paint the strip was made longer again, which cleared all of it, to be painted over. Windows 95, w9x, us, against the table above: wheel step of a list 577 to 450 (5.3 times native),
+of a table 860 to 702 (1.3), of a tree 623 to 465; a menu that opens 722 to 660 (2.4); a step of a bar 83 to 77 (1.2). The rest is the same. The strips stay of 64 KB there: larger ones gain nothing.
+
 **A trial of large fills by GDI (2026-12-25, thrown away).** In a copy of the renderer, the list of what is drawn was put in cells of 64 x 16; rectangles of four cells or more of one colour went to the screen with `ExtTextOut`, and only the rest was
 painted in strips and copied. The pixels were the same in every example and theme. Windows 95, w9x, us:
 
@@ -279,7 +287,7 @@ painted in strips and copied. The pixels were the same in every example and them
 - It pays where there is a lot of one colour, and costs where there is not: a form has no large empty places, so it would have to stay as it is (one look at the cells tells). Cells of 16 x 8 were worse in all but the table and the wheel.
 - The trial looks through all of the list for each piece that is left, so something better than this can be made; but with three fourths of the pixels gone, two thirds of the time of a list are still there. That is the walk, the list of
   what is drawn and the letters. **So fills alone do not meet the rule in Windows 95.** They take a list and a tree to 0.9 to 1.3 times what the processor needs for the native control, and still to 11 to 15 times what the card does.
-- To get near the card, the letters have to go straight to the screen too, which is the GDI renderer planned in `tecnica-de-desenho.md`. That was measured in a second trial, told there in §3.2: a list 3.0 and a form 0.9 times native. It was refused because it flickers. On a real card the native times are higher than here, since fills and letters are not free there.
+- To get near the card, the letters have to go straight to the screen too, which is the GDI renderer once planned in `tecnica-de-desenho.md`. That was measured in the trial straight to the window, told there in §3.2: a list 3.0 and a form 0.9 times native. It was dropped. On a real card the native times are higher than here, since fills and letters are not free there.
 
 `opt-level = 2` for the renderer is a separate choice: about 10 % in a window, for a larger file (the w9x and all the other themes with it go from 1.2 to 1.9 MB with the `dll` profile, part of it because that one unwinds).
 

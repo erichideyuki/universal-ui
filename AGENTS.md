@@ -50,7 +50,7 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
   text rasterization.
 - Contract, crate structure and workflow F at this boundary: `docs\estrutura-e-fronteira.md`.
 - The short list for the Win32 implementers' prompts: `docs\regras-para-a-personalidade.md`.
-- Pipeline and renderers (banded software, GDI, GPU) and the measurement plan: `docs\tecnica-de-desenho.md`.
+- Pipeline and renderers (banded software, GPU) and the measurement plan: `docs\tecnica-de-desenho.md`.
 - **XP theme [D] (2026-12-08):**
   - Luna is out, because no Microsoft visual resource may be used;
   - the default is a "modern XP-like", our own design, that fits an i586 with 16 MB. It covers everything, from the
@@ -271,12 +271,11 @@ documentation and code.
   `docs\styling.md`. The API is a first version, open to review.
 - **Rendering for weak hardware:** no buffer of the size of the window, and no layout or paint of what did not change. Slint
   is looked at only through its published documentation. Measures: `docs\tecnica-de-desenho.md` §7.1 and `uui-bench`.
-- **Not slower than native [D] (2026-12-24):** drawing the same thing, we may not be slower than the native controls (our w9x theme
-  against the classic ones). Material may be a little slower than our other themes, for its shadows. Simulations of a 486 or a
-  Pentium 100 are paused. Measures, and where we are still slower: `docs\native-comparison.md`.
-- **No flicker [D] (2026-12-25):** what is on the screen never shows a step of a paint, in any host or theme, whatever the gain in speed. A way of drawing that writes on the screen in parts (GDI straight to the window) is not
-  accepted as the trial left it.
-- **Drawing by the system [D] (2026-12-25):** GDI is of Windows only and another system has another technique, so this goes behind an adapter that themes and components do not see. Not built: `docs\tecnica-de-desenho.md` §3.2.
+- **Speed against native [D] (2026-12-24, changed on 2026-12-25):** the native controls are the yardstick (our w9x theme against the classic ones), and a slowness that the user sees is a fault. A difference that is only measured is accepted: Eric
+  prefers it to complex adapters. On Windows 11 we are not slower and stay so; on Windows 95 we are, and nothing more is built for it. Material may be a little slower than our other themes, for its shadows. Simulations of a 486 or a
+  Pentium 100 are paused. Measures: `docs\native-comparison.md`.
+- **No flicker [D] (2026-12-25):** what is on the screen never shows a step of a paint, in any host or theme, whatever the gain in speed.
+- **No GDI renderer [D] (2026-12-25):** tried and dropped, with its adapter. The strips of `uui-render-soft` draw on every system; Windows only makes the images of the letters, takes the strips and moves pixels. Why: `docs\tecnica-de-desenho.md` §3.2.
 - **Right to left** (2026-12-24) is always part of the library, never an option of the build (2026-12-25), with the size it costs: `docs\rtl.md`.
 - **Windows Forms** is the first wrapper: `bindings\winforms`, over the C interface of `crates\uui-capi`.
 

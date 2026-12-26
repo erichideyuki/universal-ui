@@ -10,9 +10,7 @@ decisão depende de número, está o plano da medição (§6). A fronteira com a
    renderer. O tema escreve primitivas num `Target` (`uui-scene`) e não sabe qual renderer está por baixo.
 2. **O renderer padrão é o de software, por faixas, sobre a região suja.** Ele fica sempre no binário. O buffer
    inteiro retido é uma opção para hosts com memória sobrando, não o padrão.
-3. **O renderer GDI é um segundo backend.** Ele traduz as primitivas do degrau 0 para o GDI e responde "não fiz"
-   por faixa: a faixa que ele não sabe desenhar vai para o software. Só vira padrão em algum host se a medição do
-   §6 mostrar ganho.
+3. **Não há renderer GDI** (decisão do Eric de 2026-12-25; ver §3.2).
 4. **GPU (D3D11, wgpu) em crates opcionais.** São os únicos que desenham os degraus 1 e 2 sem custo alto.
 5. **Trocar de renderer com a janela aberta segue o caminho do dispositivo perdido:**
    - o renderer velho é descartado;
@@ -40,7 +38,7 @@ decisão depende de número, está o plano da medição (§6). A fronteira com a
 ```
 árvore de elementos ──► layout ──► cena plana ──► renderer ──► apresentação
 (uui-core)          (uui-layout)  (uui-scene)   (uui-render-*) (uui-platform-*)
-  estado, sujo        Measure/       Vec<Prim>     faixa, GDI,     blit da faixa,
+  estado, sujo        Measure/       Vec<Prim>     faixa ou GPU,   blit da faixa,
   por eixo            Arrange        por quadro    GPU             SetDIBitsToDevice...
 ```
 
@@ -127,7 +125,10 @@ Três modos, com o mesmo rasterizador:
 - X11: `XPutImage` ou MIT-SHM.
 - Web: a decisão de renderização na web está em aberto (`AGENTS.md`) e fica fora deste documento.
 
-### 3.2 GDI (`uui-render-gdi`)
+### 3.2 GDI (`uui-render-gdi`): dropped
+
+**[D] (Eric, 2026-12-25): it is not built.** A difference from the native controls that nobody sees is better than complex adapters. The strips draw everything, on every system. What follows is the plan of before and what the trials measured,
+so that nobody has to measure it again.
 
 O GDI aproveita a aceleração 2D da placa da época e serve a qualquer tema que se exprima em primitivas do degrau 0,
 não só ao tema do host. Os temas de época são quase só `fill`, `pattern` e máscaras pequenas.
@@ -166,8 +167,12 @@ não só ao tema do host. Os temas de época são quase só `fill`, `pattern` e 
 - The ratios are of the rounds of the trial, before the cheaper walk; those of `native-comparison.md` differ from them by 0.1.
 - It pays in w9x and w311 only. In themes with smooth text a menu opens 36 to 53 % slower, and on Windows 11 a form takes 7 times longer: there it stays off.
 - What was left was mostly the walk of the engine (67 of the 93 us of a press), not the drawing. The walk was made cheaper after the trial, for every theme and host: that of a press takes 51 now, and the whole press 95 (by strips) (`native-comparison.md`).
-- **It flickers:** 4 % of the pixels painted after an input change colour more than once, and 1.5 % in a whole paint. **Not accepted (Eric, 2026-12-25).** It may come back only with no flicker, for example drawn in a bitmap of the screen's format
-  and shown with one copy. That was not measured in the trial.
+- **It flickers:** 4 % of the pixels painted after an input change colour more than once, and 1.5 % in a whole paint. **Not accepted (Eric, 2026-12-25).** The second trial, below, drew in a bitmap and showed it with one copy.
+- **The controls of Windows 95 show half a paint too.** In 120 pictures of the screen taken at any moment while a scene that does not change is painted without rest, the part of the window seen with more than one value was: form, native 13.8 % (once the
+  window was empty), GDI by us 9.7 %; list, native 1.4 % (with `WS_CLIPCHILDREN`), GDI by us 1.5 %; strips 0 in both.
+- **Second trial, off the screen (2026-12-25, stopped when GDI was dropped; not reviewed).** In Windows 95 every bitmap that is not the window is drawn by the processor, so the card helps nothing: all by GDI was slower than the strips in small things.
+  The best was a DIB section of 128 KB where GDI writes letters and large fills and we do the rest: form 6,245 to 4,871 us, list 5,913 to 3,867, press 95 to 90, against 1,978, 639 and 75 straight to the window. On Windows 11 letters by GDI lose, and
+  fills gain 5 to 14 %. What did pay there needs no GDI: larger strips.
 - **Shape (Eric, 2026-12-25):** GDI only in host crates. One place, common to all hosts, decides what goes to the system from what the host says it can do; a host that offers nothing keeps the strips as they are. On paper it fits X11;
   Wayland and the web would offer nothing.
 - Found by the review, for the next time: a kept pattern brush keeps its first origin in Windows 95; colours differ from ours in 16 bits; kept images and fonts need a number that is unique in the program.
@@ -227,7 +232,7 @@ trait Renderer {
   economizaria essa passada, à custa de memória; fica como opção a medir nos hosts com GPU, desligada no perfil da
   época.
 - **Testes:**
-  - trocar software → GDI → software com a janela aberta dá a mesma imagem da pintura inicial (zero pixel de
+  - trocar software → GPU → software com a janela aberta dá a mesma imagem da pintura inicial (zero pixel de
     diferença nos temas de época);
   - um `Lost` simulado no meio do quadro não deixa resto na tela.
 
@@ -275,7 +280,6 @@ XP também são protegidos). As medidas, a paleta e as regras de cada controle e
 - **Escala inteira:** a regra de escala das imagens do arquivo vem da especificação da ponte, sem ponto flutuante.
 - **Pintura:**
   - `image` com `Premultiplied`, com mistura de alfa inteira no software;
-  - no backend GDI: `AlphaBlend` onde existir; senão, a faixa vai para o software.
 - **Em 16 e 8 bpp:** a mistura acontece no formato da tela, e o custo por pixel é medido.
 - **Partes que o arquivo não tem:** caem no XP-like, que fica por baixo como camada.
 - **O que medir:** o tamanho do arquivo e a memória do leitor dependem do formato. Ficam para quando a ponte chegar.
@@ -321,7 +325,7 @@ motor.
 
 | motor | host | como rasteriza | observação |
 |---|---|---|---|
-| `uui-text-gdi` | 9x, XP (e reserva em qualquer Windows) | **Feito (2026-12-23):** `TextOutW` numa DIB section de 32 bpp, um glifo por caractere, recortado em máscara A8 para o cache; sem escrita complexa e sem kerning. **Previsto:** direto com `ExtTextOutW` quando o renderer for o GDI | Previsto: Uniscribe (`usp10`) para escrita complexa onde existir. Quais funções `W` de texto o 95 tem: teste na sessão, no host 95; a reserva é a versão `A` com a página de código do host |
+| `uui-text-gdi` | 9x, XP (e reserva em qualquer Windows) | **Feito (2026-12-23):** `TextOutW` numa DIB section de 32 bpp, um glifo por caractere, recortado em máscara A8 para o cache; sem escrita complexa e sem kerning. | Previsto: Uniscribe (`usp10`) para escrita complexa onde existir. Quais funções `W` de texto o 95 tem: teste na sessão, no host 95; a reserva é a versão `A` com a página de código do host |
 | `uui-text-dwrite` | 7 em diante | análise da sequência de glifos em máscara A8 | sem subpixel: compomos sobre fundos quaisquer |
 | `uui-text-cosmic` | Linux, macOS, outros | cosmic-text com as fontes do host | licença a conferir ao entrar (o projeto declara MIT/Apache-2.0) |
 | `uui-text-bitmap` | o mínimo da época | máscaras A1 pré-rasterizadas | ver abaixo |
@@ -340,6 +344,8 @@ motor.
 **Personalidade:** nos testes sem janela, a fonte sintética do `ubox-win-draw` é embrulhada num `TextEngine`.
 
 ## 6. Plano de medição
+
+> **Plano de antes de 2026-12-25.** O que nele fala do renderer GDI (modo B, H2, passo 5) não vale mais: ele não será construído (§3.2).
 
 ### 6.1 O programa
 
@@ -413,6 +419,8 @@ A memória é a privada no NT e a diferença do `GlobalMemoryStatus` no 9x.
 
 ## 7. O que fazer primeiro
 
+> **Plano de antes de 2026-12-25.** O que nele fala do renderer GDI (modo B, H2, passo 5) não vale mais: ele não será construído (§3.2).
+
 1. **Compilar os esqueletos** `uui-scene`, `uui-theme` e `uui-text`, no alvo da máquina e no i586 (orquestrador).
 2. **O `ubox-ui-era` implementar `Target` e `Theme`** (`estrutura-e-fronteira.md` §6). Isso destrava a
    personalidade, que é o consumidor de agora.
@@ -442,7 +450,7 @@ Em paralelo, sem depender dos passos acima:
 
 **What a host calls.** `uui_render_soft::Bands<P>`, one for the whole program:
 `bands.paint(size, &ui.take_damage(), back, |t| ui.paint(t), |rect, pixels, stride| copy)`. Each dirty rectangle is painted
-in a buffer of at most 64 KB and 1,024 rows (`Bands::with(rows, bytes)`), and each strip goes to the host when it is ready. A
+in a buffer of at most 64 KB and 1,024 rows (`Bands::with(rows, bytes)`; 256 KB in the windows of `uui-platform-win32`), and each strip goes to the host when it is ready. A
 rectangle that fits in one strip is drawn straight in it. `P` is the format of the screen: `u32` (`0x00RRGGBB`), `Rgba`
 (canvas) or `Rgb565` (gradients and images dithered). `Pixels<P>` is still there for a whole image.
 
@@ -583,12 +591,12 @@ development machine, shared. "Card" and "memory" is where the canvas is (`--disa
 | marca | decisão |
 |---|---|
 | TD1 | a faixa sobre a região suja como renderer padrão, e o buffer retido como opção |
-| TD2 | o GDI como segundo backend, com "não fiz" por faixa, construído só depois da medição dos modos A, C e D |
+| TD2 | respondida (Eric, 2026-12-25): sem backend GDI (§3.2) |
 | TD3 | a cena não retida entre quadros (o replay é a gravação de novo a partir da árvore) |
 | TD4 | respondida pela implementação (2026-12-22): layout em pixel inteiro da tela, escala 16.16 aplicada uma vez por medida |
 | TD5 | o orçamento do cache de glifos no perfil de 16 MB |
 | TD6 | o `uui-text-bitmap` gerado do host na primeira execução |
-| TD7 | o 86Box na matriz, para a pergunta do GDI acelerado |
+| TD7 | sem objeto desde que o GDI saiu (2026-12-25) |
 | TD8 | a ordem do §7 |
 | TD9 | as regras de desenho do XP-like (degrau 0, máscaras de canto, cor sólida em 8 bpp, janela retangular) |
 | TD10 | o orçamento de 512 KB do cache de imagens do `.msstyles` no perfil de 16 MB |

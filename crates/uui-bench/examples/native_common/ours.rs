@@ -157,13 +157,16 @@ impl Target for Once<'_> {
     }
 }
 
-/// Copies parts of an image to the window in strips of 64 KB, of at most `most` rows;
+/// Bytes of a strip, as in `uui-platform-win32`.
+const STRIP: usize = 256 * 1024;
+
+/// Copies parts of an image to the window in strips of [`STRIP`], of at most `most` rows;
 /// tells how many calls that is.
 fn copies(dc: Handle, pixels: &[u32], parts: &[Rect], most: i32) -> u32 {
     let mut calls = 0;
     for r in parts {
         let (w, h) = (r[2] - r[0], r[3] - r[1]);
-        let rows = if most == i32::MAX { h } else { (16384 / w).clamp(1, most) };
+        let rows = if most == i32::MAX { h } else { ((STRIP / 4) as i32 / w).clamp(1, most) };
         for y in (0..h).step_by(rows as usize) {
             let n = rows.min(h - y);
             assert!(pixels.len() >= (w * n) as usize);
@@ -703,7 +706,7 @@ pub fn main(styles: Styles) {
         let mut r = r.split(',').map(|n| n.parse().expect("a height"));
         [0; 3].map(|_| r.next().expect("three heights"))
     });
-    let mut ours = Ours { styles, theme, child: args.contains(&"child"), rows, at: Places::default(), main: 0, hwnd: 0, screen: Screen::Form, bands: Bands::new() };
+    let mut ours = Ours { styles, theme, child: args.contains(&"child"), rows, at: Places::default(), main: 0, hwnd: 0, screen: Screen::Form, bands: Bands::with(Bands::<u32>::ROWS, STRIP) };
     if layout {
         return ours.layout();
     }

@@ -80,15 +80,18 @@ impl<P: Pixel> Bands<P> {
             let width = (r[2] - r[0]) as usize;
             let rows = (self.bytes / (width * size_of::<P>())).min(self.rows as usize).max(1) as i32;
             let height = (r[3] - r[1]).min(rows);
-            // what is in it is painted over
-            self.buffer.resize(width * height as usize, P::default());
+            // what is in it is painted over; it never gets shorter, because to make it longer again would clear it
+            let len = width * height as usize;
+            if self.buffer.len() < len {
+                self.buffer.resize(len, P::default());
+            }
             if height == r[3] - r[1] {
-                let mut target = Pixels::part(&mut self.buffer, r, size).with(core::mem::take(&mut self.kept));
+                let mut target = Pixels::part(&mut self.buffer[..len], r, size).with(core::mem::take(&mut self.kept));
                 target.fill(r, back);
                 draw(&mut target);
                 groups |= target.grouped();
                 self.kept = target.done();
-                put(r, &self.buffer, width);
+                put(r, &self.buffer[..len], width);
                 continue;
             }
             self.scene.start(bounds, r);

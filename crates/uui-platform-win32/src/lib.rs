@@ -180,9 +180,15 @@ struct Window {
     inside: Cell<u32>,
 }
 
+/// Strips of 256 KB: a copy to the window costs more than its pixels, so fewer of them make a whole form a third
+/// faster to paint (`docs/native-comparison.md`).
+const fn strips() -> Bands {
+    Bands::with(Bands::<u32>::ROWS, 256 * 1024)
+}
+
 thread_local! {
     /// The strip where every window of the thread is painted.
-    static BANDS: RefCell<Bands> = const { RefCell::new(Bands::new()) };
+    static BANDS: RefCell<Bands> = const { RefCell::new(strips()) };
 }
 
 fn point(l: isize) -> (i32, i32) {
@@ -221,7 +227,7 @@ fn paint_bands(size: (i32, i32), parts: &[Rect], back: Rgb, draw: impl FnMut(&mu
     BANDS.with(|bands| match bands.try_borrow_mut() {
         Ok(mut bands) => bands.paint(size, parts, back, draw, put),
         // a client that asks for a paint in the middle of another
-        Err(_) => Bands::new().paint(size, parts, back, draw, put),
+        Err(_) => strips().paint(size, parts, back, draw, put),
     });
 }
 

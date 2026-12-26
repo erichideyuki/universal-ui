@@ -67,6 +67,22 @@ fn the_canvas_has_the_same_colours() {
     assert!(a.iter().zip(&b).all(|(a, b)| a.rgb() == b.rgb() && b.0 >> 24 == 255));
 }
 
+/// The strip keeps its length from a paint to the next one: nothing of what was in it may show, and the host gets as many
+/// pixels as the rectangle has.
+#[test]
+fn a_small_paint_after_a_large_one_is_only_its_own() {
+    let mut bands = Bands::<u32>::with(16, 1 << 20);
+    for (i, r) in [[0, 0, 60, 40], [3, 2, 10, 9], [0, 0, 50, 16], [5, 5, 6, 6], [0, 0, 60, 40]].into_iter().enumerate() {
+        let (back, mut seen) = (i as u32 + 1, 0);
+        bands.paint((60, 40), &[r], back, |_| {}, |to, pixels, stride| {
+            assert_eq!((stride as i32, pixels.len() as i32), (r[2] - r[0], (r[2] - r[0]) * (to[3] - to[1])));
+            assert!(pixels.iter().all(|p| *p == back));
+            seen += pixels.len();
+        });
+        assert_eq!(seen as i32, (r[2] - r[0]) * (r[3] - r[1]));
+    }
+}
+
 #[test]
 fn a_repeated_glyph_is_kept_once() {
     let glyph = [9u8; 400];

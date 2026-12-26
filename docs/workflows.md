@@ -160,8 +160,8 @@ The program runs off-screen and writes text and image; the test compares them. N
 
 Less frequent than the round, and it does not fail a round: it produces measures.
 
-- **[D] (2026-12-24) Not slower than native:** drawing the same thing, we may not be slower than the native controls of the
-  system. The measure is the w9x theme against the classic controls, on Windows 11 and in Windows 95, and the Windows 10/11 theme
+- **[D] (2026-12-24, changed on 2026-12-25) Against native:** the native controls of the system are the yardstick, and a slowness that
+  the user sees is a fault; one that is only measured is accepted (Windows 95). On Windows 11 we stay not slower. The measure is the w9x theme against the classic controls, on Windows 11 and in Windows 95, and the Windows 10/11 theme
   against those with visual styles; the other themes are measured in the same scenes against our w9x, and Material may cost
   a little more, for its shadows. How to run it and where we stand: `docs/native-comparison.md`.
 - **[D] (2026-12-24) Paused:** simulations of a 486 or a Pentium 100, so that a test ends sooner. The Windows 95 of the emulator runs

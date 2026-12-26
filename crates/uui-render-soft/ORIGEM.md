@@ -9,7 +9,7 @@
 | `Pixel`, `Rgba`, `Rgb565` | common pixel formats; two components (three in `Rgb565`, spread in a 32-bit word) mixed in one multiplication is a common integer technique. Our choices: nearest colour in 16 bits, coverage in 32 steps, of a mask and of a `veil` alike |
 | Ordered dithering of gradients and images in 16 bits | the 4 × 4 matrix of Bayer, a common algorithm |
 
-Our choices, measured with `uui-bench`: 1,024 rows and 64 KB for a strip (64 rows before 2026-12-25: a scroll bar was 7 copies, and on Windows the call costs more than the pixels), 256 places in the table of glyphs, 256 KB of list
+Our choices, measured with `uui-bench`: 1,024 rows and 64 KB for a strip (256 KB in the windows of `uui-platform-win32`; 64 rows before 2026-12-25: a scroll bar was 7 copies, and on Windows the call costs more than the pixels), 256 places in the table of glyphs, 256 KB of list
 kept between paints.
 
 Groups with an opacity (2026-12-23), ours: what is on the strip is copied, the group is painted over it, and both are mixed; the copy is never larger than a
