@@ -72,6 +72,11 @@ props! {
     CLICKABLE = 72,
     FIRST_WEEKDAY = 73,
     TOGGLED = 74,
+    BUTTON_SIZE = 75,
+    SQUARE = 76,
+    BUTTON_WIDTH = 77,
+    FAB_COLOR = 78,
+    FAB_SIZE = 79,
     // of the surface, component 0
     THEME = 100,
     DARK = 101,

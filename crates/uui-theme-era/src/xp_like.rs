@@ -402,7 +402,7 @@ impl Style for XpLike {
 
     fn own_text(&self, role: TextRole) -> TextStyle {
         let (size, weight, line) = match role {
-            TextRole::Body | TextRole::Button | TextRole::Menu | TextRole::Small | TextRole::Tab | TextRole::Segment | TextRole::Navigation => (11, 400, 13),
+            TextRole::Body | TextRole::Button | TextRole::ButtonMedium | TextRole::FabMedium | TextRole::ButtonLarge | TextRole::ButtonXLarge | TextRole::Menu | TextRole::Small | TextRole::Tab | TextRole::Segment | TextRole::Navigation => (11, 400, 13),
             TextRole::Strong => (11, 700, 13),
             TextRole::Title => (14, 700, 17),
             TextRole::Headline => (20, 400, 24),

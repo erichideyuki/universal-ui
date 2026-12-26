@@ -19,6 +19,8 @@ pub fn build(ui: &mut Ui, at: NodeId) -> impl FnMut(&mut Ui, UiEvent) + use<> {
     let row = ui.add(at, Flow { gap: 8 });
     ui.add(row, MenuButton::new("File", entries()));
     ui.add(row, MenuButton::overflow("More", entries()));
+    // the older look, where the theme has two
+    ui.add(row, MenuButton::new("Baseline", entries()).baseline(true));
     let label = ui.add(at, Label::new("Nothing chosen"));
 
     move |ui, event| {

@@ -266,9 +266,9 @@ impl Material {
         Height { from: v, to: v, share: ONE }
     }
 
-    /// The height of a surface that rises under the pointer.
+    /// The height of a surface that rises under the pointer; a press takes it back. A spring that goes past its ends does not take it along.
     pub(crate) fn lifted(&self, rest: T, hot: T, m: &Moving<'_>) -> Height {
-        Height { from: self.number(rest), to: self.number(hot), share: m.fade.shape(State::HOT) }
+        Height { from: self.number(rest), to: self.number(hot), share: ((i64::from(m.fade.shape(State::HOT).clamp(0, ONE)) * i64::from((ONE - m.fade.of(State::PUSHED)).clamp(0, ONE))) >> 16) as i32 }
     }
 
     /// A raised surface: with shadows off, a line tells it from what is behind.

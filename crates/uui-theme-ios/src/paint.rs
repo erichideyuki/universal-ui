@@ -14,9 +14,15 @@ use crate::cupertino::{self as c, Argb, argb};
 use crate::squircle::{self, Veil, wash};
 use crate::{Ios, held, measures as m, toggled};
 
-/// True for a button filled with the accent.
+/// True for a button filled with the accent. A toggle button that is tinted already, or that stands on its own, is
+/// filled when it is on.
 pub(crate) fn is_filled(kind: ButtonKind, state: State) -> bool {
-    kind == ButtonKind::Filled || (kind != ButtonKind::Text && state.has(State::DEFAULT))
+    kind == ButtonKind::Filled || (kind != ButtonKind::Text && state.has(State::DEFAULT)) || matches!(kind, ButtonKind::Tonal | ButtonKind::Elevated) && state.has(State::CHECKED)
+}
+
+/// The same for an icon button.
+pub(crate) fn is_filled_icon(kind: IconButtonKind, state: State) -> bool {
+    kind == IconButtonKind::Filled || kind == IconButtonKind::Tonal && state.has(State::CHECKED)
 }
 
 /// What a part needs to paint itself.
@@ -454,8 +460,8 @@ impl Pen<'_> {
         let radius = self.corner(Corner::IconButton);
         let on = toggled(self.state);
         match kind {
-            IconButtonKind::Filled => self.face(r, radius, argb(self.accent, 255)),
-            IconButtonKind::Tonal => self.face(r, radius, self.tinted()),
+            _ if is_filled_icon(kind, self.state) => self.face(r, radius, argb(self.accent, 255)),
+            IconButtonKind::Tonal | IconButtonKind::Filled => self.face(r, radius, self.tinted()),
             _ if on && !self.disabled() => self.face(r, radius, self.tinted()),
             IconButtonKind::Outlined => self.face(r, radius, self.p.fills[2]),
             IconButtonKind::Standard => {

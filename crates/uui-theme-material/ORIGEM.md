@@ -26,11 +26,11 @@ again after Apache-2.0 code, whose notice is in those files and whose licence is
 | names and values of `md.sys.*` and `md.comp.*`, light and dark | `tokens.rs` | DOC; measures that are not tokens, PAGE |
 | palette of the purple seed | `scheme.rs` | DOC, `md.ref.palette.*` |
 | palettes of the other five seeds | `scheme.rs` | MCU, `SchemeTonalSpot` of the seed, contrast 0, at the tones the roles use |
-| buttons and icon buttons: `small`, and `xsmall` from the second step of density on | `tokens.rs` | DOC, `md.comp.button.{small,xsmall}.*` and `md.comp.icon-button.{small,xsmall}.*`. Segmented buttons take the same two heights: our choice |
+| buttons and icon buttons: the five sizes, round and square, the three widths; without a size, `small`, and `xsmall` from the second step of density on | `tokens.rs` | DOC, `md.comp.button.<size>.*` and `md.comp.icon-button.<size>.*`. Segmented buttons take the same two heights: our choice |
 | density of the rest: 4 px of height a step, at most 3 steps, text and icons as they are | `tokens.rs` | PAGE; NG for the steps of single components. Row of a list: 56 is DOC, 40 and 36 are steps -2 and -3 of NG (`_m3-list.scss`) |
 | menu: rows from edge to edge, square, 8 above and below, corner 4 | `tokens.rs`, `chrome.rs` | DOC and PAGE, the baseline menu (not the newer one with inset rows); CMP |
 | layers of 8/10/10/16 %, disabled 10 % and 38 %, focus ring of 3 at 2 outside or 3 inside | `tokens.rs`, `draw.rs` | DOC |
-| ripple: soft edge of 64, growth with `cubic-bezier(.19, 1, .22, 1)` in 1080 ms times the 0.3 power of the size, sliding centre, twice the size and a fade of 750 ms after the release, opacity of 20 %, one for each press | `ripple.rs` | UM, `src/ripple/ripple.ts` and `ripple.styles.scss`, at Eric's request (2026-12-23); written again with whole numbers, and the notice is in the file. The fixed 300 ms of a press from the keyboard is its `show-forced`, and the fade after it is ours |
+| ripple: soft edge of 64, growth with `cubic-bezier(.19, 1, .22, 1)` in 1080 ms times the 0.3 power of the size, sliding centre, twice the size and a fade of 750 ms after the release, opacity of the pressed state (10 %, Eric 2026-12-26; 20 % in UM), one for each press | `ripple.rs` | UM, `src/ripple/ripple.ts` and `ripple.styles.scss`, at Eric's request (2026-12-23); written again with whole numbers, and the notice is in the file. The fixed 300 ms of a press from the keyboard is its `show-forced`, and the fade after it is ours |
 | busy bar and ring: times and curves | `common.rs` | `busy_lines` and `busy_ring` of `uui-theme`, from Flutter; the gaps are those of the bar with a value |
 | the two shadows of each level, 30 % and 15 % | `draw.rs` `LEVELS` | WEB, `elevation/internal`: offsets, blurs, spreads |
 | navigation bar of 64 with a pill of 56 x 32 | `tokens.rs`, `chrome.rs`, `common.rs` | UM (style sheets) and DOC |
@@ -75,7 +75,8 @@ CMP is `compose/material3/material3/src/commonMain/kotlin/androidx/compose/mater
 
 ## Material 3 Expressive (sources read on 2026-12-23)
 
-An option of the theme: `OWN` in `src/expressive.rs` has the tokens with another value, and the same file the drawings that only it has. DOC is here the tables of
+It was an option of the theme until 2026-12-26; since then (Eric) the theme follows the present page of Material, which recommends all this in the place of the baseline: menus, lists and segmented buttons ("no longer recommended"), pages
+`components/{menus,lists,segmented-buttons,progress-indicators}` read on that day. Only the waves of the progress are an option, for that page gives both shapes and the flat one as the default. DOC is here the tables of
 the build `2026-12-17_12-20-16` of m3.material.io, version 42.1.24: loading indicator, progress indicators, button groups, common buttons, icon buttons, menus, lists,
 navigation rail, sliders. SHAPES is `androidx/androidx`, commit `3dba9d2e`, `graphics/graphics-shapes`.
 
@@ -103,12 +104,35 @@ Ours in it: the wave is a sine (CMP has quadratic curves, and a rounded star for
 have the corner of the first, the last and the chosen one, because the theme does not know which is which (published: 4 for the others); the rows of a tree and of a
 table are those of a list; a line of the busy bar that comes in gets thicker with its length. Still, with less motion, a wave stands as it is, and the loading indicator is the soft burst.
 
-Not here: split button, FAB menu, floating toolbar, standard button group (a press that makes a button wider), the sizes medium to extra large, narrow and wide
-icon buttons, vibrant menus, the gap between groups of a menu. No component of ours asks for them yet. Docked toolbar, navigation bar and slider already have the sizes of Expressive in Material.
+The baseline menu (2026-12-26), for a menu that asks for it: end of `components/menus/specs`, "Menu (baseline)", read on that day: corner 4, entries of 48, icons of 24, 8 above and below, `surface-container`, chosen `surface-container-highest`, icons
+`on-surface-variant`, divider `outline-variant`. The table of tokens of that page was not opened: the published values we had for the chosen entry (`secondary-container`) and the divider (`surface-variant`) gave way to its list of colours. Width: 112 at
+least and 280 at most there, and ours is at least 120 and has no limit. Dense takes 4 px a step from the entries, which is ours.
+
+The pressed shape of every button and icon button (2026-12-26) is told of all of them, as something a button *can* do; here only a toggle button does it (Eric, 2026-12-26): pages `components/buttons/specs` and `components/icon-buttons/specs` of m3.material.io, "Shape morph", read on that day.
+
+**Buttons against their tokens (2026-12-26).** The oracle is DOC (Eric: a colour and its opacity, always together), and never a picture of the page. Read: `md.comp.button.*` and `md.comp.icon-button.*` of 42.1.24, all sizes, colours and states;
+the test `a_state_is_a_colour_at_an_opacity` has 18 looks, plain, chosen and not, in five states and both schemes. What it changed:
+
+- a disabled outlined or text button has a container (`on-surface` at 10 %). `md.comp.button.outlined.disabled.container` has the opacity and no colour of its own, except when chosen: the colour is that of the common set, `md.comp.button.disabled.container.color`.
+  An icon button that is standard, or outlined and not chosen, has neither of the two in its set, and stays without one, although the text of its page speaks of a layer of 10 %;
+- a filled or a tonal button rises to level 1 under the pointer, an elevated one to level 2, and all go back under a press;
+- a filled toggle button that is off is `surface-container` with `on-surface-variant`, not a filled button. The same for an icon button;
+- the content of a disabled button is `on-surface` at 38 % **over its container**, and not over the surface. The engine paints a text in one opaque colour, so what is under the button is taken for `surface`: over another background the mix is a little off;
+- the label of a large button has the regular weight (400) that `headline-small` publishes, and not the 500 that we gave to our headline role.
+
+Where the page and DOC disagree, DOC is followed: the inner corner of an `xsmall` connected group is 8 there and 4 in the text.
+
+**What is made of buttons (2026-12-26).** DOC of the same day and version: `md.comp.button-group.*`, `md.comp.split-button.*`, `md.comp.fab.*`, `md.comp.extended-fab.*`, `md.comp.fab-menu.*`; keyboard and names, PAGE (`components/{button-groups,split-button,
+fab-menu}/accessibility`). From PAGE and without a token: how far the mark of a split button is from the middle (1, 1, 2, 3, 6), the 48 of the smallest joined button, that a square group has outside the corners of its inside, and that an open split button keeps its colour and
+only gets a layer; that it is the one of the pointer is ours. The label of the small extended FAB is `title-medium` (16), and was `label-large` (14).
+
+Ours: what a wider button takes from those beside it (half from each, never more than the padding of one); it happens only where things move; the press of a toggle that turns it on or off is the same movement. The actions of a FAB keep to its start when there is no room at
+its end, and are a menu when there is none over it. In the baseline of the web PAGE has a menu in their place: here it is what the other themes do.
+
+Not here: floating toolbar, vibrant menus, the gap between groups of a menu. No component of ours asks for them yet. Docked toolbar, navigation bar and slider already have the sizes of Expressive in Material.
 
 ## Different from what Material publishes, on purpose
 
-- Corners do not change under a press: that is of Expressive.
 - A piece of the slider track shorter than its round end is that end cut straight, and so is the stop dot: a new value
   changes only what is beside the handle.
 - Check box, radio button and switch show a press as a flat circle, without a ripple: a ripple is painted

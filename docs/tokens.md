@@ -54,8 +54,8 @@ changes a class at run time has to ask for them to be read again; there is no pu
 
 - **`md.density`**, 0 to 3: each step takes 4 px of height from fields, menus and rows. Text, icons and corners stay.
   Material is 0 and Material dense is 2.
-- **Material 3 Expressive** is an option beside the density (`Material::expressive`), not a token: it gives other values to some thirty tokens, by the names in this
-  table, and draws a few things in its own way. The presets `material`, `material-dense`, `material-expressive` and `material-expressive-dense` are the four combinations.
+- **Progress in waves** is an option beside the density (`Material::waves`), not a token; the flat one is the default, as in the page of Material. The presets `material`, `material-dense`, `material-wavy` and `material-wavy-dense` are the four
+  combinations. With waves,
   `md.comp.progress-indicator.linear.active-indicator.wave.amplitude` at 0 makes its bars straight, and
   `md.comp.progress-indicator.circular.active-indicator.wave.amplitude` (in thousandths of a pixel) its rings.
 - **Buttons do not shrink by steps.** They only change which published size is the default one: `small` (40), or
@@ -185,6 +185,18 @@ The same texts are on the Tokens page, which also shows the values of each theme
 | `uui.text.button.size` | Label of buttons: height of the characters |
 | `uui.text.button.line` | Label of buttons: height of a line |
 | `uui.text.button.weight` | Label of buttons: weight, 1 to 1000 |
+| `uui.text.button-medium.size` | Label of a medium button: height of the characters |
+| `uui.text.button-medium.line` | Label of a medium button: height of a line |
+| `uui.text.button-medium.weight` | Label of a medium button: weight, 1 to 1000 |
+| `uui.text.fab-medium.size` | Label of a medium floating action button: height of the characters |
+| `uui.text.fab-medium.line` | Label of a medium floating action button: height of a line |
+| `uui.text.fab-medium.weight` | Label of a medium floating action button: weight, 1 to 1000 |
+| `uui.text.button-large.size` | Label of a large button: height of the characters |
+| `uui.text.button-large.line` | Label of a large button: height of a line |
+| `uui.text.button-large.weight` | Label of a large button: weight, 1 to 1000 |
+| `uui.text.button-xlarge.size` | Label of an extra large button: height of the characters |
+| `uui.text.button-xlarge.line` | Label of an extra large button: height of a line |
+| `uui.text.button-xlarge.weight` | Label of an extra large button: weight, 1 to 1000 |
 | `uui.text.small.size` | Secondary text: height of the characters |
 | `uui.text.small.line` | Secondary text: height of a line |
 | `uui.text.small.weight` | Secondary text: weight, 1 to 1000 |

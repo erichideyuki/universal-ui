@@ -7,10 +7,17 @@ using System.Windows.Forms;
 
 namespace UniversalUI.WinForms
 {
-    /// <summary>Emphasis of a button.</summary>
-    public enum UniversalButtonStyle { Outlined, Filled, Tonal, Text, Elevated }
     /// <summary>Emphasis of an icon button.</summary>
     public enum UniversalIconButtonStyle { Standard, Filled, Tonal, Outlined }
+
+    /// <summary>Width of an icon button.</summary>
+    public enum UniversalButtonWidth { Default, Narrow, Wide }
+
+    /// <summary>Colours of a floating action button; a theme without them has one.</summary>
+    public enum UniversalFabColor { PrimaryContainer, SecondaryContainer, TertiaryContainer, Primary, Secondary, Tertiary }
+
+    /// <summary>Size of a floating action button.</summary>
+    public enum UniversalFabSize { Regular, Medium, Large }
 
     /// <summary>What the kinds of buttons share.</summary>
     [DefaultEvent("Click"), DefaultProperty("Text")]
@@ -39,38 +46,6 @@ namespace UniversalUI.WinForms
         internal override void On(Happened what, int value) { if (what == Happened.Click) PerformClick(); }
     }
 
-    [ToolboxBitmap(typeof(Button)), Description("Button drawn by the theme.")]
-    public class UniversalButton : UniversalButtonBase, IButtonControl
-    {
-        public UniversalButton() : base(Kind.Button) { }
-
-        [DefaultValue(UniversalButtonStyle.Outlined), Category("Appearance"), Description("Emphasis; a theme without it draws the nearest one.")]
-        public UniversalButtonStyle ButtonStyle { get { return (UniversalButtonStyle)GetInt(Prop.Variant, 0); } set { Set(Prop.Variant, (int)value); } }
-
-        [DefaultValue(DialogResult.None), Category("Behavior"), Description("What the form answers when the button is pressed.")]
-        public DialogResult DialogResult { get; set; }
-
-        /// <summary>The form tells that Enter presses this button.</summary>
-        public void NotifyDefault(bool value) { if (GetBool(Prop.Default) != value) Set(Prop.Default, value); }
-
-        /// <summary>Does what a click does: the field with the focus is validated first, and may refuse.</summary>
-        public override void PerformClick()
-        {
-            if (Focused || !CausesValidation || !Enabled || !Visible) { base.PerformClick(); return; }
-            ContainerControl c = FindForm() ?? GetContainerControl() as ContainerControl;
-            if (c == null || c.Validate(true) || c.AutoValidate == AutoValidate.EnableAllowFocusChange) base.PerformClick();
-        }
-        // the change of the focus already validated
-        protected override void OnMnemonic() { if (SelectForPress()) base.PerformClick(); }
-
-        protected override void OnClick(EventArgs e)
-        {
-            Form form = FindForm();
-            if (form != null && DialogResult != DialogResult.None) form.DialogResult = DialogResult;
-            base.OnClick(e);
-        }
-    }
-
     [ToolboxBitmap(typeof(Button)), Description("Button with only an icon; the text is its name and its tooltip.")]
     public class UniversalIconButton : UniversalButtonBase
     {
@@ -78,6 +53,12 @@ namespace UniversalUI.WinForms
 
         [DefaultValue(UniversalIconButtonStyle.Standard), Category("Appearance")]
         public UniversalIconButtonStyle ButtonStyle { get { return (UniversalIconButtonStyle)GetInt(Prop.Variant, 0); } set { Set(Prop.Variant, (int)value); } }
+        [DefaultValue(UniversalButtonSize.Default), Category("Appearance"), Description("Size of the button; the first one is that of the theme.")]
+        public UniversalButtonSize ButtonSize { get { return (UniversalButtonSize)GetInt(Prop.ButtonSize, 0); } set { Set(Prop.ButtonSize, (int)value); } }
+        [DefaultValue(UniversalButtonWidth.Default), Category("Appearance"), Description("Narrower or wider than the usual one.")]
+        public UniversalButtonWidth ButtonWidth { get { return (UniversalButtonWidth)GetInt(Prop.ButtonWidth, 0); } set { Set(Prop.ButtonWidth, (int)value); } }
+        [DefaultValue(false), Category("Appearance"), Description("Square with rounded corners, where the theme has round buttons.")]
+        public bool Square { get { return GetBool(Prop.Square); } set { Set(Prop.Square, value); } }
         [DefaultValue(true)] public override bool AutoSize { get { return base.AutoSize; } set { base.AutoSize = value; } }
 
         [DefaultValue(false), Category("Behavior"), Description("Each press turns it on or off.")]
@@ -98,8 +79,13 @@ namespace UniversalUI.WinForms
     public class UniversalFloatingButton : UniversalButtonBase
     {
         public UniversalFloatingButton() : base(Kind.Fab) { AutoSize = true; }
-        protected override Padding DefaultPadding { get { return new Padding(8); } }
+        // for its shadow under the pointer; the margin that Material gives it, too
+        protected override Padding DefaultPadding { get { return new Padding(16); } }
         [DefaultValue(true)] public override bool AutoSize { get { return base.AutoSize; } set { base.AutoSize = value; } }
+        [DefaultValue(UniversalFabColor.PrimaryContainer), Category("Appearance"), Description("Colours of the button.")]
+        public UniversalFabColor FabColor { get { return (UniversalFabColor)GetInt(Prop.FabColor, 0); } set { Set(Prop.FabColor, (int)value); } }
+        [DefaultValue(UniversalFabSize.Regular), Category("Appearance"), Description("Size of the button.")]
+        public UniversalFabSize FabSize { get { return (UniversalFabSize)GetInt(Prop.FabSize, 0); } set { Set(Prop.FabSize, (int)value); } }
         [DefaultValue(false), Category("Appearance"), Description("The text shows beside the icon.")]
         public bool Extended { get { return GetBool(Prop.Wrap); } set { Set(Prop.Wrap, value); } }
     }
@@ -128,6 +114,92 @@ namespace UniversalUI.WinForms
         protected override bool UsesKey(Keys key) { return key == Keys.Down; }
         public override void PerformClick() { DroppedDown = true; }
         internal override void On(Happened what, int value) { Menus.Chosen(items, what, value, OnItemClick); }
+    }
+
+    /// <summary>What the buttons with a menu share.</summary>
+    [DefaultEvent("ItemClick")]
+    public abstract class UniversalButtonWithItems : UniversalButtonBase
+    {
+        readonly UniversalItemCollection items;
+        internal UniversalButtonWithItems(Kind kind) : base(kind) { items = new UniversalItemCollection(this); AutoSize = true; }
+        [DefaultValue(true)] public override bool AutoSize { get { return base.AutoSize; } set { base.AutoSize = value; } }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Content), Category("Data"), Description("The entries of the menu.")]
+        public UniversalItemCollection Items { get { return items; } }
+        /// <summary>The menu is open.</summary>
+        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public bool DroppedDown { get { return Surface != 0 && GetBool(Prop.Open); } }
+
+        public event EventHandler<UniversalItemEventArgs> ItemClick;
+        protected virtual void OnItemClick(UniversalItemEventArgs e) { e.Item.RaiseClick(); if (ItemClick != null) ItemClick(this, e); }
+
+        internal override Prop[] State { get { return new[] { Prop.Open }; } }
+        internal override void WriteItems(Action<Prop, string> set) { if (items != null) set(Prop.Items, items.Write()); }
+        internal override void On(Happened what, int value) { if (what == Happened.Command) Menus.Chosen(items, what, value, OnItemClick); else base.On(what, value); }
+    }
+
+    [ToolboxBitmap(typeof(ToolStrip)), DefaultEvent("ItemClick"), Description("Buttons beside each other. An item with Checked set stays on or off.")]
+    public class UniversalButtonGroup : UniversalControl
+    {
+        readonly UniversalItemCollection items;
+        public UniversalButtonGroup() : base(Kind.ButtonGroup) { items = new UniversalItemCollection(this); AutoSize = true; }
+        [DefaultValue(true)] public override bool AutoSize { get { return base.AutoSize; } set { base.AutoSize = value; } }
+        protected override Size DefaultSize { get { return new Size(240, 40); } }
+        protected override bool UsesCharacters { get { return false; } }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Content), Category("Data"), Description("The buttons. One with an icon shows its text only with ShowText.")]
+        public UniversalItemCollection Items { get { return items; } }
+        [DefaultValue(UniversalButtonStyle.Tonal), Category("Appearance")]
+        public UniversalButtonStyle ButtonStyle { get { return (UniversalButtonStyle)GetInt(Prop.Variant, (int)UniversalButtonStyle.Tonal); } set { Set(Prop.Variant, (int)value); } }
+        [DefaultValue(UniversalButtonSize.Default), Category("Appearance"), Description("Size of the buttons; the first one is that of the theme.")]
+        public UniversalButtonSize ButtonSize { get { return (UniversalButtonSize)GetInt(Prop.ButtonSize, 0); } set { Set(Prop.ButtonSize, (int)value); } }
+        [DefaultValue(false), Category("Appearance"), Description("Square with rounded corners, where the theme has round buttons.")]
+        public bool Square { get { return GetBool(Prop.Square); } set { Set(Prop.Square, value); } }
+        [DefaultValue(false), Category("Behavior"), Description("Turning one on does not turn the others off.")]
+        public bool MultiSelect { get { return GetBool(Prop.Multiple); } set { Set(Prop.Multiple, value); } }
+
+        public event EventHandler<UniversalItemEventArgs> ItemClick;
+        protected virtual void OnItemClick(UniversalItemEventArgs e) { e.Item.RaiseClick(); if (ItemClick != null) ItemClick(this, e); }
+
+        internal override void WriteItems(Action<Prop, string> set)
+        {
+            if (items == null) return;
+            set(Prop.Items, items.Write());
+            var on = new System.Collections.Generic.List<int>();
+            for (int i = 0; i < items.Count; i++) if (items[i].Checked == true) on.Add(i);
+            set(Prop.Selection, UniversalItemCollection.Join(on.ToArray()));
+        }
+        internal override void On(Happened what, int value)
+        {
+            if (what != Happened.Select || value < 0 || value >= items.Count) return;
+            var on = new System.Collections.Generic.List<int>(UniversalItemCollection.Numbers(GetText(Prop.Selection)));
+            for (int i = 0; i < items.Count; i++) if (items[i].Checked != null) items[i].Track(on.Contains(i), null);
+            OnItemClick(new UniversalItemEventArgs(items[value], value));
+        }
+    }
+
+    [ToolboxBitmap(typeof(Button)), Description("An action, and beside it a menu of more like it. Click is of the first; ItemClick, of the menu.")]
+    public class UniversalSplitButton : UniversalButtonWithItems
+    {
+        public UniversalSplitButton() : base(Kind.SplitButton) { }
+        [DefaultValue(UniversalButtonStyle.Outlined), Category("Appearance")]
+        public UniversalButtonStyle ButtonStyle { get { return (UniversalButtonStyle)GetInt(Prop.Variant, 0); } set { Set(Prop.Variant, (int)value); } }
+        [DefaultValue(UniversalButtonSize.Default), Category("Appearance"), Description("Size of the button; the first one is that of the theme.")]
+        public UniversalButtonSize ButtonSize { get { return (UniversalButtonSize)GetInt(Prop.ButtonSize, 0); } set { Set(Prop.ButtonSize, (int)value); } }
+        protected override bool UsesKey(Keys key) { return key == Keys.Down || key == Keys.Left || key == Keys.Right; }
+    }
+
+    [ToolboxBitmap(typeof(Button)), Description("Floating action button that opens a few actions. The text is its name.")]
+    public class UniversalFloatingMenuButton : UniversalButtonWithItems
+    {
+        public UniversalFloatingMenuButton() : base(Kind.FabMenu) { }
+        // for its shadow under the pointer; the margin that Material gives it, too
+        protected override Padding DefaultPadding { get { return new Padding(16); } }
+        [DefaultValue(UniversalFabColor.PrimaryContainer), Category("Appearance"), Description("Colours of the button.")]
+        public UniversalFabColor FabColor { get { return (UniversalFabColor)GetInt(Prop.FabColor, 0); } set { Set(Prop.FabColor, (int)value); } }
+        [DefaultValue(UniversalFabSize.Regular), Category("Appearance"), Description("Size of the button.")]
+        public UniversalFabSize FabSize { get { return (UniversalFabSize)GetInt(Prop.FabSize, 0); } set { Set(Prop.FabSize, (int)value); } }
+        protected override bool UsesKey(Keys key) { return key == Keys.Down || key == Keys.Up; }
     }
 
     internal static class Menus

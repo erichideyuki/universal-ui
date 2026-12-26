@@ -63,9 +63,12 @@ macro_rules! examples {
 
 examples! {
     "Buttons" {
-        part buttons, "Buttons", (720, 0), "Five kinds, with an optional icon. The default button answers Enter in a dialog. Themes without a kind draw the nearest one they have.";
-        part icon_buttons, "Icon buttons", (720, 0), "Plain or toggle. The name is the tooltip and what a screen reader says.";
-        part fabs, "Floating action buttons", (720, 0), "Plain and extended.";
+        part buttons, "Buttons", (720, 0), "Five kinds, with an optional icon; plain or toggle; five sizes, round or square. The default button answers Enter in a dialog. A theme without a kind draws the nearest one it has, and one without sizes grows its own button.";
+        part icon_buttons, "Icon buttons", (720, 0), "Plain or toggle, in three widths and five sizes. The name is the tooltip and what a screen reader says.";
+        part button_groups, "Button groups", (720, 0), "Beside each other, or joined. Tab goes to the group and the arrows from one button to another. In Material a button under a press gets wider; the other themes only show it pressed, and draw the joined ones as their segments.";
+        part split_buttons, "Split buttons", (720, 260), "An action, and beside it more like it. Down opens the menu.";
+        part fabs, "Floating action buttons", (720, 0), "Six colours and three sizes, plain or extended.";
+        part fab_menu, "Floating action button menu", (720, 300), "It opens its actions over it, and becomes the button that closes them; in a theme that has no drawing for them, or without room, they are a menu.";
     }
     "Choices" {
         part check_boxes, "Check boxes", (720, 0), "The first box has three states and follows the ones below it.";
@@ -75,7 +78,7 @@ examples! {
     }
     "Status" {
         part progress, "Progress", (720, 0), "Bar and ring, with a value or busy. With reduced motion the busy ones stand still.";
-        part loading, "Loading", (720, 0), "For a short wait, in the place of what will come. Material 3 Expressive has shapes that turn into each other; the other themes show their busy ring. With reduced motion it is one still shape.";
+        part loading, "Loading", (720, 0), "For a short wait, in the place of what will come. Material has shapes that turn into each other; the other themes show their busy ring. With reduced motion it is one still shape.";
         part badges, "Badges, avatars and dividers", (720, 0), "Small marks.";
         part labels, "Text", (720, 0), "The text roles of the theme.";
     }
@@ -107,7 +110,7 @@ examples! {
         part side_bars, "Side bar, rail, task pane and navigation bar", (900, 0), "The first one has levels, counts and sections that fold. The others are the shapes a screen may need.";
     }
     "Overlays" {
-        part menus, "Menus", (720, 380), "Submenus, check marks, shortcuts and disabled entries. The square button is the overflow menu.";
+        part menus, "Menus", (720, 380), "Submenus, check marks, shortcuts and disabled entries. The square button is the overflow menu. The last one asks for the baseline look, which Material still has beside the vertical menu; in the other themes it is as the first.";
         part dialogs, "Dialogs", (720, 320), "The shape gives the order and the arrangement of the buttons. It is data: the app, or the host, chooses it.";
         part snackbars, "Snackbar", (720, 180), "With an action, it stays until it is dismissed. Tab goes to it, and Escape closes it.";
     }

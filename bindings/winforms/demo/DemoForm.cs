@@ -182,6 +182,31 @@ namespace UniversalUI.Demo
             var bin = new UniversalIconButton { Text = "Delete", Icon = UniversalIcon.Trash, ButtonStyle = UniversalIconButtonStyle.Tonal };
             bin.Click += delegate { Say("Delete clicked"); };
             Pair(t, Row(star, bin, new UniversalIconButton { Text = "Settings", Icon = UniversalIcon.Gear, ButtonStyle = UniversalIconButtonStyle.Outlined }), null);
+            var sizes = new Control[5];
+            var icons = new Control[5];
+            for (int i = 0; i < 5; i++)
+            {
+                var size = (UniversalButtonSize)(i + 1);
+                var b = new UniversalButton { Text = "Send", ButtonStyle = UniversalButtonStyle.Filled, ButtonSize = size, AutoSize = true };
+                b.Click += delegate { Say(b.ButtonSize + " clicked"); };
+                var s = new UniversalIconButton { Text = size.ToString(), Icon = UniversalIcon.Star, Toggle = true, Square = true, ButtonStyle = UniversalIconButtonStyle.Tonal, ButtonSize = size };
+                s.CheckedChanged += delegate { Say(s.ButtonSize + ": " + s.Checked); };
+                sizes[i] = b;
+                icons[i] = s;
+            }
+            Pair(t, Row(sizes), null);
+            var split = new UniversalSplitButton { Text = "Send", AccessibleName = "More ways to send", ButtonStyle = UniversalButtonStyle.Filled };
+            split.Items.AddRange(new UniversalItem("Send later", UniversalIcon.Clock), new UniversalItem("Save as draft", UniversalIcon.Save));
+            split.Click += delegate { Say("Send"); };
+            split.ItemClick += (s, e) => Say(e.Item.Text);
+            var group = new UniversalButtonGroup { AccessibleName = "Call", MultiSelect = true };
+            group.Items.AddRange(new UniversalItem("Mute", UniversalIcon.Mute) { Checked = false }, new UniversalItem("Camera", UniversalIcon.Video) { Checked = true }, new UniversalItem("Messages", UniversalIcon.Chat));
+            group.ItemClick += (s, e) => Say(e.Item.Text + (e.Item.Checked == null ? "" : ": " + e.Item.Checked));
+            var more = new UniversalFloatingMenuButton { Text = "Make something new", Icon = UniversalIcon.Plus, FabColor = UniversalFabColor.TertiaryContainer };
+            more.Items.AddRange(new UniversalItem("Message", UniversalIcon.Chat), new UniversalItem("Folder", UniversalIcon.Folder));
+            more.ItemClick += (s, e) => Say(e.Item.Text);
+            Pair(t, Row(split, group, more), null);
+            Pair(t, Row(icons), null);
             var ask = new UniversalButton { Text = "&Dialog...", Width = 130 };
             ask.Click += delegate { using (var d = new PersonForm(theme)) Say("Dialog: " + d.ShowDialog(this) + " " + d.PersonName); };
             Pair(t, ask, null);

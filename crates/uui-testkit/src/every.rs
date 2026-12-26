@@ -39,12 +39,23 @@ pub fn every_common() -> Vec<Common> {
     ];
     v.extend([ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Outlined, ButtonKind::Text, ButtonKind::Elevated].map(C::Button));
     v.extend([IconButtonKind::Standard, IconButtonKind::Filled, IconButtonKind::Tonal, IconButtonKind::Outlined].map(C::IconButton));
+    v.extend([C::FabMenuClose(FabKind::Primary), C::FabMenuItem(FabKind::TertiaryContainer)]);
+    for (kind, size, square, joint) in [(ButtonKind::Tonal, None, false, Joint::Group), (ButtonKind::Outlined, Some(ButtonSize::Large), true, Joint::Group), (ButtonKind::Filled, Some(ButtonSize::Medium), false, Joint::Split), (ButtonKind::Elevated, None, true, Joint::Split)] {
+        v.extend([Place::First, Place::Middle, Place::Last].map(|place| C::JoinedButton { kind, form: ButtonForm { size, square, toggle: false }, place, joint }));
+    }
+    v.extend([(FabKind::Primary, FabSize::Regular), (FabKind::SecondaryContainer, FabSize::Medium), (FabKind::Tertiary, FabSize::Large)].map(|(kind, size)| C::FormedFab(kind, size)));
+    for (size, square, toggle) in [(None, true, false), (Some(ButtonSize::XSmall), false, true), (Some(ButtonSize::Medium), false, false), (Some(ButtonSize::XLarge), true, true)] {
+        let form = ButtonForm { size, square, toggle };
+        v.extend([ButtonKind::Filled, ButtonKind::Outlined, ButtonKind::Elevated].map(|kind| C::FormedButton(kind, form)));
+        v.extend([IconButtonKind::Standard, IconButtonKind::Filled, IconButtonKind::Outlined].map(|kind| C::FormedIconButton(kind, form)));
+    }
     v.extend([CardKind::Filled, CardKind::Elevated, CardKind::Outlined, CardKind::Pane].map(C::Card));
     for kind in [FieldKind::Filled, FieldKind::Outlined, FieldKind::Search] {
         v.extend([None, Some((10, 20))].map(|notch| C::Field { kind, notch }));
         v.extend([None, Some((10, 20))].map(|notch| C::Select { kind, notch }));
         v.extend([None, Some((10, 20))].map(|notch| C::Combo { kind, notch }));
     }
+    v.extend([MenuPart::Popup, MenuPart::Item, MenuPart::Separator, MenuPart::Check, MenuPart::Arrow].map(C::BaselineMenu));
     v.extend(PLACES.map(C::Tab));
     v.extend(PLACES.map(C::Segment));
     v.extend(PLACES.map(C::ColumnHeader));

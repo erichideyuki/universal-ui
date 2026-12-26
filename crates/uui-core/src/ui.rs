@@ -443,6 +443,8 @@ pub enum Anchor {
         /// At least as wide as it.
         match_width: bool,
     },
+    /// Over the rectangle, aligned to its right, or to its left when there is no room on that side; below it when there is none over it.
+    Above(Rect),
     /// To the right of the rectangle (submenus); to the left without room.
     Beside(Rect),
     /// Centred in the window.
@@ -460,6 +462,7 @@ impl Anchor {
     fn turned(self, width: i32) -> Anchor {
         match self {
             Anchor::Below { r, match_width } => Anchor::Below { r: mirrored(r, width), match_width },
+            Anchor::Above(r) => Anchor::Above(mirrored(r, width)),
             Anchor::Beside(r) => Anchor::Beside(mirrored(r, width)),
             Anchor::At(x, y) => Anchor::At(width - 1 - x, y),
             Anchor::Centre | Anchor::Bottom | Anchor::LeftEdge => self,
@@ -825,6 +828,8 @@ impl Ui {
                 *held = None;
             }
         }
+        // a tick takes it out too, and with nobody else to wake there may be none
+        self.waiting.retain(|w| *w != id);
     }
 
     /// Gives other ids to a node and to all below it: for everybody it is gone,
@@ -2873,6 +2878,7 @@ impl Ui {
         let mut redraw = self.spare.pop().unwrap_or_default();
         self.env.motion.replace(self.nodes[id.index as usize].motion.take());
         let children = &self.nodes[id.index as usize].children;
+        let room = self.room.unwrap_or([0, 0, size.0, size.1]);
         let result = f(
             &mut *widget,
             &mut EventCx {
@@ -2880,6 +2886,7 @@ impl Ui {
                 id,
                 rect,
                 window: size,
+                room,
                 children,
                 nodes: &self.nodes,
                 out: &mut out,
@@ -3426,6 +3433,11 @@ impl Ui {
         self.layers.iter().rfind(|l| l.owner == Some(id)).map(|l| l.root)
     }
 
+    /// The root of the last layer opened that is still there and is a `W`: what there is one of at a time looks for itself.
+    pub fn layer_with<W: Widget>(&self) -> Option<NodeId> {
+        self.layers.iter().rfind(|l| self.get::<W>(l.root).is_some()).map(|l| l.root)
+    }
+
     /// Accessibility data of the exposed nodes and items, in reading order.
     ///
     /// The tree adds what it knows: what is disabled, what is modal, and the
@@ -3673,6 +3685,7 @@ fn place_layer(anchor: Anchor, (mut w, h): Extent, area: Rect, window: Rect, mar
             }
             (r[0], if r[3] + h > area[3] && r[1] - h >= area[1] { r[1] - h } else { r[3] })
         }
+        Anchor::Above(r) => (if r[2] - w < area[0] { r[0] } else { r[2] - w }, if r[1] - h < area[1] && r[3] + h <= area[3] { r[3] } else { r[1] - h }),
         Anchor::Beside(r) => (if r[2] + w > area[2] && r[0] - w >= area[0] { r[0] - w } else { r[2] }, r[1]),
         Anchor::Centre => (mid(window[0], window[2], w), mid(window[1], window[3], h)),
         Anchor::Bottom => (mid(window[0], window[2], w), window[3] - h - margin),
@@ -3924,6 +3937,11 @@ impl Paint<'_> {
         self.env.part(self.target, part, r, state);
     }
 
+    /// A part that changes its place or its width inside a cell: [`Env::part_in`].
+    pub fn part_in(&mut self, part: Part, cell: Rect, r: Rect, state: State) {
+        self.env.part_in(self.target, part, cell, r, state);
+    }
+
     /// Tells that the component paints up to the edges of `r` by itself, with no
     /// part of the theme. What leaves its rectangle is painted again with it, as
     /// far as [`Env::spill`]; tell what it reaches in any state.
@@ -4106,6 +4124,8 @@ pub struct EventCx<'a> {
     pub rect: Rect,
     /// Size of the window.
     pub window: Extent,
+    /// Where a light layer may go: the window or, with popups of the host, what it gave ([`Ui::set_layer_room`]).
+    pub room: Rect,
     /// Its children.
     pub children: &'a [NodeId],
     nodes: &'a [Node],

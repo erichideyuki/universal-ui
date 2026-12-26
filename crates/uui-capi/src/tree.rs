@@ -63,10 +63,14 @@ pub struct Tree {
     accent: Option<Rgb>,
     tokens: Vec<(String, Value)>,
     restyle: bool,
+    /// The component fills its window, and a shadow has no room.
+    tight: bool,
     back: Option<Rgb>,
     inset: i32,
     direction: i32,
 }
+
+const SHADOW: &str = "uui.effect.shadow";
 
 impl Tree {
     pub fn new() -> Tree {
@@ -82,16 +86,26 @@ impl Tree {
             accent: None,
             tokens: Vec::new(),
             restyle: false,
+            tight: false,
             back: None,
             inset: 0,
             direction: 2,
         }
     }
 
+    /// The surface is one component that fills it, in the place of a control of Windows: what is left of a shadow would be a
+    /// stain in the corners. A theme draws a line in its place.
+    pub fn fill(&mut self) {
+        (self.tight, self.restyle) = (true, true);
+    }
+
     fn ready(&mut self) -> &mut Ui {
         if std::mem::take(&mut self.restyle) {
             let make = || {
                 let mut style = themes::make(self.theme, self.dark, self.accent);
+                if self.tight {
+                    style.set_token(SHADOW, Some(Value::Number(0)));
+                }
                 for (name, value) in &self.tokens {
                     style.set_token(name, Some(*value));
                 }
@@ -106,7 +120,7 @@ impl Tree {
         self.parts.get_mut(&component).ok_or(Code::Component)
     }
 
-    fn node(&mut self, component: u32) -> Result<NodeId, Code> {
+    pub fn node(&mut self, component: u32) -> Result<NodeId, Code> {
         if component == 0 { Ok(self.ui.root()) } else { Ok(self.part(component)?.node) }
     }
 

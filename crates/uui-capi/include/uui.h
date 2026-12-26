@@ -34,7 +34,7 @@ extern "C" {
 #endif
 
 /* The high half changes when something breaks, the low one when something is added. */
-#define UUI_VERSION 0x00010001u
+#define UUI_VERSION 0x00010003u
 
 #define UUI_E_ARGUMENT (-1)
 #define UUI_E_SURFACE (-2) /* no such surface in this thread, or its window was destroyed */
@@ -50,9 +50,9 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 
 /* ----- kinds ----- */
 
-#define UUI_KIND_BUTTON 1u /* text, ICON, VARIANT 0 outlined 1 filled 2 tonal 3 text 4 elevated, DEFAULT */
-#define UUI_KIND_ICON_BUTTON 2u /* TEXT is the name, ICON, VARIANT 0 standard 1 filled 2 tonal 3 outlined, TOGGLE, CHECKED */
-#define UUI_KIND_FAB 3u /* TEXT, ICON; WRAP shows the text */
+#define UUI_KIND_BUTTON 1u /* text, ICON, VARIANT 0 outlined 1 filled 2 tonal 3 text 4 elevated, DEFAULT, BUTTON_SIZE, SQUARE, TOGGLE, CHECKED */
+#define UUI_KIND_ICON_BUTTON 2u /* TEXT is the name, ICON, VARIANT 0 standard 1 filled 2 tonal 3 outlined, TOGGLE, CHECKED, BUTTON_SIZE, SQUARE, BUTTON_WIDTH */
+#define UUI_KIND_FAB 3u /* TEXT, ICON; WRAP shows the text; FAB_COLOR, FAB_SIZE */
 #define UUI_KIND_CHECK_BOX 4u /* TEXT, CHECKED (2 is partly on) */
 #define UUI_KIND_RADIO_GROUP 5u /* ITEMS, SELECTED, HORIZONTAL */
 #define UUI_KIND_SWITCH 6u /* TEXT, CHECKED */
@@ -70,7 +70,7 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 #define UUI_KIND_COMBO_BOX 18u /* ITEMS, SELECTED, TEXT, RESTRICTED, OPEN */
 #define UUI_KIND_CHIP 19u /* TEXT, ICON, TOGGLE, CHECKED, REMOVABLE */
 #define UUI_KIND_CHIP_FIELD 20u /* ITEMS */
-#define UUI_KIND_SEGMENTED 21u /* ITEMS, SELECTED, or SELECTION with MULTIPLE */
+#define UUI_KIND_SEGMENTED 21u /* ITEMS, SELECTED, or SELECTION with MULTIPLE; BUTTON_SIZE, SQUARE, VARIANT as in the button but 0 is that of the theme and the others are one more */
 #define UUI_KIND_LIST 22u /* ITEMS, SELECTED, or SELECTION with MULTIPLE, SEPARATORS, BORDERLESS, ROWS */
 #define UUI_KIND_TABLE 23u /* COLUMNS, ITEMS with a cell in each field, SORT */
 #define UUI_KIND_TREE 24u /* ITEMS with levels; SELECTED is the id */
@@ -91,7 +91,11 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 #define UUI_KIND_COLUMN 39u /* PAD, GAP */
 #define UUI_KIND_ROW 40u /* PAD, GAP */
 #define UUI_KIND_SLOT 41u /* WIDTH, HEIGHT: room for content of the host, whose place uui_rect tells */
-#define UUI_KIND_LOADING_INDICATOR 42u /* busy until it has a VALUE in thousandths; BUSY, VARIANT 1 is on a container, WIDTH. Only Material 3 Expressive has a drawing for it: the others show their busy ring */
+#define UUI_KIND_LOADING_INDICATOR 42u /* busy until it has a VALUE in thousandths; BUSY, VARIANT 1 is on a container, WIDTH. Only Material has a drawing for it: the others show their busy ring */
+
+#define UUI_KIND_BUTTON_GROUP 43u /* ITEMS: one that can be checked stays on or off, SHOW_TEXT has its label beside the icon; SELECTION has those that are on; MULTIPLE 0 is one at a time; VARIANT as in the button, and tonal without it, BUTTON_SIZE, SQUARE */
+#define UUI_KIND_SPLIT_BUTTON 44u /* TEXT, ICON, NAME of the second button, ITEMS with levels, VARIANT as in the button, BUTTON_SIZE */
+#define UUI_KIND_FAB_MENU 45u /* TEXT is the name, ICON, ITEMS: commands with an icon, FAB_COLOR, FAB_SIZE */
 
 /* ----- properties: texts ----- */
 
@@ -150,6 +154,11 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 #define UUI_CLICKABLE 72u
 #define UUI_FIRST_WEEKDAY 73u /* 0 is Monday */
 #define UUI_TOGGLED 74u /* item opened or closed last */
+#define UUI_BUTTON_SIZE 75u /* 0 that of the theme, 1 extra small, 2 small, 3 medium, 4 large, 5 extra large */
+#define UUI_SQUARE 76u /* square with rounded corners, where the theme has round buttons */
+#define UUI_BUTTON_WIDTH 77u /* 0 the usual one, 1 narrow, 2 wide */
+#define UUI_FAB_COLOR 78u /* 0 primary container, 1 secondary container, 2 tertiary container, 3 primary, 4 secondary, 5 tertiary */
+#define UUI_FAB_SIZE 79u /* 0 the usual one, 1 medium, 2 large */
 
 /* ----- properties of the surface, component 0 ----- */
 
@@ -205,6 +214,11 @@ typedef void(__cdecl *UuiCallback)(void *user, UuiSurface surface, const UuiEven
 #define UUI_SURFACE_QUIET 1u /* for tests: the keys held meanwhile do not count */
 #define UUI_SURFACE_MSAA 2u  /* accessibility by IAccessible only */
 #define UUI_SURFACE_WHOLE 4u /* the window is all ours: popups stay in it, and Alt goes to the menu bar */
+/* The window answers as the control of Windows that its first component takes the place of. A text field answers the messages of EDIT (WM_SETTEXT, WM_GETTEXT,
+ * EM_...), a button and a check box those of BUTTON (BM_...), with the styles of the window; what happens is told to the window around by WM_COMMAND (EN_CHANGE,
+ * BN_CLICKED...), and to the callback if there is one: uui_poll has nothing. The first component takes the text and the styles that the window has. Texts are ANSI
+ * when the window is (IsWindowUnicode). The procedure of the class has to be DefWindowProc, and not that of the control. */
+#define UUI_SURFACE_CLASSIC 8u
 
 typedef struct UuiSurfaceOptions {
     uint32_t size; /* sizeof(UuiSurfaceOptions) */

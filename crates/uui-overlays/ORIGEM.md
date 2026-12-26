@@ -56,6 +56,8 @@
 - A context menu without a name is called `Words::context_menu` (see "Prior knowledge").
 - A snackbar without an action goes away by itself, which the "Alert" pattern advises against: `Snackbar::timeout(None)`
   keeps it.
+- One snackbar at a time (2026-12-26): "Only one snackbar may be displayed at a time" and "a snackbar with updated information can immediately replace an outdated snackbar"
+  (m3.material.io/components/snackbar/guidelines, read on that day). `show` replaces the open one, which emits `Dismiss`; the page also has them wait in turns, which is left to the app.
 - Drawer: `Size::SideBar` wide, leaving at least two row heights of window.
 - Movement (2026-12-23): the list of a select says it is a `PopupList` and a popover a raised card, for the theme to open each in its way (`Widget::surface`).
 

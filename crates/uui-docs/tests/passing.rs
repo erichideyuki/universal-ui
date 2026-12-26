@@ -145,7 +145,7 @@ fn a_value_that_comes_after_a_busy_time_is_there_at_once() {
 
 #[test]
 fn a_loading_indicator_with_a_value_goes_to_it() {
-    let mut s = Screen::new("material-expressive", column().pad(20));
+    let mut s = Screen::new("material-wavy", column().pad(20));
     let root = s.ui.root();
     let id = s.ui.add(root, LoadingIndicator::new("").value(0).size(80));
     let first = s.after(1);
@@ -301,7 +301,7 @@ fn the_arrow_turns_by_the_keyboard_too() {
 
 #[test]
 fn the_colour_of_a_filter_goes_with_its_width() {
-    for theme in ["material", "material-expressive", "winui"] {
+    for theme in ["material", "material-wavy", "winui"] {
         let mut s = Screen::new(theme, Flex::row().align(Align::Start).pad(10));
         let root = s.ui.root();
         let id = s.ui.add(root, Chip::new("Unread").filter(false));
@@ -346,7 +346,7 @@ fn a_placeholder_comes_little_by_little_after_the_label() {
     let id = s.ui.add(root, TextField::new("Name").placeholder("a long text as an example of what goes here").width(360));
     let empty = s.after(1);
     s.ui.focus_on(Some(id));
-    let images: Vec<Shot> = (0..60).map(|_| s.after(5)).collect();
+    let images: Vec<Shot> = (0..160).map(|_| s.after(5)).collect();
     let end = s.end();
     // where the label never is, and the text is at the end
     let r = s.ui.rect(id);
@@ -359,7 +359,7 @@ fn a_placeholder_comes_little_by_little_after_the_label() {
 
 #[test]
 fn a_separator_waits_for_the_fill_beside_it_to_go() {
-    let mut s = Screen::new("material-expressive", Flex::column());
+    let mut s = Screen::new("material-wavy", Flex::column());
     let root = s.ui.root();
     let id = s.ui.add(root, List::new(["One", "Two", "Three", "Four", "Five"]).separators().visible_rows(5));
     s.after(1);

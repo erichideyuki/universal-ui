@@ -297,7 +297,9 @@ impl Classic {
             }
             Common::Button(kind) => {
                 let corners = self.corners(Corner::Button);
-                self.push(t, self.button_box(r), corners, state.when(kind == ButtonKind::Filled, State::DEFAULT), colors);
+                // a toggle button that is on stays down
+                let state = state.when(state.has(State::CHECKED), State::PUSHED).when(kind == ButtonKind::Filled, State::DEFAULT);
+                self.push(t, self.button_box(r), corners, state, colors);
                 self.focus(t, r, 4, state, colors);
             }
             Common::Fab => {

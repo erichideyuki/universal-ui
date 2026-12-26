@@ -8,7 +8,7 @@ use crate::Progress;
 use crate::common::ring;
 
 /// A shape that turns into others while something loads. For a wait of a few seconds, in the place of what will come; a
-/// longer one is better told by a [`Progress`]. A theme without a drawing of its own for it (all but Material 3 Expressive)
+/// longer one is better told by a [`Progress`]. A theme without a drawing of its own for it (all but Material)
 /// shows its busy ring.
 #[derive(Clone, Debug)]
 pub struct LoadingIndicator {

@@ -25,7 +25,7 @@ pub use measures::{ACCENTS, Palette};
 
 use uui_scene::shape::{inset, mix};
 use uui_theme::{
-    CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldLabel, GroupTitle, IconButtonKind, Label, Mark, Metric, Move, Moving,
+    CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldLabel, GroupTitle, Label, Mark, Metric, Move, Moving,
     Part, Passage, Rect, Rgb, Size, State, Style, TabLayout, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
 
@@ -165,7 +165,7 @@ impl Theme for Ios {
                 Part::PushButton => own(self.held(if state.has(State::DEFAULT) { on } else { accent }, state)),
                 Part::Common(Common::Button(kind)) => own(self.held(if paint::is_filled(kind, state) { on } else { accent }, state)),
                 Part::Common(Common::Fab) => own(self.held(on, state)),
-                Part::Common(Common::IconButton(kind)) => own(self.held(if kind == IconButtonKind::Filled { on } else { accent }, state)),
+                Part::Common(Common::IconButton(kind)) => own(self.held(if paint::is_filled_icon(kind, state) { on } else { accent }, state)),
                 Part::Common(Common::NavButton) => own(self.held(accent, state)),
                 Part::Common(Common::Badge) => own(self.color(ColorRole::OnError)),
                 Part::Common(Common::Chip) if toggled(state) => own(accent),

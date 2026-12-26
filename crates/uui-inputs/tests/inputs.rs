@@ -874,3 +874,54 @@ fn segments_know_of_the_chosen_neighbour() {
     ui.layout();
     assert!(ui.rect(id)[2] > before[2]);
 }
+
+/// One step, as in the field of Windows: what is typed in a row goes at once, and to undo again brings it back.
+#[test]
+fn a_field_takes_back_its_last_change() {
+    let undo = |ui: &mut Ui| _ = ui.key(Key::Letter('z'), CTRL);
+    let (mut ui, id) = focused(TextField::new("").text("ab"));
+    undo(&mut ui);
+    assert_eq!((text_of(&ui, id).as_str(), events(&mut ui)), ("ab", vec![]));
+    typed(&mut ui, "cde");
+    undo(&mut ui);
+    assert_eq!(text_of(&ui, id), "ab");
+    undo(&mut ui);
+    assert_eq!(text_of(&ui, id), "abcde");
+    // what came back is selected; the caret goes elsewhere: another change
+    assert_eq!(ui.get::<TextField>(id).unwrap().selection(), (2, 5));
+    press(&mut ui, Key::End);
+    typed(&mut ui, "f");
+    press(&mut ui, Key::Home);
+    typed(&mut ui, "xy");
+    undo(&mut ui);
+    assert_eq!(text_of(&ui, id), "abcdef");
+    // what was selected is selected again
+    ui.key(Key::Letter('a'), CTRL);
+    press(&mut ui, Key::Delete);
+    assert_eq!(text_of(&ui, id), "");
+    events(&mut ui);
+    undo(&mut ui);
+    let field = ui.get::<TextField>(id).unwrap();
+    assert_eq!((field.value(), field.selection()), ("abcdef", (0, 6)));
+    assert_eq!(events(&mut ui).len(), 1);
+    // nothing of a text that the program put there
+    ui.get_mut::<TextField>(id).unwrap().set_text("new");
+    undo(&mut ui);
+    assert_eq!(text_of(&ui, id), "new");
+    // one that cannot be written in stays as it is
+    ui.paste("er");
+    ui.get_mut::<TextField>(id).unwrap().set_read_only(true);
+    undo(&mut ui);
+    assert_eq!(text_of(&ui, id), "newer");
+}
+
+#[test]
+fn a_field_writes_in_capital_or_small_letters() {
+    let (mut ui, id) = focused(TextField::new(""));
+    ui.get_mut::<TextField>(id).unwrap().set_case(Some(uui_inputs::Case::Upper));
+    typed(&mut ui, "a\u{e7}");
+    ui.paste("b");
+    ui.get_mut::<TextField>(id).unwrap().set_case(Some(uui_inputs::Case::Lower));
+    ui.paste("C");
+    assert_eq!(text_of(&ui, id), "A\u{c7}Bc");
+}

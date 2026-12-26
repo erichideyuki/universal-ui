@@ -1,0 +1,22 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- The sample with the original controls or, with -p:Ours=true, with ours: `replace.py` makes the sources of that one. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net48;net10.0-windows</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AssemblyName>Replace</AssemblyName>
+    <Sources Condition="'$(Sources)' == ''">sample</Sources>
+    <Which Condition="'$(Ours)' == 'true'">ours</Which>
+    <Which Condition="'$(Ours)' != 'true'">original</Which>
+    <OutputPath>bin\$(Which)\</OutputPath>
+    <DefineConstants Condition="'$(Ours)' == 'true'">$(DefineConstants);OURS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Probe.cs" />
+    <Compile Include="$(Sources)\*.cs" />
+    <ProjectReference Include="..\UniversalUI.WinForms\UniversalUI.WinForms.csproj" Condition="'$(Ours)' == 'true'" />
+  </ItemGroup>
+</Project>

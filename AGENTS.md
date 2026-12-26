@@ -93,6 +93,7 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 | `docs\scaffold.md` (this repository) | the scaffold model: panes, `scaffold-spacing`, appbars in rows and columns, title bar and rail toggle; examples and open questions |
 | `docs\site\` (this repository) | documentation page with live examples of every component in every theme; how to build, serve and test it: `docs\packages.md` §6 |
 | `docs\wrappers.md` (this repository) | entry into existing ecosystems: thin wrappers, the embedding API, per-host fitting and host content inside our components |
+| `bindings\delphi\` (this repository) | the controls for Delphi 7 and Lazarus, over those of the VCL; `README.md` |
 | `bindings\winforms\` (this repository) | the library for .NET Framework 4.8 and .NET 10 over `uui.dll` (`crates\uui-capi`, C interface in `include\uui.h`), its demo and tests; `README.md` |
 | `poc\leitor\` (on disk only) | the examples of the documentation in a real Windows window, over `uui-platform-win32`, and the accessibility test |
 | `poc\scaffold\` (on disk only) | the scaffold engine (`scaffold.js`), the page with the situations in the style of the M3 grid (`index.html`) and the live Mail app in a resizable window (`live.html`) |
@@ -168,14 +169,16 @@ documentation and code.
 ## Material for desktop [D] (2026-12-03, changed on 2026-12-22)
 
 - There are only two levels: **Material** and **Material dense**. The lite version is gone.
-- **Material 3 Expressive** (2026-12-23) is an option of the same theme, with or without dense: what it changes is a table of the tokens that differ and the
-  drawings only it has. Neither it nor dense may become a theme of its own.
+- **The theme follows the present page of Material** (2026-12-26, replaces the option Expressive of 2026-12-23): what that update brought is the default. Progress in waves is an option, with or without dense; neither may become a theme of its own.
+  Where the page gives a choice, it is listed and Eric decides (`docs\packages.md` §7).
 - For buttons, density only picks which published size is the default: `small` (40), or `xsmall` (32) in dense. No size
   that Material does not publish, such as 28.
 - Buttons have the M3 variants (filled, tonal, outlined, text). [P] They have the published full corner, replacing the
   earlier "radius smaller than the full corner", because the theme now follows the tokens.
-- Material has the ripple.
-- In menus, the hover touches the edges of the container, in dense too.
+- **The oracle is the tokens** of the page, a colour always with its opacity, and never a picture of it (2026-12-26). What they do not have comes from the text of the page, and is written down.
+- Material has the ripple, at the 10 % of the pressed state and over the layer of the pointer, which stays. Without it there is one layer, and the pressed state takes the place of the pointer's (2026-12-26).
+- Only a toggle button changes its corners under a press (2026-12-26).
+- Menus are both of the page (2026-12-26): the vertical one, with its 2 px around the highlight, is the default, and an app asks for the baseline one menu by menu, where the hover touches the edges of the container, in dense too.
 - Expensive effects (rounded corners, for example) have a low-resolution parameter.
 
 ## Platform themes [D] (2026-12-03)
@@ -278,6 +281,35 @@ documentation and code.
 - **No GDI renderer [D] (2026-12-25):** tried and dropped, with its adapter. The strips of `uui-render-soft` draw on every system; Windows only makes the images of the letters, takes the strips and moves pixels. Why: `docs\tecnica-de-desenho.md` §3.2.
 - **Right to left** (2026-12-24) is always part of the library, never an option of the build (2026-12-25), with the size it costs: `docs\rtl.md`.
 - **Windows Forms** is the first wrapper: `bindings\winforms`, over the C interface of `crates\uui-capi`.
+
+## Delphi 7 [D] (2026-12-26)
+
+- **The source of the VCL may be read,** from Eric's own copy of Delphi 7, and only to write the Delphi components. It is
+  proprietary, and this is an exception to the rule on third-party code above.
+- **Allowed:** to read it, to descend from its classes, and to use the same public names of properties, events and methods.
+- **Not allowed:** to copy or translate the body of a method, or to bring a file of the VCL here, changed or not. The same goes
+  for its resources (`.res`, `.dcr`, bitmaps, texts).
+- **It stays in the wrapper:** the components live in `bindings\delphi`. What was read there is no source for the engine, the
+  themes or the UniversalBox.
+- **Record:** the units that were read are listed in `bindings\delphi\ORIGEM.md`, by name. Before a commit, a sceptic compares
+  the wrapper with those units, looking for passages that are alike.
+- **Now without Delphi 7** (Eric, 2026-12-26, after the points above): the components are written and tested in Lazarus, in Delphi mode, and what Delphi 7 needs is written from what we know of it. As they are a thin wrapper, the
+  source of the VCL and the virtual machine were not needed. What stays to be proved there is in `bindings\delphi\ORIGEM.md`.
+- **Virtual machine:** `uui-delphi7` (VirtualBox, `E:\uui-vms`), a clone with the snapshot `xp-clean`. It is there to build and
+  test our components, never to study the original system. `wbx-oracle-xp` is the reference of other tests: do not use it.
+
+## Components of Material and the grid [D] (2026-12-26)
+
+- **All the components** of `universal-material` and of `data-grid` are implemented, with the states and variants that Material has and `universal-material` lacks. Our Rust API is our own, and those of
+  Windows Forms, Delphi and what comes later are as natural as they can be on each platform.
+- **The oracle is the page of Material** (m3.material.io), read when the component is planned and never from memory. Flutter (BSD-3, with its notice) may and should be a base too.
+- As far as it can be, each component is also fitted to the other themes, in harmony with them.
+- They are no copies of Windows, so their work follows workflow M (`docs\workflows.md`) and not F.
+- **Memory:** every component passes the leak check (`docs\workflows.md`, workflow M).
+- **Delivery in editions and pieces:** `docs\packages.md` §7.
+- **.NET:** Framework 4.6.2 at least, and .NET 10; 2.0 to 4.0 are out (2026-12-26).
+- **In the place of the original controls:** a program changes from `TEdit` to ours with a replace-all in the `.pas` and in the `.dfm`, and it compiles and behaves; the same for Windows Forms. Ours may have more properties. What goes in the property box is judged with care:
+  only what is chosen while a screen is designed; the rest is for the code. Details: `docs\packages.md` §7.
 
 ## Motion [D] (2026-12-23)
 

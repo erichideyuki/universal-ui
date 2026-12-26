@@ -123,7 +123,7 @@ Second round, with an API still to be reviewed by Eric. Root cargo workspace, no
 |---|---|---|
 | foundation | `uui-scene`, `uui-theme`, `uui-text`, `uui-bidi` (order and joined letters of text from right to left: `rtl.md`) | |
 | engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple, the movement and its settings, and the `Pacer`, which says when a frame is painted: `motion.md`), `uui-render-soft`, `uui-text-web`, `uui-text-gdi` (one glyph for each character, or for a Hebrew or Arabic letter with its marks, without shaping), `uui-platform-win32` (a tree in a window of a host), `uui-access-win32` (UI Automation and MSAA) | GPU and GDI renderers; text with DirectWrite, on Linux and on macOS, and complex scripts; hosts for X11, Wayland and macOS; accessibility on macOS and Linux, high contrast |
-| themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-winui` (WinUI 3), `uui-theme-ios`, `uui-theme-material` (Material, from the published tokens, with two options: dense and Material 3 Expressive) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
+| themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-winui` (WinUI 3), `uui-theme-ios`, `uui-theme-material` (Material, from the published tokens, with two options: density and progress in waves) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
 | components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation`; `uui-view` (boxes styled in the code) | grid, list virtualizer, time and colour pickers |
 | bindings | `uui-capi` (`uui.dll`), `bindings/winforms` | web elements, React, Angular, Vue, Node, Java; the generator |
 | documents, facade | | all |
@@ -158,6 +158,7 @@ needs a visible window and a machine nobody is using (P5 in `workflows.md`).
   use it.
 - `uui-capi`: `uui.dll`, the components with a C interface (`include/uui.h`), for x64 and x86. It is built with the profile
   `dll` of the root `Cargo.toml`, which unwinds, so that a panic does not end the program of somebody else.
+- `bindings/delphi`: the controls for Delphi 7 and Lazarus; details in its `README.md`.
 - `bindings/winforms`: the library `UniversalUI.WinForms` for .NET Framework 4.8 and .NET 10, a demo and its tests. Build it with
   `bindings/winforms/build.ps1`; details in its `README.md`.
 - Written by hand, not generated from a manifest: `uui_kinds` lists the kinds for a generator to come.
@@ -182,4 +183,73 @@ To settle in the API review:
 | PK9 | closed on 2026-12-22: the width follows only the display scale, as the bridge measured (w11/01 §2); only the height stretches |
 | PK10 | one light and one dark theme in a unified bar: the frame paints a block of its own colour behind the window buttons; keep it? |
 | PK11 | closed by Eric on 2026-12-22: density only picks the default button, the published `small` (40) or, in dense, `xsmall` (32); Material has no button of 28. Menu rows stay at step -2 (40) |
-| PK12 | closed by Eric on 2026-12-23: the ripple is that of universal-material, at 20 % (`md.ripple.opacity`), and each press has its own |
+| PK12 | closed by Eric on 2026-12-23: the ripple is that of universal-material, and each press has its own. Its opacity was 20 %, and is that of the pressed state in the tokens, 10 %, since 2026-12-26 (Eric) |
+
+## 7. Editions, pieces and bindings [D] (2026-12-26)
+
+- **Desktop:** a program gets one library, not several, which would repeat the engine: an edition with the basic components, a full one with the grid and the rest, or one made to measure by areas and themes. Nothing is prepared for all the
+  components when it starts; a fixed base address; no packer.
+- **Web:** pieces by area and by theme, compiled together and cut after, inside WebAssembly 1.0. **Not tried:** first a proof with the main piece and one theme, with size, time to load, and Chrome 77. The tool that cuts (Binaryen) has to be downloaded,
+  with Eric's yes.
+- **The engine names no heavy component:** they register themselves. A limit of size for each component, and in the CI only the tests of what changed.
+- **One description of the components** (closes PK2 when it is proved) makes the C interface and the repeated part of each binding; the grid gets a natural layer by hand (`DataSource` and `BindingList` in .NET, `TDataSource` and `TDataSet` in Delphi).
+  Proved with three components in Windows Forms and in Delphi before the others.
+- **One description, as it was proved** (2026-12-26, with an edit, a button and a check box; closes PK2):
+  - a control of ours **descends from the original one** (`TEdit`, `TextBox`...), and under it, in the place of the window procedure of Windows, is `uui.dll`, which answers the messages of the original
+    (`UUI_SURFACE_CLASSIC`, `crates/uui-capi/src/classic.rs`). The properties, methods, events, defaults and the type are inherited, and nothing of them is written again in any language;
+  - `bindings/components.json` has only what ours have besides, with the column of the property box and the reason of what is not in it; the numbers are those of `uui.h`. `tools/bindings.py` makes the classes and the
+    numbers of both bindings, and `--check` fails when they are old;
+  - `tools/replace_controls.py` is the replace-all, and a test in each binding uses one form with the original controls and with ours: 301 lines the same in Lazarus, and 2,045 and 2,140 in .NET Framework and .NET 10;
+  - a component that has no original control keeps the way of before (`UniversalControl` in .NET). The others go to the new one when their turn comes: combo box, list, tree, tabs. A `TextBox` with `Multiline` is still that
+    of Windows, until the text area answers the same messages.
+- **Delphi 7** is 32 bits and ANSI. What may be read of the VCL and the virtual machine: `AGENTS.md`, "Delphi 7". Lazarus may be downloaded (Eric, 2026-12-26).
+- **In the place of the original controls** (Eric, 2026-12-26: a replace-all in the `.pas` and in the `.dfm` has to be enough; the same for Windows Forms). **[P]** What follows from it, for the plan of each component:
+  - the public properties, methods and events have the same names, types, defaults and signatures; an old property that means nothing to us is taken and written back;
+  - the base class is decided by component: a routine that takes a `TCustomEdit` or a `TWinControl` only takes ours when it descends from it. Which messages sent to the handle (`EM_*`...) are answered is written down;
+  - the new name is easy to replace as a whole word; whether the IDE adds the unit by itself is to be seen;
+  - the test: a project of ours with the original components, the replace-all done by a script, compiled, and both compared. First with an edit, a button and a check box.
+- **The property box:** what is chosen while a screen is designed (text, variant, icon, size, initial state). What changes while the program runs, fine measures and tokens are for the code. The plan of a component has both columns, with the reason.
+- **[P] Two families of the library:** the present one (Windows 10 and 11), and one over what already runs in Windows 95, without the `std`: 32 bits from 95 to 11, and 64 bits from 7 to 11. If the second does all that the first does, it is the only one. To solve: a
+  panic of ours, which the first holds and the second ends the program with; and the accessibility without the `std`.
+- **Windows 7** may come later, but nothing may close its door: a function that it does not have is asked for at run time, and a check of the imports of the library fails when another one comes in; the same for what the C# calls. Not built yet.
+
+### The components of the page of Material, and where we are
+
+The list of m3.material.io/components on 2026-12-26. "There" means that the component exists; only the buttons (all that is in this table with that word, and the FAB) were compared with their tokens yet (`crates/uui-theme-material/ORIGEM.md`, "Buttons against their tokens").
+
+| component | here | component | here |
+|---|---|---|---|
+| app bars | in the scaffold | menus | there, and the overflow menu |
+| badges | there | navigation bar, rail | in the scaffold |
+| button groups | there: beside each other, and joined (the segmented button) | navigation drawer | side bar and drawer |
+| buttons | there: five sizes, round and square, toggle | progress, loading | there |
+| cards | there | radio, checkbox, switch | there |
+| carousel | **no** | scroll fields | **no** |
+| chips, chip field | there | search | a field only |
+| date pickers | one date; **no range, no week** | segmented buttons | there |
+| dialogs | there | sheets, bottom and side | **no** |
+| divider, lists | there | sliders | there |
+| extended FAB, FAB | there: three sizes, six colours | snackbar | there |
+| FAB menu | there | split button | there: five sizes, four colours |
+| icon buttons | there: five sizes, three widths, round and square, toggle | tabs | there |
+| time pickers | **no** | text fields | there |
+| toolbars | the docked one | tooltips | there |
+
+### Choices that the page itself gives (read on 2026-12-26)
+
+| component | choice | here now |
+|---|---|---|
+| progress | flat (default) or wavy; thickness | both shapes; thickness by token |
+| buttons | round (default) or square; 5 sizes; `small` with 16 of padding (recommended) or 24 | round and `small` unless the app says otherwise, 16; 24 by the token `md.comp.button.small.leading-space` |
+| buttons, a press | 10 % in the tokens; the corners *can* change | a ripple of 10 % over the layer of the pointer, which stays; without the ripple one layer, whose 10 % take the place of the 8 % of the pointer. Only a toggle button changes its corners (Eric, 2026-12-26) |
+| buttons, target of a touch | 48 around `xsmall` and `small` "to be accessible" | **the button itself, 32 or 40**: open |
+| menus | vertical (recommended) or baseline; colours standard or vibrant; whole or in groups with a gap | **vertical and baseline, by menu** (Eric, 2026-12-26: both); standard, whole |
+| lists | expressive (recommended) or baseline; standard or segmented | expressive, standard |
+| segmented buttons | "no longer recommended": the connected button group | the connected group |
+
+The other pages are read when their components are compared.
+
+### Order
+
+1. The memory check (done on 2026-12-26, `docs\workflows.md`, workflow M). 2. The one description, with three components in two bindings (done on 2026-12-26; see "One description" below). 3. What exists against its page, the buttons first, and then what is missing. 4. The grid in slices: rows and columns that come as they are seen; sorting and
+filtering; selection and keyboard; groups and summaries; editing; export. Its specifications are in `D:\Projects\data-grid\.specs`. Ribbon, docking and charts stay out.

@@ -26,6 +26,9 @@ namespace UniversalUI.WinForms.Test
             yield return t("themes", Themes);
             yield return t("containers", Containers);
             yield return t("painting", Painting);
+            yield return t("button sizes", ButtonSizes);
+            yield return t("button edges", ButtonEdges);
+            yield return t("button families", ButtonFamilies);
             yield return t("handles", Handles);
             yield return t("throwing", Throwing);
             yield return t("access", Access);
@@ -73,7 +76,7 @@ namespace UniversalUI.WinForms.Test
             {
                 Click(button);
                 Same(clicks, 1, "a click");
-                Key(button, Keys.Space);
+                Stroke(button, Keys.Space);
                 Same(clicks, 2, "a click by the keyboard");
                 button.PerformClick();
                 Same(clicks, 3, "PerformClick");
@@ -83,12 +86,15 @@ namespace UniversalUI.WinForms.Test
                 Pump();
                 Same(clicks, 3, "a press that ends outside");
                 button.Enabled = false;
+                int enabled;
+                Native.Check(Native.uui_get_int(((ISkinned)button).Skin.Surface, ((ISkinned)button).Skin.Component, (uint)Prop.Enabled, out enabled));
+                Same(enabled, 0, "it is drawn disabled");
                 Click(button);
                 Same(clicks, 3, "a click when disabled");
 
                 Click(check, 12, check.Height / 2);
                 Same(check.Checked, true, "checked by the mouse");
-                Key(check, Keys.Space);
+                Stroke(check, Keys.Space);
                 Same(check.Checked, false, "by the keyboard");
                 check.CheckState = CheckState.Indeterminate;
                 Same(check.CheckState, CheckState.Indeterminate, "partly on");
@@ -482,7 +488,7 @@ namespace UniversalUI.WinForms.Test
             var loading = new UniversalLoadingIndicator();
             Check(loading.Busy, "a loading indicator is busy from the start");
             using (Far form = With(loading))
-            using (var on = new UniversalTheme { ContainerControl = form, Theme = "material-expressive", Motion = UniversalMotion.On })
+            using (var on = new UniversalTheme { ContainerControl = form, Theme = "material-wavy", Motion = UniversalMotion.On })
             {
                 using (Bitmap one = Picture(loading))
                 {
@@ -503,8 +509,8 @@ namespace UniversalUI.WinForms.Test
         static void Themes()
         {
             Same(UniversalTheme.Names.Length, 15, "themes");
-            var a = new UniversalButton { Text = "A" };
-            var b = new UniversalButton { Text = "B", Theme = "w9x" };
+            var a = new UniversalTextBox { Text = "A" };
+            var b = new UniversalTextBox { Text = "B", Theme = "w9x" };
             using (Far form = With(a, b))
             using (var theme = new UniversalTheme { ContainerControl = form })
             {
@@ -517,7 +523,7 @@ namespace UniversalUI.WinForms.Test
                 Pump();
                 Same(form.BackColor, theme.GetColor(UniversalColor.Window), "the form has the colour of the theme");
                 Check(form.BackColor.GetBrightness() < 0.3, "and it is dark");
-                using (Bitmap p = Picture(a)) Same(p.GetPixel(0, 0).ToArgb(), form.BackColor.ToArgb(), "behind the button");
+                using (Bitmap p = Picture(a)) Same(p.GetPixel(0, 0).ToArgb(), form.BackColor.ToArgb(), "behind the field");
                 Color before = theme.GetColor(UniversalColor.Accent);
                 theme.SetToken("md.sys.color.primary", "#102030");
                 Same(theme.GetColor(UniversalColor.Accent), Color.FromArgb(0x10, 0x20, 0x30), "a token");
@@ -595,6 +601,122 @@ namespace UniversalUI.WinForms.Test
             }
         }
 
+        /// <summary>A button fills its window: no shadow has room there, and what is left of one would be a stain in the corners.</summary>
+        static void ButtonEdges()
+        {
+            foreach (string name in UniversalTheme.Names)
+            {
+                var high = new UniversalButton { Text = "Send", ButtonStyle = UniversalButtonStyle.Elevated, Theme = name, Size = new Size(150, 40) };
+                var hot = new UniversalButton { Text = "Send", ButtonStyle = UniversalButtonStyle.Filled, Theme = name, Size = new Size(150, 40) };
+                using (Far form = With(high, hot))
+                {
+                    SendMessageW(hot.Handle, 0x200, IntPtr.Zero, (IntPtr)(20 << 16 | 75));
+                    Pump(30);
+                    foreach (UniversalButton b in new[] { high, hot })
+                        using (Bitmap p = Picture(b))
+                        {
+                            // round ones only: a square one has its own face there
+                            Color middle = p.GetPixel(p.Width / 2, 4), corner = p.GetPixel(3, p.Height - 4), back = form.BackColor;
+                            if (p.GetPixel(3, 3).ToArgb() == back.ToArgb() || b.Theme.StartsWith("material") || b.Theme == "ios") Check(Math.Abs(corner.R - back.R) <= 2 && Math.Abs(corner.G - back.G) <= 2, name + " " + b.ButtonStyle + ": the corner is " + corner + " over " + back);
+                        }
+                }
+            }
+            // a theme that comes before there is a window
+            var early = new UniversalButton { Text = "With an icon", Icon = UniversalIcon.Save, AutoSize = true };
+            var row = new FlowLayoutPanel { AutoSize = true };
+            row.Controls.Add(early);
+            using (var form = new Far())
+            using (var theme = new UniversalTheme { ContainerControl = form, Theme = "w9x" })
+            {
+                form.Controls.Add(row);
+                Size old = early.Size;
+                theme.Theme = "ios";
+                form.Show();
+                Pump();
+                Check(early.Size != old && early.Size == early.GetPreferredSize(Size.Empty), "the size is that of the theme in use: " + early.Size + ", before " + old);
+            }
+        }
+
+        /// <summary>The group, the split button and the menu of the floating one.</summary>
+        static void ButtonFamilies()
+        {
+            foreach (string name in new[] { "winui", "w9x", "material" })
+            {
+                var told = new List<string>();
+                var group = new UniversalButtonGroup { Theme = name };
+                group.Items.AddRange(new UniversalItem("One") { Checked = true }, new UniversalItem("Two") { Checked = false }, new UniversalItem("Three"));
+                group.ItemClick += (s, e) => told.Add(e.Item.Text + " " + e.Item.Checked);
+                var split = new UniversalSplitButton { Text = "Send", Theme = name };
+                split.Items.AddRange(new UniversalItem("Later"), new UniversalItem("Draft"));
+                split.Click += delegate { told.Add("Send"); };
+                split.ItemClick += (s, e) => told.Add(e.Item.Text);
+                var fab = new UniversalFloatingMenuButton { Text = "Make", Theme = name };
+                fab.Items.AddRange(new UniversalItem("Message"), new UniversalItem("Folder"));
+                fab.ItemClick += (s, e) => told.Add(e.Item.Text);
+                using (With(group, split, fab))
+                {
+                    Click(group, group.Width - 20, group.Height / 2);
+                    Click(group, group.Width / 2, group.Height / 2);
+                    Same(string.Join(", ", told.ToArray()), "Three , Two True", name + ": a group");
+                    Same(group.Items[0].Checked, false, name + ": one at a time");
+                    told.Clear();
+                    Click(split, 12, split.Height / 2);
+                    Focus(split);
+                    Stroke(split, Keys.Down);
+                    Pump(200);
+                    Check(split.DroppedDown, name + ": the menu is open");
+                    Stroke(split, Keys.Down);
+                    Stroke(split, Keys.Enter);
+                    Pump(200);
+                    Same(string.Join(", ", told.ToArray()), "Send, Draft", name + ": a split button");
+                    Check(!split.DroppedDown, name + ": and closed");
+                    told.Clear();
+                    Focus(fab);
+                    Stroke(fab, Keys.Down);
+                    Pump(200);
+                    Stroke(fab, Keys.Enter);
+                    Pump(200);
+                    Same(string.Join(", ", told.ToArray()), "Message", name + ": the actions of a floating button");
+                }
+            }
+        }
+
+        static void ButtonSizes()
+        {
+            // published for each size: height, and the widths narrow, usual and wide
+            var table = new[] { new[] { 32, 28, 32, 40 }, new[] { 40, 32, 40, 52 }, new[] { 56, 48, 56, 72 }, new[] { 96, 64, 96, 128 }, new[] { 136, 104, 136, 184 } };
+            var widths = new[] { UniversalButtonWidth.Narrow, UniversalButtonWidth.Default, UniversalButtonWidth.Wide };
+            var icon = new UniversalIconButton { Text = "Star", Theme = "material", Icon = UniversalIcon.Star, Padding = Padding.Empty };
+            using (Far form = With(icon))
+            {
+                float scale = icon.DeviceDpi / 96f;
+                for (int size = 0; size < 5; size++)
+                    for (int width = 0; width < 3; width++)
+                    {
+                        icon.ButtonSize = (UniversalButtonSize)(size + 1);
+                        icon.ButtonWidth = widths[width];
+                        Size s = icon.GetPreferredSize(Size.Empty) - icon.Padding.Size;
+                        Check(Math.Abs(s.Width - table[size][width + 1] * scale) <= 2 && Math.Abs(s.Height - table[size][0] * scale) <= 2, icon.ButtonSize + " " + icon.ButtonWidth + ": " + s);
+                    }
+            }
+            var button = new UniversalButton { Text = "Send", Theme = "material", ButtonStyle = UniversalButtonStyle.Filled, Size = new Size(200, 80) };
+            using (Far form = With(button))
+            {
+                int clicks = 0;
+                button.Click += delegate { clicks++; };
+                using (Bitmap round = Picture(button))
+                {
+                    button.Square = true;
+                    Pump(300);
+                    using (Bitmap square = Picture(button)) Check(round.GetPixel(12, 6) != square.GetPixel(12, 6), "a square button fills more of its corner");
+                }
+                button.ButtonSize = UniversalButtonSize.Large;
+                Same(button.Size, new Size(200, 80), "the form keeps the rectangle");
+                Click(button);
+                Same(clicks, 1, "and it is pressed as before");
+            }
+        }
+
         class Again : UniversalTextBox { public void Recreate() { RecreateHandle(); } }
         static void Handles()
         {
@@ -611,7 +733,8 @@ namespace UniversalUI.WinForms.Test
                 Same(text.Text, "before!", "what the user typed stays");
                 Same(text.Label, "Name", "and the properties");
             }
-            Same(text.Text, "before!", "after Dispose it can still be read");
+            // as a TextBox has it
+            Same(text.Text, "", "after Dispose the text went with the window");
         }
 
         static void Throwing()

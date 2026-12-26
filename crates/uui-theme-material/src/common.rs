@@ -5,12 +5,12 @@
 use uui_scene::shape::{Corners, blend, blend_round, blend_stroke, centred, disc16, intersect, line16, mix, ring16, sweep16};
 use uui_scene::{fit, mid};
 use uui_theme::{
-    ButtonKind, CardKind, ColorRef, Common, Fade, FieldKind, IconButtonKind, Mark, Moving, Part, Place, Rect, Rgb, ScrollPart, State, Style, Target, TextRole, ONE, busy_ring, part_of,
+    ButtonForm, ButtonKind, CardKind, FabKind, FabSize, Joint, ColorRef, Common, Fade, FieldKind, IconButtonKind, Mark, MenuPart, Moving, Part, Rect, Rgb, ScrollPart, State, Style, Target, TextRole, ONE, busy_ring, part_of,
 };
 
 use crate::draw::{Glyph, contrast, light};
 use crate::ripple::Layer;
-use crate::tokens::T;
+use crate::tokens::{ButtonSet, IconButtonSet, T};
 use crate::{WINDOW_RADIUS, Material, index};
 
 /// Chosen: a toggle or a selected item.
@@ -18,11 +18,13 @@ pub(crate) fn chosen(s: State) -> bool {
     s.has(State::SELECTED) || s.has(State::CHECKED)
 }
 
-/// Colours of a button: container, if any, content, and opacity of the container when disabled.
-type Look = (Option<T>, T, T);
+/// Colours of a button: container, if any, content, and the opacity of the container when disabled, if it has one then. The tokens
+/// tell the last one: also a button with no container at rest has it, and an icon button only when it has one while enabled.
+type Look = (Option<T>, T, Option<T>);
 
-fn button_look(kind: ButtonKind, on: bool) -> Look {
-    match (kind, on) {
+pub(crate) fn button_look(kind: ButtonKind, toggle: bool, on: bool) -> Look {
+    let (face, ink, off) = match (kind, on) {
+        (ButtonKind::Filled, false) if toggle => (Some(T::FilledRestFace), T::FilledRestInk, T::FilledOff),
         (ButtonKind::Filled, false) => (Some(T::FilledFace), T::FilledInk, T::FilledOff),
         (ButtonKind::Filled, true) => (Some(T::FilledOnFace), T::FilledOnInk, T::FilledOff),
         (ButtonKind::Tonal, false) => (Some(T::TonalFace), T::TonalInk, T::TonalOff),
@@ -31,22 +33,72 @@ fn button_look(kind: ButtonKind, on: bool) -> Look {
         (ButtonKind::Elevated, true) => (Some(T::ElevatedOnFace), T::ElevatedOnInk, T::ElevatedOff),
         (ButtonKind::Outlined, false) => (None, T::OutlinedInk, T::OutlinedOff),
         (ButtonKind::Outlined, true) => (Some(T::OutlinedOnFace), T::OutlinedOnInk, T::OutlinedOff),
-        (ButtonKind::Text, false) => (None, T::TextInk, T::TonalOff),
+        (ButtonKind::Text, false) => (None, T::TextInk, T::TextOff),
         // Material has no chosen text button: it is a tonal one
-        (ButtonKind::Text, true) => (Some(T::TonalFace), T::TonalInk, T::TonalOff),
+        (ButtonKind::Text, true) => (Some(T::TonalFace), T::TonalInk, T::TextOff),
+    };
+    (face, ink, Some(off))
+}
+
+fn icon_look(kind: IconButtonKind, toggle: bool, on: bool) -> Look {
+    match (kind, on) {
+        (IconButtonKind::Standard, false) => (None, T::IconInk, None),
+        (IconButtonKind::Standard, true) => (None, T::IconOnInk, None),
+        (IconButtonKind::Filled, false) if toggle => (Some(T::IconFilledRestFace), T::IconFilledRestInk, Some(T::IconFilledOff)),
+        (IconButtonKind::Filled, false) => (Some(T::IconFilledFace), T::IconFilledInk, Some(T::IconFilledOff)),
+        (IconButtonKind::Filled, true) => (Some(T::IconFilledOnFace), T::IconFilledOnInk, Some(T::IconFilledOff)),
+        (IconButtonKind::Tonal, false) => (Some(T::IconTonalFace), T::IconTonalInk, Some(T::IconTonalOff)),
+        (IconButtonKind::Tonal, true) => (Some(T::IconTonalOnFace), T::IconTonalOnInk, Some(T::IconTonalOff)),
+        (IconButtonKind::Outlined, false) => (None, T::IconOutlinedInk, None),
+        (IconButtonKind::Outlined, true) => (Some(T::IconOutlinedOnFace), T::IconOutlinedOnInk, Some(T::IconOutlinedOff)),
     }
 }
 
-fn icon_look(kind: IconButtonKind, on: bool) -> Look {
-    match (kind, on) {
-        (IconButtonKind::Standard, false) => (None, T::IconInk, T::IconTonalOff),
-        (IconButtonKind::Standard, true) => (None, T::IconOnInk, T::IconTonalOff),
-        (IconButtonKind::Filled, false) => (Some(T::IconFilledFace), T::IconFilledInk, T::IconFilledOff),
-        (IconButtonKind::Filled, true) => (Some(T::IconFilledOnFace), T::IconFilledOnInk, T::IconFilledOff),
-        (IconButtonKind::Tonal, false) => (Some(T::IconTonalFace), T::IconTonalInk, T::IconTonalOff),
-        (IconButtonKind::Tonal, true) => (Some(T::IconTonalOnFace), T::IconTonalOnInk, T::IconTonalOff),
-        (IconButtonKind::Outlined, false) => (None, T::IconOutlinedInk, T::IconOutlinedOff),
-        (IconButtonKind::Outlined, true) => (Some(T::IconOutlinedOnFace), T::IconOutlinedOnInk, T::IconOutlinedOff),
+/// The colours of a part that is a button.
+fn look_of(part: Part, s: State) -> Option<Look> {
+    let on = chosen(s);
+    Some(match part {
+        Part::PushButton => button_look(if s.has(State::DEFAULT) { ButtonKind::Filled } else { ButtonKind::Outlined }, false, on),
+        Part::Common(Common::Button(kind)) => button_look(kind, false, on),
+        Part::Common(Common::FormedButton(kind, form)) => button_look(kind, form.toggle, on),
+        Part::Common(Common::JoinedButton { kind, joint, .. }) => button_look(kind, joint == Joint::Group, on && joint == Joint::Group),
+        Part::Common(Common::IconButton(kind)) => icon_look(kind, false, on),
+        Part::Common(Common::FormedIconButton(kind, form)) => icon_look(kind, form.toggle, on),
+        _ => return None,
+    })
+}
+
+/// Container and content of a floating action button.
+pub(crate) const fn fab_look(kind: FabKind) -> (T, T) {
+    match kind {
+        FabKind::PrimaryContainer => (T::FabFace, T::FabInk),
+        FabKind::SecondaryContainer => (T::FabSecondaryFace, T::FabSecondaryInk),
+        FabKind::TertiaryContainer => (T::FabTertiaryFace, T::FabTertiaryInk),
+        FabKind::Primary => (T::FabPrimaryFullFace, T::FabPrimaryFullInk),
+        FabKind::Secondary => (T::FabSecondaryFullFace, T::FabSecondaryFullInk),
+        FabKind::Tertiary => (T::FabTertiaryFullFace, T::FabTertiaryFullInk),
+    }
+}
+
+/// The same of what it opens: the button that closes, and an action.
+const fn fab_menu_look(kind: FabKind, close: bool) -> (T, T) {
+    match (kind, close) {
+        (FabKind::Primary | FabKind::PrimaryContainer, true) => (T::FabMenuPrimaryClose, T::FabMenuPrimaryCloseInk),
+        (FabKind::Primary | FabKind::PrimaryContainer, false) => (T::FabMenuPrimaryItem, T::FabMenuPrimaryItemInk),
+        (FabKind::Secondary | FabKind::SecondaryContainer, true) => (T::FabMenuSecondaryClose, T::FabMenuSecondaryCloseInk),
+        (FabKind::Secondary | FabKind::SecondaryContainer, false) => (T::FabMenuSecondaryItem, T::FabMenuSecondaryItemInk),
+        (FabKind::Tertiary | FabKind::TertiaryContainer, true) => (T::FabMenuTertiaryClose, T::FabMenuTertiaryCloseInk),
+        (FabKind::Tertiary | FabKind::TertiaryContainer, false) => (T::FabMenuTertiaryItem, T::FabMenuTertiaryItemInk),
+    }
+}
+
+/// How high a button is at rest and under the pointer, for those that rise.
+pub(crate) const fn levels(kind: ButtonKind) -> Option<(T, T)> {
+    match kind {
+        ButtonKind::Filled => Some((T::FilledLevel, T::FilledHotLevel)),
+        ButtonKind::Tonal => Some((T::TonalLevel, T::TonalHotLevel)),
+        ButtonKind::Elevated => Some((T::ElevatedLevel, T::ElevatedHotLevel)),
+        ButtonKind::Outlined | ButtonKind::Text => None,
     }
 }
 
@@ -89,17 +141,22 @@ impl Material {
     pub(crate) fn ink(&self, part: Part, s: State, colors: &[ColorRef]) -> Rgb {
         let on = chosen(s);
         let pick = |rest: T, selected: T| if on { selected } else { rest };
+        if let Some((_, ink, off)) = look_of(part, s) {
+            return if s.has(State::DISABLED) { self.dim_on(off) } else { self.rgb(ink) };
+        }
         let token = match part {
-            Part::PushButton => button_look(if s.has(State::DEFAULT) { ButtonKind::Filled } else { ButtonKind::Outlined }, on).1,
             Part::CaptionButton(_) | Part::Common(Common::CaptionButton(..)) => return self.dim(self.caption_ink(s, colors), s),
             Part::Caption | Part::Common(Common::WindowBack { .. }) => return self.caption_ink(s, colors),
-            Part::MenuItem | Part::MenuCheck | Part::MenuArrow => if s.has(State::CHECKED) && part == Part::MenuItem || s.has(State::OPEN) { T::MenuOnInk } else { T::MenuInk },
+            Part::MenuItem | Part::MenuCheck | Part::MenuArrow => if s.has(State::CHECKED) && part == Part::MenuItem || s.has(State::OPEN) { T::MenusOnInk } else { T::MenuInk },
             Part::DropButton | Part::Scroll { part: ScrollPart::ArrowStart | ScrollPart::ArrowEnd, .. } => T::SysOnSurfaceVariant,
             Part::Common(common) => match common {
-                Common::Button(kind) => button_look(kind, on).1,
-                Common::IconButton(kind) => icon_look(kind, on).1,
+                Common::BaselineMenu(MenuPart::Check | MenuPart::Arrow) => T::SysOnSurfaceVariant,
+                Common::BaselineMenu(_) => if on || s.has(State::OPEN) { T::MenuOnInk } else { T::MenuInk },
                 Common::Fab => T::FabInk,
-                Common::Segment(_) => pick(T::SegmentInk, T::SegmentOnInk),
+                Common::FormedFab(kind, _) => fab_look(kind).1,
+                Common::FabMenuClose(kind) => fab_menu_look(kind, true).1,
+                Common::FabMenuItem(kind) => fab_menu_look(kind, false).1,
+                Common::Segment(_) => pick(T::FilledRestInk, T::FilledOnInk),
                 Common::ListRow | Common::Card(_) => pick(T::RowInk, T::RowOnInk),
                 Common::Chip => pick(T::ChipInk, T::ChipOnInk),
                 Common::SideItem | Common::RailItem => pick(T::RailInk, T::RailOnInk),
@@ -127,11 +184,8 @@ impl Material {
     fn under(&self, part: Part, s: State) -> T {
         let on = chosen(s);
         let face = match part {
-            Part::PushButton => button_look(if s.has(State::DEFAULT) { ButtonKind::Filled } else { ButtonKind::Outlined }, on).0,
-            Part::Common(Common::Button(kind)) => button_look(kind, on).0,
-            Part::Common(Common::IconButton(kind)) => icon_look(kind, on).0,
-            Part::Common(Common::Segment(_)) if self.expressive && !on => Some(T::FilledRestFace),
-            Part::Common(Common::Segment(_)) => on.then_some(T::SegmentOnFace),
+            _ if let Some(look) = look_of(part, s) => look.0,
+            Part::Common(Common::Segment(_)) => Some(if on { T::FilledOnFace } else { T::FilledRestFace }),
             Part::Common(Common::Chip) => on.then_some(T::ChipOnFace),
             Part::Common(Common::CalendarDay) => on.then_some(T::DayOnFace),
             _ => None,
@@ -158,49 +212,87 @@ impl Material {
     }
 
     /// The container of a button with the layer of its state.
-    fn container(&self, t: &mut dyn Target, r: Rect, shape: Corners, look: impl Fn(State) -> Look, m: &Moving<'_>) {
-        let (face, _, off) = look(m.state());
-        if face.is_some() && m.state().has(State::DISABLED) {
+    pub(crate) fn container(&self, t: &mut dyn Target, r: Rect, shape: Corners, look: impl Fn(State) -> Look, m: &Moving<'_>) {
+        self.container_as(t, r, shape, look, m, Layer::ALL);
+    }
+
+    /// The same, with a layer that sees another state.
+    pub(crate) fn container_as(&self, t: &mut dyn Target, r: Rect, shape: Corners, look: impl Fn(State) -> Look, m: &Moving<'_>, sees: fn(State) -> State) {
+        let (_, _, off) = look(m.state());
+        if let Some(off) = off && m.state().has(State::DISABLED) {
             return self.veil(t, r, shape, off);
         }
         let ink = readable(&m.fade, |s| self.rgb(look(s).1), |s| self.rgb(look(s).0.unwrap_or(T::SysSurface)));
-        self.layer(t, Layer { r, shape, face: self.cover(&m.fade, |s| look(s).0), ink, sees: Layer::ALL }, m);
+        self.layer(t, Layer { r, shape, face: self.cover(&m.fade, |s| look(s).0), ink, sees }, m);
     }
 
-    pub(crate) fn button(&self, t: &mut dyn Target, kind: ButtonKind, r: Rect, m: &Moving<'_>) {
+    /// The corner of a button. The page of Material says that a press *can* change it; here only that of a toggle button does (Eric, 2026-12-26).
+    fn shape_of(&self, s: State, form: ButtonForm, pressed: T, rest: T) -> T {
+        if form.toggle { self.pressed_or(s, pressed, rest) } else { rest }
+    }
+
+    /// The ink of what is disabled: its opacity over that of its container, over the surface.
+    fn dim_on(&self, off: Option<T>) -> Rgb {
+        let (surface, ink, flat) = (self.rgb(T::SysSurface), self.rgb(T::SysOnSurface), self.rgb(T::UTextDisabled));
+        match off {
+            // an app that gives the colour itself gets it
+            Some(off) if flat == mix(surface, ink, self.alpha(T::Disabled)) => mix(mix(surface, ink, self.alpha(off)), ink, self.alpha(T::Disabled)),
+            _ => flat,
+        }
+    }
+
+    pub(crate) fn button(&self, t: &mut dyn Target, (kind, form): (ButtonKind, ButtonForm), r: Rect, m: &Moving<'_>) {
         let s = m.state();
         let off = s.has(State::DISABLED);
-        let radius = self.radius(r, m, |s| self.pressed_or(s, T::ButtonPressed, if chosen(s) { T::ButtonOnShape } else { T::ButtonShape }));
+        let set = ButtonSet::of(form.size);
+        let radius = self.radius(r, m, |s| self.shape_of(s, form, set.pressed, set.shape(form.square, chosen(s))));
         let shape = Corners::all(radius);
-        let raised = kind == ButtonKind::Elevated && !off;
-        if raised {
-            self.elevate(t, r, radius, self.height(T::ElevatedLevel));
+        let level = levels(kind).filter(|_| !off).map(|(rest, hot)| self.lifted(rest, hot, m));
+        if let Some(level) = level {
+            self.elevate(t, r, radius, level);
         }
-        self.container(t, r, shape, |s| button_look(kind, chosen(s)), m);
-        if raised {
-            self.edge_of(t, r, radius, self.height(T::ElevatedLevel));
+        self.container(t, r, shape, |s| button_look(kind, form.toggle, chosen(s)), m);
+        if kind == ButtonKind::Elevated && let Some(level) = level {
+            self.edge_of(t, r, radius, level);
         }
         if kind == ButtonKind::Outlined {
             // the default button of a dialog, when it is not a filled one
             let default = s.has(State::DEFAULT) && !off;
-            let (width, color) = if default { (2 * self.px(T::ButtonLine), T::SysPrimary) } else { (self.px(T::ButtonLine), T::OutlinedLine) };
+            let (width, color) = if default { (2 * self.px(set.line), T::SysPrimary) } else { (self.px(set.line), T::OutlinedLine) };
             self.fading_line(t, r, shape, width, self.rgb(color), there(&m.fade, |s| !chosen(s)));
         }
         self.focus(t, r, shape, m, false);
     }
 
     /// A border that is there in some states only.
-    fn fading_line(&self, t: &mut dyn Target, r: Rect, shape: Corners, width: i32, color: Rgb, alpha: u8) {
+    pub(crate) fn fading_line(&self, t: &mut dyn Target, r: Rect, shape: Corners, width: i32, color: Rgb, alpha: u8) {
         if alpha > 0 {
             blend_stroke(t, r, shape, width, color, alpha, self.smoothing());
         }
     }
 
-    fn icon_button(&self, t: &mut dyn Target, kind: IconButtonKind, r: Rect, m: &Moving<'_>) {
-        let shape = Corners::all(self.radius(r, m, |s| self.pressed_or(s, T::IconButtonPressed, if chosen(s) { T::IconButtonOnShape } else { T::IconButtonShape })));
-        self.container(t, r, shape, |s| icon_look(kind, chosen(s)), m);
+    /// The baseline menu: square highlights from edge to edge, and one grey more for what is chosen.
+    fn baseline_menu(&self, t: &mut dyn Target, menu: MenuPart, r: Rect, m: &Moving<'_>) {
+        let ink = || self.ink_of(Part::Common(Common::BaselineMenu(menu)), &m.fade, &[]);
+        match menu {
+            MenuPart::Popup => self.surface(t, r, self.px(T::MenuShape), self.rgb(T::MenuFace), T::MenuLevel),
+            MenuPart::Item => {
+                let face = self.cover(&m.fade, |s| (!s.has(State::DISABLED) && (s.has(State::CHECKED) || s.has(State::OPEN))).then_some(T::MenuOnFace));
+                self.layer(t, Layer { r, shape: Corners::all(0), face, ink: ink(), sees: |s| s.when(s.has(State::SELECTED), State::HOT) }, m);
+                self.focus(t, r, Corners::all(0), m, true);
+            }
+            MenuPart::Separator => self.line(t, r, T::MenuLine, T::MenuLineColor),
+            MenuPart::Check => self.glyph(t, Glyph::Check, r, self.px(T::MenuMark), ink()),
+            MenuPart::Arrow => self.glyph(t, Glyph::Right, r, self.px(T::MenuArrow), ink()),
+        }
+    }
+
+    fn icon_button(&self, t: &mut dyn Target, (kind, form): (IconButtonKind, ButtonForm), r: Rect, m: &Moving<'_>) {
+        let set = IconButtonSet::of(form.size);
+        let shape = Corners::all(self.radius(r, m, |s| self.shape_of(s, form, set.pressed, set.shape(form.square, chosen(s)))));
+        self.container(t, r, shape, |s| icon_look(kind, form.toggle, chosen(s)), m);
         if kind == IconButtonKind::Outlined {
-            self.fading_line(t, r, shape, self.px(T::IconButtonLine), self.rgb(T::IconOutlinedLine), there(&m.fade, |s| !chosen(s)));
+            self.fading_line(t, r, shape, self.px(set.line), self.rgb(T::IconOutlinedLine), there(&m.fade, |s| !chosen(s)));
         }
         self.focus(t, r, shape, m, false);
     }
@@ -492,21 +584,6 @@ impl Material {
         self.focus(t, r, look.shape, m, true);
     }
 
-    fn segment(&self, t: &mut dyn Target, place: Place, r: Rect, m: &Moving<'_>) {
-        let shape = place.corners(self.px(T::SegmentShape).min((r[3] - r[1]) / 2));
-        let ink = self.ink_of(Part::Common(Common::Segment(place)), &m.fade, &[]);
-        self.item(t, r, Item { shape, on_face: T::SegmentOnFace }, ink, m);
-        // each segment draws its right border; the left one of the next is
-        // outside its rectangle and clipped away
-        let width = self.px(T::SegmentLine);
-        let old = t.clip();
-        t.set_clip(intersect(old, r));
-        let left = if matches!(place, Place::Middle | Place::Last) { width } else { 0 };
-        self.stroke(t, [r[0] - left, r[1], r[2], r[3]], shape, width, self.rest(T::SegmentLineColor, T::SegmentOffLine, m.state()));
-        t.set_clip(old);
-        self.focus(t, r, shape, m, true);
-    }
-
     /// The line under the chosen tab: `r` is the tab, or where the line is between two of them.
     fn tab_bar(&self, t: &mut dyn Target, r: Rect, m: &Moving<'_>) {
         let w = r[2] - r[0];
@@ -545,17 +622,39 @@ impl Material {
             self.layer(t, Layer { r, shape, face: face.map(|f| (self.rgb(f), 255)), ink: ink(), sees: Layer::ALL }, m);
         };
         match part {
-            Common::Button(kind) => self.button(t, kind, r, m),
-            Common::IconButton(kind) => self.icon_button(t, kind, r, m),
-            Common::Fab => {
-                let shape = round(T::FabShape);
+            Common::Button(kind) => self.button(t, (kind, ButtonForm::default()), r, m),
+            Common::FormedButton(kind, form) => self.button(t, (kind, form), r, m),
+            Common::JoinedButton { kind, form, place, joint } => self.joined(t, (kind, form), (place, joint), r, m),
+            Common::IconButton(kind) => self.icon_button(t, (kind, ButtonForm::default()), r, m),
+            Common::FormedIconButton(kind, form) => self.icon_button(t, (kind, form), r, m),
+            Common::Fab | Common::FormedFab(..) => {
+                let (kind, size) = if let Common::FormedFab(kind, size) = part { (kind, size) } else { Default::default() };
+                let corner = match size {
+                    FabSize::Regular => T::FabShape,
+                    FabSize::Medium => T::FabMediumShape,
+                    FabSize::Large => T::FabLargeShape,
+                };
+                let shape = round(corner);
                 if s.has(State::DISABLED) {
                     self.veil(t, r, shape, T::FilledOff);
                 } else {
                     let level = self.lifted(T::FabLevel, T::FabHotLevel, m);
-                    self.elevate(t, r, self.px(T::FabShape), level);
-                    plain(t, shape, Some(T::FabFace));
-                    self.edge_of(t, r, self.px(T::FabShape), level);
+                    self.elevate(t, r, self.px(corner), level);
+                    plain(t, shape, Some(fab_look(kind).0));
+                    self.edge_of(t, r, self.px(corner), level);
+                }
+                self.focus(t, r, shape, m, false);
+            }
+            Common::FabMenuClose(kind) | Common::FabMenuItem(kind) => {
+                let close = matches!(part, Common::FabMenuClose(_));
+                let radius = self.px(T::CornerFull).min(w.min(h) / 2);
+                let shape = Corners::all(radius);
+                if s.has(State::DISABLED) {
+                    self.veil(t, r, shape, T::FilledOff);
+                } else {
+                    let level = self.lifted(if close { T::FabMenuCloseLevel } else { T::FabMenuItemLevel }, T::FabMenuHotLevel, m);
+                    self.elevate(t, r, radius, level);
+                    plain(t, shape, Some(fab_menu_look(kind, close).0));
                 }
                 self.focus(t, r, shape, m, false);
             }
@@ -595,10 +694,10 @@ impl Material {
             }
             Common::Mark(Mark::Tab) => self.tab_bar(t, r, m),
             Common::TabPanel => t.fill(r, self.rgb(T::UView)),
-            Common::Segment(place) => self.segment(t, place, r, m),
+            Common::Segment(place) => self.connected(t, place, r, m),
             Common::Chip => {
                 let shape = round(T::ChipShape);
-                self.container(t, r, shape, |s| if chosen(s) { (Some(T::ChipOnFace), T::ChipOnInk, T::ChipOnOff) } else { (None, T::ChipInk, T::ChipOnOff) }, m);
+                self.container(t, r, shape, |s| if chosen(s) { (Some(T::ChipOnFace), T::ChipOnInk, Some(T::ChipOnOff)) } else { (None, T::ChipInk, None) }, m);
                 self.fading_line(t, r, shape, self.px(T::ChipLine), self.rest(T::ChipLineColor, T::ChipOffLine, s), there(fade, |s| !chosen(s)));
                 self.focus(t, r, shape, m, false);
             }
@@ -657,7 +756,8 @@ impl Material {
             Common::Tooltip => self.fill(t, r, round(T::TooltipShape), self.rgb(T::TooltipFace)),
             Common::Snackbar => self.surface(t, r, self.px(T::SnackbarShape), self.rgb(T::SnackbarFace), T::SnackbarLevel),
             Common::Dialog { .. } => self.surface(t, r, self.px(T::DialogShape), self.rgb(T::DialogFace), T::DialogLevel),
-            Common::PopupList => self.surface(t, r, self.px(T::MenuShape), self.rgb(T::MenuFace), T::MenuLevel),
+            Common::PopupList => self.surface(t, r, self.px(T::MenusShape), self.rgb(T::MenusFace), T::MenuLevel),
+            Common::BaselineMenu(menu) => self.baseline_menu(t, menu, r, m),
             Common::Scrim => blend(t, r, self.rgb(T::SysScrim), SCRIM),
             Common::ExpanderHeader => {
                 plain(t, Corners::NONE, Some(T::UView));
@@ -682,7 +782,7 @@ impl Material {
             }
             Common::CalendarDay => {
                 let shape = round(T::DayShape);
-                self.container(t, r, shape, |s| (chosen(s).then_some(T::DayOnFace), if chosen(s) { T::DayOnInk } else { T::DayInk }, T::RowOff), m);
+                self.container(t, r, shape, |s| (chosen(s).then_some(T::DayOnFace), if chosen(s) { T::DayOnInk } else { T::DayInk }, chosen(s).then_some(T::RowOff)), m);
                 if s.has(State::DEFAULT) {
                     self.fading_line(t, r, shape, self.px(T::TodayLine), self.dim(self.rgb(T::TodayLineColor), s), there(fade, |s| !chosen(s)));
                 }

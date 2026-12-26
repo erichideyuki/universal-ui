@@ -28,10 +28,12 @@ dependencies = [
  "uui-render-soft",
  "uui-scene",
  "uui-surfaces",
+ "uui-testkit",
  "uui-text",
  "uui-text-gdi",
  "uui-text-web",
  "uui-theme-era",
+ "uui-theme-material",
 ]
 
 [[package]]
@@ -47,6 +49,7 @@ dependencies = [
  "uui-docs",
  "uui-inputs",
  "uui-lists",
+ "uui-memory",
  "uui-navigation",
  "uui-overlays",
  "uui-pickers",
@@ -90,6 +93,7 @@ dependencies = [
  "uui-core",
  "uui-inputs",
  "uui-lists",
+ "uui-memory",
  "uui-navigation",
  "uui-overlays",
  "uui-pickers",
@@ -131,6 +135,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "uui-memory"
+version = "0.0.0"
+
+[[package]]
 name = "uui-navigation"
 version = "0.0.0"
 dependencies = [
@@ -153,6 +161,7 @@ dependencies = [
  "uui-controls",
  "uui-core",
  "uui-testkit",
+ "uui-theme-material",
 ]
 
 [[package]]

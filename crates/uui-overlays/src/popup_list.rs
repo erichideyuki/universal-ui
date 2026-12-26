@@ -11,7 +11,7 @@ use uui_controls::{Icon, ListItem, draw_icon};
 use uui_core::shape::{contains, intersect};
 use uui_core::*;
 
-use crate::corners::{content_pad, in_border, lit, row_clips, rows_area};
+use crate::corners::{Look, in_border, lit, row_clips, rows_area};
 
 /// An open drop-down list. Tells its owner `Select(i)` for a choice and
 /// `Dismiss` when it closes without one. A [`PopupList::passive`] one tells
@@ -117,7 +117,7 @@ impl PopupList {
                 self.tell(cx);
             }
             self.reveal(cx, i);
-            let (rows, inner) = (self.rows(cx.env, cx.rect).0, in_border(cx.env, Part::Common(Common::PopupList), cx.rect));
+            let (rows, inner) = (self.rows(cx.env, cx.rect).0, in_border(cx.env, &Look::of(cx.env, false), Part::Common(Common::PopupList), cx.rect));
             before.into_iter().chain([i]).for_each(|i| cx.redraw_in(intersect(Self::row(&rows, side, i), inner)));
         }
     }
@@ -139,7 +139,7 @@ impl PopupList {
     }
 
     fn clips(&self, env: &Env, r: Rect, content: i32) -> Vec<Rect> {
-        row_clips(env, Part::Common(Common::PopupList), r, content > r[3] - r[1])
+        row_clips(env, &Look::of(env, false), Part::Common(Common::PopupList), r, content > r[3] - r[1])
     }
 
     /// The highlight of row `i`, `side` away from the sides of the popup. It
@@ -224,7 +224,7 @@ impl Widget for PopupList {
                 icon = cx.size(Size::Icon) + cx.size(Size::Gap);
             }
         }
-        let (pad, side) = (2 * cx.size(Size::MenuPad), 2 * content_pad(cx.env));
+        let (pad, side) = (2 * cx.size(Size::MenuPad), 2 * Look::of(cx.env, false).content_pad());
         let (count, row) = (self.items.len().min(self.max_rows) as i32, cx.env.row(Size::MenuItem, TextRole::Body));
         // beside a field with little room it scrolls, and still shows two
         let shown = count.min(((max.1 - pad) / row).max(2));
@@ -256,8 +256,8 @@ impl Widget for PopupList {
         let clips = self.clips(cx.env, r, rows.content());
         cx.in_clips(&clips, |cx| cx.in_scroll(|cx| {
             for i in rows.painted(cx.target.clip()) {
-                let (q, free, pad) = (Self::row(&rows, cx.size(Size::MenuPadX), i), rows.rect(i), content_pad(cx.env));
-                let q = lit(cx.env, q, rows.view[2] - free[2]);
+                let (q, free, pad) = (Self::row(&rows, cx.size(Size::MenuPadX), i), rows.rect(i), Look::of(cx.env, false).content_pad());
+                let q = lit(&Look::of(cx.env, false), q, rows.view[2] - free[2]);
                 self.paint_item(cx, i, q, (free[0] + pad, free[2] - pad), base, has_icons);
             }
         }));
@@ -281,7 +281,7 @@ impl Widget for PopupList {
         let (items, side, before) = (&self.items, cx.size(Size::MenuPadX), self.active);
         let row = |i| Self::row(&rows, side, i);
         let at = |x, y| rows.at(x, y).filter(|i| contains(row(*i), x, y) && items[*i].enabled);
-        let inner = in_border(cx.env, Part::Common(Common::PopupList), cx.rect);
+        let inner = in_border(cx.env, &Look::of(cx.env, false), Part::Common(Common::PopupList), cx.rect);
         let seen = |i| intersect(row(i), inner);
         if let Some(pointer) = self.track.follow(cx, event, at, seen) {
             // the last option pointed at stays the active one

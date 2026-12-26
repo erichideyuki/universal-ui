@@ -118,9 +118,9 @@ namespace UniversalUI.WinForms
         }
 
         /// <summary>A surface of a window, or of none, to measure.</summary>
-        internal static uint Create(IntPtr window, bool quiet)
+        internal static uint Create(IntPtr window, bool quiet, bool classic = false)
         {
-            var o = new Options { Window = window, Flags = quiet ? 1u : 0u };
+            var o = new Options { Window = window, Flags = (uint)((quiet ? SurfaceFlags.Quiet : 0) | (classic ? SurfaceFlags.Classic : 0)) };
             o.Size = (uint)Marshal.SizeOf(typeof(Options));
             uint surface;
             Check(uui_surface_create(ref o, out surface));
@@ -155,28 +155,4 @@ namespace UniversalUI.WinForms
             throw new InvalidOperationException("uui.dll: " + name + (answer == -6 ? ". " + Read(uui_last_error) : ""));
         }
     }
-
-    /// <summary>Kinds of components (UUI_KIND_).</summary>
-    internal enum Kind : uint
-    {
-        Button = 1, IconButton, Fab, CheckBox, RadioGroup, Switch, Slider, Progress, Label, Badge, Divider, Avatar, TextField, SearchField, TextArea, NumberField, Select, ComboBox, Chip,
-        ChipField, Segmented, List, Table, Tree, Tabs, Breadcrumb, DateField, Calendar, MenuButton, MenuBar, ToolBar, StatusBar, SideBar, NavigationBar, TaskPane, Card, GroupBox, Expander,
-        Column, Row, Slot, LoadingIndicator,
-    }
-
-    /// <summary>Properties of a component; those from 100 on are of the surface (UUI_SURFACE_).</summary>
-    internal enum Prop : uint
-    {
-        Text = 1, Name, Label, Placeholder, Helper, Error, Items, Columns, Selection,
-        Enabled = 32, Visible, Checked, Value, Min, Max, Step, Page, Selected, Variant, Icon, Default, Open, Busy, ReadOnly, Password, Required, MaxLength, Rows, Width, Height, Grow, Multiple,
-        Horizontal, Separators, Borderless, Resizable, Toggle, Removable, Restricted, Today, TextRole, ColorRole, Wrap, Align, Heading, Sort, Focused, Gap, Pad, Clickable, FirstWeekday, Toggled,
-        Theme = 100, Dark, Accent, Scale, Background, Active, Inset, Motion, PopupOpen,
-    }
-
-    /// <summary>Events (UUI_EVENT_).</summary>
-    internal enum Happened : uint { Click = 1, Toggle, Value, Select, Edit, Open, Command, Dismiss }
-
-    /// <summary>Flags of an item (UUI_ITEM_).</summary>
-    [Flags]
-    internal enum ItemFlags { None = 0, Disabled = 1, Separator = 2, Checkable = 4, Checked = 8, Expanded = 16, Strong = 32, NotSortable = 64, AlignEnd = 128, AlignCentre = 256, ShowText = 512, Folds = 1024 }
 }

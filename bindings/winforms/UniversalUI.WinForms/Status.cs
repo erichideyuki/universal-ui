@@ -66,7 +66,7 @@ namespace UniversalUI.WinForms
         public void Increment(int by) { Value = Math.Max(minimum, Math.Min(maximum, value + by)); }
     }
 
-    [ToolboxBitmap(typeof(ProgressBar)), DefaultProperty("Busy"), Description("The mark of a short wait: a shape that changes in Material 3 Expressive, and a ring in the other themes.")]
+    [ToolboxBitmap(typeof(ProgressBar)), DefaultProperty("Busy"), Description("The mark of a short wait: a shape that changes in Material, and a ring in the other themes.")]
     public class UniversalLoadingIndicator : UniversalStatic
     {
         int value;

@@ -136,6 +136,8 @@ impl Ctx<'_> {
         if !s.has(State::DISABLED) {
             if s.has(State::PUSHED) {
                 self.soft_box(r, radius, p.sky_600, self.ramp(p.sky_200, p.sky_100));
+            } else if s.has(State::HOT) && s.has(State::CHECKED) {
+                self.soft_box(r, radius, p.sky_400, self.ramp(p.sky_100, p.sky_200));
             } else if s.has(State::HOT) {
                 self.soft_box(r, radius, p.sky_300, self.ramp(p.white, p.sky_200));
             } else if on {
@@ -596,7 +598,7 @@ impl Ctx<'_> {
             Common::Button(_) => self.button(r, radius, s),
             Common::IconButton(IconButtonKind::Standard) => self.tool(r, radius, s),
             Common::IconButton(IconButtonKind::Filled) if !disabled => self.nav_face(r, radius, s),
-            Common::IconButton(IconButtonKind::Tonal) if !disabled && !pushed && !hot => {
+            Common::IconButton(IconButtonKind::Tonal) if !disabled && !pushed && !hot && !s.has(State::CHECKED) => {
                 self.soft_box(r, radius, p.sky_300, Brush::Solid(p.sky_100));
                 self.focus(r, s);
             }
@@ -757,6 +759,9 @@ fn button_look(p: &Palette, s: State) -> (Rgb, [Rgb; 4]) {
     let default = s.has(State::DEFAULT);
     match () {
         () if s.has(State::PUSHED) => (p.sky_600, [p.sky_100, p.sky_200, p.sky_200, p.sky_300]),
+        // a toggle button that is on stays down, a little lighter
+        () if s.has(State::CHECKED) && s.has(State::HOT) => (p.sky_600, [p.sky_50, p.sky_200, p.sky_200, p.sky_200]),
+        () if s.has(State::CHECKED) => (p.sky_600, [p.sky_50, p.sky_100, p.sky_100, p.sky_200]),
         () if s.has(State::HOT) => (if default { p.sky_600 } else { p.sky_400 }, [p.white, p.sky_50, p.sky_100, p.sky_200]),
         () => (if default { p.sky_600 } else { p.mist_500 }, [p.white, p.mist_50, p.mist_100, p.mist_200]),
     }

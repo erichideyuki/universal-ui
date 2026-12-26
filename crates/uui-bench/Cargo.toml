@@ -28,3 +28,8 @@ uui-text-gdi = { path = "../uui-text-gdi" }
 [target.'cfg(windows)'.dev-dependencies]
 uui-platform-win32 = { path = "../uui-platform-win32" }
 uui-theme-era = { path = "../uui-theme-era" }
+
+# `examples/buttons.rs`
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }
+uui-theme-material = { path = "../uui-theme-material" }

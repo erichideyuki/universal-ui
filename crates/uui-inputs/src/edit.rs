@@ -3,6 +3,7 @@
 //! The text being edited: caret, selection and the editing keys, with no
 //! pixels. What an arrow crosses and what a word is are those of [`uui_core::unit`].
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 
 use uui_core::{Direction, Env, EventCx, Key, Mods, ParagraphSpan, unit};
@@ -29,6 +30,23 @@ pub(crate) struct Editor {
     pub multiline: bool,
     /// Most characters it takes.
     pub max: Option<usize>,
+    /// What is written becomes capital letters, or small ones.
+    pub case: Option<Case>,
+    /// How it was before the last change, and what of it went; to undo twice is to do it again.
+    before: Option<(String, usize, usize)>,
+    /// What came in its place.
+    came: (usize, usize),
+    /// Where the next letter goes on with the change of now: what is typed in a row is undone at once.
+    typing: Option<usize>,
+}
+
+/// The letters a field makes of those written in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Case {
+    /// Capital letters.
+    Upper,
+    /// Small letters.
+    Lower,
 }
 
 /// What a key did.
@@ -88,6 +106,27 @@ impl Editor {
     pub fn set(&mut self, text: &str) {
         self.text = text.into();
         self.move_to((self.text.len(), false), false);
+        self.forget();
+    }
+
+    /// There is nothing to undo from here on.
+    pub fn forget(&mut self) {
+        (self.before, self.typing) = (None, None);
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.before.is_some()
+    }
+
+    /// Takes back the last change, or does it again. True when there was one.
+    pub fn undo(&mut self) -> bool {
+        let Some((text, from, to)) = self.before.take() else { return false };
+        self.before = Some((core::mem::replace(&mut self.text, text), self.came.0, self.came.1));
+        self.came = (from, to);
+        // what comes back is selected, as in the field of Windows
+        self.select(from, to);
+        self.typing = None;
+        true
     }
 
     fn boundary(&self, mut at: usize) -> usize {
@@ -135,6 +174,11 @@ impl Editor {
         let kept = self.text.chars().count() - self.text[a..b].chars().count();
         let room = self.max.map_or(usize::MAX, |m| m.saturating_sub(kept));
         let multiline = self.multiline;
+        let new = match self.case {
+            Some(Case::Upper) => Cow::Owned(new.to_uppercase()),
+            Some(Case::Lower) => Cow::Owned(new.to_lowercase()),
+            None => Cow::Borrowed(new),
+        };
         let new: String = new
             .chars()
             .filter_map(|c| match c {
@@ -150,6 +194,16 @@ impl Editor {
             return false;
         }
         let changed = self.text[a..b] != new;
+        if changed {
+            // the first of them may take the place of something
+            let letter = !new.is_empty() && new.chars().nth(1).is_none();
+            if !letter || a != b || self.typing != Some(a) {
+                self.before = Some((self.text.clone(), a, b));
+                self.came.0 = a;
+            }
+            self.came.1 = a + new.len();
+            self.typing = letter.then_some(a + new.len());
+        }
         self.text.replace_range(a..b, &new);
         self.move_to((a + new.len(), false), false);
         changed
@@ -231,6 +285,7 @@ impl Editor {
                 }
                 Edited::Moved
             }
+            Key::Letter('z') if command && !mods.shift => changed(!read_only && self.undo()),
             // the character comes as text; the key must not reach a parent
             Key::Space => Edited::Moved,
             _ => return None,

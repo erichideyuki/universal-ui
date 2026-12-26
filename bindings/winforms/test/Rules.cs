@@ -132,7 +132,7 @@ namespace UniversalUI.WinForms.Test
                             Pump(5);
                             all += step.Key + " " + clicks + "/" + asked + "; ";
                         }
-                        if (button is Button) all += "mouse " + (causes && mode == AutoValidate.EnablePreventFocusChange ? 0 : 1) + "/" + (causes && mode != AutoValidate.Disable ? 1 : 0) + "; ";
+                        if (!(button is UniversalButton)) all += "mouse " + (causes && mode == AutoValidate.EnablePreventFocusChange ? 0 : 1) + "/" + (causes && mode != AutoValidate.Disable ? 1 : 0) + "; ";
                         got.Add(all);
                         form.AutoValidate = AutoValidate.Disable;
                     }

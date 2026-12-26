@@ -120,7 +120,7 @@ namespace UniversalUI.WinForms
                 if (old != null) Containers.Remove(old);
                 container = value;
                 if (value != null) { Containers.Remove(value); Containers.Add(value, this); }
-                if (old != null) UniversalControl.RefreshThemes(old);
+                if (old != null) { UniversalControl.RefreshThemes(old); Skin.RefreshThemes(old); }
                 OnChanged(EventArgs.Empty);
             }
         }
@@ -167,6 +167,7 @@ namespace UniversalUI.WinForms
                 container.ForeColor = GetColor(UniversalColor.Text);
             }
             UniversalControl.RefreshThemes(container);
+            Skin.RefreshThemes(container);
             if (Changed != null) Changed(this, e);
         }
 
@@ -238,6 +239,18 @@ namespace UniversalUI.WinForms
             Native.uui_component_destroy(s, made);
             Undress(s, control.Source.Tokens);
             return new Size(size.X, size.Y);
+        }
+
+        /// <summary>Does something with the surface as it would be on a display.</summary>
+        internal static T With<T>(IDictionary<string, string> tokens, int dpi, Func<uint, T> f)
+        {
+            uint s = Surface;
+            Native.Check(Native.uui_set_int(s, 0, (uint)Prop.Scale, Math.Max(100, dpi * 1000 / 96)));
+            // the controls that descend from no original one have room for the ring of the focus
+            Native.uui_set_int(s, 0, (uint)Prop.Inset, 0);
+            T answer = f(s);
+            Undress(s, tokens);
+            return answer;
         }
 
         internal static void Dress(uint s, string theme, bool dark, Color accent, IDictionary<string, string> tokens)

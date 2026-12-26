@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <Package Version="5">
+    <Name Value="UniversalUILazarus"/>
+    <Type Value="RunAndDesignTime"/>
+    <CompilerOptions>
+      <Version Value="11"/>
+      <SearchPaths>
+        <UnitOutputDirectory Value="lib/$(TargetCPU)-$(TargetOS)"/>
+      </SearchPaths>
+      <Parsing>
+        <SyntaxOptions>
+          <SyntaxMode Value="Delphi"/>
+        </SyntaxOptions>
+      </Parsing>
+    </CompilerOptions>
+    <Description Value="The controls of universal-ui"/>
+    <License Value="MPL-2.0"/>
+    <Files Count="4">
+      <Item1>
+        <Filename Value="UniversalUINumbers.pas"/>
+        <UnitName Value="UniversalUINumbers"/>
+      </Item1>
+      <Item2>
+        <Filename Value="UniversalUISkin.pas"/>
+        <UnitName Value="UniversalUISkin"/>
+      </Item2>
+      <Item3>
+        <Filename Value="UniversalUI.pas"/>
+        <UnitName Value="UniversalUI"/>
+      </Item3>
+      <Item4>
+        <Filename Value="UniversalUIReg.pas"/>
+        <HasRegisterProc Value="True"/>
+        <UnitName Value="UniversalUIReg"/>
+      </Item4>
+    </Files>
+    <RequiredPkgs Count="1">
+      <Item1>
+        <PackageName Value="LCL"/>
+      </Item1>
+    </RequiredPkgs>
+  </Package>
+</CONFIG>

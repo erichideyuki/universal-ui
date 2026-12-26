@@ -9,14 +9,6 @@ using System.Text;
 
 namespace UniversalUI.WinForms
 {
-    /// <summary>Icons drawn by the library. The numbers are those of uui.dll.</summary>
-    public enum UniversalIcon
-    {
-        None, Menu, Edit, Inbox, Article, Chat, Video, Gear, Search, Star, Trash, Chevron, Check, Grid, More, Close, Min, Max, Reply, ReplyAll, Forward, Print, Folder, Mute, Open, Save, Exit,
-        Undo, Redo, Cut, Copy, Paste, Info, Keyboard, Back, Pie, Layers, Play, Bell, Disk, Dir, Clock, App, Shield, Brush, Code, Theme, Scale, Win, Button, Font, Palette, File, Rows, Right, Up,
-        Diag, Plus, Left, UpDown, SideBar, Calendar, Warning,
-    }
-
     /// <summary>A row of a list, a node of a tree, an entry of a menu, a tab, a button of a tool bar.</summary>
     [DefaultProperty("Text"), DesignTimeVisible(false)]
     public class UniversalItem

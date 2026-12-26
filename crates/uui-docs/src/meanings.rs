@@ -10,12 +10,9 @@ const ABOUT: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/meanings.rs")
 /// The roles of Material that no component draws. They are in the theme for the
 /// app to paint its own content with; a test finds them again.
 pub const UNDRAWN: &[&str] = &[
-    "md.sys.color.tertiary",
-    "md.sys.color.on-tertiary",
-    "md.sys.color.tertiary-container",
-    "md.sys.color.on-tertiary-container",
     "md.sys.color.error-container",
     "md.sys.color.on-error-container",
+    "md.sys.color.surface-variant",
     "md.sys.color.surface-dim",
     "md.sys.color.surface-bright",
     "md.sys.color.background",

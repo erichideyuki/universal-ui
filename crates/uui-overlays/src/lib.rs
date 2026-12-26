@@ -14,13 +14,17 @@ extern crate alloc;
 
 mod corners;
 mod dialog;
+mod fab_menu;
 mod menu;
 mod popup_list;
 mod snackbar;
+mod split;
 mod surface;
 
 pub use dialog::{ButtonRole, Dialog, DialogButton, DialogNodes, DialogShape};
+pub use fab_menu::FabMenu;
 pub use menu::{MenuButton, MenuEntry, MenuPopup};
 pub use popup_list::PopupList;
 pub use snackbar::Snackbar;
+pub use split::SplitButton;
 pub use surface::{Drawer, Popover};

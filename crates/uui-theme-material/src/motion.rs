@@ -9,7 +9,7 @@
 //! A spring is *spatial* for what changes place, size or shape, and may go a little past the end, or of *effects* for colours and opacities, and
 //! never does. The springs are tokens: a variant of the theme that gives them other values moves in its own way with the same tables.
 
-use uui_theme::{Animation, ButtonKind, CardKind, Change, Common, Distance, Grow, Mark, Move, ONE, Part, Passage, ScrollPart, State};
+use uui_theme::{Animation, CardKind, Change, Common, Distance, Grow, Joint, Mark, Move, ONE, Part, Passage, ScrollPart, State};
 
 use crate::Material;
 use crate::tokens::T;
@@ -101,7 +101,7 @@ impl Material {
             },
             Animation::Label => self.fast_spatial(),
             Animation::Progress => match c.part {
-                Part::Common(Common::ProgressWave { .. } | Common::ProgressRingWave { .. }) => Material::expressive_wave(c.on),
+                Part::Common(Common::ProgressWave { .. } | Common::ProgressRingWave { .. }) => Material::wave_move(c.on),
                 Part::Common(Common::ProgressRing { .. }) => Move::bezier(self.time_of(T::Long2), [0, 0, 200, 1000]),
                 _ => Move::bezier(self.time_of(T::Medium1), EVEN),
             },
@@ -117,7 +117,7 @@ impl Material {
 
     /// The bits of the state that change more than colours.
     fn reshapes(&self, c: Change) -> Option<Move> {
-        if self.expressive && let Some(how) = self.expressive_shape(c) {
+        if let Some(how) = self.item_shape(c) {
             return Some(how);
         }
         // the focus ring grows, and is gone at once
@@ -129,11 +129,15 @@ impl Material {
             (Part::RadioButton, State::CHECKED) => Some(self.fast_spatial()),
             (Part::Common(Common::Switch { .. }), State::PUSHED) => Some(self.fast_spatial()),
             (Part::Common(Common::SliderThumb), State::PUSHED | State::FOCUSED) => Some(self.fast_spatial()),
-            (Part::PushButton | Part::Common(Common::Button(_)), _) if chosen => Some(self.fast_spatial()),
+            (Part::Common(Common::JoinedButton { joint: Joint::Group, .. }), State::PUSHED) => Some(self.fast_spatial()),
+            (Part::Common(Common::JoinedButton { joint: Joint::Split, .. }), State::PUSHED | State::HOT | State::OPEN) => Some(self.fast_spatial()),
+            // the corners of any other stay as they are
+            (Part::Common(Common::FormedButton(_, form) | Common::FormedIconButton(_, form)), State::PUSHED) if form.toggle => Some(self.fast_spatial()),
+            (Part::PushButton | Part::Common(Common::Button(_) | Common::FormedButton(..) | Common::JoinedButton { .. }), _) if chosen => Some(self.fast_spatial()),
             // it would bounce too much for its size
-            (Part::Common(Common::IconButton(_)), _) if chosen => Some(self.default_effects()),
+            (Part::Common(Common::IconButton(_) | Common::FormedIconButton(..)), _) if chosen => Some(self.default_effects()),
             (Part::Common(Common::RailItem | Common::NavigationItem), State::SELECTED) => Some(self.fast_spatial()),
-            (Part::Common(Common::Fab | Common::Card(CardKind::Elevated) | Common::Button(ButtonKind::Elevated)), State::HOT) => {
+            (Part::Common(Common::Fab | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::Card(CardKind::Elevated) | Common::Button(_) | Common::FormedButton(..) | Common::JoinedButton { .. }), State::HOT) => {
                 Some(Move::bezier(RISE, if c.on { LEGACY } else { EVEN }))
             }
             (_, State::FOCUSED) => ring(),
@@ -159,8 +163,8 @@ impl Material {
             }
             // menus, lists, snackbars, tooltips: published as a scale from 80 %, which is a container that grows here
             _ => {
-                // what goes does not bounce: the spring of Expressive would still be on its way long after the fade
-                let how = if on || !self.expressive { self.fast_spatial() } else { self.fast_effects() };
+                // what goes does not bounce: the spring would still be on its way long after the fade
+                let how = if on { self.fast_spatial() } else { self.fast_effects() };
                 Passage { fade: Some(self.fast_effects()), grow: Some(Grow { how, from: 800, container: true }), ..Passage::NONE }
             }
         }

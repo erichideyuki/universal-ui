@@ -44,7 +44,7 @@ pub struct Item<'a> {
 }
 
 impl Item<'_> {
-    fn has(&self, flag: u32) -> bool {
+    pub fn has(&self, flag: u32) -> bool {
         self.flags & flag != 0
     }
 }

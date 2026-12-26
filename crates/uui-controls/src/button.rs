@@ -6,7 +6,7 @@
 use alloc::string::String;
 
 use uui_core::{
-    Access, AccessAction, Action, Align, Arrange, ButtonKind, Checked, Common, Env, Event, EventCx, Extent, Flex, IconButtonKind, Measure, Paint, Part, Popup,
+    Access, AccessAction, Action, Align, Arrange, ButtonForm, ButtonKind, ButtonSize, Checked, FabKind, FabSize, Common, Env, Event, EventCx, Extent, Flex, IconButtonKind, IconButtonWidth, Measure, Paint, Part, Popup,
     Rect, Role, Size, State, TextRole, Widget, mid,
 };
 
@@ -14,38 +14,37 @@ use crate::items::press;
 use crate::{Icon, draw_icon};
 
 /// Paints an icon of a size in the middle of a part.
-fn paint_icon(cx: &mut Paint<'_>, common: Common, state: State, (icon, size): (Icon, Size)) {
+fn paint_icon(cx: &mut Paint<'_>, common: Common, state: State, (icon, side, filled): (Icon, i32, bool)) {
     let part = Part::Common(common);
     let r = cx.env.content(part, cx.rect, state.without(State::PUSHED));
     let (dx, dy) = cx.env.label_shift(part, cx.rect, state);
-    let (side, color) = (cx.size(size), cx.label(common, state));
-    draw_icon(cx.target, icon, [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy], side, color, false);
+    let color = cx.label(common, state);
+    draw_icon(cx.target, icon, [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy], side, color, filled);
 }
 
 /// Paints icon and label centred as one group on a part; `icon` comes with its
 /// side, and `gap` goes between the two.
-fn paint_content(cx: &mut Paint<'_>, common: Common, state: State, icon: Option<(Icon, i32)>, gap: Size, text: &str) {
+fn paint_content(cx: &mut Paint<'_>, common: Common, state: State, icon: Option<(Icon, i32, bool)>, (gap, role): (i32, TextRole), text: &str) {
     let part = Part::Common(common);
     let r = cx.env.content(part, cx.rect, state.without(State::PUSHED));
-    let side = icon.map_or(0, |(_, side)| side);
-    let gap = if icon.is_some() && !text.is_empty() { cx.size(gap) } else { 0 };
-    let width = cx.env.width(TextRole::Button, text);
+    let side = icon.map_or(0, |i| i.1);
+    let gap = if icon.is_some() && !text.is_empty() { gap } else { 0 };
+    let width = cx.env.width(role, text);
     let x = mid(r[0], r[2], side + gap + width).max(r[0]);
-    if let Some((icon, _)) = icon {
+    if let Some((icon, _, filled)) = icon {
         let (dx, dy) = cx.env.label_shift(part, cx.rect, state);
         let color = cx.label(common, state);
-        draw_icon(cx.target, icon, [x + dx, r[1] + dy, x + side + dx, r[3] + dy], side, color, false);
+        draw_icon(cx.target, icon, [x + dx, r[1] + dy, x + side + dx, r[3] + dy], side, color, filled);
     }
     let at = [x + side + gap, r[1], (x + side + gap + width).min(r[2]), r[3]];
-    cx.label_text(TextRole::Button, common, state, text, at, Align::Start);
+    cx.label_text(role, common, state, text, at, Align::Start);
 }
 
 /// Width of a padded button content, with an icon of this size; `space` is
 /// the padding of each side and the gap.
-fn content_width(env: &mut Env, icon: Option<Size>, space: (Size, Size), text: &str) -> i32 {
-    let side = icon.map_or(0, |i| env.size(i));
-    let gap = if icon.is_some() && !text.is_empty() { env.size(space.1) } else { 0 };
-    side + gap + env.width(TextRole::Button, text) + 2 * env.size(space.0)
+fn content_width(env: &mut Env, icon: Option<i32>, (pad, gap, role): (i32, i32, TextRole), text: &str) -> i32 {
+    let gap = if icon.is_some() && !text.is_empty() { gap } else { 0 };
+    icon.unwrap_or(0) + gap + env.width(role, text) + 2 * pad
 }
 
 /// What a button opens. The app opens it, and tells the button.
@@ -79,6 +78,8 @@ pub struct Button {
     text: String,
     kind: ButtonKind,
     icon: Option<Icon>,
+    form: ButtonForm,
+    on: bool,
     default: bool,
     command: Option<u32>,
     opens: Option<Opens>,
@@ -87,13 +88,47 @@ pub struct Button {
 impl Button {
     /// An outlined button.
     pub fn new(text: &str) -> Button {
-        Button { text: text.into(), kind: ButtonKind::default(), icon: None, default: false, command: None, opens: None }
+        Button { text: text.into(), kind: ButtonKind::default(), icon: None, form: ButtonForm::default(), on: false, default: false, command: None, opens: None }
     }
 
     /// The emphasis.
     pub fn kind(mut self, kind: ButtonKind) -> Button {
         self.kind = kind;
         self
+    }
+
+    /// The size, in place of the one the theme takes as its own.
+    pub fn size(mut self, size: ButtonSize) -> Button {
+        self.form.size = Some(size);
+        self
+    }
+
+    /// Square with rounded corners, where the theme has round buttons.
+    pub fn square(mut self) -> Button {
+        self.form.square = true;
+        self
+    }
+
+    /// A toggle button, which starts `on` or off and emits [`Action::Toggle`]; with [`Button::command`], that one after it.
+    pub fn toggle(mut self, on: bool) -> Button {
+        self.form.toggle = true;
+        self.on = on;
+        self
+    }
+
+    /// Whether a toggle button is on.
+    pub fn is_on(&self) -> bool {
+        self.on
+    }
+
+    /// Turns a toggle button on or off; any other stays as it is.
+    pub fn set_on(&mut self, on: bool) {
+        self.on = on && self.form.toggle;
+    }
+
+    /// The part the theme draws: with the form only when there is one.
+    fn part(&self) -> Common {
+        if self.form == ButtonForm::default() { Common::Button(self.kind) } else { Common::FormedButton(self.kind, self.form) }
     }
 
     /// An icon before the label.
@@ -151,22 +186,31 @@ impl Button {
 
 impl Widget for Button {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let width = content_width(cx.env, self.icon.map(|_| Size::ButtonIcon), (Size::ButtonPad, Size::ButtonGap), &self.text).max(cx.size(Size::ButtonMin));
-        (width.min(max.0), cx.env.row(Size::Button, TextRole::Button))
+        let m = cx.env.button(self.form.size);
+        let width = content_width(cx.env, self.icon.map(|_| m.icon), (m.pad, m.gap, m.text), &self.text).max(cx.size(Size::ButtonMin));
+        (width.min(max.0), m.height.max(cx.env.line(m.text)))
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        let common = Common::Button(self.kind);
-        let state = cx.state.when(self.default && !cx.state.has(State::DISABLED), State::DEFAULT);
+        let common = self.part();
+        let state = cx.state.when(self.default && !cx.state.has(State::DISABLED), State::DEFAULT).when(self.on, State::CHECKED);
         cx.common(common, cx.rect, state);
-        let side = cx.size(Size::ButtonIcon);
-        paint_content(cx, common, state, self.icon.map(|i| (i, side)), Size::ButtonGap, &self.text);
+        let m = cx.env.button(self.form.size);
+        paint_content(cx, common, state, self.icon.map(|i| (i, m.icon, self.on)), (m.gap, m.text), &self.text);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let Some(activate) = Opens::asked(self.opens, event).or_else(|| press(event)) else { return false };
         if activate {
-            cx.emit(self.command.map_or(Action::Click, Action::Command));
+            if self.form.toggle {
+                self.on = !self.on;
+                cx.emit(Action::Toggle(self.on));
+            }
+            match self.command {
+                Some(command) => cx.emit(Action::Command(command)),
+                None if !self.form.toggle => cx.emit(Action::Click),
+                None => {}
+            }
         }
         true
     }
@@ -176,7 +220,7 @@ impl Widget for Button {
     }
 
     fn access(&self) -> Access {
-        Opens::tell(self.opens, Access::new(Role::Button, &self.text))
+        Opens::tell(self.opens, Access { checked: self.form.toggle.then(|| Checked::from(self.on)), ..Access::new(Role::Button, &self.text) })
     }
 }
 
@@ -186,6 +230,8 @@ pub struct IconButton {
     icon: Icon,
     name: String,
     kind: IconButtonKind,
+    form: ButtonForm,
+    width: IconButtonWidth,
     on: Option<bool>,
     command: Option<u32>,
     opens: Option<Opens>,
@@ -194,7 +240,7 @@ pub struct IconButton {
 impl IconButton {
     /// A standard icon button.
     pub fn new(icon: Icon, name: &str) -> IconButton {
-        IconButton { icon, name: name.into(), kind: IconButtonKind::default(), on: None, command: None, opens: None }
+        IconButton { icon, name: name.into(), kind: IconButtonKind::default(), form: ButtonForm::default(), width: IconButtonWidth::default(), on: None, command: None, opens: None }
     }
 
     /// The emphasis.
@@ -203,8 +249,32 @@ impl IconButton {
         self
     }
 
+    /// The size, in place of the one the theme takes as its own.
+    pub fn size(mut self, size: ButtonSize) -> IconButton {
+        self.form.size = Some(size);
+        self
+    }
+
+    /// Square with rounded corners, where the theme has round buttons.
+    pub fn square(mut self) -> IconButton {
+        self.form.square = true;
+        self
+    }
+
+    /// Narrower or wider than the usual one.
+    pub fn width(mut self, width: IconButtonWidth) -> IconButton {
+        self.width = width;
+        self
+    }
+
+    /// The part the theme draws: with the form only when there is one.
+    fn part(&self) -> Common {
+        if self.form == ButtonForm::default() { Common::IconButton(self.kind) } else { Common::FormedIconButton(self.kind, self.form) }
+    }
+
     /// A toggle button, which starts `on` or off and emits [`Action::Toggle`].
     pub fn toggle(mut self, on: bool) -> IconButton {
+        self.form.toggle = true;
         self.on = Some(on);
         self
     }
@@ -237,6 +307,7 @@ impl IconButton {
 
     /// Turns a toggle button on or off.
     pub fn set_on(&mut self, on: bool) {
+        self.form.toggle = true;
         self.on = Some(on);
     }
 
@@ -253,14 +324,16 @@ impl IconButton {
 
 impl Widget for IconButton {
     fn measure(&self, cx: &mut Measure<'_>, _: Extent) -> Extent {
-        (cx.size(Size::IconButtonWidth), cx.size(Size::IconButton))
+        let m = cx.env.icon_button(self.form.size, self.width);
+        (m.width, m.height)
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        let common = Common::IconButton(self.kind);
+        let common = self.part();
         let state = cx.state.when(self.is_on(), State::CHECKED);
         cx.common(common, cx.rect, state);
-        paint_icon(cx, common, state, (self.icon, Size::IconButtonIcon));
+        let m = cx.env.icon_button(self.form.size, self.width);
+        paint_icon(cx, common, state, (self.icon, m.icon, self.is_on()));
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
@@ -298,12 +371,31 @@ pub struct Fab {
     icon: Icon,
     name: String,
     extended: bool,
+    kind: FabKind,
+    size: FabSize,
 }
 
 impl Fab {
     /// A plain one; `name` is its tooltip, and its label when extended.
     pub fn new(icon: Icon, name: &str) -> Fab {
-        Fab { icon, name: name.into(), extended: false }
+        Fab { icon, name: name.into(), extended: false, kind: FabKind::default(), size: FabSize::default() }
+    }
+
+    /// The colours.
+    pub fn kind(mut self, kind: FabKind) -> Fab {
+        self.kind = kind;
+        self
+    }
+
+    /// The size.
+    pub fn size(mut self, size: FabSize) -> Fab {
+        self.size = size;
+        self
+    }
+
+    /// The part the theme draws: with colours and size only when they are not the usual ones.
+    fn part(&self) -> Common {
+        if (self.kind, self.size) == Default::default() { Common::Fab } else { Common::FormedFab(self.kind, self.size) }
     }
 
     /// Shows the name beside the icon.
@@ -325,18 +417,18 @@ impl Fab {
 
 impl Widget for Fab {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let side = cx.size(Size::Fab);
-        let width = if self.extended { content_width(cx.env, Some(Size::Icon), (Size::FabPad, Size::FabGap), &self.name).max(side) } else { side };
-        (width.min(max.0), side)
+        let m = cx.env.fab(self.size);
+        let width = if self.extended { content_width(cx.env, Some(m.icon), (m.pad, m.gap, m.text), &self.name).max(m.side) } else { m.side };
+        (width.min(max.0), m.side)
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        cx.common(Common::Fab, cx.rect, cx.state);
+        let (common, m) = (self.part(), cx.env.fab(self.size));
+        cx.common(common, cx.rect, cx.state);
         if self.extended {
-            let side = cx.size(Size::Icon);
-            paint_content(cx, Common::Fab, cx.state, Some((self.icon, side)), Size::FabGap, &self.name);
+            paint_content(cx, common, cx.state, Some((self.icon, m.icon, false)), (m.gap, m.text), &self.name);
         } else {
-            paint_icon(cx, Common::Fab, cx.state, (self.icon, Size::Icon));
+            paint_icon(cx, common, cx.state, (self.icon, m.icon, false));
         }
     }
 

@@ -11,7 +11,7 @@ use core::cell::Cell;
 use uui_controls::{Icon, draw_icon};
 use uui_core::{Button as Pointer, shape::contains, *};
 
-use crate::edit::{Edited, Editor, Place};
+use crate::edit::{Case, Edited, Editor, Place};
 use crate::field::{Blink, Boxes, Frame, Line};
 
 /// Character shown for each one of a password.
@@ -184,6 +184,47 @@ impl TextField {
     pub fn set_text(&mut self, text: &str) {
         self.editor.set(text);
         self.scroll = None;
+    }
+
+    /// Puts `text` in place of the selection, as if it were pasted. True when the text changed.
+    pub fn replace_selection(&mut self, text: &str) -> bool {
+        self.editor.insert(text)
+    }
+
+    /// The last change can be taken back (or done again, when it was taken back).
+    pub fn can_undo(&self) -> bool {
+        self.editor.can_undo()
+    }
+
+    /// Takes back the last change; the next one does it again. True when there was one.
+    pub fn undo(&mut self) -> bool {
+        self.editor.undo()
+    }
+
+    /// There is nothing to undo from here on.
+    pub fn forget_undo(&mut self) {
+        self.editor.forget();
+    }
+
+    /// Whether the text can be read and not changed.
+    pub fn set_read_only(&mut self, on: bool) {
+        self.read_only = on;
+    }
+
+    /// Whether bullets take the place of the letters.
+    pub fn set_password(&mut self, on: bool) {
+        self.password = on;
+        self.scroll = None;
+    }
+
+    /// Most characters the user can write; `None` is any number. What is there stays.
+    pub fn set_max_length(&mut self, chars: Option<usize>) {
+        self.editor.max = chars;
+    }
+
+    /// What is written from here on becomes capital or small letters.
+    pub fn set_case(&mut self, case: Option<Case>) {
+        self.editor.case = case;
     }
 
     /// Byte range of the selection; empty at the caret.

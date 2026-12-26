@@ -9,9 +9,6 @@ using System.Windows.Forms;
 
 namespace UniversalUI.WinForms
 {
-    /// <summary>Look of the box of a field.</summary>
-    public enum UniversalFieldStyle { Outlined, Filled }
-
     /// <summary>What the fields share: a label, a line below and an error.</summary>
     public abstract class UniversalField : UniversalControl
     {
@@ -54,29 +51,6 @@ namespace UniversalUI.WinForms
 
         public void Clear() { Text = ""; }
         internal override void On(Happened what, int value) { if (what == Happened.Edit) OnTextChanged(EventArgs.Empty); }
-    }
-
-    [ToolboxBitmap(typeof(TextBox)), Description("Text field of one line.")]
-    public class UniversalTextBox : UniversalTextBase
-    {
-        public UniversalTextBox() : base(Kind.TextField) { }
-        [DefaultValue(UniversalFieldStyle.Outlined), Category("Appearance")]
-        public UniversalFieldStyle FieldStyle { get { return (UniversalFieldStyle)GetInt(Prop.Variant, 0); } set { Set(Prop.Variant, (int)value); } }
-        [DefaultValue(UniversalIcon.None), Category("Appearance")]
-        public UniversalIcon Icon { get { return (UniversalIcon)GetInt(Prop.Icon, 0); } set { Set(Prop.Icon, (int)value); } }
-        [DefaultValue(false), Category("Behavior")] public bool ReadOnly { get { return GetBool(Prop.ReadOnly); } set { Set(Prop.ReadOnly, value); } }
-        [DefaultValue(false), Category("Behavior"), Description("Shows a bullet for each character.")]
-        public bool UseSystemPasswordChar { get { return GetBool(Prop.Password); } set { Set(Prop.Password, value); } }
-        [DefaultValue(0), Category("Behavior"), Description("Most characters it takes; 0 is any number.")]
-        public int MaxLength { get { return GetInt(Prop.MaxLength, 0); } set { Set(Prop.MaxLength, value); } }
-
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public int SelectionStart { get { return Range(0); } set { Select(value, SelectionLength); } }
-        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public int SelectionLength { get { return Range(1) - Range(0); } set { Select(SelectionStart, value); } }
-        int Range(int end) { int[] r = UniversalItemCollection.Numbers(GetText(Prop.Selection)); return r.Length == 2 ? r[end] : 0; }
-        public void Select(int start, int length) { Set(Prop.Selection, UniversalItemCollection.Join(new[] { start, start + length })); }
-        public void SelectAll() { Select(0, Text.Length); }
     }
 
     [ToolboxBitmap(typeof(TextBox)), DefaultEvent("TextChanged"), Description("Search field.")]

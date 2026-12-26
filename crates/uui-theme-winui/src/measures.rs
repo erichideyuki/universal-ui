@@ -166,7 +166,7 @@ pub const fn faces(size: i32) -> &'static [&'static str] {
 /// which style a role takes is `[ours]`.
 pub const fn font(role: TextRole) -> (i32, u16, i32) {
     match role {
-        TextRole::Body | TextRole::Button | TextRole::Menu => (14, 400, 20), // Body
+        TextRole::Body | TextRole::Button | TextRole::ButtonMedium | TextRole::FabMedium | TextRole::ButtonLarge | TextRole::ButtonXLarge | TextRole::Menu => (14, 400, 20), // Body
         TextRole::Segment => (14, 400, 20),                                  // [SelectorBar: ControlContentThemeFontSize]
         TextRole::Tab => (12, 400, 16),                                      // [TabView: TabViewItemHeaderFontSize]
         TextRole::Strong => (14, 600, 20),                                   // Body Strong

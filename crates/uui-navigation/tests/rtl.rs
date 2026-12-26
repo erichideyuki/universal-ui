@@ -73,7 +73,7 @@ fn every_part_in_every_state() {
                     let other = shot(room, high, BACK, |t| _ = style.draw(&mut Mirror { target: t, sum: room }, part, r, state, style.default_colors()));
                     let turned = one.turned();
                     let what = format!("{name} {part:?} {state:?} {scale:?}");
-                    let tick = part == Part::MenuCheck || part == Part::CheckBox && state.has(State::CHECKED);
+                    let tick = matches!(part, Part::MenuCheck | Part::Common(Common::BaselineMenu(MenuPart::Check))) || part == Part::CheckBox && state.has(State::CHECKED);
                     if tick || help {
                         // the mark alone: around it is a border, which may be a bevel
                         let d = scale.px(2);

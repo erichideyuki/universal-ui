@@ -2,9 +2,9 @@
 
 //! Behaviour of the controls, through the tree.
 
-use uui_controls::{Avatar, Badge, Button, CheckBox, Divider, Fab, Icon, IconButton, Label, Progress, RadioGroup, Slider, Switch, ToolGroup};
+use uui_controls::{Avatar, Badge, Button, ButtonGroup, CheckBox, Divider, Fab, GroupButton, Icon, IconButton, Label, Progress, RadioGroup, Slider, Switch, ToolGroup};
 use uui_core::{
-    Action, ButtonKind, Button as Pointer, Checked, ColorRole, Flex, IconButtonKind, Key, Mods, NodeId, Role, Ui, UiEvent, Widget,
+    Action, ButtonKind, ButtonSize, Button as Pointer, Checked, ColorRole, Flex, IconButtonKind, IconButtonWidth, Key, Mods, NodeId, Role, Ui, UiEvent, Widget,
 };
 use uui_testkit::{Plain, assert_partial_repaint, check, click, press, shot, shot_ui};
 
@@ -92,6 +92,43 @@ fn toggle_icon_button_reports_its_state() {
     let (mut ui, id) = one(IconButton::new(Icon::Star, "Star"));
     click(&mut ui, id);
     assert_eq!(events(&mut ui), [Action::Click]);
+}
+
+#[test]
+fn toggle_button_reports_its_state() {
+    let (mut ui, id) = one(Button::new("Follow").icon(Icon::Star).toggle(false));
+    assert!(!ui.get::<Button>(id).unwrap().is_on());
+    click(&mut ui, id);
+    ui.focus_on(Some(id));
+    press(&mut ui, Key::Space);
+    assert_eq!(events(&mut ui), [Action::Toggle(true), Action::Toggle(false)]);
+    let mut plain = Button::new("Save");
+    plain.set_on(true);
+    assert!(!plain.is_on(), "a plain button has no state");
+    assert_eq!((plain.access().checked, Button::new("Follow").toggle(true).access().checked), (None, Some(Checked::On)));
+    let (mut ui, id) = one(Button::new("Follow").toggle(false).command(7));
+    click(&mut ui, id);
+    assert_eq!(events(&mut ui), [Action::Toggle(true), Action::Command(7)]);
+}
+
+/// A theme without sizes grows its own button, in the proportions of Material's.
+#[test]
+fn a_theme_without_sizes_has_them_all() {
+    let sizes = ButtonSize::ALL.map(|size| {
+        let (ui, id) = one(Button::new("Save").size(size));
+        let r = ui.rect(id);
+        (r[2] - r[0], r[3] - r[1])
+    });
+    assert!(sizes.is_sorted_by(|a, b| a.0 <= b.0 && a.1 < b.1), "{sizes:?}");
+    let own = |w: IconButton| {
+        let (ui, id) = one(w);
+        let r = ui.rect(id);
+        (r[2] - r[0], r[3] - r[1])
+    };
+    let icon = || IconButton::new(Icon::Star, "Star");
+    assert_eq!(own(icon()), own(icon().size(ButtonSize::Small)));
+    let widths = [IconButtonWidth::Narrow, IconButtonWidth::Default, IconButtonWidth::Wide].map(|w| own(icon().width(w)));
+    assert!(widths[0].0 < widths[1].0 && widths[1].0 < widths[2].0 && widths.iter().all(|w| w.1 == widths[0].1), "{widths:?}");
 }
 
 #[test]
@@ -378,4 +415,37 @@ fn a_control_disabled_while_pressed_does_not_act() {
             assert_eq!(events(&mut ui), [], "control {i}");
         }
     }
+}
+
+fn group(items: Vec<GroupButton>) -> (Ui, NodeId, Vec<uui_core::Rect>) {
+    let (mut ui, id) = one(ButtonGroup::new("Group", items));
+    let rects = ui.get::<ButtonGroup>(id).unwrap().clone();
+    let r = ui.rect(id);
+    let rects = rects.access_items(&mut ui.env, r).iter().map(|i| i.rect).collect();
+    (ui, id, rects)
+}
+
+#[test]
+fn a_group_tells_which_button_was_pressed() {
+    let items = || vec![GroupButton::new("One").toggle(true), GroupButton::new("Two").toggle(false), GroupButton::new("Three").enabled(false), GroupButton::only_icon(Icon::Star, "Four")];
+    let (mut ui, id, at) = group(items());
+    assert!(at.windows(2).all(|w| w[0][2] < w[1][0]), "{at:?}");
+    for r in &at {
+        tap(&mut ui, r[0] + 5, r[1] + 5);
+    }
+    let on = |ui: &Ui| [0, 1, 2, 3].map(|i| ui.get::<ButtonGroup>(id).unwrap().is_on(i));
+    assert_eq!((events(&mut ui), on(&ui)), (vec![Action::Select(0), Action::Select(1), Action::Select(3)], [false, true, false, false]));
+    // the arrows skip the one that is off, and go round
+    ui.focus_on(Some(id));
+    for key in [Key::Home, Key::Right, Key::Right, Key::Enter, Key::Right, Key::Space] {
+        assert!(press(&mut ui, key), "{key:?}");
+    }
+    assert_eq!((events(&mut ui), on(&ui)), (vec![Action::Select(3), Action::Select(0)], [true, true, false, false]));
+    // one at a time
+    let (mut ui, id) = one(ButtonGroup::new("Group", items()).single());
+    ui.focus_on(Some(id));
+    for key in [Key::Right, Key::Enter] {
+        press(&mut ui, key);
+    }
+    assert_eq!([0, 1].map(|i| ui.get::<ButtonGroup>(id).unwrap().is_on(i)), [false, true]);
 }

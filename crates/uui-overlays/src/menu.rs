@@ -16,7 +16,7 @@ use uui_controls::{Icon, draw_icon};
 use uui_core::shape::{centred, intersect, is_empty};
 use uui_core::*;
 
-use crate::corners::{content_pad, in_border, lit, row_at, row_clips, rows_area, seen};
+use crate::corners::{Look, in_border, lit, row_at, row_clips, rows_area, seen};
 
 /// One line of a menu, as data: the app declares commands and the menu
 /// presents them.
@@ -93,6 +93,7 @@ pub struct MenuPopup {
     bar: ScrollBar,
     in_bar: bool,
     child: bool,
+    baseline: bool,
     name: String,
 }
 
@@ -102,13 +103,23 @@ const MIN_WIDTH: i32 = 120;
 impl MenuPopup {
     /// A menu with no entry marked.
     pub fn new(entries: Vec<MenuEntry>) -> MenuPopup {
-        MenuPopup { entries, active: None, track: Track::default(), typed: Typed::default(), open_sub: None, bar: ScrollBar::default(), in_bar: false, child: false, name: String::new() }
+        MenuPopup { entries, active: None, track: Track::default(), typed: Typed::default(), open_sub: None, bar: ScrollBar::default(), in_bar: false, child: false, baseline: false, name: String::new() }
     }
 
     /// Accessible name.
     pub fn named(mut self, name: &str) -> MenuPopup {
         self.name = name.into();
         self
+    }
+
+    /// In the baseline look, where the theme has one ([`Style::baseline_menu`]); so are its submenus.
+    pub fn baseline(mut self, on: bool) -> MenuPopup {
+        self.baseline = on;
+        self
+    }
+
+    fn look(&self, env: &Env) -> Look {
+        Look::of(env, self.baseline)
     }
 
     /// Opened by a menu bar: Left and Right ask for the neighbour menu.
@@ -158,24 +169,24 @@ impl MenuPopup {
         step(self.entries.len(), from, down, |i| !self.entries[i].separator)
     }
 
-    fn height_of(env: &Env, e: &MenuEntry) -> i32 {
-        if e.separator { env.size(Size::MenuSeparator) } else { env.row(Size::MenuItem, TextRole::Menu) }
+    fn height_of(&self, env: &Env, e: &MenuEntry) -> i32 {
+        if e.separator { env.size(Size::MenuSeparator) } else { self.look(env).item }
     }
 
     fn content(&self, env: &Env) -> i32 {
-        self.entries.iter().map(|e| Self::height_of(env, e)).sum::<i32>() + 2 * env.size(Size::MenuPad)
+        self.entries.iter().map(|e| self.height_of(env, e)).sum::<i32>() + 2 * self.look(env).pad
     }
 
     /// Rectangle of each entry in a popup at `r`: its highlight, which goes on
     /// under the scroll bar.
     fn rows(&self, env: &Env, r: Rect) -> Vec<Rect> {
-        let (pad, side) = (env.size(Size::MenuPad), env.size(Size::MenuPadX));
+        let Look { pad, side, .. } = self.look(env);
         let content = self.content(env);
         let mut y = r[1] + pad - self.bar.offset(r, content);
         self.entries
             .iter()
             .map(|e| {
-                let h = Self::height_of(env, e);
+                let h = self.height_of(env, e);
                 y += h;
                 [r[0] + side, y - h, r[2] - side, y]
             })
@@ -193,19 +204,19 @@ impl MenuPopup {
 
     /// Scrolls to an entry.
     fn reveal(&mut self, cx: &mut EventCx<'_>, i: usize) {
-        let pad = cx.size(Size::MenuPad);
-        let top: i32 = self.entries[..i].iter().map(|e| Self::height_of(cx.env, e)).sum::<i32>() + pad;
+        let pad = self.look(cx.env).pad;
+        let top: i32 = self.entries[..i].iter().map(|e| self.height_of(cx.env, e)).sum::<i32>() + pad;
         let content = self.content(cx.env);
         let before = self.bar;
-        if self.bar.show(cx.rect, content, top - pad, top + Self::height_of(cx.env, &self.entries[i]) + pad) {
+        if self.bar.show(cx.rect, content, top - pad, top + self.height_of(cx.env, &self.entries[i]) + pad) {
             self.scrolled(cx, &before, content);
         }
     }
 
     /// The bar scrolled the entries from where `before` is.
     fn scrolled(&self, cx: &mut EventCx<'_>, before: &ScrollBar, content: i32) {
-        let (r, bar) = (cx.rect, self.bar.thickness(cx.env, cx.rect, content));
-        let rows = rows_area(&row_clips(cx.env, Part::MenuPopup, r, bar > 0), r, bar);
+        let (r, bar, look) = (cx.rect, self.bar.thickness(cx.env, cx.rect, content), self.look(cx.env));
+        let rows = rows_area(&row_clips(cx.env, &look, look.part(MenuPart::Popup), r, bar > 0), r, bar);
         self.bar.jumped(cx, before.offset(r, content), r, content, rows);
     }
 
@@ -240,7 +251,8 @@ impl MenuPopup {
 
     /// Paints these entries again.
     fn redraw(&self, cx: &mut EventCx<'_>, which: impl IntoIterator<Item = Option<usize>>) {
-        let (rows, inner) = (self.rows(cx.env, cx.rect), in_border(cx.env, Part::MenuPopup, cx.rect));
+        let look = self.look(cx.env);
+        let (rows, inner) = (self.rows(cx.env, cx.rect), in_border(cx.env, &look, look.part(MenuPart::Popup), cx.rect));
         which.into_iter().flatten().for_each(|i| cx.redraw_in(intersect(rows[i], inner)));
     }
 
@@ -252,11 +264,12 @@ impl MenuPopup {
         let mut sub = MenuPopup::new(e.submenu.clone()).named(&e.label);
         sub.child = true;
         sub.in_bar = self.in_bar;
+        sub.baseline = self.baseline;
         if keyboard {
             sub = sub.active_first();
         }
         let r = self.rows(cx.env, cx.rect)[i];
-        let pad = cx.size(Size::MenuPad);
+        let pad = self.look(cx.env).pad;
         cx.close_owned();
         cx.open(sub, Layer { anchor: Anchor::Beside([cx.rect[0], r[1] - pad, cx.rect[2], r[3]]), modal: false, light: true, takes_focus: true });
         let before = self.open_sub.replace(i);
@@ -323,26 +336,27 @@ impl MenuPopup {
 
     /// One entry at `q`; what it holds keeps clear of the last `bar` pixels.
     fn paint_entry(&self, cx: &mut Paint<'_>, i: usize, q: Rect, bar: i32, base: State) {
-        let e = &self.entries[i];
+        let (e, look) = (&self.entries[i], self.look(cx.env));
         if e.separator {
-            cx.part(Part::MenuSeparator, [q[0], q[1], q[2] - bar, q[3]], base);
+            cx.part(look.part(MenuPart::Separator), [q[0], q[1], q[2] - bar, q[3]], base);
             return;
         }
         let st = base
             .when(!e.enabled, State::DISABLED)
             .when(self.active == Some(i) || self.open_sub == Some(i), State::SELECTED.with(State::HOT))
             .when(self.open_sub == Some(i), State::OPEN);
-        cx.part(Part::MenuItem, lit(cx.env, q, bar), st);
-        let color = cx.env.label(Part::MenuItem, st);
+        let part = look.part(MenuPart::Item);
+        cx.part(part, lit(&look, q, bar), st);
+        let color = cx.env.label(part, st);
         let (gap, edge, height) = (cx.size(Size::Gap), cx.px(2), q[3] - q[1]);
         // what the row holds, wherever its highlight ends
-        let inset = content_pad(cx.env) - cx.size(Size::MenuPadX);
+        let inset = look.content_pad() - look.side;
         let (left, right) = (q[0] + inset, q[2] - inset - bar);
         let start = left + cx.size(Size::MenuLead);
         let lead = [left, q[1], start, q[3]];
         if e.checked == Some(true) {
             let mark = centred(lead, (start - left).min(height) - 2 * edge, height - 2 * edge);
-            if !cx.try_part(Part::MenuCheck, mark, st.with(State::CHECKED)) {
+            if !cx.try_part(look.part(MenuPart::Check), mark, st.with(State::CHECKED)) {
                 draw_icon(cx.target, Icon::Check, mark, mark[2] - mark[0] - edge, color, false);
             }
         } else if let Some(icon) = e.icon {
@@ -351,14 +365,14 @@ impl MenuPopup {
         }
         let end = right - if e.submenu.is_empty() { gap } else { height };
         let text = [start, q[1], end, q[3]];
-        cx.env.label_text(cx.target, TextRole::Menu, Part::MenuItem, st, &e.label, text, Align::Start);
+        cx.env.label_text(cx.target, TextRole::Menu, part, st, &e.label, text, Align::Start);
         if let Some(s) = &e.shortcut {
             let dim = if st.has(State::SELECTED) || !e.enabled { color } else { cx.color(ColorRole::TextDim) };
             cx.text(TextRole::Menu, s, text, Align::End, dim);
         }
         if !e.submenu.is_empty() {
             let column = [end, q[1], right, q[3]];
-            if !cx.try_part(Part::MenuArrow, shape::inset(column, 2 * edge), st) {
+            if !cx.try_part(look.part(MenuPart::Arrow), shape::inset(column, 2 * edge), st) {
                 draw_icon(cx.target, Icon::Right, column, height - 2 * edge, color, false);
             }
         }
@@ -379,19 +393,19 @@ impl MenuPopup {
 
 impl Widget for MenuPopup {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let (mut label, mut short, mut arrow) = (0, 0, 0);
+        let (mut label, mut short, mut arrow, look) = (0, 0, 0, self.look(cx.env));
         for e in &self.entries {
             label = label.max(cx.env.width(TextRole::Menu, &e.label));
             if let Some(s) = &e.shortcut {
                 short = short.max(cx.env.width(TextRole::Menu, s) + 2 * cx.size(Size::Gap));
             }
             if !e.submenu.is_empty() {
-                arrow = cx.size(Size::MenuItem);
+                arrow = look.item;
             }
         }
-        let w = 2 * content_pad(cx.env) + cx.size(Size::MenuLead) + label + short + arrow + 2 * cx.size(Size::Gap);
+        let w = 2 * look.content_pad() + cx.size(Size::MenuLead) + label + short + arrow + 2 * cx.size(Size::Gap);
         // beside a button with little room it scrolls, and still shows two
-        let least = 2 * (cx.env.row(Size::MenuItem, TextRole::Menu) + cx.size(Size::MenuPad));
+        let least = 2 * (look.item + look.pad);
         let content = self.content(cx.env);
         let height = content.min(max.1.max(least));
         let bar = if content > height { cx.size(Size::ScrollBar) } else { 0 };
@@ -409,11 +423,12 @@ impl Widget for MenuPopup {
     fn paint(&self, cx: &mut Paint<'_>) {
         let r = cx.rect;
         let base = cx.state.only(State::ACTIVE);
-        cx.part(Part::MenuPopup, r, base);
+        let look = self.look(cx.env);
+        cx.part(look.part(MenuPart::Popup), r, base);
         let content = self.content(cx.env);
         let rows = self.rows(cx.env, r);
         let bar = self.bar.thickness(cx.env, r, content);
-        let clips = row_clips(cx.env, Part::MenuPopup, r, bar > 0);
+        let clips = row_clips(cx.env, &look, look.part(MenuPart::Popup), r, bar > 0);
         cx.in_clips(&clips, |cx| cx.in_scroll(|cx| {
             for (i, q) in rows.iter().enumerate() {
                 if seen(cx, *q) {
@@ -438,7 +453,8 @@ impl Widget for MenuPopup {
             }
             return used;
         }
-        let (rows, inner) = (self.rows(cx.env, cx.rect), in_border(cx.env, Part::MenuPopup, cx.rect));
+        let look = self.look(cx.env);
+        let (rows, inner) = (self.rows(cx.env, cx.rect), in_border(cx.env, &look, look.part(MenuPart::Popup), cx.rect));
         let ([x0, y0, x1, y1], entries) = (cx.rect, &self.entries);
         let view = [x0, y0, x1 - self.bar.thickness(cx.env, cx.rect, content), y1];
         let at = |x, y| row_at(view, &rows, x, y).filter(|i| !entries[*i].separator);
@@ -545,12 +561,13 @@ pub struct MenuButton {
     kind: ButtonKind,
     entries: Vec<MenuEntry>,
     open: bool,
+    baseline: bool,
 }
 
 impl MenuButton {
     /// A button with a label and a drop mark.
     pub fn new(label: &str, entries: Vec<MenuEntry>) -> MenuButton {
-        MenuButton { label: label.into(), icon: None, overflow: false, kind: ButtonKind::Outlined, entries, open: false }
+        MenuButton { label: label.into(), icon: None, overflow: false, kind: ButtonKind::Outlined, entries, open: false, baseline: false }
     }
 
     /// An icon-only "more" button; `name` is told to assistive technology and
@@ -562,6 +579,12 @@ impl MenuButton {
     /// Emphasis of a labelled button.
     pub fn kind(mut self, kind: ButtonKind) -> MenuButton {
         self.kind = kind;
+        self
+    }
+
+    /// Its menu in the baseline look: [`MenuPopup::baseline`].
+    pub fn baseline(mut self, on: bool) -> MenuButton {
+        self.baseline = on;
         self
     }
 
@@ -586,7 +609,7 @@ impl MenuButton {
     }
 
     fn show(&mut self, cx: &mut EventCx<'_>, mark: Option<bool>) {
-        let popup = MenuPopup::new(self.entries.clone()).named(&self.label).marked(mark);
+        let popup = MenuPopup::new(self.entries.clone()).named(&self.label).baseline(self.baseline).marked(mark);
         cx.open(popup, MenuPopup::layer_below(cx.rect));
         self.open = true;
         cx.redraw();

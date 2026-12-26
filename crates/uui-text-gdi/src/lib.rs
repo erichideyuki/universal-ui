@@ -91,7 +91,13 @@ struct Font {
     others: BTreeMap<char, u32>,
     /// Letters with their marks, in order.
     marked: Vec<(Box<str>, Glyph)>,
+    /// Bytes of all of them.
+    held: usize,
 }
+
+/// Most bytes of glyphs kept for a font, unless they are fewer than 256: those of a large font are few, and an alphabet of
+/// them stays.
+const MOST: usize = 512 << 10;
 
 /// Places in `Font::near`.
 const NEAR: usize = 0x170 + 0xB0 + 0x90;
@@ -179,12 +185,35 @@ impl Font {
                 max_width: tm[6],
                 cap64: 0,
             };
-            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, western, margin, metrics, glyphs: Vec::new(), quick: [0; 128], steps: [-1; 128], near: Vec::new(), others: BTreeMap::new(), marked: Vec::new() };
+            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, western, margin, metrics, glyphs: Vec::new(), quick: [0; 128], steps: [-1; 128], near: Vec::new(), others: BTreeMap::new(), marked: Vec::new(), held: 0 };
             f.metrics.cap64 = f.rasterize("H").height * 64;
             // Unicode has no character with this number
             f.none = Some(f.rasterize("\u{FFFF}")).filter(|g| !g.bits.is_empty());
             f
         }
+    }
+
+    /// Counts a glyph that is about to be kept. A text in Chinese has thousands of letters: past [`MOST`] all that is kept
+    /// goes, and what is still shown is made again. True when it went.
+    fn make_room(&mut self, g: &Glyph) -> bool {
+        let size = g.bits.len() + size_of::<Glyph>();
+        self.held += size;
+        let full = self.held > MOST && self.glyphs.len() + self.marked.len() >= 256;
+        if full {
+            self.forget();
+            self.held = size;
+        }
+        full
+    }
+
+    fn forget(&mut self) {
+        self.glyphs.clear();
+        self.marked.clear();
+        // the advances of ASCII stay: they do not change
+        self.quick = [0; 128];
+        self.near.clear();
+        self.others.clear();
+        self.held = 0;
     }
 
     fn glyph(&mut self, c: char) -> &Glyph {
@@ -211,6 +240,7 @@ impl Font {
             let mut room = [0; 4];
             let text = &*c.encode_utf8(&mut room);
             let g = self.find(text).unwrap_or_else(|| self.rasterize(text));
+            self.make_room(&g);
             self.glyphs.push(g);
             at = self.glyphs.len() as u32;
             match (near, u16::try_from(at)) {
@@ -246,6 +276,7 @@ impl Font {
         let at = self.marked.binary_search_by(|m| (*m.0).cmp(whole)).unwrap_or_else(|at| {
             // where no face has the marks, the letter is still to be read
             let g = self.find(whole).unwrap_or_else(|| self.glyph(c).clone());
+            let at = if self.make_room(&g) { 0 } else { at };
             self.marked.insert(at, (whole.into(), g));
             at
         });
@@ -635,6 +666,35 @@ mod tests {
             Text::Utf8(&text).each(|r, c, whole| want[r.start] = other.font(plain).unit(c, whole).advance * 64);
             assert_eq!(out, want, "{text:?}");
         }
+    }
+
+    #[test]
+    fn the_letters_kept_have_a_limit() {
+        let spec = FontSpec { face: Text::Utf8("Tahoma"), height64: -40 * 64, weight: 400, italic: false, underline: false, strike: false, fixed_pitch: false, smoothing: Smoothing::Gray };
+        let (mut e, mut other) = (Gdi::default(), Gdi::default());
+        let (id, plain) = (e.open(&spec), other.open(&spec));
+        let mut most = 0;
+        // letters of ASCII and of Hebrew, each kept in a table of its own, come again among the others
+        let all = ('\u{400}'..'\u{500}').chain('\u{1E00}'..'\u{2000}').enumerate();
+        for (i, c) in all {
+            let i = i as u32;
+            let (latin, hebrew) = (char::from_u32(0x41 + i % 26).unwrap(), char::from_u32(0x5D0 + i % 27).unwrap());
+            for text in [c.to_string(), latin.to_string(), hebrew.to_string(), format!("{hebrew}\u{5B8}")] {
+                let (mut out, mut want) = ([0; 4], [0; 4]);
+                e.advances(id, Text::Utf8(&text), &mut out[..text.len()]);
+                if i.is_multiple_of(16) {
+                    // one that never forgot this letter
+                    other.font(plain).forget();
+                    other.advances(plain, Text::Utf8(&text), &mut want[..text.len()]);
+                    assert_eq!(out, want, "{text:?}");
+                }
+            }
+            let f = e.font(id);
+            let held: usize = f.glyphs.iter().chain(f.marked.iter().map(|m| &m.1)).map(|g| g.bits.len() + size_of::<Glyph>()).sum();
+            assert_eq!(held, f.held);
+            most = most.max(held);
+        }
+        assert!(most <= MOST && most > MOST / 2, "{most}");
     }
 
     /// Where each glyph goes.

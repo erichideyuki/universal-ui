@@ -11,6 +11,11 @@ use alloc::vec::Vec;
 use crate::token::listed;
 use crate::{Animation, CaptionButton, Change, ColorRef, Corner, Drawn, Effect, Fade, Label, Moving, Move, Part, Passage, Rect, Rgb, Scale, State, Target, Theme, Token, Tuning, Value, rgb};
 
+/// `n / d` of a measure, rounded.
+const fn part_in(v: i32, n: i32, d: i32) -> i32 {
+    (v * n + d / 2) / d
+}
+
 /// Emphasis of a button. A system theme maps it to its own buttons
 /// (`docs/temas.md` §3.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,6 +45,180 @@ pub enum IconButtonKind {
     Tonal,
     /// With an outline.
     Outlined,
+}
+
+/// Size of a button, by the names Material publishes. A button that was given
+/// none has the one the theme takes as its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonSize {
+    /// Extra small.
+    XSmall,
+    /// Small: the size of the ordinary button of a system theme.
+    Small,
+    /// Medium.
+    Medium,
+    /// Large.
+    Large,
+    /// Extra large.
+    XLarge,
+}
+
+impl ButtonSize {
+    /// Every one, the smallest first.
+    pub const ALL: [ButtonSize; 5] = [ButtonSize::XSmall, ButtonSize::Small, ButtonSize::Medium, ButtonSize::Large, ButtonSize::XLarge];
+}
+
+/// Width of an icon button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IconButtonWidth {
+    /// Narrower than it is high.
+    Narrow,
+    /// The width of the theme, usually square.
+    #[default]
+    Default,
+    /// Wider than it is high.
+    Wide,
+}
+
+/// What a button has besides its emphasis. A theme without it draws the
+/// ordinary button in the same rectangle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ButtonForm {
+    /// The size it was given; the corners and the outline go with it.
+    pub size: Option<ButtonSize>,
+    /// Square with rounded corners, where the theme has round buttons.
+    pub square: bool,
+    /// It stays on or off, so its two states have to be told apart.
+    pub toggle: bool,
+}
+
+/// Measures of a button of some size, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ButtonMeasures {
+    /// Height.
+    pub height: i32,
+    /// Space on each side of the contents.
+    pub pad: i32,
+    /// Side of the icon.
+    pub icon: i32,
+    /// Space between the icon and the label.
+    pub gap: i32,
+    /// Role of the label.
+    pub text: TextRole,
+}
+
+/// Measures of an icon button of some size, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IconButtonMeasures {
+    /// Height.
+    pub height: i32,
+    /// Width.
+    pub width: i32,
+    /// Side of the icon.
+    pub icon: i32,
+}
+
+/// What the buttons that touch are together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Joint {
+    /// Choices, in a connected group.
+    Group,
+    /// A button and the one that opens the menu of more like it; `OPEN` marks
+    /// the second one while the menu is there.
+    Split,
+}
+
+/// Measures of a group of buttons of some size, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GroupMeasures {
+    /// Space between two buttons.
+    pub gap: i32,
+    /// How much wider a button gets under a press, in thousandths; those beside
+    /// it make the room.
+    pub grow: i32,
+}
+
+/// Measures of a split button of some size, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SplitMeasures {
+    /// Space before and after what is in the first button.
+    pub lead: [i32; 2],
+    /// Space between the two.
+    pub gap: i32,
+    /// Space on each side of the mark in the second one.
+    pub pad: i32,
+    /// Side of the mark.
+    pub mark: i32,
+    /// How far the mark is from the middle, towards the first button, while the menu is closed.
+    pub off: i32,
+}
+
+/// Colours of a floating action button, by the names Material publishes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FabKind {
+    /// The quiet version of the main colour.
+    #[default]
+    PrimaryContainer,
+    /// The quiet version of the second one.
+    SecondaryContainer,
+    /// The quiet version of the third one.
+    TertiaryContainer,
+    /// The main colour.
+    Primary,
+    /// The second one.
+    Secondary,
+    /// The third one.
+    Tertiary,
+}
+
+/// Size of a floating action button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FabSize {
+    /// The usual one.
+    #[default]
+    Regular,
+    /// Medium.
+    Medium,
+    /// Large.
+    Large,
+}
+
+/// Measures of a floating action button of some size, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FabMeasures {
+    /// Its height, and its width without a label.
+    pub side: i32,
+    /// Side of the icon.
+    pub icon: i32,
+    /// Space on each side of the contents of one with a label.
+    pub pad: i32,
+    /// Space between the icon and the label.
+    pub gap: i32,
+    /// Role of the label.
+    pub text: TextRole,
+}
+
+/// Measures of the actions that a floating action button opens over it, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FabMenuMeasures {
+    /// Side of the button that closes them.
+    pub close: i32,
+    /// Side of its icon.
+    pub close_icon: i32,
+    /// Space between it and the last action.
+    pub space: i32,
+    /// Height of an action.
+    pub item: i32,
+    /// Space between two.
+    pub gap: i32,
+    /// Space on each side of what is in one.
+    pub pad: i32,
+    /// Side of its icon.
+    pub icon: i32,
+    /// Space between the icon and the label.
+    pub icon_gap: i32,
+    /// Role of the label.
+    pub text: TextRole,
 }
 
 /// Look of a text field.
@@ -115,12 +294,37 @@ impl Place {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Common {
+    /// A part of a menu in the baseline look ([`Style::baseline_menu`]).
+    BaselineMenu(MenuPart),
     /// Button container.
     Button(ButtonKind),
     /// Icon button container.
     IconButton(IconButtonKind),
+    /// Button container with a [`ButtonForm`]. Without a drawing of its own it is
+    /// the [`Common::Button`].
+    FormedButton(ButtonKind, ButtonForm),
+    /// The same for an icon button.
+    FormedIconButton(IconButtonKind, ButtonForm),
+    /// One of the buttons that touch. Without a drawing of its own it is the
+    /// [`Common::Segment`] of a group, and the [`Common::Button`] of a split one.
+    JoinedButton {
+        /// The emphasis of all of them.
+        kind: ButtonKind,
+        /// The size and the shape of all of them.
+        form: ButtonForm,
+        /// Where it is.
+        place: Place,
+        /// What they are together.
+        joint: Joint,
+    },
     /// Floating action button container.
     Fab,
+    /// The same of other colours or another size. Without a drawing of its own it is the [`Common::Fab`].
+    FormedFab(FabKind, FabSize),
+    /// The button that closes the actions of a floating one ([`Style::fab_menu`]).
+    FabMenuClose(FabKind),
+    /// One of those actions.
+    FabMenuItem(FabKind),
     /// Background behind a group of tool-bar buttons.
     ToolGroup,
     /// The whole switch; `position` is where the thumb is, 0 off to 1000 on.
@@ -324,8 +528,45 @@ pub enum Common {
 impl Common {
     /// Only a few themes have it; the others leave it to the [`nearest`] part.
     pub const fn is_rare(self) -> bool {
-        matches!(self, Common::ProgressWave { .. } | Common::ProgressRingWave { .. } | Common::Loading { .. } | Common::LoadingBusy { .. })
+        matches!(self, Common::BaselineMenu(_) | Common::FormedButton(..) | Common::FormedIconButton(..) | Common::FormedFab(..) | Common::JoinedButton { .. } | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::ProgressWave { .. } | Common::ProgressRingWave { .. } | Common::Loading { .. } | Common::LoadingBusy { .. })
     }
+}
+
+/// The parts of a menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum MenuPart {
+    Popup,
+    Item,
+    Separator,
+    Check,
+    Arrow,
+}
+
+impl MenuPart {
+    /// The same in the usual look.
+    pub const fn usual(self) -> Part {
+        match self {
+            MenuPart::Popup => Part::MenuPopup,
+            MenuPart::Item => Part::MenuItem,
+            MenuPart::Separator => Part::MenuSeparator,
+            MenuPart::Check => Part::MenuCheck,
+            MenuPart::Arrow => Part::MenuArrow,
+        }
+    }
+}
+
+/// Measures of a menu, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MenuShape {
+    /// Height of an entry.
+    pub item: i32,
+    /// Space above the first entry and below the last one.
+    pub pad: i32,
+    /// Space at the sides of the highlight.
+    pub side: i32,
+    /// Radius of the corners of the popup.
+    pub corner: i32,
 }
 
 /// Whose chosen item a [`Common::Mark`] is on.
@@ -358,6 +599,14 @@ listed! {
         Strong = "strong",
         /// Label of buttons.
         Button = "button",
+        /// Label of a medium button.
+        ButtonMedium = "button-medium",
+        /// Label of a medium floating action button.
+        FabMedium = "fab-medium",
+        /// Label of a large button.
+        ButtonLarge = "button-large",
+        /// Label of an extra large button.
+        ButtonXLarge = "button-xlarge",
         /// Secondary text.
         Small = "small",
         /// Title of a pane, a dialog or a card.
@@ -382,9 +631,21 @@ impl TextRole {
     /// while the theme gives both the same.
     pub const fn parent(self) -> Option<TextRole> {
         match self {
-            TextRole::Tab | TextRole::Segment => Some(TextRole::Button),
+            TextRole::Tab | TextRole::Segment | TextRole::ButtonMedium | TextRole::FabMedium | TextRole::ButtonLarge | TextRole::ButtonXLarge => Some(TextRole::Button),
             TextRole::Navigation => Some(TextRole::Small),
             _ => None,
+        }
+    }
+
+    /// Its size where the theme has only that of its parent, as a fraction of it: the
+    /// labels of the larger buttons keep the proportions of Material's.
+    const fn grown(self) -> (i32, i32) {
+        match self {
+            TextRole::ButtonMedium => (16, 14),
+            TextRole::FabMedium => (22, 14),
+            TextRole::ButtonLarge => (24, 14),
+            TextRole::ButtonXLarge => (32, 14),
+            _ => (1, 1),
         }
     }
 }
@@ -865,7 +1126,10 @@ pub trait Style: Theme {
     fn text(&self, role: TextRole) -> TextStyle {
         let own = self.own_text(role);
         let own = match role.parent() {
-            Some(parent) if self.own_text(parent) == own => self.text(parent),
+            Some(parent) if self.own_text(parent) == own => {
+                let ((n, d), own) = (role.grown(), self.text(parent));
+                TextStyle { size: (own.size * n + d / 2) / d, line: (own.line * n + d / 2) / d, ..own }
+            }
             _ => own,
         };
         self.tuning().text_or(role, own)
@@ -882,6 +1146,61 @@ pub trait Style: Theme {
             Some(Value::Px(v)) => v,
             _ => self.own_size(size).unwrap_or_else(|| size.parent().map_or(0, |p| self.size(p))),
         }
+    }
+
+    /// Measures of a button of a size, or of the one the theme takes as its own.
+    /// A theme without sizes grows its button in the proportions of Material's.
+    fn button(&self, size: Option<ButtonSize>) -> ButtonMeasures {
+        let own = [Size::Button, Size::ButtonPad, Size::ButtonIcon, Size::ButtonGap].map(|s| self.size(s));
+        let ([height, pad, icon, gap], text) = match size.unwrap_or(ButtonSize::Small) {
+            ButtonSize::XSmall => ([32, 12, 20, 4], TextRole::Button),
+            ButtonSize::Small => ([40, 16, 20, 8], TextRole::Button),
+            ButtonSize::Medium => ([56, 24, 24, 8], TextRole::ButtonMedium),
+            ButtonSize::Large => ([96, 48, 32, 12], TextRole::ButtonLarge),
+            ButtonSize::XLarge => ([136, 64, 40, 16], TextRole::ButtonXLarge),
+        };
+        ButtonMeasures { height: part_in(own[0], height, 40), pad: part_in(own[1], pad, 16), icon: part_in(own[2], icon, 20), gap: part_in(own[3], gap, 8), text }
+    }
+
+    /// The same for an icon button.
+    fn icon_button(&self, size: Option<ButtonSize>, width: IconButtonWidth) -> IconButtonMeasures {
+        let own = [Size::IconButton, Size::IconButtonWidth, Size::IconButtonIcon].map(|s| self.size(s));
+        let (height, widths, icon) = match size.unwrap_or(ButtonSize::Small) {
+            ButtonSize::XSmall => (32, [28, 32, 40], 20),
+            ButtonSize::Small => (40, [32, 40, 52], 24),
+            ButtonSize::Medium => (56, [48, 56, 72], 24),
+            ButtonSize::Large => (96, [64, 96, 128], 32),
+            ButtonSize::XLarge => (136, [104, 136, 184], 40),
+        };
+        IconButtonMeasures { height: part_in(own[0], height, 40), width: part_in(own[1], widths[width as usize], 40), icon: part_in(own[2], icon, 24) }
+    }
+
+    /// The actions of a floating action button come over it, each on its own; without it they are a menu.
+    fn fab_menu(&self) -> Option<FabMenuMeasures> {
+        None
+    }
+
+    /// Measures of a group of buttons of a size.
+    fn group(&self, size: Option<ButtonSize>) -> GroupMeasures {
+        let _ = size;
+        GroupMeasures { gap: self.size(Size::Gap), grow: 0 }
+    }
+
+    /// Measures of a split button of a size.
+    fn split(&self, size: Option<ButtonSize>) -> SplitMeasures {
+        let m = self.button(size);
+        SplitMeasures { lead: [m.pad; 2], gap: 1, pad: part_in(m.pad, 1, 2), mark: m.icon, off: 0 }
+    }
+
+    /// The same for a floating action button.
+    fn fab(&self, size: FabSize) -> FabMeasures {
+        let own = [Size::Fab, Size::Icon, Size::FabPad, Size::FabGap].map(|s| self.size(s));
+        let ([side, icon, pad, gap], text) = match size {
+            FabSize::Regular => ([56, 24, 16, 8], TextRole::Button),
+            FabSize::Medium => ([80, 28, 26, 12], TextRole::FabMedium),
+            FabSize::Large => ([96, 36, 28, 16], TextRole::ButtonLarge),
+        };
+        FabMeasures { side: part_in(own[0], side, 56), icon: part_in(own[1], icon, 24), pad: part_in(own[2], pad, 16), gap: part_in(own[3], gap, 8), text }
     }
 
     /// The theme's own colour for a role; ask with [`Style::color`].
@@ -1061,6 +1380,12 @@ pub trait Style: Theme {
         true
     }
 
+    /// A second look for menus, for an app that asks for it: Material has the vertical menu and the baseline one. `None` in a theme with one look, where such
+    /// a menu is as the others.
+    fn baseline_menu(&self) -> Option<MenuShape> {
+        None
+    }
+
     /// The done part of a progress indicator is a wave from one value to
     /// another, in thousandths; straight before and after them. `None` in a
     /// theme without waves.
@@ -1113,7 +1438,21 @@ pub fn nearest(part: Part, state: State) -> Option<(Part, State)> {
         | Common::SliderThumb
         | Common::ColumnHeader(_) => (Part::PushButton, state.when(state.has(State::SELECTED) || state.has(State::CHECKED), State::PUSHED)),
         Common::SpinButton { .. } => (Part::Common(Common::IconButton(IconButtonKind::Standard)), state),
+        // a filled one that is off cannot be the one that is on
+        Common::FormedButton(kind, form) => {
+            let off = form.toggle && kind == ButtonKind::Filled && !state.has(State::CHECKED);
+            (Part::Common(Common::Button(if off { ButtonKind::Outlined } else { kind })), state)
+        }
+        Common::FormedFab(..) | Common::FabMenuClose(_) => (Part::Common(Common::Fab), state),
+        Common::FabMenuItem(_) => (Part::Common(Common::Button(ButtonKind::Filled)), state),
+        Common::JoinedButton { place, joint: Joint::Group, .. } => (Part::Common(Common::Segment(place)), state),
+        Common::JoinedButton { kind, .. } => (Part::Common(Common::Button(kind)), state.when(state.has(State::OPEN), State::PUSHED)),
+        Common::FormedIconButton(kind, form) => {
+            let off = form.toggle && kind == IconButtonKind::Filled && !state.has(State::CHECKED);
+            (Part::Common(Common::IconButton(if off { IconButtonKind::Outlined } else { kind })), state)
+        }
         Common::CaptionButton(button, _) => (Part::CaptionButton(button), state),
+        Common::BaselineMenu(part) => (part.usual(), state),
         Common::ProgressWave { value, .. } => (Part::Common(Common::Progress { value }), state),
         Common::ProgressRingWave { value, .. } | Common::Loading { value, .. } => (Part::Common(Common::ProgressRing { value }), state),
         Common::LoadingBusy { clock, .. } => (Part::Common(Common::ProgressRingBusy { clock }), state),

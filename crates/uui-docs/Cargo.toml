@@ -32,6 +32,7 @@ uui-theme-winui = { path = "../uui-theme-winui" }
 uui-view = { path = "../uui-view" }
 
 [dev-dependencies]
+uui-memory = { path = "../uui-memory" }
 uui-testkit = { path = "../uui-testkit" }
 
 [target.'cfg(windows)'.dev-dependencies]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Material 3 Expressive: an option of the theme, and the drawings that only it has.
+//! What the update of 2025 brought to Material, and its one option: progress in waves.
 
 use uui_testkit::every::{assert_reach, assert_tiles_equal, every_part};
 use uui_testkit::marks::extent;
@@ -11,7 +11,7 @@ use uui_theme_material::{Material, PRESETS, Seed};
 const BACK: Rgb = 0x00FF_00FF;
 
 fn expressive(density: u8) -> Material {
-    Material::new(Seed::Blue, false).density(density).expressive(true)
+    Material::new(Seed::Blue, false).density(density).waves(true)
 }
 
 fn draw(theme: &Material, size: (i32, i32), part: Common, r: Rect, state: State) -> Shot {
@@ -19,6 +19,10 @@ fn draw(theme: &Material, size: (i32, i32), part: Common, r: Rect, state: State)
 }
 
 /// The pixels of a colour, all of it or some.
+fn common(part: Common) -> Part {
+    Part::Common(part)
+}
+
 fn inked(image: &Shot) -> i32 {
     image.pixels.iter().filter(|p| **p != BACK).count() as i32
 }
@@ -27,13 +31,13 @@ fn inked(image: &Shot) -> i32 {
 fn the_presets_are_the_options_with_a_name() {
     let all = |m: &Material| -> Vec<_> { m.own_tokens().iter().map(|n| m.token(n)).chain(Token::all().map(|t| m.token(&t.name()))).collect() };
     for p in PRESETS {
-        let (named, built) = (Material::preset(p.id, Seed::Red, true).unwrap(), Material::new(Seed::Red, true).density(p.density).expressive(p.expressive));
+        let (named, built) = (Material::preset(p.id, Seed::Red, true).unwrap(), Material::new(Seed::Red, true).density(p.density).waves(p.waves));
         assert_eq!((all(&named), named.name()), (all(&built), built.name()), "{}", p.id);
     }
     assert!(Material::preset("material-3", Seed::Red, true).is_none());
     // the option goes back, and says little: most of the theme is the same
     let (plain, other) = (Material::new(Seed::Blue, false), expressive(0));
-    assert_eq!(all(&plain), all(&expressive(0).expressive(false)));
+    assert_eq!(all(&plain), all(&expressive(0).waves(false)));
     let (a, b) = (all(&plain), all(&other));
     let different = a.iter().zip(&b).filter(|(a, b)| a != b).count();
     assert!(a.len() == b.len() && different * 5 < a.len(), "{different} of {}", a.len());
@@ -60,7 +64,7 @@ fn everything_stays_in_its_place() {
     for scale in [Scale::ONE, Scale::ratio(5, 4), Scale::ratio(3, 2), Scale::ratio(3, 1)] {
         let mut theme = expressive(0);
         theme.set_scale(scale);
-        for part in every_part().into_iter().filter(|p| matches!(p, Part::Common(c) if c.is_rare() || matches!(c, Common::ProgressBusy { .. } | Common::ProgressRingBusy { .. }))) {
+        for part in every_part().into_iter().filter(|p| matches!(p, Part::Common(c) if c.is_rare() && !matches!(c, Common::BaselineMenu(_) | Common::FormedButton(..) | Common::FormedIconButton(..) | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { .. }) || matches!(c, Common::ProgressBusy { .. } | Common::ProgressRingBusy { .. }))) {
             let Part::Common(common) = part else { continue };
             let bar = matches!(common, Common::ProgressWave { .. } | Common::ProgressBusy { .. });
             let (w, h) = if bar { (900, scale.px(10)) } else { (scale.px(48), scale.px(48)) };
@@ -147,22 +151,25 @@ fn a_full_ring_keeps_its_wave() {
     }
 }
 
+/// The page says that a press can change the corners. Here only those of a toggle button change (Eric, 2026-12-26).
 #[test]
-fn a_press_makes_a_button_square() {
-    for (density, height) in [(0, 40), (2, 32)] {
-        let theme = expressive(density);
+fn a_press_makes_a_toggle_button_square_and_no_other() {
+    let form = ButtonForm { toggle: true, ..ButtonForm::default() };
+    for (density, height, plain) in [(0, 40, false), (2, 32, false), (0, 40, true), (2, 32, true)] {
+        let theme = if plain { Material::new(Seed::Blue, false).density(density) } else { expressive(density) };
         // how much of the rectangle its corners leave out
         let missing = |part, state| 100 * height - inked(&draw(&theme, (100, height), part, [0, 0, 100, height], state));
-        for part in [Common::Button(ButtonKind::Filled), Common::IconButton(IconButtonKind::Filled)] {
+        for part in [Part::PushButton, common(Common::Button(ButtonKind::Filled)), common(Common::Button(ButtonKind::Outlined)), common(Common::IconButton(IconButtonKind::Filled))] {
+            let look = |s| shot(100, height, BACK, |t| _ = theme.draw(t, part, [0, 0, 100, height], s, theme.default_colors()));
+            // as round as a filled one at rest
+            assert_eq!(100 * height - inked(&look(State::PUSHED)), missing(Common::Button(ButtonKind::Filled), State::NONE), "{part:?}");
+        }
+        for part in [ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Outlined].map(|k| Common::FormedButton(k, form)).into_iter().chain([Common::FormedIconButton(IconButtonKind::Filled, form)]) {
             let [rest, on, pushed, both] = [State::NONE, State::CHECKED, State::PUSHED, State::PUSHED.with(State::CHECKED)].map(|s| missing(part, s));
             assert!(rest > on && on > pushed && pushed == both && pushed > 0, "{part:?}: {rest} {on} {pushed} {both}");
         }
-        // Material keeps its shape
-        let plain = Material::new(Seed::Blue, false).density(density);
-        let [a, b] = [State::NONE, State::PUSHED].map(|s| inked(&draw(&plain, (100, height), Common::Button(ButtonKind::Filled), [0, 0, 100, height], s)));
-        assert_eq!(a, b);
-        let press = Change { animation: Animation::Shape, part: Part::Common(Common::Button(ButtonKind::Filled)), state: State::PUSHED, on: true };
-        assert_eq!((theme.moves(press), plain.moves(press)), (Some(Move::spring(600, 800)), None));
+        let press = Change { animation: Animation::Shape, part: Part::Common(Common::FormedButton(ButtonKind::Filled, form)), state: State::PUSHED, on: true };
+        assert_eq!(theme.moves(press), Some(Move::spring(600, 800)));
     }
 }
 
@@ -215,7 +222,7 @@ fn sheet(theme: &Material, t: &mut dyn Target) {
 #[test]
 fn the_sheets_are_the_reference() {
     for (name, dark, density, scale) in [("expressive-light", false, 0, Scale::ONE), ("expressive-dense-dark", true, 2, Scale::ratio(3, 2))] {
-        let mut theme = Material::new(Seed::Purple, dark).density(density).expressive(true);
+        let mut theme = Material::new(Seed::Purple, dark).density(density).waves(true);
         theme.set_scale(scale);
         let size = (scale.px(560), scale.px(330));
         let image = assert_tiles_equal(size, (113, 97), name, |t| sheet(&theme, t));
@@ -247,5 +254,63 @@ fn cost_of_a_frame() {
             best = best.min(start.elapsed().as_nanos() / 2000);
         }
         println!("{name}: {}.{} us", best / 1000, best % 1000 / 100);
+    }
+}
+
+/// `md.comp.button-group.*`, `md.comp.split-button.*`, `md.comp.fab.*`, `md.comp.extended-fab.*` and `md.comp.fab-menu.*` of 42.1.24.
+#[test]
+fn what_is_made_of_buttons_has_the_published_measures() {
+    use ButtonSize::{Large, Medium, Small, XLarge, XSmall};
+    let theme = Material::new(Seed::Purple, false);
+    // space of a standard group; before and after the label of a split button, the mark, the space beside it
+    let table = [(XSmall, 18, [12, 10], 22, 13), (Small, 12, [16, 12], 22, 13), (Medium, 8, [24, 24], 26, 15), (Large, 8, [48, 48], 38, 29), (XLarge, 8, [64, 64], 50, 43)];
+    for (size, gap, lead, mark, pad) in table {
+        assert_eq!(theme.group(Some(size)), GroupMeasures { gap, grow: 150 }, "{size:?}");
+        let s = theme.split(Some(size));
+        assert_eq!((s.lead, s.gap, s.mark, s.pad), (lead, 2, mark, pad), "{size:?}");
+    }
+    let fabs = [(FabSize::Regular, 56, 24, 16, 8, (16, 24, 500), 16), (FabSize::Medium, 80, 28, 26, 12, (22, 28, 400), 20), (FabSize::Large, 96, 36, 28, 16, (24, 32, 400), 28)];
+    for (size, side, icon, pad, gap, text, corner) in fabs {
+        let m = theme.fab(size);
+        let t = theme.text(m.text);
+        assert_eq!(([m.side, m.icon, m.pad, m.gap], (t.size, t.line, t.weight)), ([side, icon, pad, gap], text), "{size:?}");
+        let name = match size { FabSize::Regular => "md.comp.fab.container.shape".into(), size => format!("md.comp.fab.{}.container.shape", format!("{size:?}").to_lowercase()) };
+        assert_eq!(theme.token(&name), Some(Value::Px(corner)), "{name}");
+    }
+    let m = theme.fab_menu().unwrap();
+    assert_eq!([m.close, m.close_icon, m.space, m.item, m.gap, m.pad, m.icon, m.icon_gap], [56, 20, 8, 56, 4, 24, 24, 8]);
+}
+
+/// The corners of the buttons that touch, by how much of the rectangle they leave out on each side.
+#[test]
+fn buttons_that_touch_have_a_corner_for_the_outside_and_one_for_the_inside() {
+    let mut theme = Material::new(Seed::Purple, false);
+    assert!(theme.set_token("uui.effect.shadow", Some(Value::Number(0))));
+    let tokens = |size: &str, comp: &str, what: &str| match theme.token(&format!("md.comp.{comp}.{size}{what}")) { Some(Value::Px(v)) => v, other => panic!("{size} {comp} {what}: {other:?}") };
+    let form = |size| ButtonForm { size: Some(size), ..ButtonForm::default() };
+    for (size, name, h) in [(ButtonSize::XSmall, "xsmall", 32), (ButtonSize::Small, "small", 40), (ButtonSize::Medium, "medium", 56), (ButtonSize::Large, "large", 96), (ButtonSize::XLarge, "xlarge", 136)] {
+        // how far from the corner, along the top, the first pixel is
+        let start = |joint, state, r: Rect| {
+            let part = Common::JoinedButton { kind: ButtonKind::Tonal, form: form(size), place: Place::Last, joint };
+            let image = draw(&theme, (240, h), part, r, state);
+            (r[0]..r[2]).find(|x| image.at(*x, 0) != BACK).unwrap() - r[0]
+        };
+        // a circle of radius r leaves its first row about this far from the corner
+        let of = |radius: i32| {
+            let r = f64::from(radius);
+            (r - (r * r - (r - 1.0) * (r - 1.0)).sqrt()) as i32
+        };
+        let near = |got: i32, radius: i32, what: &str| assert!((got - of(radius)).abs() <= 2, "{name} {what}: {got}, {} for {radius}", of(radius));
+        let split = |s, r| start(Joint::Split, s, r);
+        let r = [0, 0, 240, h];
+        near(split(State::NONE, r), tokens(name, "split-button", ".inner-corner.corner-size"), "split");
+        near(split(State::HOT, r), tokens(name, "split-button", ".inner-corner.hovered.corner-size"), "split, hovered");
+        near(split(State::PUSHED, r), tokens(name, "split-button", ".inner-corner.pressed.corner-size"), "split, pressed");
+        near(split(State::OPEN, r), h / 2, "split, open");
+        // the space of a group is inside its rectangle
+        let group = |s| start(Joint::Group, s, r) - 1;
+        near(group(State::NONE), tokens(name, "button-group.connected", ".inner-corner.corner-size"), "group");
+        near(group(State::PUSHED), tokens(name, "button-group.connected", ".pressed.inner-corner.corner-size"), "group, pressed");
+        near(group(State::SELECTED), h / 2, "group, chosen");
     }
 }

@@ -13,7 +13,7 @@ use uui_text::{FontId, FontMetrics, FontSpec, Smoothing, Text, TextEngine};
 use crate::line::{LineMap, Resolved, Run};
 use crate::shape::{contains, inset, intersect, is_empty};
 use crate::motion::{NodeMotion, same_kind};
-use crate::{Animation, CaptionShape, ColorRef, Drawn, Fade, Ink, InkStep, Moving, NodeId, Part, Rect, Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Token, Value, Words, ONE, between, mid, nearest, rgb, upright};
+use crate::{Animation, ButtonMeasures, ButtonSize, CaptionShape, FabMeasures, FabMenuMeasures, FabSize, GroupMeasures, SplitMeasures, IconButtonMeasures, IconButtonWidth, ColorRef, Drawn, Fade, Ink, InkStep, Moving, NodeId, Part, Rect, Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Token, Value, Words, ONE, between, mid, nearest, rgb, upright};
 
 /// Horizontal alignment. The start is the side the window reads from, whatever the
 /// direction of the text: the right one from right to left.
@@ -302,6 +302,42 @@ impl Env {
     /// A measure of the control theme.
     pub fn size(&self, size: Size) -> i32 {
         self.measure(size as usize)
+    }
+
+    /// Measures of a button of a size, or of the one the theme takes as its own.
+    pub fn button(&self, size: Option<ButtonSize>) -> ButtonMeasures {
+        let m = self.style.button(size);
+        ButtonMeasures { height: self.scale.px(m.height), pad: self.scale.px(m.pad), icon: self.scale.px(m.icon), gap: self.scale.px(m.gap), text: m.text }
+    }
+
+    /// The same for an icon button.
+    pub fn icon_button(&self, size: Option<ButtonSize>, width: IconButtonWidth) -> IconButtonMeasures {
+        let m = self.style.icon_button(size, width);
+        IconButtonMeasures { height: self.scale.px(m.height), width: self.scale.px(m.width), icon: self.scale.px(m.icon) }
+    }
+
+    /// Measures of the actions of a floating action button, in a theme that has them.
+    pub fn fab_menu(&self) -> Option<FabMenuMeasures> {
+        let (m, px) = (self.style.fab_menu()?, |v| self.scale.px(v));
+        Some(FabMenuMeasures { close: px(m.close), close_icon: px(m.close_icon), space: px(m.space), item: px(m.item), gap: px(m.gap), pad: px(m.pad), icon: px(m.icon), icon_gap: px(m.icon_gap), text: m.text })
+    }
+
+    /// Measures of a group of buttons.
+    pub fn group(&self, size: Option<ButtonSize>) -> GroupMeasures {
+        let m = self.style.group(size);
+        GroupMeasures { gap: self.scale.px(m.gap), grow: m.grow }
+    }
+
+    /// Measures of a split button.
+    pub fn split(&self, size: Option<ButtonSize>) -> SplitMeasures {
+        let (m, px) = (self.style.split(size), |v| self.scale.px(v));
+        SplitMeasures { lead: m.lead.map(px), gap: px(m.gap), pad: px(m.pad), mark: px(m.mark), off: px(m.off) }
+    }
+
+    /// The same for a floating action button.
+    pub fn fab(&self, size: FabSize) -> FabMeasures {
+        let m = self.style.fab(size);
+        FabMeasures { side: self.scale.px(m.side), icon: self.scale.px(m.icon), pad: self.scale.px(m.pad), gap: self.scale.px(m.gap), text: m.text }
     }
 
     /// Shape of the caption of the frame theme.
@@ -734,13 +770,19 @@ impl Env {
     /// Paints a part of the control theme, or the nearest one it has. One whose
     /// state changed goes to the new look little by little, as the theme says.
     pub fn part(&self, t: &mut dyn Target, part: Part, r: Rect, state: State) {
+        self.part_in(t, part, r, r, state);
+    }
+
+    /// The same of a part that changes its place or its width inside `cell`, which stays where it is: by the cell it is
+    /// known from one paint to the next, and all of it is painted again while something moves in it.
+    pub fn part_in(&self, t: &mut dyn Target, part: Part, cell: Rect, r: Rect, state: State) {
         if let Some((_, r, old)) = self.grows(t, r) {
             paint_part(&*self.style, t, part, r, state);
             return t.set_clip(old);
         }
         let ((own, at), clip) = (resolve(&*self.style, part, state), t.clip());
         self.note_reach(&*self.style, own, r, clip);
-        let fade = self.fade_of(own, r, at, false);
+        let fade = self.fade_of(own, cell, at, false);
         let mut inks = self.inks.borrow_mut();
         if !inks.is_empty() {
             let mut show = [Ink { at: None, age: 0, left: None }; INKS];
@@ -748,14 +790,14 @@ impl Env {
             for ink in inks.iter_mut() {
                 let here = match ink.area {
                     // it may have another size than when it was pressed
-                    Some((part, area)) => area[..2] == r[..2] && same_kind(part, own),
+                    Some((part, area)) => area[..2] == cell[..2] && same_kind(part, own),
                     // from the keyboard it goes to the item with the focus
                     None => ink.at.map_or(at.has(State::FOCUSED), |(x, y)| contains(intersect(r, t.clip()), x, y)) && self.style.takes_ink(own, at),
                 };
                 if here {
                     let one = Ink { at: ink.at, age: self.clock.wrapping_sub(ink.down), left: ink.up.map(|up| self.clock.wrapping_sub(up)) };
                     let step = self.style.ink_step(own, r, &one);
-                    (ink.area, ink.step) = (Some((own, r)), Some(step));
+                    (ink.area, ink.step) = (Some((own, cell)), Some(step));
                     // the last frame is the one that stays: exactly what the part is without it
                     if step != InkStep::Done {
                         show[n] = one;

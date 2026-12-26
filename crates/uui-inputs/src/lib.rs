@@ -22,6 +22,7 @@ mod text;
 
 pub use area::TextArea;
 pub use chip::{Chip, ChipField};
+pub use edit::Case;
 pub use segmented::SegmentedButton;
 pub use select::{ComboBox, Select};
 pub use text::{NumberField, SearchField, TextField};

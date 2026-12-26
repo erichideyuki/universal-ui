@@ -1096,3 +1096,90 @@ fn escape_closes_a_dialog_without_buttons() {
     press(&mut ui, Key::Escape);
     assert_eq!((ui.layer_count(), actions(&mut ui), ui.focus()), (0, vec![Action::Dismiss], Some(button)));
 }
+
+/// "Only one snackbar may be displayed at a time" (the page of Material); one that is newer takes the place.
+#[test]
+fn a_snackbar_takes_the_place_of_the_one_that_is_open() {
+    let mut ui = tree(Page, (400, 200));
+    let first = Snackbar::new("Message deleted").action(7, "Undo").show(&mut ui);
+    let second = Snackbar::new("2 messages deleted").action(7, "Undo").show(&mut ui);
+    let told: Vec<_> = core::iter::from_fn(|| ui.poll()).map(|e| (e.source, e.action)).collect();
+    assert_eq!((told, ui.layer_count(), ui.layer_with::<Snackbar>()), (vec![(first, Action::Dismiss)], 1, Some(second)));
+    let alerts: Vec<_> = ui.access().into_iter().filter(|n| n.access.role == Role::Alert).map(|n| n.access.name).collect();
+    assert_eq!(alerts, ["2 messages deleted"]);
+}
+
+/// Material, where the actions of a floating button and the corners of a split one are drawn.
+fn material(root: impl Widget, size: (i32, i32)) -> Ui {
+    let style = || Box::new(uui_theme_material::Material::new(uui_theme_material::Seed::Purple, false));
+    ui(style(), style(), size, root)
+}
+
+fn few() -> Vec<MenuEntry> {
+    vec![MenuEntry::new(1, "Later"), MenuEntry::new(2, "To myself"), MenuEntry::new(3, "Draft")]
+}
+
+fn tap(ui: &mut Ui, x: i32, y: i32) {
+    ui.pointer_down(x, y, 1, Button::Main, Mods::default());
+    ui.pointer_up(x, y);
+}
+
+#[test]
+fn a_split_button_is_two_buttons() {
+    for own in [false, true] {
+        let mut ui = if own { material(column(), (420, 300)) } else { tree(column(), (420, 300)) };
+        let id = ui.add(ui.root(), SplitButton::new("Send", "More ways", few()));
+        ui.layout();
+        let r = ui.rect(id);
+        tap(&mut ui, r[0] + 10, r[1] + 10);
+        assert_eq!((actions(&mut ui), ui.layer_count()), (vec![Action::Click], 0));
+        tap(&mut ui, r[2] - 8, r[1] + 10);
+        assert_eq!((actions(&mut ui), ui.layer_count(), ui.get::<SplitButton>(id).unwrap().is_open()), (vec![], 1, true));
+        press(&mut ui, Key::Down);
+        press(&mut ui, Key::Enter);
+        assert_eq!((actions(&mut ui), ui.layer_count(), ui.get::<SplitButton>(id).unwrap().is_open()), (vec![Action::Command(1)], 0, false));
+        // a second press on the mark closes it
+        tap(&mut ui, r[2] - 8, r[1] + 10);
+        tap(&mut ui, r[2] - 8, r[1] + 10);
+        assert_eq!(ui.layer_count(), 0);
+        // the keyboard: the arrows go from one to the other, and Down opens from both
+        ui.focus_on(Some(id));
+        press(&mut ui, Key::Left);
+        press(&mut ui, Key::Enter);
+        assert_eq!(actions(&mut ui), [Action::Click]);
+        press(&mut ui, Key::Right);
+        press(&mut ui, Key::Space);
+        assert_eq!((actions(&mut ui), ui.layer_count()), (vec![], 1));
+        press(&mut ui, Key::Escape);
+        press(&mut ui, Key::Left);
+        press(&mut ui, Key::Down);
+        assert_eq!(ui.layer_count(), 1);
+    }
+}
+
+#[test]
+fn a_floating_button_opens_its_actions() {
+    // over it where the theme draws them and there is room, and in a menu otherwise
+    for (own, high) in [(false, 400), (true, 400), (true, 100)] {
+        let size = (420, high);
+        let root = Flex::column().align(Align::End).justify(Justify::End).pad(10);
+        let mut ui = if own { material(root, size) } else { tree(root, size) };
+        let id = ui.add(ui.root(), FabMenu::new(Icon::Plus, "Make", few()));
+        ui.layout();
+        ui.focus_on(Some(id));
+        press(&mut ui, Key::Enter);
+        ui.layout();
+        assert_eq!((ui.layer_count(), ui.get::<FabMenu>(id).unwrap().is_open()), (1, true));
+        let (r, open) = (ui.rect(id), popup(&mut ui));
+        let menu = ui.rect(open);
+        if own && high == 400 {
+            assert_eq!((menu[2], r[1] - menu[3], menu[3] - menu[1]), (r[2], 8, 3 * 56 + 2 * 4));
+        }
+        press(&mut ui, Key::Down);
+        press(&mut ui, Key::Enter);
+        assert_eq!((actions(&mut ui), ui.layer_count()), (vec![Action::Command(2)], 0));
+        press(&mut ui, Key::Enter);
+        press(&mut ui, Key::Escape);
+        assert_eq!((ui.layer_count(), ui.get::<FabMenu>(id).unwrap().is_open(), ui.focus()), (0, false, Some(id)));
+    }
+}

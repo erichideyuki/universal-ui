@@ -8,56 +8,6 @@ using System.Windows.Forms;
 
 namespace UniversalUI.WinForms
 {
-    [ToolboxBitmap(typeof(CheckBox)), DefaultProperty("Checked"), DefaultEvent("CheckedChanged"), Description("Check box.")]
-    public class UniversalCheckBox : UniversalControl
-    {
-        public UniversalCheckBox() : base(Kind.CheckBox) { }
-        protected override Size DefaultSize { get { return new Size(140, 24); } }
-        protected override bool ClicksByItself { get { return true; } }
-        protected override bool UsesCharacters { get { return false; } }
-        protected override bool UsesKey(Keys key) { return false; }
-        protected override string MnemonicText { get { return Text; } }
-        protected override void OnMnemonic() { Select(); if (AutoCheck) Checked = !Checked; OnClick(EventArgs.Empty); }
-        internal override string GetTextOfLabel() { return Text; }
-        internal override Prop[] State { get { return new[] { Prop.Checked }; } }
-        protected override void OnTextChanged(EventArgs e) { Set(Prop.Text, WithoutMnemonic(Text)); base.OnTextChanged(e); }
-
-        [DefaultValue(true), Category("Behavior"), Description("A press changes it. Otherwise the program does, in Click.")]
-        public bool AutoCheck { get; set; } = true;
-        [DefaultValue(false), Category("Appearance"), Bindable(true)]
-        public bool Checked { get { return CheckState != CheckState.Unchecked; } set { if (Checked != value) CheckState = value ? CheckState.Checked : CheckState.Unchecked; } }
-        /// <summary>Indeterminate is only given by the program: the user turns it on or off.</summary>
-        [DefaultValue(CheckState.Unchecked), Category("Appearance"), Bindable(true)]
-        public CheckState CheckState
-        {
-            get { return (CheckState)GetInt(Prop.Checked, 0); }
-            set
-            {
-                CheckState before = CheckState;
-                if (before == value) return;
-                Set(Prop.Checked, (int)value);
-                Tell(before);
-            }
-        }
-        public event EventHandler CheckedChanged, CheckStateChanged;
-        protected virtual void OnCheckedChanged(EventArgs e) { if (CheckedChanged != null) CheckedChanged(this, e); }
-        protected virtual void OnCheckStateChanged(EventArgs e) { if (CheckStateChanged != null) CheckStateChanged(this, e); }
-
-        CheckState last;
-        void Tell(CheckState before)
-        {
-            last = CheckState;
-            if ((before != CheckState.Unchecked) != Checked) OnCheckedChanged(EventArgs.Empty);
-            OnCheckStateChanged(EventArgs.Empty);
-        }
-        internal override void On(Happened what, int value)
-        {
-            if (what != Happened.Toggle) return;
-            if (AutoCheck) Tell(last); else Set(Prop.Checked, (int)last);
-            OnClick(EventArgs.Empty);
-        }
-    }
-
     [ToolboxBitmap(typeof(CheckBox)), DefaultProperty("Checked"), DefaultEvent("CheckedChanged"), Description("On/off switch; a theme without one draws a check box.")]
     public class UniversalSwitch : UniversalControl
     {
@@ -139,6 +89,10 @@ namespace UniversalUI.WinForms
         protected override bool UsesCharacters { get { return false; } }
         [DefaultValue(false), Category("Behavior"), Description("Each segment turns on and off by itself.")]
         public bool MultiSelect { get { return GetBool(Prop.Multiple); } set { Set(Prop.Multiple, value); } }
+        [DefaultValue(UniversalButtonSize.Default), Category("Appearance"), Description("Size of the buttons; the first one is that of the theme.")]
+        public UniversalButtonSize ButtonSize { get { return (UniversalButtonSize)GetInt(Prop.ButtonSize, 0); } set { Set(Prop.ButtonSize, (int)value); } }
+        [DefaultValue(false), Category("Appearance"), Description("Square with rounded corners, where the theme has round buttons.")]
+        public bool Square { get { return GetBool(Prop.Square); } set { Set(Prop.Square, value); } }
         // one or many, they are kept in the same way
         internal override Prop[] State { get { return new[] { Prop.Selection }; } }
         public override int SelectedIndex

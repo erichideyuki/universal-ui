@@ -5,12 +5,12 @@
 
 use std::sync::Mutex;
 
-use uui_controls::{Avatar, Badge, Button, CheckBox, Divider, Fab, Icon, IconButton, Label, LoadingIndicator, Progress, RadioGroup, Slider, Switch};
-use uui_core::{Align, ButtonKind, CardKind, Checked, ColorRole, Event, Extent, FieldKind, Flex, IconButtonKind, Measure, NodeId, TextRole, Ui, Widget};
+use uui_controls::{Avatar, Badge, Button, ButtonGroup, CheckBox, Divider, Fab, GroupButton, Icon, IconButton, Label, LoadingIndicator, Progress, RadioGroup, Slider, Switch};
+use uui_core::{Align, ButtonKind, ButtonSize, CardKind, Checked, ColorRole, Event, Extent, FabKind, FabSize, FieldKind, Flex, IconButtonKind, IconButtonWidth, Measure, NodeId, TextRole, Ui, Widget};
 use uui_inputs::{Chip, ChipField, ComboBox, NumberField, SearchField, SegmentedButton, Select, TextArea, TextField};
 use uui_lists::{List, SelectionMode, Table, Tree};
 use uui_navigation::{Breadcrumb, MenuBar, NavigationBar, SideBar, StatusBar, Tabs, TaskPane, ToolBar};
-use uui_overlays::{MenuButton, MenuEntry, MenuPopup};
+use uui_overlays::{FabMenu, MenuButton, MenuEntry, MenuPopup, SplitButton};
 use uui_pickers::{Calendar, CalendarNames, Date, DateField, DateFormat, DateOrder};
 use uui_surfaces::{Card, Expander, GroupBox};
 
@@ -128,6 +128,9 @@ kinds! {
     RowK = 40,
     SlotK = 41,
     LoadingIndicatorK = 42,
+    ButtonGroupK = 43,
+    SplitButtonK = 44,
+    FabMenuK = 45,
 }
 
 /// `$w = $w.f(..)` for each property that was given.
@@ -155,21 +158,39 @@ fn icon(p: &Props) -> Option<Icon> {
 
 const BUTTONS: [ButtonKind; 5] = [ButtonKind::Outlined, ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Text, ButtonKind::Elevated];
 
+/// The size a button was given.
+fn button_size(p: &Props) -> Option<ButtonSize> {
+    usize::try_from(p.int(BUTTON_SIZE)?).ok()?.checked_sub(1).and_then(|i| ButtonSize::ALL.get(i)).copied()
+}
+
 struct ButtonK;
 impl Kind for ButtonK {
     type W = Button;
     fn build(p: &Props) -> Button {
         let mut w = Button::new(p.text(TEXT)).kind(pick(&BUTTONS, p, VARIANT).unwrap_or_default());
         w.set_default(p.on(DEFAULT));
+        if let Some(size) = button_size(p) {
+            w = w.size(size);
+        }
+        when!(w, p, SQUARE => square);
+        if p.on(TOGGLE) {
+            w = w.toggle(p.on(CHECKED));
+        }
         match icon(p) {
             Some(i) => w.icon(i),
             None => w,
+        }
+    }
+    fn read(w: &Button, p: &mut Props) {
+        if p.on(TOGGLE) {
+            p.set_int(CHECKED, w.is_on().into());
         }
     }
     fn put(w: &mut Button, prop: u32, p: &Props) -> bool {
         match prop {
             TEXT => w.set_text(p.text(TEXT)),
             DEFAULT => w.set_default(p.on(DEFAULT)),
+            CHECKED => w.set_on(p.on(CHECKED)),
             _ => return false,
         }
         true
@@ -182,7 +203,12 @@ struct IconButtonK;
 impl Kind for IconButtonK {
     type W = IconButton;
     fn build(p: &Props) -> IconButton {
-        let w = IconButton::new(icon(p).unwrap_or(Icon::More), p.text(TEXT)).kind(pick(&ICON_BUTTONS, p, VARIANT).unwrap_or_default());
+        let mut w = IconButton::new(icon(p).unwrap_or(Icon::More), p.text(TEXT)).kind(pick(&ICON_BUTTONS, p, VARIANT).unwrap_or_default());
+        if let Some(size) = button_size(p) {
+            w = w.size(size);
+        }
+        when!(w, p, SQUARE => square);
+        w = w.width(pick(&[IconButtonWidth::Default, IconButtonWidth::Narrow, IconButtonWidth::Wide], p, BUTTON_WIDTH).unwrap_or_default());
         if p.on(TOGGLE) { w.toggle(p.on(CHECKED)) } else { w }
     }
     fn read(w: &IconButton, p: &mut Props) {
@@ -197,11 +223,89 @@ impl Kind for IconButtonK {
     }
 }
 
+fn fab_look(p: &Props) -> (FabKind, FabSize) {
+    use FabKind::{Primary, PrimaryContainer, Secondary, SecondaryContainer, Tertiary, TertiaryContainer};
+    let kinds = [PrimaryContainer, SecondaryContainer, TertiaryContainer, Primary, Secondary, Tertiary];
+    (pick(&kinds, p, FAB_COLOR).unwrap_or_default(), pick(&[FabSize::Regular, FabSize::Medium, FabSize::Large], p, FAB_SIZE).unwrap_or_default())
+}
+
+struct FabMenuK;
+impl Kind for FabMenuK {
+    type W = FabMenu;
+    fn build(p: &Props) -> FabMenu {
+        let (kind, size) = fab_look(p);
+        FabMenu::new(icon(p).unwrap_or(Icon::Plus), p.text(TEXT), items::menu(p.text(ITEMS))).kind(kind).size(size)
+    }
+    fn read(w: &FabMenu, p: &mut Props) {
+        p.set_int(OPEN, w.is_open().into());
+    }
+}
+
+struct SplitButtonK;
+impl Kind for SplitButtonK {
+    type W = SplitButton;
+    const LEVELS: bool = true;
+    fn build(p: &Props) -> SplitButton {
+        let mut w = SplitButton::new(p.text(TEXT), p.text(NAME), items::menu(p.text(ITEMS))).kind(pick(&BUTTONS, p, VARIANT).unwrap_or_default());
+        if let Some(size) = button_size(p) {
+            w = w.size(size);
+        }
+        match icon(p) {
+            Some(i) => w.icon(i),
+            None => w,
+        }
+    }
+    fn read(w: &SplitButton, p: &mut Props) {
+        p.set_int(OPEN, w.is_open().into());
+    }
+}
+
+struct ButtonGroupK;
+impl Kind for ButtonGroupK {
+    type W = ButtonGroup;
+    fn build(p: &Props) -> ButtonGroup {
+        let on = items::numbers(p.text(SELECTION));
+        let given = items::items(p.text(ITEMS));
+        let all = given.iter().enumerate().map(|(n, i)| {
+            let b = match i.icon {
+                Some(icon) if !i.has(items::SHOW_TEXT) => GroupButton::only_icon(icon, i.text),
+                Some(icon) => GroupButton::new(i.text).icon(icon),
+                None => GroupButton::new(i.text),
+            };
+            let b = b.enabled(!i.has(items::DISABLED));
+            if i.has(items::CHECKABLE | items::CHECKED) { b.toggle(on.contains(&n)) } else { b }
+        });
+        let mut w = ButtonGroup::new(p.text(NAME), all.collect()).kind(pick(&BUTTONS, p, VARIANT).unwrap_or(ButtonKind::Tonal));
+        if let Some(size) = button_size(p) {
+            w = w.size(size);
+        }
+        when!(w, p, SQUARE => square);
+        if p.on(MULTIPLE) { w } else { w.single() }
+    }
+    fn read(w: &ButtonGroup, p: &mut Props) {
+        let n = items::items(p.text(ITEMS)).len();
+        p.set_text(SELECTION, &items::write_numbers((0..n).filter(|i| w.is_on(*i))));
+    }
+    fn put(w: &mut ButtonGroup, prop: u32, p: &Props) -> bool {
+        if prop == SELECTION {
+            let on = items::numbers(p.text(SELECTION));
+            for i in 0..items::items(p.text(ITEMS)).len() {
+                w.set_on(i, false);
+                if on.contains(&i) {
+                    w.set_on(i, true);
+                }
+            }
+        }
+        prop == SELECTION
+    }
+}
+
 struct FabK;
 impl Kind for FabK {
     type W = Fab;
     fn build(p: &Props) -> Fab {
-        let mut w = Fab::new(icon(p).unwrap_or(Icon::Plus), p.text(TEXT));
+        let (kind, size) = fab_look(p);
+        let mut w = Fab::new(icon(p).unwrap_or(Icon::Plus), p.text(TEXT)).kind(kind).size(size);
         w.set_extended(p.on(WRAP));
         w
     }
@@ -413,11 +517,11 @@ fn error(p: &Props) -> Option<&str> {
 
 /// Positions of the interface count UTF-16 units, those of the components
 /// bytes.
-fn units(text: &str, bytes: usize) -> usize {
+pub fn units(text: &str, bytes: usize) -> usize {
     text.get(..bytes).unwrap_or(text).encode_utf16().count()
 }
 
-fn bytes(text: &str, units: usize) -> usize {
+pub fn bytes(text: &str, units: usize) -> usize {
     let mut left = units;
     text.char_indices()
         .find(|(_, c)| {
@@ -461,6 +565,9 @@ impl Kind for TextFieldK {
             TEXT => w.set_text(p.text(TEXT)),
             ERROR => w.set_error(error(p)),
             HELPER => w.set_helper(p.text(HELPER)),
+            READ_ONLY => w.set_read_only(p.on(READ_ONLY)),
+            PASSWORD => w.set_password(p.on(PASSWORD)),
+            MAX_LENGTH => w.set_max_length(p.index(MAX_LENGTH).filter(|m| *m > 0)),
             SELECTION => {
                 if let Some((from, to)) = range(w.value(), p) {
                     w.select(from, to);
@@ -659,7 +766,13 @@ impl Kind for SegmentedK {
         {
             w = w.icons(&icons);
         }
-        when!(w, p, MULTIPLE => multiple);
+        when!(w, p, MULTIPLE => multiple, SQUARE => square);
+        if let Some(size) = button_size(p) {
+            w = w.size(size);
+        }
+        if let Some(kind) = p.int(VARIANT).and_then(|v| usize::try_from(v - 1).ok()).and_then(|v| BUTTONS.get(v)) {
+            w = w.kind(*kind);
+        }
         w.set_selected(&items::numbers(p.text(SELECTION)));
         w
     }

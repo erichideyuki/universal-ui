@@ -1,0 +1,19 @@
+{ SPDX-License-Identifier: MPL-2.0 }
+
+{ The controls in the palette of Delphi 7: open it, compile, install. }
+package UniversalUIPackage;
+
+{$DESCRIPTION 'UniversalUI: the controls of universal-ui'}
+{$IMPLICITBUILD OFF}
+
+requires
+  rtl,
+  vcl;
+
+contains
+  UniversalUINumbers in 'UniversalUINumbers.pas',
+  UniversalUISkin in 'UniversalUISkin.pas',
+  UniversalUI in 'UniversalUI.pas',
+  UniversalUIReg in 'UniversalUIReg.pas';
+
+end.

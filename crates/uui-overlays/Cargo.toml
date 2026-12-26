@@ -13,4 +13,5 @@ uui-core = { path = "../uui-core" }
 uui-controls = { path = "../uui-controls" }
 
 [dev-dependencies]
+uui-theme-material = { path = "../uui-theme-material" }
 uui-testkit = { path = "../uui-testkit" }

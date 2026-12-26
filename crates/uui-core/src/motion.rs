@@ -34,7 +34,7 @@ fn animation_of(part: Part, bit: State) -> Animation {
     match bit {
         State::CHECKED | State::MIXED => Animation::Toggle,
         // the highlight of a menu is where the pointer or the keyboard is
-        State::SELECTED if part == Part::MenuItem => Animation::State,
+        State::SELECTED if matches!(part, Part::MenuItem | Part::Common(Common::BaselineMenu(uui_theme::MenuPart::Item))) => Animation::State,
         State::SELECTED | State::EMPHASIZED | State::AFTER_SELECTED => Animation::Selection,
         State::OPEN => Animation::Expand,
         State::NEAR => Animation::Scroll,
@@ -872,7 +872,7 @@ impl Way {
         // some of it, and the side that is near counts
         let side = |a: i32, b: i32, from: i32, to: i32| if a + b >= from + to { -1 } else { 1 };
         let (dx, dy) = match anchor {
-            Anchor::Below { r: from, .. } => (0, side(r[1], r[3], from[1], from[3])),
+            Anchor::Below { r: from, .. } | Anchor::Above(from) => (0, side(r[1], r[3], from[1], from[3])),
             Anchor::At(_, y) => (0, side(r[1], r[3], y, y)),
             Anchor::Beside(from) => (side(r[0], r[2], from[0], from[2]), 0),
             Anchor::Centre => (0, -1),

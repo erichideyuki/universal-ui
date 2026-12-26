@@ -32,3 +32,4 @@ uui-theme-winui = { path = "../uui-theme-winui" }
 
 [dev-dependencies]
 uui-docs = { path = "../uui-docs" }
+uui-memory = { path = "../uui-memory" }

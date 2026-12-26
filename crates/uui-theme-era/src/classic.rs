@@ -527,14 +527,14 @@ impl Style for Classic {
                 _ => (12, 15, 700),
             }),
             ClassicEra::W9x => (W9X, match role {
-                Body | Button | Small | Menu | Tab | Segment | Navigation => (11, 13, 400),
+                Body | Button | ButtonMedium | FabMedium | ButtonLarge | ButtonXLarge | Small | Menu | Tab | Segment | Navigation => (11, 13, 400),
                 Strong | Caption => (11, 13, 700),
                 Title => (13, 16, 700),
                 Headline => (18, 22, 700),
             }),
             // H6: 9 pt everywhere, and 12 pt for the main instruction
             ClassicEra::W10 => (W10, match role {
-                Body | Button | Menu | Small | Tab | Segment | Navigation => (12, 15, 400),
+                Body | Button | ButtonMedium | FabMedium | ButtonLarge | ButtonXLarge | Menu | Small | Tab | Segment | Navigation => (12, 15, 400),
                 Strong => (12, 15, 700),
                 Title => (16, 21, 400),
                 Headline => (20, 28, 400),

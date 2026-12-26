@@ -87,3 +87,11 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## 2026-12-26: sizes of a button
+
+`ButtonSize`, `IconButtonWidth` and `ButtonForm` have the names and the choices of Material 3 (`md.comp.button.<size>`, `md.comp.icon-button.<size>`; numbers in `../uui-theme-material/ORIGEM.md`). A theme without sizes grows its own
+button, its label and its icon in the proportions of those numbers: `small` is the button of the theme. That is ours, and so is that a square button is, in such a theme, the ordinary one. A filled toggle button that is off is drawn as an outlined one there, or it would look on;
+one that is on stays down in 3.11, 9x, 10 and the 7-like, and is filled in the iOS theme (`uui-docs/tests/toggles.rs` checks all of them).
+
+`Common::JoinedButton`, `FabKind`, `FabSize`, `Style::{group,split,fab,fab_menu}` (2026-12-26) follow the choices that Material 3 publishes; what a theme without them draws is ours: its segments, two of its buttons one pixel apart, and a menu.

@@ -16,7 +16,7 @@ const R: Rect = [MARGIN, MARGIN, MARGIN + SIZE.0, MARGIN + SIZE.1];
 fn themes() -> [Material; 5] {
     let mut large = Material::new(Seed::Green, true);
     large.set_scale(Scale::ratio(3, 2));
-    let expressive = |dark| Material::new(Seed::Orange, dark).expressive(true);
+    let expressive = |dark| Material::new(Seed::Orange, dark).waves(true);
     [Material::new(Seed::Purple, false), Material::dense(Seed::Blue, true), large, expressive(false), expressive(true).density(2)]
 }
 
@@ -158,9 +158,9 @@ fn every_movement_is_short() {
 fn the_springs_are_tokens() {
     let mut theme = Material::new(Seed::Purple, false);
     let thumb = Change { animation: Animation::Toggle, part: Part::Common(Common::Switch { position: 0 }), state: State::NONE, on: true };
-    assert_eq!(theme.moves(thumb), Some(Move::spring(900, 1400)));
-    assert!(theme.set_token("md.sys.motion.spring.fast.spatial.damping", Value::parse("0.6")) && theme.set_token("md.sys.motion.spring.fast.spatial.stiffness", Value::parse("800")));
     assert_eq!(theme.moves(thumb), Some(Move::spring(600, 800)));
+    assert!(theme.set_token("md.sys.motion.spring.fast.spatial.damping", Value::parse("0.9")) && theme.set_token("md.sys.motion.spring.fast.spatial.stiffness", Value::parse("1400")));
+    assert_eq!(theme.moves(thumb), Some(Move::spring(900, 1400)));
 }
 
 /// The contrast of two colours, from 1 to 21, as WCAG 2 says.
@@ -244,7 +244,7 @@ impl uui_core::Widget for Drawer {
 #[test]
 fn a_drawer_stays_at_the_edge() {
     for expressive in [false, true] {
-        let theme = || Box::new(Material::new(Seed::Purple, false).expressive(expressive));
+        let theme = || Box::new(Material::new(Seed::Purple, false).waves(expressive));
         let mut ui = uui_testkit::ui(theme(), theme(), (300, 60), uui_core::Flex::column());
         let see = |ui: &mut uui_core::Ui, now: u32| {
             ui.tick(now);

@@ -480,7 +480,7 @@ const tests = {
     const t = await example('tokens', 'settings', undefined, { theme: 'material' });
     const said = (name) => t.page.locator('.tokens .list div', { has: t.page.locator('code[title="' + name + '"]') }).locator('small').textContent();
     assert.equal(await said('uui.size.button'), 'Height of a button');
-    assert.match(await said('md.sys.color.tertiary'), /^No component draws it/);
+    assert.match(await said('md.sys.color.error-container'), /^No component draws it/);
     assert.equal(await said('md.sys.color.primary'), '');
     const silent = await t.page.locator('.tokens .list div').evaluateAll((all) => all.map((e) => [e.querySelector('code').title, e.querySelector('small').textContent]).filter(([name, text]) => name.startsWith('uui.') && !text));
     assert.deepEqual(silent, []);

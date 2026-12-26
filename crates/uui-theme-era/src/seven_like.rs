@@ -297,7 +297,7 @@ impl Style for SevenLike {
 
     fn own_text(&self, role: TextRole) -> TextStyle {
         let (size, weight, line) = match role {
-            TextRole::Body | TextRole::Button | TextRole::Menu | TextRole::Caption | TextRole::Tab | TextRole::Segment => (12, 400, 15),
+            TextRole::Body | TextRole::Button | TextRole::ButtonMedium | TextRole::FabMedium | TextRole::ButtonLarge | TextRole::ButtonXLarge | TextRole::Menu | TextRole::Caption | TextRole::Tab | TextRole::Segment => (12, 400, 15),
             TextRole::Strong => (12, 600, 15),
             TextRole::Small | TextRole::Navigation => (11, 400, 14),
             TextRole::Title => (16, 400, 20),

@@ -93,6 +93,10 @@ struct Glyph {
     bits: Vec<u8>,
 }
 
+/// Most bytes of glyphs kept for a font, unless they are fewer than 256: those of a large font are few, and an alphabet of
+/// them stays.
+const MOST: usize = 512 << 10;
+
 struct Font {
     host: u32,
     metrics: FontMetrics,
@@ -104,6 +108,8 @@ struct Font {
     made: Vec<Glyph>,
     /// Letters with their marks, in order.
     marked: Vec<(Box<str>, Glyph)>,
+    /// Bytes of all of them.
+    held: usize,
 }
 
 /// The engine.
@@ -114,6 +120,26 @@ pub struct WebText {
 }
 
 impl Font {
+    /// Counts a glyph that is about to be kept. A text in Chinese has thousands of letters: past [`MOST`] all that is kept
+    /// goes, and what is still shown is made again. True when it went.
+    fn make_room(&mut self, g: &Glyph) -> bool {
+        let size = g.bits.len() + size_of::<Glyph>();
+        self.held += size;
+        let full = self.held > MOST && self.made.len() + self.marked.len() >= 256;
+        if full {
+            self.forget();
+            self.held = size;
+        }
+        full
+    }
+
+    fn forget(&mut self) {
+        self.glyphs.clear();
+        self.made.clear();
+        self.marked.clear();
+        self.held = 0;
+    }
+
     fn glyph(&mut self, c: char) -> &Glyph {
         // one search for a letter that is there: this is nearly all that measuring a text costs
         let at = if let Some(at) = self.glyphs.get(&c) {
@@ -130,6 +156,7 @@ impl Font {
             {
                 g = self.make_text(&plain);
             }
+            self.make_room(&g);
             self.made.push(g);
             self.glyphs.insert(c, self.made.len() as u32 - 1);
             self.made.len() - 1
@@ -150,6 +177,7 @@ impl Font {
             });
             let plain = uui_bidi::base_of(whole).filter(|_| self.is_missing(&form));
             let g = self.make_text(plain.as_deref().unwrap_or(whole));
+            let at = if self.make_room(&g) { 0 } else { at };
             self.marked.insert(at, (whole.into(), g));
             at
         });
@@ -212,6 +240,7 @@ impl TextEngine for WebText {
             glyphs: BTreeMap::new(),
             made: Vec::new(),
             marked: Vec::new(),
+            held: 0,
         };
         // a closed font leaves its place to the next: a page that changes its
         // scale opens them all again
@@ -224,9 +253,7 @@ impl TextEngine for WebText {
     }
 
     fn close(&mut self, font: FontId) {
-        self.fonts[font.0 as usize].glyphs.clear();
-        self.fonts[font.0 as usize].made.clear();
-        self.fonts[font.0 as usize].marked.clear();
+        self.fonts[font.0 as usize].forget();
         self.closed.push(font.0);
     }
 
@@ -257,6 +284,8 @@ impl TextEngine for WebText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::format;
+    use alloc::string::ToString;
     #[test]
     fn advances_follow_the_code_units() {
         let mut e = WebText::default();
@@ -291,5 +320,25 @@ mod tests {
         assert_eq!(e.fonts[0].glyph('\u{FFFF}').advance, 3 * 64 + 40);
         e.close(font);
         assert!(e.fonts[0].marked.is_empty());
+    }
+
+    #[test]
+    fn the_letters_kept_have_a_limit() {
+        let mut e = WebText::default();
+        let spec = FontSpec { face: Text::Utf8("x"), height64: -40 * 64, weight: 400, italic: false, underline: false, strike: false, fixed_pitch: false, smoothing: Smoothing::Gray };
+        let font = e.open(&spec);
+        let mut most = 0;
+        for c in ('\u{4E00}'..).take(5000) {
+            // now and then one with a mark, which is kept apart
+            let text = if (c as u32).is_multiple_of(3) { format!("{c}\u{301}") } else { c.to_string() };
+            let mut out = [0; 5];
+            e.advances(font, Text::Utf8(&text), &mut out[..text.len()]);
+            assert_eq!(out[0], 20 * 64 + 40, "{c}");
+            let f = &e.fonts[0];
+            let held: usize = f.made.iter().chain(f.marked.iter().map(|m| &m.1)).map(|g| g.bits.len() + size_of::<Glyph>()).sum();
+            assert_eq!(held, f.held);
+            most = most.max(held);
+        }
+        assert!(most <= MOST && most > MOST / 2, "{most}");
     }
 }

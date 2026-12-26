@@ -4,7 +4,7 @@
 //! bars, the window frame.
 
 use uui_scene::{mid, shape::{Corners, blend_round, inset, mix}};
-use uui_theme::{BorderKind, ButtonKind, CaptionButton, ColorRef, Edge, Fade, Moving, ONE, Part, Rect, Rgb, ScrollPart, State, Target, draw_edge};
+use uui_theme::{BorderKind, ButtonForm, ButtonKind, CaptionButton, ColorRef, Edge, Fade, Moving, ONE, Part, Rect, Rgb, ScrollPart, State, Target, draw_edge};
 
 use crate::draw::Glyph;
 use crate::ripple::Layer;
@@ -17,7 +17,7 @@ impl Material {
         let line = self.px(T::DividerLine);
         match part {
             Part::DialogFace => t.fill(r, self.system(colors, index::BTNFACE)),
-            Part::PushButton => self.button(t, if s.has(State::DEFAULT) { ButtonKind::Filled } else { ButtonKind::Outlined }, r, m),
+            Part::PushButton => self.button(t, (if s.has(State::DEFAULT) { ButtonKind::Filled } else { ButtonKind::Outlined }, ButtonForm::default()), r, m),
             Part::CheckBox => self.check_box(t, r, m),
             Part::RadioButton => self.radio(t, r, m),
             Part::GroupBox => self.stroke(t, r, Corners::all(self.px(T::OutlinedCardShape)), line, self.rgb(T::DividerColor)),
@@ -62,14 +62,14 @@ impl Material {
             Part::MenuItem => {
                 let shape = Corners::all(self.px(T::UMenuItemCorner));
                 // selected is where the pointer or the keyboard is
-                let face = self.cover(fade, |s| (!s.has(State::DISABLED) && (s.has(State::CHECKED) || s.has(State::OPEN))).then_some(T::MenuOnFace));
+                let face = self.cover(fade, |s| (!s.has(State::DISABLED) && (s.has(State::CHECKED) || s.has(State::OPEN))).then_some(T::MenusOnFace));
                 self.layer(t, Layer { r, shape, face, ink: self.ink_of(part, fade, colors), sees: |s| s.when(s.has(State::SELECTED), State::HOT) }, m);
                 self.focus(t, r, shape, m, true);
             }
-            Part::MenuPopup => self.surface(t, r, self.px(T::MenuShape), self.system(colors, index::MENU), T::MenuLevel),
+            Part::MenuPopup => self.surface(t, r, self.px(T::MenusShape), self.system(colors, index::MENU), T::MenuLevel),
             Part::MenuSeparator => self.line(t, r, T::MenuLine, T::MenuLineColor),
-            Part::MenuCheck => self.glyph(t, Glyph::Check, r, self.px(T::MenuMark), self.ink_of(part, fade, colors)),
-            Part::MenuArrow => self.glyph(t, Glyph::Right, r, self.px(T::MenuArrow), self.ink_of(part, fade, colors)),
+            Part::MenuCheck => self.glyph(t, Glyph::Check, r, self.px(T::MenusIcon), self.ink_of(part, fade, colors)),
+            Part::MenuArrow => self.glyph(t, Glyph::Right, r, self.px(T::MenusIcon), self.ink_of(part, fade, colors)),
             // `Common` is handled by the caller; `Part` may grow
             _ => {}
         }

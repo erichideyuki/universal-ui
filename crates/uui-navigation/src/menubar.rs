@@ -40,6 +40,7 @@ pub struct MenuBar {
     track: Track,
     typed: Typed,
     focused: bool,
+    baseline: bool,
     places: Kept<Vec<Rect>>,
 }
 
@@ -49,6 +50,12 @@ impl MenuBar {
     /// A bar with these menus.
     pub fn new(menus: Vec<Menu>) -> MenuBar {
         MenuBar { menus, ..MenuBar::default() }
+    }
+
+    /// Its menus in the baseline look: [`MenuPopup::baseline`].
+    pub fn baseline(mut self, on: bool) -> MenuBar {
+        self.baseline = on;
+        self
     }
 
     /// Accessible name, in place of [`Words::menu_bar`].
@@ -138,7 +145,7 @@ impl MenuBar {
                 (hidden.map(|m| MenuEntry::new(0, &m.title).enabled(!m.entries.is_empty()).submenu(m.entries.clone())).collect(), &*cx.env.words.more)
             }
         };
-        let popup = MenuPopup::new(entries).named(name).in_menu_bar().marked(mark);
+        let popup = MenuPopup::new(entries).named(name).in_menu_bar().baseline(self.baseline).marked(mark);
         cx.close_owned();
         cx.open(popup, MenuPopup::layer_below(r));
         self.set(cx, i, Some(i));

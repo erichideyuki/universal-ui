@@ -1,0 +1,12 @@
+{
+  "pas": {
+    "TEdit": "TUniversalEdit",
+    "TButton": "TUniversalButton",
+    "TCheckBox": "TUniversalCheckBox"
+  },
+  "net": {
+    "TextBox": "UniversalTextBox",
+    "Button": "UniversalButton",
+    "CheckBox": "UniversalCheckBox"
+  }
+}

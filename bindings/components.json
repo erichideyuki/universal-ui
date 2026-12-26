@@ -1,0 +1,56 @@
+{
+  "about": "One description of the components over a control of the toolkit: tools/bindings.py makes from it the repeated part of each binding. The numbers are those of crates/uui-capi/include/uui.h.",
+  "columns": {
+    "box": "true: it is in the property box, because it is chosen while a screen is designed. false: only for the code, with the reason in `why`",
+    "prop": "its name in uui.h, without UUI_",
+    "pas": "its name in Pascal, when that of .NET cannot be there"
+  },
+  "enums": {
+    "ButtonStyle": {"net": "UniversalButtonStyle", "pas": "TUniversalButtonStyle", "prefix": "ubs", "doc": "Emphasis of a button.", "values": ["Outlined", "Filled", "Tonal", "Text", "Elevated"]},
+    "ButtonSize": {"net": "UniversalButtonSize", "pas": "TUniversalButtonSize", "prefix": "ubz", "doc": "Size of a button; the first one is that of the theme.", "values": ["Default", "ExtraSmall", "Small", "Medium", "Large", "ExtraLarge"]},
+    "FieldStyle": {"net": "UniversalFieldStyle", "pas": "TUniversalFieldStyle", "prefix": "ufs", "doc": "Look of the box of a field.", "values": ["Outlined", "Filled"]},
+    "Icon": {"net": "UniversalIcon", "pas": "TUniversalIcon", "prefix": "ui", "doc": "An icon of the library.", "values": [
+      "None", "Menu", "Edit", "Inbox", "Article", "Chat", "Video", "Gear", "Search", "Star", "Trash", "Chevron", "Check", "Grid", "More", "Close", "Min", "Max", "Reply", "ReplyAll", "Forward", "Print",
+      "Folder", "Mute", "Open", "Save", "Exit", "Undo", "Redo", "Cut", "Copy", "Paste", "Info", "Keyboard", "Back", "Pie", "Layers", "Play", "Bell", "Disk", "Dir", "Clock", "App", "Shield", "Brush",
+      "Code", "Theme", "Scale", "Win", "Button", "Font", "Palette", "File", "Rows", "Right", "Up", "Diag", "Plus", "Left", "UpDown", "SideBar", "Calendar", "Warning"]}
+  },
+  "components": [
+    {
+      "kind": "TEXT_FIELD",
+      "net": {"class": "UniversalTextBox", "base": "TextBox"},
+      "pas": {"class": "TUniversalEdit", "base": "TEdit"},
+      "doc": "Text field of one line.",
+      "natural_height": true,
+      "props": [
+        {"prop": "VARIANT", "name": "FieldStyle", "type": "FieldStyle", "category": "Appearance", "doc": "Look of the box.", "box": true},
+        {"prop": "ICON", "name": "Icon", "type": "Icon", "category": "Appearance", "doc": "Icon at the start of the field.", "box": true},
+        {"prop": "LABEL", "name": "Label", "pas": "LabelText", "type": "text", "category": "Appearance", "doc": "Name of the field: above it, or inside it in the themes that float it.", "box": true, "sizes": true},
+        {"prop": "HELPER", "name": "HelperText", "type": "text", "category": "Appearance", "doc": "Line below the field.", "box": true, "sizes": true},
+        {"prop": "PLACEHOLDER", "name": "PlaceholderText", "type": "text", "category": "Appearance", "doc": "Text shown while the field is empty.", "box": true},
+        {"prop": "REQUIRED", "name": "Required", "type": "bool", "category": "Behavior", "doc": "Assistive technology tells that it has to be filled.", "box": true},
+        {"prop": "ERROR", "name": "ErrorText", "type": "text", "category": "Appearance", "doc": "Marks the field as wrong, with the reason.", "box": false, "why": "it comes from what was typed, while the program runs", "sizes": true}
+      ]
+    },
+    {
+      "kind": "BUTTON",
+      "net": {"class": "UniversalButton", "base": "Button"},
+      "pas": {"class": "TUniversalButton", "base": "TButton"},
+      "doc": "Button drawn by the theme.",
+      "natural_height": false,
+      "props": [
+        {"prop": "VARIANT", "name": "ButtonStyle", "type": "ButtonStyle", "category": "Appearance", "doc": "Emphasis; a theme without it draws the nearest one.", "box": true},
+        {"prop": "ICON", "name": "Icon", "type": "Icon", "category": "Appearance", "doc": "Icon before the text.", "box": true},
+        {"prop": "BUTTON_SIZE", "name": "ButtonSize", "type": "ButtonSize", "category": "Appearance", "doc": "Size of the text, the icon and the corners; the rectangle is that of the form.", "box": true},
+        {"prop": "SQUARE", "name": "Square", "type": "bool", "category": "Appearance", "doc": "Square with rounded corners, where the theme has round buttons.", "box": true}
+      ]
+    },
+    {
+      "kind": "CHECK_BOX",
+      "net": {"class": "UniversalCheckBox", "base": "CheckBox"},
+      "pas": {"class": "TUniversalCheckBox", "base": "TCheckBox"},
+      "doc": "Check box.",
+      "natural_height": false,
+      "props": []
+    }
+  ]
+}

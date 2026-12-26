@@ -18,6 +18,8 @@
 // what is unsafe of each exported function is in the header
 #![allow(clippy::missing_safety_doc)]
 
+mod ansi;
+mod classic;
 mod items;
 mod kinds;
 mod props;
@@ -26,7 +28,7 @@ mod themes;
 mod tree;
 
 use std::any::Any;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -37,11 +39,12 @@ use std::sync::{Mutex, Once};
 use uui_core::{Direction, Scale, Value};
 use uui_platform_win32::{Content, Mode, Options, Surface};
 
+use classic::{Classic, Take};
 use tree::{Queue, Told, Tree};
 
 /// Version of the interface: the high half changes when something breaks, the
 /// low one when something is added.
-const VERSION: u32 = 1 << 16 | 1;
+const VERSION: u32 = 1 << 16 | 3;
 
 /// Answers of the functions; 0 or more is success.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,7 +85,8 @@ pub type Callback = unsafe extern "C" fn(*mut c_void, u32, *const Event);
 pub struct SurfaceOptions {
     /// Its size, in bytes: a later version may add fields.
     pub size: u32,
-    /// Bits: 1 for a test, 2 for MSAA only, 4 for a window that is all ours.
+    /// Bits: 1 for a test, 2 for MSAA only, 4 for a window that is all ours, 8 for one that answers as the control of
+    /// Windows its first component takes the place of.
     pub flags: u32,
     /// The window, or 0 to only measure.
     pub hwnd: isize,
@@ -96,6 +100,7 @@ pub struct SurfaceOptions {
 const QUIET: u32 = 1;
 const MSAA: u32 = 2;
 const WHOLE: u32 = 4;
+const CLASSIC: u32 = 8;
 
 enum Held {
     Window(Surface),
@@ -109,6 +114,14 @@ struct Entry {
     broken: Cell<bool>,
     /// The window got a message for the events that wait.
     woken: Cell<bool>,
+    /// The window answers as a control of Windows; it has one from the first component on.
+    classic: Option<OnceCell<Classic>>,
+}
+
+impl Entry {
+    fn classic(&self) -> Option<&Classic> {
+        self.classic.as_ref()?.get()
+    }
 }
 
 thread_local! {
@@ -272,7 +285,10 @@ pub unsafe extern "C" fn uui_surface_create(options: *const SurfaceOptions, out:
         // SAFETY: it has all the fields known here.
         let o = unsafe { &*options };
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let tree = Tree::new();
+        let mut tree = Tree::new();
+        if o.flags & CLASSIC != 0 {
+            tree.fill();
+        }
         let told = tree.told.clone();
         let held = if o.hwnd == 0 {
             Held::Loose(Box::new(RefCell::new(tree)))
@@ -280,6 +296,20 @@ pub unsafe extern "C" fn uui_surface_create(options: *const SurfaceOptions, out:
             let queue = told.clone();
             let (callback, user) = (o.callback, o.user);
             let tell = move || {
+                if let Ok(e) = entry(id)
+                    && e.classic.is_some()
+                {
+                    while let Some(event) = { queue.borrow_mut().pop_front() } {
+                        if let (Some(c), Ok(s)) = (e.classic().filter(|c| c.component() == event.component), window(id)) {
+                            c.happened(&s, event.kind);
+                        }
+                        if let Some(callback) = callback.filter(|_| entry(id).is_ok()) {
+                            // SAFETY: the function the caller gave, with what it gave.
+                            unsafe { callback(user, id, &public(event)) };
+                        }
+                    }
+                    return;
+                }
                 if callback.is_none() && !queue.borrow().is_empty() {
                     // an event may come by a popup: the window is woken up, and
                     // whoever owns it asks for the events
@@ -311,7 +341,7 @@ pub unsafe extern "C" fn uui_surface_create(options: *const SurfaceOptions, out:
             };
             Held::Window(Surface::attach(o.hwnd, Box::new(tree), options))
         };
-        SURFACES.with_borrow_mut(|all| all.insert(id, Rc::new(Entry { held, told, broken: Cell::new(false), woken: Cell::new(false) })));
+        SURFACES.with_borrow_mut(|all| all.insert(id, Rc::new(Entry { held, told, broken: Cell::new(false), woken: Cell::new(false), classic: (o.flags & CLASSIC != 0 && o.hwnd != 0).then(OnceCell::new) })));
         // SAFETY: checked above.
         unsafe { write(out, id) }.map(|()| 0)
     })
@@ -337,7 +367,19 @@ pub unsafe extern "C" fn uui_surface_message(surface: u32, hwnd: isize, message:
             Err(Code::Surface) if entry(surface).is_ok_and(|e| matches!(e.held, Held::Window(_))) => return Ok(0),
             s => s?,
         };
-        let Some(value) = s.message(hwnd, message, wparam, lparam) else { return Ok(0) };
+        let entry = entry(surface)?;
+        let classic = entry.classic().filter(|_| hwnd == s.handle());
+        // SAFETY: a message sent to the window.
+        let took = classic.map_or(Take::Surface, |c| unsafe { c.message(&s, message, wparam, lparam) });
+        let value = match took {
+            Take::Answer(value) => Some(value),
+            Take::Surface => s.message(hwnd, message, wparam, lparam),
+            Take::Window => None,
+        };
+        if let Some(c) = classic {
+            c.after(message);
+        }
+        let Some(value) = value else { return Ok(0) };
         // SAFETY: the pointer of the caller, as the header says.
         unsafe { write(answer, value) }.map(|()| 1)
     })
@@ -345,7 +387,15 @@ pub unsafe extern "C" fn uui_surface_message(surface: u32, hwnd: isize, message:
 
 #[unsafe(no_mangle)]
 pub extern "C" fn uui_component_create(surface: u32, parent: u32, kind: u32) -> i32 {
-    guard(|| with(surface, true, |t| t.create(parent, kind)).map(u32::cast_signed))
+    guard(|| {
+        let made = with(surface, true, |t| t.create(parent, kind))?;
+        if let Some(classic) = entry(surface)?.classic.as_ref().filter(|c| c.get().is_none())
+            && let Some(c) = Classic::new(&window(surface)?, made, kind)
+        {
+            _ = classic.set(c);
+        }
+        Ok(made.cast_signed())
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -364,7 +414,11 @@ pub extern "C" fn uui_set_int(surface: u32, component: u32, property: u32, value
                 Ok(0)
             });
         }
-        with(surface, true, |t| t.set_int(component, property, value)).map(|()| 0)
+        with(surface, true, |t| t.set_int(component, property, value))?;
+        if let Some(c) = entry(surface)?.classic().filter(|c| c.component() == component && property == props::CHECKED) {
+            c.given_check(value);
+        }
+        Ok(0)
     })
 }
 

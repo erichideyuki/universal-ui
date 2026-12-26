@@ -64,8 +64,12 @@ impl Snackbar {
         Layer { anchor: Anchor::Bottom, modal: false, light: false, takes_focus: false }
     }
 
-    /// Shows it and starts its time.
+    /// Shows it and starts its time. There is one at a time, as the page of Material has it: this one takes the place of
+    /// the one that is open, which emits `Dismiss`.
     pub fn show(self, ui: &mut Ui) -> NodeId {
+        if let Some(old) = ui.layer_with::<Snackbar>() {
+            ui.send(old, Event::Item(CLOSE));
+        }
         let id = ui.open_layer(alloc::boxed::Box::new(self), Snackbar::layer(), None);
         ui.send(id, Event::Tick);
         id

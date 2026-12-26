@@ -64,25 +64,25 @@ fn measures_are_the_published_ones_at_every_density() {
     let table = [
         (Size::Button, [40, 40, 32, 32]), (Size::ButtonPad, [16, 16, 12, 12]), (Size::ButtonGap, [8, 8, 4, 4]),
         (Size::IconButton, [40, 40, 32, 32]), (Size::IconButtonIcon, [24, 24, 20, 20]), (Size::Segment, [40, 40, 32, 32]), (Size::Field, [56, 52, 48, 44]),
-        (Size::Select, [56, 52, 48, 44]), (Size::Chip, [32, 28, 24, 24]), (Size::Tab, [48, 44, 40, 36]), (Size::MenuItem, [48, 44, 40, 36]),
+        (Size::Select, [56, 52, 48, 44]), (Size::Chip, [32, 28, 24, 24]), (Size::Tab, [48, 44, 40, 36]), (Size::MenuItem, [44, 40, 36, 32]),
         (Size::Row, [56, 48, 40, 36]), (Size::Row2, [72, 64, 56, 52]), (Size::Row3, [88, 80, 72, 68]), (Size::TableRow, [52, 48, 44, 40]),
         (Size::TreeRow, [48, 44, 40, 36]), (Size::ColumnHeader, [56, 52, 48, 44]), (Size::ToolBar, [64, 60, 56, 52]),
-        (Size::SideItem, [56, 52, 48, 44]), (Size::RailItem, [64, 60, 56, 56]), (Size::CheckRow, [40, 36, 32, 28]),
+        (Size::SideItem, [56, 52, 48, 44]), (Size::Rail, [96, 96, 80, 80]), (Size::RailItem, [64, 60, 56, 56]), (Size::CheckRow, [40, 36, 32, 28]),
     ];
     let fixed = [
         (Size::ButtonIcon, 20), (Size::Icon, 24), (Size::Fab, 56), (Size::FabPad, 16), (Size::FabGap, 8), (Size::FieldPad, 16), (Size::Check, 18), (Size::Radio, 20),
         (Size::SwitchWidth, 52), (Size::SwitchHeight, 32), (Size::SliderThumb, 4), (Size::SliderThumbHeight, 44), (Size::Progress, 4),
-        (Size::RowPad, 16), (Size::MenuPad, 8), (Size::MenuPadX, 0), (Size::MenuSeparator, 17), (Size::Rail, 80), (Size::SideBar, 220), (Size::NavigationBar, 64),
+        (Size::RowPad, 16), (Size::MenuPad, 2), (Size::MenuPadX, 2), (Size::MenuSeparator, 17), (Size::SideBar, 220), (Size::NavigationBar, 64),
         (Size::CalendarDay, 40), (Size::CalendarDayWidth, 40), (Size::CardPad, 16), (Size::DialogPad, 24),
     ];
     let corners = [
         (Corner::Button, i32::MAX), (Corner::IconButton, i32::MAX), (Corner::Fab, 16), (Corner::Field, 4), (Corner::Chip, 8), (Corner::Segment, i32::MAX),
-        (Corner::Check, 2), (Corner::Card, 12), (Corner::Dialog, 28), (Corner::Menu, 4), (Corner::MenuItem, 0), (Corner::Row, 0),
+        (Corner::Check, 2), (Corner::Card, 12), (Corner::Dialog, 28), (Corner::Menu, 16), (Corner::MenuItem, 12), (Corner::Row, 4),
         (Corner::SideItem, i32::MAX), (Corner::Tooltip, 4), (Corner::Snackbar, 4),
     ];
     let texts = [
         (TextRole::Body, (14, 20, 400)), (TextRole::Button, (14, 20, 500)), (TextRole::Menu, (14, 20, 500)), (TextRole::Small, (12, 16, 400)),
-        (TextRole::Title, (22, 28, 400)), (TextRole::Headline, (24, 32, 400)), (TextRole::Strong, (14, 20, 700)),
+        (TextRole::Title, (22, 28, 500)), (TextRole::Headline, (24, 32, 500)), (TextRole::Strong, (14, 20, 700)),
     ];
     for step in 0..4 {
         let theme = Material::new(Seed::Purple, false).density(step);
@@ -103,7 +103,7 @@ fn measures_are_the_published_ones_at_every_density() {
     let numbers = [
         ("md.sys.state.hover.state-layer-opacity", 80), ("md.sys.state.focus.state-layer-opacity", 100), ("md.sys.state.pressed.state-layer-opacity", 100),
         ("md.sys.state.disabled.state-layer-opacity", 380), ("md.comp.button.filled.disabled.container.opacity", 100),
-        ("md.ripple.grow.duration", 1080), ("md.ripple.fade-out.duration", 750), ("md.ripple.opacity", 200),
+        ("md.ripple.grow.duration", 1080), ("md.ripple.fade-out.duration", 750), ("md.ripple.opacity", 100),
     ];
     for (name, want) in numbers {
         assert_eq!(theme.token(name), Some(Value::Number(want)), "{name}");
@@ -180,6 +180,90 @@ fn a_menu_stands_out_from_what_it_opens_over() {
     }
 }
 
+/// The tokens `md.comp.button.<size>.*` and `md.comp.icon-button.<size>.*` of 42.1.24, and what comes from them.
+#[test]
+fn buttons_have_the_published_sizes() {
+    use ButtonSize::{Large, Medium, Small, XLarge, XSmall};
+    let theme = Material::new(Seed::Purple, false);
+    // height, space on each side, icon, gap; size, line and weight of the label; outline; corner of the square one, pressed
+    let table = [
+        (XSmall, "xsmall", [32, 12, 20, 4], [14, 20, 500], 1, 12, 8), (Small, "small", [40, 16, 20, 8], [14, 20, 500], 1, 12, 8),
+        (Medium, "medium", [56, 24, 24, 8], [16, 24, 500], 1, 16, 12), (Large, "large", [96, 48, 32, 12], [24, 32, 400], 2, 28, 16),
+        (XLarge, "xlarge", [136, 64, 40, 16], [32, 40, 400], 3, 28, 16),
+    ];
+    for (size, name, measures, text, line, square, pressed) in table {
+        let m = theme.button(Some(size));
+        assert_eq!([m.height, m.pad, m.icon, m.gap], measures, "{name}");
+        let t = theme.text(m.text);
+        assert_eq!([t.size, t.line, i32::from(t.weight)], text, "{name}");
+        for comp in ["button", "icon-button"] {
+            let px = |rest: &str| theme.token(&format!("md.comp.{comp}.{name}.{rest}"));
+            assert_eq!(px("outlined.outline.width"), Some(Value::Px(line)), "{comp} {name}");
+            assert_eq!([px("container.shape.square"), px("selected.container.shape.round")], [Some(Value::Px(square)); 2], "{comp} {name}");
+            assert_eq!([px("container.shape.round"), px("selected.container.shape.square")], [Some(Value::Px(i32::MAX)); 2], "{comp} {name}");
+            assert_eq!(px("pressed.container.shape"), Some(Value::Px(pressed)), "{comp} {name}");
+        }
+    }
+    // height and icon; narrow, default and wide
+    let icons = [(XSmall, 32, 20, [28, 32, 40]), (Small, 40, 24, [32, 40, 52]), (Medium, 56, 24, [48, 56, 72]), (Large, 96, 32, [64, 96, 128]), (XLarge, 136, 40, [104, 136, 184])];
+    for (size, height, icon, widths) in icons {
+        for (width, want) in [IconButtonWidth::Narrow, IconButtonWidth::Default, IconButtonWidth::Wide].into_iter().zip(widths) {
+            assert_eq!(theme.icon_button(Some(size), width), IconButtonMeasures { height, width: want, icon }, "{size:?} {width:?}");
+        }
+    }
+    // without a size it is the one in use
+    let dense = Material::dense(Seed::Purple, false);
+    for (theme, size) in [(&theme, Small), (&dense, XSmall)] {
+        assert_eq!(theme.button(None), theme.button(Some(size)));
+        for width in [IconButtonWidth::Narrow, IconButtonWidth::Default, IconButtonWidth::Wide] {
+            assert_eq!(theme.icon_button(None, width), theme.icon_button(Some(size), width));
+        }
+    }
+}
+
+/// Colour and opacity of each state, from the tokens: the layer over the container, and the container of what is disabled.
+#[test]
+fn a_state_is_a_colour_at_an_opacity() {
+    let over = |under: u32, ink: u32, share: u8| uui_scene::shape::mix(under, ink, share);
+    let near = |a: u32, b: u32| (0..3).all(|i| (a >> (8 * i) & 0xFF).abs_diff(b >> (8 * i) & 0xFF) <= 1);
+    let (hover, press, off, faint) = (20, 26, 26, 97); // 8 %, 10 %, 10 % and 38 % of 255
+    for dark in [false, true] {
+        let theme = Material::new(Seed::Purple, dark);
+        let color = |name: &str| match theme.token(&format!("md.sys.color.{name}")) { Some(Value::Color(c)) => c, other => panic!("{name}: {other:?}") };
+        let surface = color("surface");
+        let at = |part: Common, s: State| part_shot(&theme, common(part), (90, 40), s, surface).at(MARGIN + 45, MARGIN + 20);
+        let ink = |part: Common, s: State| uui_theme::rgb(theme.label(common(part), s, theme.default_colors()).color);
+        let toggle = |kind, on: bool| (Common::FormedButton(kind, ButtonForm { toggle: true, ..ButtonForm::default() }), State::NONE.when(on, State::CHECKED));
+        let plain = |kind| (Common::Button(kind), State::NONE);
+        let icon = |kind, on: bool| (Common::FormedIconButton(kind, ButtonForm { toggle: true, ..ButtonForm::default() }), State::NONE.when(on, State::CHECKED));
+        // part, container (none is the surface), content, whether it has a container when disabled
+        let table = [
+            (plain(ButtonKind::Filled), "primary", "on-primary", true), (plain(ButtonKind::Tonal), "secondary-container", "on-secondary-container", true),
+            (plain(ButtonKind::Elevated), "surface-container-low", "primary", true), (plain(ButtonKind::Outlined), "surface", "on-surface-variant", true),
+            (plain(ButtonKind::Text), "surface", "primary", true),
+            (toggle(ButtonKind::Filled, false), "surface-container", "on-surface-variant", true), (toggle(ButtonKind::Filled, true), "primary", "on-primary", true),
+            (toggle(ButtonKind::Tonal, true), "secondary", "on-secondary", true), (toggle(ButtonKind::Elevated, true), "primary", "on-primary", true),
+            (toggle(ButtonKind::Outlined, true), "inverse-surface", "inverse-on-surface", true),
+            (icon(IconButtonKind::Standard, false), "surface", "on-surface-variant", false), (icon(IconButtonKind::Standard, true), "surface", "primary", false),
+            (icon(IconButtonKind::Filled, false), "surface-container", "on-surface-variant", true), (icon(IconButtonKind::Filled, true), "primary", "on-primary", true),
+            (icon(IconButtonKind::Tonal, false), "secondary-container", "on-secondary-container", true), (icon(IconButtonKind::Tonal, true), "secondary", "on-secondary", true),
+            (icon(IconButtonKind::Outlined, false), "surface", "on-surface-variant", false), (icon(IconButtonKind::Outlined, true), "inverse-surface", "inverse-on-surface", true),
+        ];
+        for ((part, s), face, label, veiled) in table {
+            let (face, label) = (color(face), color(label));
+            let what = format!("{part:?} {s:?} dark={dark}");
+            assert!(near(at(part, s), face), "{what}");
+            assert_eq!(ink(part, s), label, "{what}");
+            assert!(near(at(part, s.with(State::HOT)), over(face, label, hover)), "{what} hovered");
+            assert!(near(at(part, s.with(State::FOCUSED)), over(face, label, press)), "{what} focused");
+            assert!(near(at(part, s.with(State::HOT).with(State::PUSHED)), over(face, label, press)), "{what} pressed");
+            let veil = if veiled { over(surface, color("on-surface"), off) } else { surface };
+            assert!(near(at(part, s.with(State::DISABLED)), veil), "{what} disabled");
+            assert!(near(ink(part, s.with(State::DISABLED)), over(veil, color("on-surface"), faint)), "{what} disabled content");
+        }
+    }
+}
+
 #[test]
 fn a_change_reaches_what_points_to_it() {
     let mut theme = Material::new(Seed::Purple, false);
@@ -220,10 +304,11 @@ fn a_part_is_painted_inside_its_rectangle_or_within_the_spill() {
     const BACK: u32 = 0x00FF_00FF;
     // a shadow or the circle of a state goes out of these; the focus ring, out of what is not a row
     let raised = |p: Part| {
-        matches!(p, Part::MenuPopup | Part::CheckBox | Part::RadioButton | Part::Common(Common::Dialog { .. } | Common::Snackbar | Common::PopupList | Common::Fab | Common::Switch { .. } | Common::Card(CardKind::Elevated) | Common::Button(ButtonKind::Elevated)))
+        matches!(p, Part::MenuPopup | Part::CheckBox | Part::RadioButton | Part::Common(Common::BaselineMenu(MenuPart::Popup) | Common::Dialog { .. } | Common::Snackbar | Common::PopupList | Common::Fab | Common::Switch { .. } | Common::Card(CardKind::Elevated) | Common::Button(ButtonKind::Elevated | ButtonKind::Filled | ButtonKind::Tonal) | Common::FormedButton(ButtonKind::Elevated | ButtonKind::Filled, _)
+            | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { kind: ButtonKind::Tonal | ButtonKind::Filled | ButtonKind::Elevated, .. }))
     };
     let ringed = |p: Part| {
-        matches!(p, Part::PushButton | Part::Common(Common::Button(_) | Common::IconButton(_) | Common::SliderThumb | Common::Chip | Common::Card(_) | Common::Breadcrumb | Common::Field { kind: FieldKind::Search, .. }))
+        matches!(p, Part::PushButton | Part::Common(Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::JoinedButton { .. } | Common::SliderThumb | Common::Chip | Common::Card(_) | Common::Breadcrumb | Common::Field { kind: FieldKind::Search, .. }))
     };
     for theme in flavours() {
         for part in every_part() {
@@ -812,17 +897,16 @@ fn a_new_value_changes_the_track_only_beside_the_handle() {
 }
 
 #[test]
-fn the_highlight_of_a_menu_goes_from_edge_to_edge() {
+fn the_highlight_of_a_menu_fills_its_item() {
     for scale in SCALES {
         for theme in flavours() {
             let theme = at_scale(theme, scale);
-            assert_eq!(theme.size(Size::MenuPadX), 0);
+            // the published padding of a group: what is left at each side
+            assert_eq!(theme.size(Size::MenuPadX), 2);
             let (w, h) = (scale.px(160), scale.px(theme.size(Size::MenuItem)));
             let paint = |s| part_shot(&theme, Part::MenuItem, (w, h), s, 0xFFFFFF);
             let hover = extent(&paint(State::SELECTED.with(State::HOT)), |c| c != 0xFFFFFF);
             assert_eq!(hover, Some([MARGIN, MARGIN, MARGIN + w, MARGIN + h]), "{scale:?}");
-            // and with square corners: one colour
-            assert!(paint(State::HOT).at(MARGIN, MARGIN) == paint(State::HOT).at(MARGIN + w / 2, MARGIN + h / 2));
         }
     }
 }
@@ -865,7 +949,11 @@ fn far(a: u32, b: u32) -> u32 {
 #[test]
 fn a_ripple_covers_its_part_keeps_to_its_shape_and_ends() {
     for scale in [SCALES[0], SCALES[1], SCALES[4]] {
-        let theme = at_scale(Material::new(Seed::Purple, false), scale);
+        let mut theme = at_scale(Material::new(Seed::Purple, false), scale);
+        // a press also changes the shape of a button; here only the ripple is looked at
+        for name in ["md.comp.button.small.pressed.container.shape", "md.comp.icon-button.small.pressed.container.shape"] {
+            assert!(theme.set_token(name, Value::parse("full")));
+        }
         for (part, (w, h)) in PRESSED {
             let size = (scale.px(w), scale.px(h));
             let back = 0xFFFFFF;

@@ -181,7 +181,7 @@ pub const FACES: &[&str] = &["-apple-system", "SF Pro", "Helvetica Neue", "Segoe
 /// a [`uui_theme::TextStyle`].
 pub const fn font(role: TextRole) -> (i32, u16, i32) {
     match role {
-        TextRole::Body | TextRole::Button | TextRole::Menu => (17, 400, 22), // `textStyle`, `actionTextStyle`; Body
+        TextRole::Body | TextRole::Button | TextRole::ButtonMedium | TextRole::FabMedium | TextRole::ButtonLarge | TextRole::ButtonXLarge | TextRole::Menu => (17, 400, 22), // `textStyle`, `actionTextStyle`; Body
         TextRole::Strong | TextRole::Title => (17, 600, 22),                 // `navTitleTextStyle`, dialog title; Headline
         TextRole::Tab | TextRole::Segment => (13, 500, 18),                  // sliding_segmented_control.dart; Footnote
         TextRole::Navigation => (10, 500, 12),                               // `tabLabelTextStyle`; the line is [our choice]

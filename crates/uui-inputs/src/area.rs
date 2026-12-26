@@ -155,6 +155,7 @@ impl TextArea {
     pub fn set_text(&mut self, text: &str) {
         self.editor.set("");
         self.editor.insert(text);
+        self.editor.forget();
         self.editor.move_to((0, true), false);
         self.bar.scroll_to(0);
     }

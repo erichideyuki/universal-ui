@@ -141,6 +141,7 @@ The program runs off-screen and writes text and image; the test compares them. N
 | local emulator | the embedded Windows 9x of Rust-DOS, headless, driven by its debug server | the same 9x executable: `/shot`, the message loop, `/drag` | used |
 | local emulator | a real Windows 95 booted by Rust-DOS from a disk image | the window on a real 9x; programs enter by floppy image | used; the image is local and never enters a repository |
 | local VM | Tiny Core i586 on QEMU (`-cpu pentium`), the UniversalBox test machine | proves the binary is i586-only; measures memory | used (`poc/signals`); the X11 host does not exist yet |
+| real hardware, over SSH or ADB | weak and middling machines, x86 and ARM, with a recent system at least | **[D] (2026-12-25)** the artefact tests and the measures of the performance track; which machine it is, its address and how to reach it are never written in a repository | to begin |
 | BrowserStack | the floor browsers: Chrome 77, Firefox 98, Safari 16.4 | the web artefact tests | used by hand on Chrome 60, Safari 12.1, Firefox 60 and 98, Safari 16.5 |
 
 - Before running, the plan trims the matrix, as in workflow E: a test that does not touch the host (layout,
@@ -151,7 +152,7 @@ The program runs off-screen and writes text and image; the test compares them. N
   results were read from captures and from the DOM. **[P7]** The floor browsers run the same Playwright script
   through BrowserStack Automate instead of by hand.
 - Not covered by anything yet: Windows XP to 10, a real macOS and a real Linux desktop for the host mode, mobile,
-  256-colour and 16-bit displays, real old hardware, 86Box or PCem. **[P8]** Windows XP and 7 enter as local VMs
+  256-colour and 16-bit displays, real hardware with an old system, 86Box or PCem. **[P8]** Windows XP and 7 enter as local VMs
   when their themes enter the list; macOS and Linux desktops run on the hosted runners.
 - **[P9]** CI structure follows workflow E: one build job per target, the binary handed to the test jobs, nothing
   compiled twice.
@@ -177,6 +178,29 @@ Less frequent than the round, and it does not fail a round: it produces measures
   `docs/aprendizados.md`), and the track runs when a round changes painting, text, layout or the reactive
   runtime, or when Eric asks.
 - **[P11]** A measure that gets worse than the last recorded one opens an item for Eric; it never blocks.
+
+## M. Components of Material and the grid [D] (2026-12-26)
+
+For the components of `universal-material`, of `data-grid` and of the page of Material (`AGENTS.md`). They are clean by nature: there is no sceptic of cleanliness.
+
+| step | model | what comes out |
+|---|---|---|
+| 1. Plan | Opus | the component by the page of Material, **read now**, with the address and the date: variants, states, sizes, colours, movements, keyboard, accessibility; what `universal-material` lacks; what Flutter does; how it looks in each other theme; the Rust API, and its shape in each binding |
+| 2. Review of the plan | Opus | what is missing against the page, what is more than needed, whether each theme is in harmony |
+| 3. Implementation | Sonnet | code, tests, an example in the documentation page |
+| 4. Review of the implementation | Opus | the component against the page and the plan, in pictures and in behaviour |
+
+- **[P]** When Sonnet fails twice at the same point, Opus takes it. `check_clean_side.py` goes on running before a commit; a licence is reviewed only when a dependency or ported code comes in; a measure of a system theme keeps its origin
+  written, as in F.
+- **Steps are small:** each one leaves something that can be kept, because the work may stop at any time.
+- **Memory check** (2026-12-26), after the model of Eric's `uo-alloc` (MIT) of the Universal Office: `crates/uui-memory` is an allocator that counts by thread, with `nothing_left` and `does_not_grow`. They take a few seconds:
+  - `cargo test -p uui-docs --test memory`: every example in three themes. Nothing is alive after the window closes; the same round of use, over and over, does not grow; components that come and go leave nothing. A component is in it as soon
+    as it has an example. With `-- --ignored --nocapture peaks` it tells the most that each example has at once: 70 to 220 KB on 2026-12-26, and 1.5 MB in the list of 10,000 rows;
+  - `cargo test -p uui-capi --test memory`: every kind through the C interface, with and without a window, painted, pressed, read through `IAccessible` and closed in both orders; the objects of Windows (GDI and USER) are counted too.
+    A new kind goes into `KINDS` there;
+  - in the bindings: "leaks" in the tests of Windows Forms, and `bindings/delphi/test/test.py` (memory of Pascal and objects of Windows, over 30 forms);
+  - not covered yet: the objects of UI Automation and the web page.
+  - **What it found at first:** snackbars piled up, each over the one before; a component that asked to be woken and was removed stayed in a list; the letters kept by a font had no limit, which matters in Chinese (now 512 KB for each font).
 
 ## Language
 

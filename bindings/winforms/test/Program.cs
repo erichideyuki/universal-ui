@@ -97,6 +97,8 @@ namespace UniversalUI.WinForms.Test
         }
         internal static void Click(Control c) { Click(c, c.Width / 2, c.Height / 2); }
         internal static void Key(Control c, Keys key) { PostMessageW(c.Handle, WM_KEYDOWN, (IntPtr)(int)key, (IntPtr)1); Pump(10); }
+        /// <summary>The key goes down and up: a button of Windows Forms acts when it goes up.</summary>
+        internal static void Stroke(Control c, Keys key) { PostMessageW(c.Handle, WM_KEYDOWN, (IntPtr)(int)key, (IntPtr)1); PostMessageW(c.Handle, 0x101, (IntPtr)(int)key, unchecked((IntPtr)(int)0xC0000001)); Pump(10); }
         internal static void Type(Control c, string text) { foreach (char k in text) PostMessageW(c.Handle, WM_CHAR, (IntPtr)k, (IntPtr)1); Pump(10); }
 
         /// <summary>The keyboard comes to it, which in a window that is never active only a message tells.</summary>

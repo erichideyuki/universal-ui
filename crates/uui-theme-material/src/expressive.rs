@@ -5,71 +5,28 @@
 // and LoadingIndicator.kt), written again in whole numbers. The licence is in ../ORIGEM.md.
 // Copyright 2022-2026 The Android Open Source Project.
 
-//! Material 3 Expressive: what it changes in the theme, and the drawings that only it has.
-//!
-//! It is not another theme. [`OWN`] has the tokens with another value; the rest of the table, the density and every other drawing are those of
-//! Material. What is painted here is what Material does not have: progress in waves, the loading indicator, the segments of a connected button group,
-//! and the corners that answer to a press.
+//! What the update of Material of 2025 (Expressive) brought and takes more than a token: progress in waves, the loading indicator, the segments of a
+//! connected button group, and the corners that answer to a press. The page of Material has it all as the present Material (read on 2026-12-26); of these,
+//! only the waves are a choice, and a flat indicator is the default.
 
-use uui_scene::shape::{Corners, disc16, intersect, line16, polygon16, ring16, sweep16, towards, SIDES};
-use uui_theme::{Animation, Change, Common, Move, Moving, ONE, Part, Place, Rect, State, Target, busy_lines, turn};
+use uui_scene::shape::{Corners, disc16, intersect, is_empty, line16, polygon16, ring16, sweep16, towards, SIDES};
+use uui_theme::{Animation, ButtonForm, ButtonKind, ButtonSize, Change, Joint, Common, Move, Moving, ONE, Part, Place, Rect, State, Target, busy_lines, turn};
 
 use crate::Material;
-use crate::common::{chosen, readable};
+use crate::common::{button_look, chosen, levels, readable, there};
 use crate::ripple::Layer;
-use crate::tokens::{COUNT, Is, Is::*, T, dense};
+use crate::tokens::{ButtonSet, DENSE, Is, Is::*, JoinSet, T};
 
 mod morphs;
 use morphs::Morph;
 
-/// The tokens that Expressive gives another value. Most take the one published for what replaces the baseline component.
-#[rustfmt::skip]
-pub(crate) const OWN: &[(T, Is)] = &[
-    // the titles take the emphasized styles
-    (T::TitleLargeWeight, As(T::TitleLargeStrong)),
-    (T::HeadlineSmallWeight, As(T::HeadlineSmallStrong)),
-    // the expressive scheme of the springs: what moves goes past the end and comes back
-    (T::FastSpatialDamping, Num(600)),
-    (T::FastSpatialStiffness, Num(800)),
-    (T::DefaultSpatialDamping, Num(800)),
-    (T::DefaultSpatialStiffness, Num(380)),
-    (T::SlowSpatialDamping, Num(800)),
-    (T::SlowSpatialStiffness, Num(200)),
-    // a connected button group in place of the segmented button
-    (T::SegmentInk, As(T::FilledRestInk)),
-    (T::SegmentOnFace, As(T::FilledOnFace)),
-    (T::SegmentOnInk, As(T::FilledOnInk)),
-    // the vertical menu in place of the baseline one
-    (T::MenuFace, As(T::MenusFace)),
-    (T::MenuShape, As(T::MenusShape)),
-    (T::MenuItemHeight, As(T::MenusItemHeight)),
-    (T::MenuOnFace, As(T::MenusOnFace)),
-    (T::MenuOnInk, As(T::MenusOnInk)),
-    (T::MenuMark, As(T::MenusIcon)),
-    (T::MenuArrow, As(T::MenusIcon)),
-    (T::RowShape, As(T::RowRestShape)),
-    (T::UMenuPad, As(T::MenusPad)),
-    (T::UMenuPadX, As(T::MenusPad)),
-    (T::UMenuItemCorner, As(T::MenusItemShape)),
-    (T::UProgress, As(T::WaveHeight)),
-    (T::UProgressRing, Pick(T::RingWaveSize, T::RingSize)),
-    (T::ULoading, dense(48, 2)),
-    (T::URail, Pick(T::RailWide, T::RailWidth)),
-];
-
-/// Where a token is in [`OWN`], and one more; 0 when it is not.
-static AT: [u8; COUNT] = {
-    let (mut at, mut i) = ([0; COUNT], 0);
-    while i < OWN.len() {
-        at[OWN[i].0 as usize] = i as u8 + 1;
-        i += 1;
+/// The sizes of a progress indicator that goes in waves.
+pub(crate) fn wavy(t: T) -> Option<Is> {
+    match t {
+        T::UProgress => Some(As(T::WaveHeight)),
+        T::UProgressRing => Some(Pick(T::RingWaveSize, T::RingSize)),
+        _ => None,
     }
-    at
-};
-
-/// What Expressive says of a token, if it says anything.
-pub(crate) fn own(t: T) -> Option<Is> {
-    AT[t as usize].checked_sub(1).map(|i| OWN[usize::from(i)].1)
 }
 
 /// The done part is a wave between these two values, in thousandths.
@@ -153,9 +110,14 @@ struct Wave {
 }
 
 impl Material {
-    /// Draws what only Expressive has; false when the part is drawn as in Material.
-    pub(crate) fn express(&self, t: &mut dyn Target, part: Common, r: Rect, m: &Moving<'_>) -> bool {
+    /// Draws these parts; false when it is another one.
+    pub(crate) fn express(&self, t: &mut dyn Target, part: Common, r: Rect) -> bool {
         match part {
+            Common::Progress { .. } | Common::ProgressWave { .. } | Common::ProgressBusy { .. } | Common::ProgressRing { .. } | Common::ProgressRingWave { .. } | Common::ProgressRingBusy { .. }
+                if !self.waves =>
+            {
+                return false;
+            }
             Common::Progress { value } => self.wave_bar(t, r, value, 0, 0),
             Common::ProgressWave { value, swing, clock } => self.wave_bar(t, r, value, swing, clock),
             Common::ProgressBusy { clock } => self.wave_busy(t, r, clock),
@@ -176,18 +138,16 @@ impl Material {
                 let share = i32::from(value.min(1000)) * ONE / 1000;
                 self.loading(t, r, contained, (morphs::KNOWN, morphs::KNOWN_FIT), share, (-share / 2) as u16);
             }
-            Common::Segment(place) => self.connected(t, place, r, m),
             _ => return false,
         }
         true
     }
 
-    /// What changes its shape in Expressive and not in Material.
-    pub(crate) fn expressive_shape(&self, c: Change) -> Option<Move> {
+    /// Items that change their shape.
+    pub(crate) fn item_shape(&self, c: Change) -> Option<Move> {
         debug_assert!(c.animation == Animation::Shape);
-        let Part::Common(part) = c.part else { return (c.part == Part::PushButton && c.state == State::PUSHED).then(|| self.fast_spatial()) };
+        let Part::Common(part) = c.part else { return None };
         match (part, c.state) {
-            (Common::Button(_) | Common::IconButton(_), State::PUSHED) => Some(self.fast_spatial()),
             (Common::Segment(_) | Common::ListRow, State::PUSHED | State::SELECTED | State::CHECKED) => Some(self.fast_spatial()),
             (Common::ListRow, State::HOT) => Some(self.fast_spatial()),
             _ => None,
@@ -195,25 +155,25 @@ impl Material {
     }
 
     /// The wave of a progress indicator comes and goes.
-    pub(crate) fn expressive_wave(on: bool) -> Move {
+    pub(crate) fn wave_move(on: bool) -> Move {
         if on { RISE } else { LIE_DOWN }
     }
 
-    /// The corner of a button, of its label or of an icon: `rest` and `on` are those of Material.
+    /// The token of what is pressed, or the other one.
     pub(crate) fn pressed_or(&self, s: State, pressed: T, other: T) -> T {
-        if self.expressive && s.has(State::PUSHED) && !s.has(State::DISABLED) { pressed } else { other }
+        if s.has(State::PUSHED) && !s.has(State::DISABLED) { pressed } else { other }
     }
 
     /// The corner of a row of a list.
     pub(crate) fn row_shape(&self, s: State) -> T {
-        if !self.expressive || s.has(State::DISABLED) && !chosen(s) {
-            T::RowShape
+        if s.has(State::DISABLED) && !chosen(s) {
+            T::RowRestShape
         } else if s.has(State::PUSHED) || s.has(State::FOCUSED) || chosen(s) {
             T::RowOnShape
         } else if s.has(State::HOT) {
             T::RowHotShape
         } else {
-            T::RowShape
+            T::RowRestShape
         }
     }
 
@@ -403,8 +363,58 @@ impl Material {
 
     // ----- shapes that answer -----
 
+    /// The size of the button in use, when none is given.
+    pub(crate) fn size_of(&self, size: Option<ButtonSize>) -> ButtonSize {
+        size.unwrap_or(if self.number(T::Density) >= DENSE { ButtonSize::XSmall } else { ButtonSize::Small })
+    }
+
+    /// One of the buttons that touch: round outside, or square, and with a corner of its own on the side of the others.
+    pub(crate) fn joined(&self, t: &mut dyn Target, (kind, form): (ButtonKind, ButtonForm), (place, joint): (Place, Joint), r: Rect, m: &Moving<'_>) {
+        let set = JoinSet::of(self.size_of(form.size));
+        let off = m.state().has(State::DISABLED);
+        let (before, after) = (!matches!(place, Place::Only | Place::First), !place.is_last());
+        // the segments of a group come one after the other, and the space is inside them
+        let gap = if joint == Joint::Group { self.px(T::GroupSpace) } else { 0 };
+        let r = [r[0] + if before { gap / 2 } else { 0 }, r[1], r[2] - if after { gap - gap / 2 } else { 0 }, r[3]];
+        let most = (r[3] - r[1]).min(r[2] - r[0]) / 2;
+        let inner = self.radius(r, m, |s| match joint {
+            _ if s.has(State::DISABLED) => if joint == Joint::Group { set.group[0] } else { set.split[0] },
+            Joint::Group if s.has(State::PUSHED) => set.group[1],
+            Joint::Group => if chosen(s) { T::CornerFull } else { set.group[0] },
+            Joint::Split if s.has(State::OPEN) => T::CornerFull,
+            Joint::Split if s.has(State::PUSHED) => set.split[2],
+            Joint::Split => if s.has(State::HOT) || s.has(State::FOCUSED) { set.split[1] } else { set.split[0] },
+        }).min(most);
+        // the page gives a square group the corners of its inside, outside too
+        let outer = if form.square { self.px(if joint == Joint::Group { set.group[0] } else { ButtonSet::of(form.size).shape(true, false) }) } else { most }.min(most);
+        let (start, end) = (if before { inner } else { outer }, if after { inner } else { outer });
+        let shape = Corners { tl: start, bl: start, tr: end, br: end };
+        let level = levels(kind).filter(|_| !off).map(|(rest, hot)| self.lifted(rest, hot, m));
+        if let Some(level) = level {
+            // each half with the corner of its side, and nothing over the neighbour
+            let (old, half, far) = (t.clip(), (r[0] + r[2]) / 2, self.dp(self.outside(Part::Common(Common::Button(kind)), false)));
+            for (corner, x0, x1) in [(start, if before { r[0] - 1 } else { r[0] - far }, half), (end, half, if after { r[2] + 1 } else { r[2] + far })] {
+                let side = intersect(old, [x0, r[1] - far, x1, r[3] + far]);
+                // only the other half may be painted
+                if !is_empty(side) {
+                    t.set_clip(side);
+                    self.elevate(t, r, corner, level);
+                }
+            }
+            t.set_clip(old);
+        }
+        // an open menu does not choose its button: it only has the layer of the pointer
+        let look = |s: State| button_look(kind, joint == Joint::Group, joint == Joint::Group && chosen(s));
+        self.container_as(t, r, shape, look, m, |s| s.when(s.has(State::OPEN), State::HOT));
+        if kind == ButtonKind::Outlined {
+            let there = there(&m.fade, |s| joint == Joint::Split || !chosen(s));
+            self.fading_line(t, r, shape, self.px(ButtonSet::of(form.size).line), self.rgb(T::OutlinedLine), there);
+        }
+        self.focus(t, r, shape, m, false);
+    }
+
     /// A button of a connected group: round outside, a little inside, and all round when it is chosen.
-    fn connected(&self, t: &mut dyn Target, place: Place, r: Rect, m: &Moving<'_>) {
+    pub(crate) fn connected(&self, t: &mut dyn Target, place: Place, r: Rect, m: &Moving<'_>) {
         let gap = self.px(T::GroupSpace);
         let (before, after) = (!matches!(place, Place::Only | Place::First), !place.is_last());
         let r = [r[0] + if before { gap / 2 } else { 0 }, r[1], r[2] - if after { gap - gap / 2 } else { 0 }, r[3]];
@@ -418,7 +428,7 @@ impl Material {
         if m.state().has(State::DISABLED) {
             self.veil(t, r, shape, T::FilledOff);
         } else {
-            let look = |s: State| if chosen(s) { (T::SegmentOnFace, T::SegmentOnInk) } else { (T::FilledRestFace, T::SegmentInk) };
+            let look = |s: State| if chosen(s) { (T::FilledOnFace, T::FilledOnInk) } else { (T::FilledRestFace, T::FilledRestInk) };
             let (face, ink) = (m.fade.mix(|s| self.rgb(look(s).0)), readable(&m.fade, |s| self.rgb(look(s).1), |s| self.rgb(look(s).0)));
             self.layer(t, Layer { r, shape, face: Some((face, 255)), ink, sees: Layer::ALL }, m);
         }
@@ -429,21 +439,8 @@ impl Material {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tokens::{TABLE, kind};
+    
 
-    #[test]
-    fn the_table_has_only_what_is_different() {
-        assert!((0..OWN.len()).all(|i| OWN[i + 1..].iter().all(|o| o.0 != OWN[i].0)), "once each");
-        for (t, is) in OWN {
-            let same_kind = match is {
-                As(other) | Pick(other, _) => kind(*other) == kind(*t),
-                Px(_) | Steps(_) => kind(*t) == crate::tokens::Kind::Px,
-                Num(_) => kind(*t) == crate::tokens::Kind::Num,
-                _ => false,
-            };
-            assert!(same_kind, "{}", TABLE[*t as usize].0);
-        }
-    }
 
     #[test]
     fn the_busy_ring_never_jumps() {

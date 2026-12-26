@@ -2,9 +2,8 @@
 
 //! Material 3 theme of universal-ui.
 //!
-//! [`Material::new`] takes the [`Seed`] (which of the precomputed palettes) and light or dark. Two options change it, and go together:
-//! [`Material::density`] takes height away, for a desktop, and [`Material::expressive`] is the Expressive update of Material 3: other shapes, springs,
-//! waves in what is busy and the loading indicator. Neither is a theme of its own: each says only what is different. [`PRESETS`] gives names to the
+//! [`Material::new`] takes the [`Seed`] (which of the precomputed palettes) and light or dark. It follows the page of Material as it is now. Two options change it, and
+//! go together: [`Material::density`] takes height away, for a desktop, and [`Material::waves`] draws progress in waves. [`PRESETS`] gives names to the
 //! four combinations an app offers. The theme paints both the controls and, when chosen as the frame, the window frame.
 //!
 //! Every measure and colour is a token with the name Material gives it (`md.sys.color.primary`,
@@ -31,10 +30,11 @@ pub use scheme::Seed;
 
 use alloc::vec::Vec;
 
-use tokens::{COUNT, Is, Kind, T, TABLE};
+use tokens::{ButtonSet, COUNT, IconButtonSet, JoinSet, Is, Kind, T, TABLE};
 use uui_scene::shape::{inset, intersect, is_empty, mix};
 use uui_theme::{
-    ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldKind, FieldLabel, Ink, InkStep, Label, Mark, Metric, Move, Moving, Part, Passage, Rect,
+    ButtonMeasures, ButtonSize, FabMeasures, FabMenuMeasures, FabSize, GroupMeasures, SplitMeasures, IconButtonMeasures, IconButtonWidth,
+    ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldKind, FieldLabel, Ink, InkStep, Label, Mark, MenuPart, MenuShape, Metric, Move, Moving, Part, Passage, Rect,
     Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
 
@@ -59,6 +59,8 @@ pub(crate) mod index {
 
 /// Height of our title bar and width of its buttons, in logical pixels.
 const CAPTION: (i32, i32) = (40, 40);
+/// Space above and below the entries of a baseline menu, as around its divider.
+const BASELINE_PAD: i32 = 8;
 /// Radius of the corners of the window.
 pub(crate) const WINDOW_RADIUS: i32 = 12;
 
@@ -72,8 +74,8 @@ pub struct Material {
     /// The steps of density and the smooth curves the theme was built with: what those tokens are at rest.
     steps: i32,
     smooth: bool,
-    /// The Expressive update: the tokens of `expressive::OWN` and its drawings.
-    expressive: bool,
+    /// Progress goes in waves.
+    waves: bool,
     /// What the app changed by the name of Material, by token: a change works out the whole table again, so finding
     /// one must not cost a search.
     named: [Option<i32>; COUNT],
@@ -96,16 +98,16 @@ pub struct Preset {
     pub name: &'static str,
     /// See [`Material::density`].
     pub density: u8,
-    /// See [`Material::expressive`].
-    pub expressive: bool,
+    /// See [`Material::waves`].
+    pub waves: bool,
 }
 
 /// The combinations an app offers by name.
 pub const PRESETS: [Preset; 4] = [
-    Preset { id: "material", name: "Material 3", density: 0, expressive: false },
-    Preset { id: "material-dense", name: "Material 3, dense", density: 2, expressive: false },
-    Preset { id: "material-expressive", name: "Material 3 Expressive", density: 0, expressive: true },
-    Preset { id: "material-expressive-dense", name: "Material 3 Expressive, dense", density: 2, expressive: true },
+    Preset { id: "material", name: "Material 3", density: 0, waves: false },
+    Preset { id: "material-dense", name: "Material 3, dense", density: 2, waves: false },
+    Preset { id: "material-wavy", name: "Material 3, wavy progress", density: 0, waves: true },
+    Preset { id: "material-wavy-dense", name: "Material 3, dense, wavy progress", density: 2, waves: true },
 ];
 
 /// The parts that leave their rectangle by more than the focus ring.
@@ -134,7 +136,7 @@ impl Material {
             dark,
             steps: 0,
             smooth: true,
-            expressive: false,
+            waves: false,
             named: [None; COUNT],
             general: [None; COUNT],
             values: [0; COUNT],
@@ -149,13 +151,12 @@ impl Material {
     /// One of the [`PRESETS`], by its id.
     pub fn preset(id: &str, seed: Seed, dark: bool) -> Option<Material> {
         let p = PRESETS.iter().find(|p| p.id == id)?;
-        Some(Material::new(seed, dark).density(p.density).expressive(p.expressive))
+        Some(Material::new(seed, dark).density(p.density).waves(p.waves))
     }
 
-    /// Material 3 Expressive, at any density: corners that change with a press, springs that go past the end, progress in waves, the
-    /// loading indicator, and the menus and the button groups that take the place of the baseline ones.
-    pub fn expressive(mut self, on: bool) -> Material {
-        self.expressive = on;
+    /// Progress bars and rings in waves, at any density. The page of Material gives both shapes, and the flat one as the default.
+    pub fn waves(mut self, on: bool) -> Material {
+        self.waves = on;
         self.resolve();
         self
     }
@@ -234,7 +235,7 @@ impl Material {
 
     /// Where a token takes its value from, before the app changes anything.
     fn is(&self, t: T) -> Is {
-        expressive::own(t).filter(|_| self.expressive).unwrap_or(TABLE[t as usize].2)
+        expressive::wavy(t).filter(|_| self.waves).unwrap_or(TABLE[t as usize].2)
     }
 
     /// The colour of a token.
@@ -280,7 +281,7 @@ impl Material {
             c(T::UWindow),                  // BACKGROUND
             c(T::SysSecondaryContainer),    // ACTIVECAPTION
             c(T::SysSurfaceContainerHigh),  // INACTIVECAPTION
-            c(T::MenuFace),                 // MENU
+            c(T::MenusFace),                // MENU
             c(T::UView),                    // WINDOW
             c(T::SysOutline),               // WINDOWFRAME
             c(T::MenuInk),                  // MENUTEXT
@@ -305,7 +306,7 @@ impl Material {
             c(T::TextInk),                  // HOTLIGHT
             c(T::SysSecondaryContainer),    // GRADIENTACTIVECAPTION
             c(T::SysSurfaceContainerHigh),  // GRADIENTINACTIVECAPTION
-            c(T::MenuOnFace),               // MENUHILIGHT
+            c(T::MenusOnFace),              // MENUHILIGHT
             c(T::SysSurfaceContainerLow),   // MENUBAR
         ]
         .map(colorref)
@@ -318,22 +319,24 @@ impl Material {
 
     /// How far, in logical pixels, the drawing of a part leaves its rectangle: its shadow in the state where it is
     /// highest, the circle around a mark and, with the focus, the ring.
-    fn outside(&self, part: Part, focused: bool) -> i32 {
+    pub(crate) fn outside(&self, part: Part, focused: bool) -> i32 {
         let shadow = |level: T| if self.number(T::UShadow) == 0 { 0 } else { draw::reach(self.number(level)) };
         let circle = |layer: T, mark: T| (self.number(layer) - self.number(mark) + 1) / 2;
         let (out, ringed) = match part {
             Part::CheckBox => (circle(T::CheckLayer, T::CheckSize), true),
             Part::RadioButton => (circle(T::RadioLayer, T::RadioSize), true),
-            Part::PushButton => (0, true),
-            Part::MenuPopup | Part::Common(Common::PopupList) => (shadow(T::MenuLevel), false),
+            // the default one is a filled one
+            Part::PushButton => (shadow(T::FilledLevel).max(shadow(T::FilledHotLevel)), true),
+            Part::MenuPopup | Part::Common(Common::PopupList | Common::BaselineMenu(MenuPart::Popup)) => (shadow(T::MenuLevel), false),
             Part::Common(part) => match part {
                 Common::Dialog { .. } => (shadow(T::DialogLevel), false),
                 Common::Snackbar => (shadow(T::SnackbarLevel), false),
-                Common::Fab => (shadow(T::FabLevel).max(shadow(T::FabHotLevel)), true),
+                Common::FabMenuClose(_) | Common::FabMenuItem(_) => (shadow(T::FabMenuCloseLevel).max(shadow(T::FabMenuHotLevel)), true),
+                Common::Fab | Common::FormedFab(..) => (shadow(T::FabLevel).max(shadow(T::FabHotLevel)), true),
                 Common::Card(CardKind::Elevated) => (shadow(T::ElevatedCardLevel).max(shadow(T::ElevatedCardHotLevel)), true),
-                Common::Button(ButtonKind::Elevated) => (shadow(T::ElevatedLevel), true),
+                Common::Button(kind) | Common::FormedButton(kind, _) | Common::JoinedButton { kind, .. } => (common::levels(kind).map_or(0, |(rest, hot)| shadow(rest).max(shadow(hot))), true),
                 Common::Switch { .. } => (circle(T::SwitchLayer, T::SwitchHeight), true),
-                Common::Button(_) | Common::IconButton(_) | Common::SliderThumb | Common::Chip | Common::Card(_) | Common::Breadcrumb => (0, true),
+                Common::IconButton(_) | Common::FormedIconButton(..) | Common::SliderThumb | Common::Chip | Common::Card(_) | Common::Breadcrumb => (0, true),
                 Common::Field { kind: FieldKind::Search, .. } => (0, true),
                 _ => (0, false),
             },
@@ -353,7 +356,7 @@ impl Material {
         if !is_empty(clip) {
             t.set_clip(clip);
             match part {
-                Part::Common(part) if self.expressive && self.express(t, part, r, m) => {}
+                Part::Common(part) if self.express(t, part, r) => {}
                 Part::Common(part) => self.common(t, part, r, m, colors),
                 _ => self.chrome(t, part, r, m, colors),
             }
@@ -373,6 +376,7 @@ impl Theme for Material {
         let (x, y) = match part {
             Part::FieldFrame => (self.dp(2), self.dp(2)),
             Part::MenuPopup | Part::Common(Common::PopupList) => (self.px(T::UMenuPadX), self.px(T::UMenuPad)),
+            Part::Common(Common::BaselineMenu(MenuPart::Popup)) => (0, self.dp(BASELINE_PAD)),
             Part::WindowBorder { width, .. } => (width, width),
             Part::GroupBox => (self.px(T::UCardPad), self.px(T::UCardPad)),
             _ => (0, 0),
@@ -392,8 +396,8 @@ impl Theme for Material {
         Some(match part {
             Part::CheckBox => square(T::CheckSize),
             Part::RadioButton => square(T::RadioSize),
-            Part::MenuCheck => square(T::MenuMark),
-            Part::MenuArrow => square(T::MenuArrow),
+            Part::MenuCheck => square(T::MenusIcon),
+            Part::MenuArrow => square(T::MenusIcon),
             Part::DropButton => square(T::IconButtonHeight),
             Part::SizeGrip => square(T::UScrollBar),
             Part::CaptionButton(_) | Part::Common(Common::CaptionButton(..)) => (CAPTION.1, CAPTION.0),
@@ -478,6 +482,53 @@ impl Style for Material {
         Some(self.of(Token::Size(size)))
     }
 
+    fn button(&self, size: Option<ButtonSize>) -> ButtonMeasures {
+        let [height, pad, icon, gap] = ButtonSet::of(size).sizes.map(|t| self.number(t));
+        let text = match size {
+            None | Some(ButtonSize::XSmall | ButtonSize::Small) => TextRole::Button,
+            Some(ButtonSize::Medium) => TextRole::ButtonMedium,
+            Some(ButtonSize::Large) => TextRole::ButtonLarge,
+            Some(ButtonSize::XLarge) => TextRole::ButtonXLarge,
+        };
+        ButtonMeasures { height, pad, icon, gap, text }
+    }
+
+    fn fab_menu(&self) -> Option<FabMenuMeasures> {
+        let n = |t| self.number(t);
+        Some(FabMenuMeasures {
+            close: n(T::FabMenuCloseSize), close_icon: n(T::FabMenuCloseIcon), space: n(T::FabMenuSpace), item: n(T::FabMenuItemHeight), gap: n(T::FabMenuItemGap),
+            pad: n(T::FabMenuItemPad), icon: n(T::FabMenuItemIcon), icon_gap: n(T::FabMenuItemIconGap), text: TextRole::ButtonMedium,
+        })
+    }
+
+    fn group(&self, size: Option<ButtonSize>) -> GroupMeasures {
+        let set = JoinSet::of(self.size_of(size));
+        GroupMeasures { gap: self.number(set.gap), grow: self.number(set.grow) }
+    }
+
+    fn split(&self, size: Option<ButtonSize>) -> SplitMeasures {
+        let set = JoinSet::of(self.size_of(size));
+        let [start, end, gap, pad, mark] = set.measures.map(|t| self.number(t));
+        SplitMeasures { lead: [start, end], gap, pad, mark, off: set.off }
+    }
+
+    fn fab(&self, size: FabSize) -> FabMeasures {
+        let (all, text) = match size {
+            FabSize::Regular => ([T::FabSize, T::IconSize, T::FabPad, T::FabGap], TextRole::ButtonMedium),
+            FabSize::Medium => ([T::FabMediumSize, T::FabMediumIcon, T::FabMediumPad, T::FabMediumGap], TextRole::FabMedium),
+            FabSize::Large => ([T::FabLargeSize, T::FabLargeIcon, T::FabLargePad, T::FabLargeGap], TextRole::ButtonLarge),
+        };
+        let [side, icon, pad, gap] = all.map(|t| self.number(t));
+        FabMeasures { side, icon, pad, gap, text }
+    }
+
+    fn icon_button(&self, size: Option<ButtonSize>, width: IconButtonWidth) -> IconButtonMeasures {
+        let set = IconButtonSet::of(size);
+        let [height, icon, pad] = [set.height, set.icon, set.pads[width as usize]].map(|t| self.number(t));
+        let width = if size.is_none() && width == IconButtonWidth::Default { self.number(T::UIconButtonWidth) } else { icon + 2 * pad };
+        IconButtonMeasures { height, width, icon }
+    }
+
     fn own_color(&self, role: ColorRole) -> Rgb {
         self.of(Token::Color(role)) as Rgb
     }
@@ -505,9 +556,9 @@ impl Style for Material {
             Part::Common(part) => match part {
                 // most cards only hold other things
                 Common::Card(_) => state.has(State::PUSHED) || state.has(State::FOCUSED),
-                Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Segment(_) | Common::Chip | Common::Tab(_) | Common::ListRow => true,
+                Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::Fab | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { .. } | Common::Segment(_) | Common::Chip | Common::Tab(_) | Common::ListRow => true,
                 Common::SideItem | Common::RailItem | Common::NavigationItem | Common::ColumnHeader(_) | Common::CalendarDay | Common::ExpanderHeader => true,
-                Common::TreeToggle | Common::TaskPaneHeader | Common::NavButton | Common::BreadcrumbSegment => true,
+                Common::BaselineMenu(MenuPart::Item) | Common::TreeToggle | Common::TaskPaneHeader | Common::NavButton | Common::BreadcrumbSegment => true,
                 _ => false,
             },
             _ => false,
@@ -544,8 +595,7 @@ impl Style for Material {
     }
 
     fn draws(&self, part: Common) -> bool {
-        // progress in waves and the loading indicator are of Expressive
-        (self.expressive || !part.is_rare()) && !matches!(part, Common::MenuTitle | Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame | Common::Mark(Mark::Segment | Mark::Side | Mark::Rail | Mark::Navigation))
+        (self.waves || !matches!(part, Common::ProgressWave { .. } | Common::ProgressRingWave { .. })) && !matches!(part, Common::MenuTitle | Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame | Common::Mark(Mark::Segment | Mark::Side | Mark::Rail | Mark::Navigation))
     }
 
     fn spill(&self) -> i32 {
@@ -561,16 +611,20 @@ impl Style for Material {
     }
 
     fn name(&self) -> &'static str {
-        match (self.expressive, self.number(T::Density) != 0) {
+        match (self.waves, self.number(T::Density) != 0) {
             (false, false) => "Material",
             (false, true) => "Material dense",
-            (true, false) => "Material Expressive",
-            (true, true) => "Material Expressive dense",
+            (true, false) => "Material wavy",
+            (true, true) => "Material wavy dense",
         }
     }
 
+    fn baseline_menu(&self) -> Option<MenuShape> {
+        Some(MenuShape { item: self.number(T::MenuItemHeight), pad: BASELINE_PAD, side: 0, corner: self.number(T::MenuShape) })
+    }
+
     fn waves(&self) -> Option<(u16, u16)> {
-        self.expressive.then_some(expressive::WAVES)
+        self.waves.then_some(expressive::WAVES)
     }
 
     fn dark(&self) -> bool {
