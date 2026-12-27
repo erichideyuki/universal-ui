@@ -21,6 +21,11 @@ pub struct List {
     items: Vec<ListItem>,
     /// Lines of the tallest row, 1 to 3: every row has its height.
     lines: i32,
+    /// Whether some row has words over its text, and how many of the lines under it some have. Asked at each step of the
+    /// wheel: to look at all the items then took a third of its time with 500 of them.
+    notes: (i32, i32),
+    /// Some row has a button.
+    buttons: bool,
     /// Some row has an icon, so every label leaves room for one.
     icons: bool,
     selection: Selection,
@@ -64,6 +69,8 @@ impl List {
         let mut list = List {
             items: Vec::new(),
             lines: 1,
+            notes: (0, 0),
+            buttons: false,
             icons: false,
             selection: Selection::default(),
             active: None,
@@ -142,6 +149,9 @@ impl List {
     pub fn set_items<T: Into<ListItem>>(&mut self, items: impl IntoIterator<Item = T>) {
         self.items = items.into_iter().map(Into::into).collect();
         self.lines = self.items.iter().map(|i| 1 + [i.overline.is_some(), i.secondary.is_some(), i.tertiary.is_some()].map(i32::from).iter().sum::<i32>()).max().unwrap_or(1);
+        let has = |f: fn(&ListItem) -> bool| self.items.iter().any(f);
+        self.notes = (has(|i| i.overline.is_some()).into(), i32::from(has(|i| i.secondary.is_some())) + i32::from(has(|i| i.tertiary.is_some())));
+        self.buttons = has(|i| i.action.is_some());
         self.people = self.items.iter().any(|i| i.person.is_some());
         self.icons = self.items.iter().any(|i| i.icon.is_some());
         self.selection.clear();
@@ -180,8 +190,7 @@ impl List {
             1 => env.size(Size::Row),
             _ => env.size(Size::Row3),
         };
-        let has = |f: fn(&ListItem) -> bool| i32::from(self.items.iter().any(f));
-        let (over, under) = (has(|i| i.overline.is_some()), has(|i| i.secondary.is_some()) + has(|i| i.tertiary.is_some()));
+        let (over, under) = self.notes;
         let more = over * env.line(TextRole::RowNote) + under * env.line(TextRole::RowDetail);
         // letters larger than the row was made for make it higher; a theme may have only the height of one line
         let text = if own > 0 { env.line(TextRole::Row) } else { env.row(Size::Row, TextRole::Row) };
@@ -228,7 +237,7 @@ impl List {
     }
 
     fn has_buttons(&self) -> bool {
-        self.items.iter().any(|i| i.action.is_some())
+        self.buttons
     }
 
     /// The row whose button is at a point.

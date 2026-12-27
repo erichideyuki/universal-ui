@@ -525,10 +525,23 @@ const tests = {
     assert.ok(await t.focused());
   },
   async 'no page is wider than a narrow screen'() {
-    for (const area of ['windows', 'overview', 'navigation', 'classic', 'tokens', 'macos']) {
+    for (const area of ['windows', 'overview', 'navigation', 'classic', 'tokens', 'macos', 'data-grid']) {
       const t = await example(area, 'main', { width: 390, height: 800 });
       assert.ok((await t.page.evaluate(() => document.documentElement.scrollWidth)) <= 390, area);
     }
+  },
+  async 'a grid sorts and filters'() {
+    const t = await example('data-grid', 'grid_sorting');
+    const r = await t.stage.locator('.mirror [role=columnheader]', { hasText: 'Hours' }).boundingBox();
+    await t.page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+    await t.frame();
+    assert.deepEqual(await t.stage.locator('.mirror [aria-sort]').evaluateAll((all) => all.map((e) => e.textContent + ' ' + e.getAttribute('aria-sort'))), ['Hours ascending']);
+    assert.equal(await t.stage.locator('.mirror [role=gridcell]').first().textContent(), 'Task 2');
+    const f = await example('data-grid', 'grid_filter');
+    await f.click('textbox', 'Filter Customer');
+    await f.page.keyboard.type('joao');
+    await f.page.waitForFunction(() => open.find((o) => o.example.id === 'grid_filter').last.textContent.startsWith('Value('));
+    assert.equal(await f.page.evaluate(() => open.find((o) => o.example.id === 'grid_filter').last.textContent), 'Value(166663)');
   },
   async 'every example is described by the rules of ARIA'() {
     const wrong = new Set();

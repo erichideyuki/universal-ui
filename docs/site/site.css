@@ -20,7 +20,7 @@ nav a:hover { background: var(--soft); }
 nav a[aria-current] { background: var(--soft); color: var(--accent); font-weight: 600; }
 main { padding: 28px 32px 80px; max-width: 1080px; width: 100%; outline: none; }
 main h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; }
-main > p { max-width: 70ch; color: var(--dim); margin: 0 0 8px; }
+main > p, main > ol { max-width: 70ch; color: var(--dim); margin: 0 0 8px; }
 section { margin: 36px 0 0; }
 section h2, section h3 { font-size: 19px; margin: 0 0 4px; }
 section > p { max-width: 70ch; margin: 0 0 12px; }

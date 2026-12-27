@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use uui_core::*;
 use uui_grid::*;
-use uui_testkit::{Plain, assert_accessible, assert_partial_repaint, press, shot_ui, ui};
+use uui_testkit::{Lively, Plain, assert_accessible, assert_partial_repaint, press, shot, shot_ui, ui};
 
 const SIZE: (i32, i32) = (400, 260);
 
@@ -162,6 +162,23 @@ fn an_edge_is_dragged_and_fitted() {
 }
 
 #[test]
+fn a_wider_column_brings_a_bar_and_its_height() {
+    // as high as it wants: all the rows, and the bar for the columns when they do not fit
+    let (mut ui, id) = screen(Grid::new(columns(4), Made(4, Asked::default())));
+    let high = |ui: &Ui| ui.rect(id)[3] - ui.rect(id)[1];
+    let before = high(&ui);
+    let edge = header(&mut ui, "Name").unwrap();
+    let y = (edge[1] + edge[3]) / 2;
+    ui.pointer_down(edge[2], y, 1, Button::Main, Mods::default());
+    ui.pointer_move(edge[2] + 200, y);
+    ui.layout();
+    assert_eq!(high(&ui), before + ui.env.size(Size::ScrollBar));
+    ui.pointer_move(edge[2], y);
+    ui.layout();
+    assert_eq!(high(&ui), before);
+}
+
+#[test]
 fn the_room_left_is_shared() {
     let widths = |ui: &mut Ui, names: [&str; 3]| names.map(|n| header(ui, n).map_or(0, |r| r[2] - r[0]));
     let grid = || vec![GridColumn::new("A").width(50), GridColumn::new("B").width(50).fill(1), GridColumn::new("C").width(50).fill(2)];
@@ -218,6 +235,39 @@ fn a_part_is_painted_as_the_whole() {
         for key in [Key::Down, Key::Right, Key::Right, Key::Right, Key::Right, Key::Right, Key::PageDown, Key::Up, Key::End, Key::Left] {
             press(&mut ui, key);
             assert_partial_repaint(&mut ui, SIZE);
+        }
+    }
+}
+
+#[test]
+fn the_words_of_a_row_change_with_the_row() {
+    // on its way from one row to another, a row has the same words whatever is painted with it
+    let grid = Grid::new(columns(4), Made(100, Asked::default()));
+    let mut ui = ui(Box::new(Lively::default()), Box::new(Lively::default()), SIZE, Flex::column().pad(8).align(Align::Stretch));
+    let id = ui.add(ui.root(), grid.named("Orders"));
+    ui.set_system_motion(true);
+    ui.layout();
+    ui.tick(100);
+    ui.focus_on(Some(id));
+    shot_ui(&mut ui, SIZE);
+    for (n, key) in [Key::Down, Key::Down, Key::Right, Key::Up, Key::Down, Key::Left].into_iter().enumerate() {
+        press(&mut ui, key);
+        for step in 0..4 {
+            ui.tick(100 + n as u32 * 200 + step * 30);
+            // a new picture: what moves is where it is by now
+            ui.take_damage();
+            let whole = shot_ui(&mut ui, SIZE);
+            let rows: Vec<Rect> = ui.access().iter().filter(|n| n.access.role == Role::Row).map(|n| n.rect).collect();
+            assert!(rows.len() > 4);
+            for r in rows {
+                let r = [r[0], r[1].max(0), r[2].min(SIZE.0), r[3].min(SIZE.1)];
+                let alone = shot(SIZE.0, SIZE.1, 0, |t| {
+                    t.set_clip(r);
+                    ui.paint(t);
+                });
+                let differs = (r[1]..r[3]).flat_map(|y| (r[0]..r[2]).map(move |x| (y * SIZE.0 + x) as usize)).filter(|i| whole.pixels[*i] != alone.pixels[*i]).count();
+                assert_eq!(differs, 0, "after {key:?}, step {step}, the row at {r:?}");
+            }
         }
     }
 }

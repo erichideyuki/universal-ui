@@ -125,6 +125,66 @@ Before the movements and the proposals of the first pass, a ring of Material cos
 12, 4.6, 2.0 and 115. **A pointer that sweeps the controls went the other way:** 9.5 ms a step before, 25 now in Material, because the control that is left fades while the next one
 lights, and each input paints both. With 20 moves a second it takes 87 % of a P100; with `uui.motion.state` off, 21 %.
 
+### The data grid with a million rows
+
+2026-12-26, `uui-grid` with the orders of the documentation page: 8 columns, the first and the last at the sides, 728 x 508 pixels. The w9x theme has rows of 14 px as the native list
+(33 in view), Material its own of 52 (8 in view). No movement. From the input to the last pixel, ms, median; `ours95 only:grid`.
+
+| | w9x, 486DX2-66 * | w9x, P100 | Material, P100 |
+|---|---|---|---|
+| first paint | 848 | 285, now 241 | 349, now 291 |
+| all painted again | 500 | 178, now 134 | 96, now 88 |
+| a step of the wheel, 3 rows | 58 | 21, now 17 | 50, now 47 |
+| next row, by key | 46 | 17, now 15 | 41, now 39 |
+| next cell | 32 | 11 | 24, now 23 |
+| to the last row (Ctrl+End) | 486 | 173, now 131 | 91, now 79 |
+| the bar dragged to row 360,000 | 463 | 165, now 122 | 72, now 61 |
+| the columns dragged sideways | 113 | 40, now 29 | 22, now 21 |
+
+"Now" is of 2026-12-27, after "Texts go to the renderer whole" below; the 486 was not measured again.
+
+- **The number of rows costs nothing:** with 1,000 rows each line is the same, but for the jumps, which take up to 6 % more in the million (probably for their longer numbers; not looked into). All the grid, its glyphs and the program
+  ask for is 191 KB.
+- **What is slow is a view where every row is another one:** the bar, when it is dragged, gives 8 pictures a second on a P100 (6 before) and 2 on the 486. The wheel and the keys move what stays.
+- **Where it went:** some three quarters were filling pixels, letters and the copy to the card, as in the simple table; what the grid itself does is about 5 %.
+- The native list of the system, with 500 rows of 3 columns in 500 x 420 pixels, takes 8.5 ms a step of the wheel and 20 to paint all again. It is not the same screen: ours has some three times the cells.
+  It was not tried with a million.
+
+**Sorting and filtering** there, w9x, P100, 32 MB of memory (`ours95 sorts:ROWS`), in pieces, so that the window answers meanwhile:
+
+| 1,000,000 rows | merge sort | by digits | loops written again (2026-12-27) |
+|---|---|---|---|
+| filter by a price | 7.7 s | 7.6 s | 6.6 s |
+| filter by a part of a name | 21 s | 17 s | 7.4 s |
+| sort by price | 104 s | 11.5 s | 8.4 s |
+| the same header again, which turns the order over | 104 s | 11.5 s | 1.5 s |
+| sort by customer | 135 s | 15 s | 8.8 s |
+| longest wait for an answer | 0.83 s | 0.54 s | 0.55 s |
+| memory at most | 22 MB | 12 MB | 12 MB |
+
+The first version asked for 32 MB, and the program ended there. A merge sort compares each row some 20 times. A key that fits in 32 bits needs none: the rows go to their place by the digits of the key, two or three times over them. That holds for days, yes and no,
+numbers with the same places that are not too far apart, and texts with up to 1,024 different ones. The others (long names that are all different, an order of the app) keep the merge sort, which was not measured there again. On the PC of the project a million numbers went from 103 to 15 ms.
+Of some 200 instructions for each row, 35 are the value that the source of this test makes up, and the others ours. Each item of an order also says, in a bit that its number leaves, whether its row is as the one before it: to turn the order over takes one pass
+and asks the source for nothing. A text that the source lends is known by its address while it is lent.
+
+**What the user sees meanwhile** (`sorts:ROWS`, a press on a header, a million rows, P100). After 0.37 s a panel tells how much is done; it does not come when less than half a second seems to be left. The rows in view are right
+before all the others are in order: once the values are read, one pass tells how many go before a row and keeps the nearest ones. The rest shows as still to come until the end.
+
+| | rows in view | all |
+|---|---|---|
+| by total | 5.9 s | 9.6 s |
+| by customer | 7.8 s | 9.8 s |
+| by customer, with the row that stays where it is (`after:row`) | 8.6 s | 10.5 s |
+| turned over | with all | 1.8 s |
+
+All of it takes 0.5 to 1 s more than without it. Before the values are read nothing is known of the order, and that is most of the time.
+
+**A trap of the counter:** with `--trace`, more than half of the instructions of a long piece of work seem to be of Windows. Without it they are not there: a loop of four instructions takes the time of four. Use it for the shares inside the program only.
+
+**Texts go to the renderer whole** (2026-12-27). By instructions, letters were nearly half of a paint: each was an item of its own, kept, compared, put in its strip and cut. In `uui-text-gdi` the letters of an
+old system, all or nothing in each pixel, now take a bit for each pixel in place of a byte, and those of a text go as one mask. Letters out of the painted area are not looked at. The checkered part of a scroll bar is written eight pixels at a time.
+Tried and left out: painting only the texts after a jump. It would spare at most a tenth: the rows would have to fall on the same places, and each text to be measured twice.
+
 ### Memory and start
 
 | | w9x | Material | WinUI 3 |

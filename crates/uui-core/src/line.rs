@@ -55,7 +55,8 @@ impl<'a> Run<'a> {
         &self.text[self.from..self.to]
     }
 
-    pub(crate) fn is_plain(&self) -> bool {
+    /// All of it goes from left to right.
+    pub fn is_plain(&self) -> bool {
         match self.known {
             Some(plain) => plain && self.direction != Direction::Rtl,
             None => self.direction.is_plain(self.text),

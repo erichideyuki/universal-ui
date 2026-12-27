@@ -12,11 +12,19 @@
 
 extern crate alloc;
 
+mod arrange;
 mod column;
+mod filter;
+mod filter_row;
+mod fold;
 mod grid;
+mod peek;
 mod value;
 
+pub use arrange::Sort;
 pub use column::{ColumnKind, Fixed, GridColumn};
-pub use grid::Grid;
+pub use filter::{Filter, Test};
+pub use filter_row::FilterRow;
+pub use grid::{AfterSort, Grid, Sorting};
 pub use value::{Formats, GridSource, CellValue};
 pub use uui_pickers::{Date, DateFormat, DateOrder};

@@ -11,6 +11,7 @@ description = "The data grid of universal-ui"
 [dependencies]
 uui-core = { path = "../uui-core" }
 uui-controls = { path = "../uui-controls" }
+uui-inputs = { path = "../uui-inputs" }
 uui-lists = { path = "../uui-lists" }
 uui-pickers = { path = "../uui-pickers" }
 

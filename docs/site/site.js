@@ -18,6 +18,21 @@ const THEME_PAGES = [
   { id: 'classic', title: 'Windows classic', text: ['Windows 3.11, 9x and 10/11 looks. 10/11 is one theme, with the common controls that Win32 programs have on both; WinUI is a theme of its own. Its dimensions and colours were read from the controls of a Windows 11 through public functions, and the shapes are drawn by us. Most dimensions of the 9x controls follow the original: they come from the vendor\'s guide and from the version 5 controls that Windows still has, not from a 95 or 98. Most of the measures of 3.11 are still our own.', 'From Windows 7 down the title bar is always separate from the contents. The browser only gives smoothed text, also where the original system did not smooth it.'], show: [['window', 'w311'], ['window', 'w9x'], ['window', 'w10'], ['settings', 'w9x'], ['settings', 'w10'], ['window_notes', 'w10'], ['window_notes', 'w9x']] },
 ];
 
+// What a page of components says before its examples, and how far it is: [done, piece, what it has].
+const AREA_PAGES = {
+  'data-grid': {
+    text: ['The grid is being built in slices, and this page follows them: each slice brings its examples here. So far it is in Rust only, not in Windows Forms or Delphi.'],
+    slices: [
+      [true, 'Rows and columns', 'cells asked for as they are seen, kinds and formats, widths, columns that stay at a side, resizing, the keyboard and what a screen reader is told'],
+      [true, 'Sorting and filtering', 'by one or more columns, a row of fields that filter, a search that marks what it finds, the same from the app, and a panel when it takes long. A list of the values of a column to choose from is still to come'],
+      [false, 'Selection', 'rows by key, ranges of cells and copying'],
+      [false, 'Groups and summaries'],
+      [false, 'Editing'],
+      [false, 'Export'],
+    ],
+  },
+};
+
 let ex = null; // exports of the engine
 let catalogue = null;
 let open = []; // stages on the page
@@ -335,6 +350,7 @@ class Stage {
     if (this.canvas.width !== w) this.canvas.width = w;
     if (this.canvas.height !== h) this.canvas.height = h;
     this.canvas.style.width = w / this.dpr + 'px';
+    this.wide = w;
     this.canvas.style.height = h / this.dpr + 'px';
     this.mirror.style.transform = 'scale(' + 1 / this.dpr + ')';
     this.mirror.style.transformOrigin = '0 0';
@@ -610,7 +626,9 @@ class Stage {
     if (parent && kind === 'div' && !parent.isBox) { parent.isBox = true; parent.el.classList.add('box'); }
 
     this.describeBy(node, role === 'dialog' ? n.value || n.description : n.description, set);
-    set('style', 'left:' + (n.rect[0] - from[0]) + 'px;top:' + (n.rect[1] - from[1]) + 'px;width:' + (n.rect[2] - n.rect[0]) + 'px;height:' + (n.rect[3] - n.rect[1]) + 'px' + (field ? this.inset(node) : ''));
+    // what waits out of view beside the example would make the page wider
+    const x = n.rect[0] >= this.wide ? this.wide - n.rect[2] + n.rect[0] : n.rect[0];
+    set('style', 'left:' + (x - from[0]) + 'px;top:' + (n.rect[1] - from[1]) + 'px;width:' + (n.rect[2] - n.rect[0]) + 'px;height:' + (n.rect[3] - n.rect[1]) + 'px' + (field ? this.inset(node) : ''));
     for (const more of [node.box, role !== 'dialog' && node.note]) if (more) [more.style.left, more.style.top] = [el.style.left, el.style.top];
     if (field) this.value(node);
   }
@@ -1307,7 +1325,13 @@ function show() {
     styleSheet(main);
     for (const name of ['tokens', 'window']) addExample(main, find(name));
   } else if (area) {
-    about(area, []);
+    const page = AREA_PAGES[id];
+    about(area, page ? page.text : []);
+    if (page) {
+      const slices = main.appendChild(document.createElement('ol'));
+      slices.setAttribute('aria-label', 'Slices');
+      slices.innerHTML = page.slices.map(([done, name, what]) => '<li><strong>' + escape(name) + '</strong> (' + (done ? 'done' : 'to come') + ')' + (what ? ': ' + escape(what) : '') + '</li>').join('');
+    }
     for (const e of catalogue.examples) if (e.area === area) addExample(main, e);
   } else if (find(id)) {
     about(find(id).area, []);

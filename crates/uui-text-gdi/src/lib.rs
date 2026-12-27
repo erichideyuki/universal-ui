@@ -39,7 +39,23 @@ struct Glyph {
     width: i32,
     height: i32,
     advance: i32,
+    /// How much of each pixel, a byte each; or, when each is all or nothing, a bit each. Those are drawn several times faster,
+    /// and are all there is on an old system.
     bits: Vec<u8>,
+    depth: MaskDepth,
+}
+
+impl Glyph {
+    /// One that draws nothing.
+    fn empty(advance: i32) -> Glyph {
+        Glyph { left: 0, top: 0, width: 0, height: 0, advance, bits: Vec::new(), depth: MaskDepth::A1 }
+    }
+
+    /// Bytes from one row to the next.
+    fn stride(&self) -> usize {
+        let width = self.width as usize;
+        if self.depth == MaskDepth::A8 { width } else { width.div_ceil(8) }
+    }
 }
 
 /// What a font is asked for, besides its face.
@@ -117,10 +133,90 @@ fn near(c: char) -> Option<usize> {
     }
 }
 
+/// Words of 32 pixels in a row of [`Word`], and its rows.
+const WIDE: usize = 8;
+const HIGH: usize = 24;
+
+/// Letters of a bit for each pixel that go to the target as one mask: what a target does for each mask is far more than for
+/// each pixel of a small letter. It is kept, empty, from one text to the next, for to clear it takes as long as to fill it.
+struct Word {
+    /// The first pixel is the highest bit.
+    bits: [[u32; WIDE]; HIGH],
+    /// The rows that are given, one after the other.
+    packed: [u8; WIDE * HIGH * 4],
+    /// Where the first bit is, and the rows and the columns that are used.
+    at: (i32, i32),
+    rows: (usize, usize),
+    end: usize,
+}
+
+impl Default for Word {
+    fn default() -> Word {
+        Word { bits: [[0; WIDE]; HIGH], packed: [0; WIDE * HIGH * 4], at: (0, 0), rows: (HIGH, 0), end: 0 }
+    }
+}
+
+impl Word {
+    /// Takes a letter at a place; false when it does not fit, however little there is.
+    #[inline]
+    fn take(&mut self, t: &mut dyn Target, (x, y): (i32, i32), g: &Glyph, color: Rgb) -> bool {
+        if g.bits.is_empty() {
+            return true;
+        }
+        let top = y - self.at.1;
+        if top < 0 || top + g.height > HIGH as i32 || g.width > 32 {
+            return false;
+        }
+        if self.end > 0 && (x < self.at.0 || x + g.width > self.at.0 + 32 * WIDE as i32) {
+            self.give(t, color);
+        }
+        if self.end == 0 {
+            // some room before the first, for one that reaches back over it
+            self.at.0 = x - 8;
+        }
+        let (from, top) = ((x - self.at.0) as usize, top as usize);
+        let (at, shift) = (from / 32, from % 32);
+        let past = shift + g.width as usize > 32;
+        let put = |row: &mut [u32; WIDE], bits: u32| {
+            row[at] |= bits >> shift;
+            if past {
+                row[at + 1] |= bits << (32 - shift);
+            }
+        };
+        let rows = &mut self.bits[top..top + g.height as usize];
+        if g.width <= 8 {
+            rows.iter_mut().zip(&g.bits).for_each(|(row, b)| put(row, u32::from(*b) << 24));
+        } else {
+            rows.iter_mut().zip(g.bits.chunks_exact(g.stride())).for_each(|(row, bits)| put(row, bits.iter().enumerate().fold(0, |w, (i, b)| w | u32::from(*b) << (24 - 8 * i))));
+        }
+        self.rows = (self.rows.0.min(top), self.rows.1.max(top + g.height as usize));
+        self.end = self.end.max(from + g.width as usize);
+        true
+    }
+
+    /// Draws what there is, and is empty again.
+    fn give(&mut self, t: &mut dyn Target, color: Rgb) {
+        if self.end == 0 {
+            return;
+        }
+        let ((first, last), words) = (self.rows, self.end.div_ceil(32));
+        for (to, row) in self.packed.chunks_exact_mut(words * 4).zip(&mut self.bits[first..last]) {
+            for (to, word) in to.as_chunks_mut::<4>().0.iter_mut().zip(row) {
+                *to = core::mem::take(word).to_be_bytes();
+            }
+        }
+        // whole bytes are drawn faster, and what is more is empty
+        let mask = Mask { width: self.end.next_multiple_of(8) as i32, height: (last - first) as i32, stride: words * 4, depth: MaskDepth::A1, bits: &self.packed[..words * 4 * (last - first)] };
+        t.mask(self.at.0, self.at.1 + first as i32, &mask, color);
+        (self.rows, self.end) = ((HIGH, 0), 0);
+    }
+}
+
 /// The engine.
 #[derive(Default)]
 pub struct Gdi {
     fonts: Vec<Option<Font>>,
+    word: Word,
 }
 
 impl Font {
@@ -131,7 +227,7 @@ impl Font {
         // drawn for the thirds of a pixel and made grey: with plain smoothing,
         // Segoe UI has letters of two weights in the sizes of a control
         let mut font = Font::make(&faces, &ask, CLEAR);
-        if font.rasterize("O").bits.iter().all(|b| matches!(b, 0 | 255)) {
+        if font.rasterize("O").depth == MaskDepth::A1 {
             // it is not smooth where the user or the system does without it
             font = Font::make(&faces, &ask, SMOOTH);
         }
@@ -338,7 +434,7 @@ impl Font {
         let (stride, h) = self.cell;
         let mut size = [0i32; 2];
         if self.pixels.is_null() {
-            return Glyph { left: 0, top: 0, width: 0, height: 0, advance: 0, bits: Vec::new() };
+            return Glyph::empty(0);
         }
         // SAFETY: a text as long as told.
         unsafe { GetTextExtentPoint32W(self.dc, text.as_ptr(), text.len() as i32, &mut size) };
@@ -373,10 +469,16 @@ impl Font {
             (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
         }
         if x1 <= x0 {
-            return Glyph { left: 0, top: 0, width: 0, height: 0, advance: size[0], bits: Vec::new() };
+            return Glyph::empty(size[0]);
         }
-        let bits = (y0..y1).flat_map(|y| cover[(y * w + x0) as usize..(y * w + x1) as usize].iter().map(|c| (c / 6) as u8)).collect();
-        Glyph { left: x0 - self.margin, top: y0 - self.metrics.ascent, width: x1 - x0, height: y1 - y0, advance: size[0], bits }
+        let rows = || (y0..y1).map(|y| &cover[(y * w + x0) as usize..(y * w + x1) as usize]);
+        let hard = rows().flatten().all(|c| *c < 6 || *c / 6 == 255);
+        let bits = if hard {
+            rows().flat_map(|row| row.chunks(8)).map(|eight| eight.iter().enumerate().fold(0, |byte, (i, c)| byte | u8::from(*c >= 6) << (7 - i))).collect()
+        } else {
+            rows().flatten().map(|c| (c / 6) as u8).collect()
+        };
+        Glyph { left: x0 - self.margin, top: y0 - self.metrics.ascent, width: x1 - x0, height: y1 - y0, advance: size[0], bits, depth: if hard { MaskDepth::A1 } else { MaskDepth::A8 } }
     }
 }
 
@@ -444,16 +546,25 @@ impl TextEngine for Gdi {
     }
 
     fn draw(&mut self, t: &mut dyn Target, font: FontId, x: i32, baseline: i32, text: Text<'_>, dx: Option<&[i32]>, color: Rgb) {
-        let f = self.font(font);
+        let word = &mut self.word;
+        let f = self.fonts[font.0 as usize].as_mut().expect("an open font");
+        word.at.1 = baseline - f.metrics.ascent;
         let mut at = x;
+        let clip = t.clip();
         text.each(|r, c, whole| {
             let g = f.unit(c, whole);
-            if !g.bits.is_empty() {
-                let mask = Mask { width: g.width, height: g.height, stride: g.width as usize, depth: MaskDepth::A8, bits: &g.bits };
-                t.mask(at + g.left, baseline + g.top, &mask, color);
+            let (left, top) = (at + g.left, baseline + g.top);
+            if left >= clip[2] || top >= clip[3] || left + g.width <= clip[0] || top + g.height <= clip[1] {
+                // nothing of it would be seen
+            } else if g.depth == MaskDepth::A1 && word.take(t, (left, top), g, color) {
+                // it goes with the others
+            } else if !g.bits.is_empty() {
+                let mask = Mask { width: g.width, height: g.height, stride: g.stride(), depth: g.depth, bits: &g.bits };
+                t.mask(left, top, &mask, color);
             }
             at += dx.map_or(g.advance, |d| d[r].iter().sum());
         });
+        word.give(t, color);
     }
 }
 
@@ -522,6 +633,7 @@ mod tests {
             let g = f.rasterize(text);
             assert!(!g.bits.is_empty());
             // what is kept grows as it is filled; besides it there is only how much each pixel is covered
+            assert!(g.depth == MaskDepth::A8);
             let kept = asked(&|| g.bits.chunks(g.width as usize).flat_map(|row| row.iter().copied()).collect()).0;
             assert_eq!(asked(&|| f.rasterize(text).bits).0, kept + 1, "{text}");
         }
@@ -535,7 +647,10 @@ mod tests {
             // where a thin one has one
             let mut stroke = |c| {
                 let g = f.glyph(c);
-                let row = |y: i32| g.bits[(y * g.width) as usize..][..g.width as usize].iter().map(|b| i32::from(*b)).sum::<i32>();
+                let row = |y: i32| {
+                    let row = &g.bits[y as usize * g.stride()..][..g.stride()];
+                    if g.depth == MaskDepth::A8 { row.iter().map(|b| i32::from(*b)).sum() } else { row.iter().map(|b| b.count_ones() as i32 * 255).sum::<i32>() }
+                };
                 row(g.height * 2 / 3)
             };
             // one stroke each

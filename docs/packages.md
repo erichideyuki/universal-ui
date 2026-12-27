@@ -124,7 +124,7 @@ Second round, with an API still to be reviewed by Eric. Root cargo workspace, no
 | foundation | `uui-scene`, `uui-theme`, `uui-text`, `uui-bidi` (order and joined letters of text from right to left: `rtl.md`) | |
 | engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple, the movement and its settings, and the `Pacer`, which says when a frame is painted: `motion.md`), `uui-render-soft`, `uui-text-web`, `uui-text-gdi` (one glyph for each character, or for a Hebrew or Arabic letter with its marks, without shaping), `uui-platform-win32` (a tree in a window of a host), `uui-access-win32` (UI Automation and MSAA) | GPU and GDI renderers; text with DirectWrite, on Linux and on macOS, and complex scripts; hosts for X11, Wayland and macOS; accessibility on macOS and Linux, high contrast |
 | themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-winui` (WinUI 3), `uui-theme-ios`, `uui-theme-material` (Material, from the published tokens, with two options: density and progress in waves) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
-| components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation`; `uui-grid` (first slice); `uui-view` (boxes styled in the code) | time and colour pickers |
+| components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation`; `uui-grid` (first two slices); `uui-view` (boxes styled in the code) | time and colour pickers |
 | bindings | `uui-capi` (`uui.dll`), `bindings/winforms` | web elements, React, Angular, Vue, Node, Java; the generator |
 | documents, facade | | all |
 | tools | `uui-testkit`, `uui-docs`, `uui-bench` | |
@@ -254,6 +254,8 @@ The other pages are read when their components are compared.
 
 1. The memory check (done on 2026-12-26, `docs\workflows.md`, workflow M). 2. The one description, with three components in two bindings (done on 2026-12-26; see "One description" below). 3. What exists against its page, the buttons first, and then what is missing. 4. The grid in slices, in `uui-grid`:
    1. rows and columns that come as they are seen (done on 2026-12-26): the source of the data, kinds and formats, widths, shares and sides, resizing, the keyboard from cell to cell, what is told;
-   2. sorting and filtering; 3. selection by key, ranges of cells and copying; 4. groups and summaries; 5. editing; 6. export.
+   2. sorting and filtering (done on 2026-12-26): by one or more columns, by the user and by the app, with an order of the app for a column; a filter as an expression, a row of fields that
+      filter, and a search that marks what it finds; many rows in pieces, so that the window answers meanwhile, with the rows in view first and a panel that tells how much is done when it takes long; or all of it left to the app. Not there yet: the list of the values of a column to
+      choose from, a menu of the operations of a field, and a message that tells the count of the rows by itself; 3. selection by key, ranges of cells and copying; 4. groups and summaries; 5. editing; 6. export.
 
    Not placed yet: headers in bands, moving and hiding columns, saved state, tree data, details of a row, and the layer for .NET and Delphi. Its specifications are in `D:\Projects\data-grid\.specs`. Ribbon, docking and charts stay out.

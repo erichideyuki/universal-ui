@@ -102,9 +102,15 @@ examples! {
     "Lists" {
         part lists, "List", (720, 0), "The first list has a second line, a text at the end and separators. The second one has 10,000 rows and allows several choices, with Ctrl and Shift.";
         part list_kinds, "Rows with more in them", (720, 0), "Rows on surfaces of their own, people, words over a row and a button in it, which the arrow to the end reaches; and marks for what is chosen. A theme without such surfaces has lines.";
-        part tables, "Table", (720, 0), "Click a header to sort; drag its edge to resize. This is the simple table, not the data grid.";
-        part grids, "Data grid", (720, 0), "A million rows, of which only the cells in view are asked for. The first and the last column stay while the others scroll. The arrows go from cell to cell and up into the header, where Shift with an arrow changes a width; a double click on an edge fits the column.";
+        part tables, "Table", (720, 0), "Click a header to sort; drag its edge to resize. This is the simple table; the data grid has a page of its own.";
         part trees, "Tree", (720, 0), "Left and Right close and open a branch.";
+    }
+    "Data grid" {
+        part grids, "A million rows", (720, 0), "A million rows, of which only the cells in view are asked for. The first and the last column stay while the others scroll. The arrows go from cell to cell and up into the header, where Shift with an arrow changes a width; a double click on an edge fits the column.";
+        part grid_sorting, "Sorting", (720, 0), "A click on a header sorts, and another turns the order over; with Shift the column is one more, and its number tells its turn; with Ctrl it is taken out. Enter and Space do the same from the header. Numbers inside a text count as numbers, and accents do not count. The order of the priorities is the app's, and the notes do not sort.";
+        part grid_filter, "Filtering and searching", (720, 0), "A million rows. A text is looked for without case or accents; a number, a day or yes and no have to be the same. Before a value there can be =, <>, <, <=, > or >=, and 100..200 is from one to the other. The search is in all the columns, and marks what it found. While the rows are being looked at the page still answers. The box below says what stays after a sort: the bar, or the row, which is the current one or the first in view.";
+        part grid_columns, "Columns", (720, 0), "The first two share the room that is left, two to one, within limits. The weight is written by the app, the last column keeps its width, and there are no lines. Below is what the grid tells the app.";
+        part grid_pending, "Values that arrive later", (720, 0), "A cell that is still being fetched shows a bar, and a screen reader hears that it is loading.";
     }
     "Navigation" {
         part tabs, "Tabs", (720, 0), "Attached, spread or segmented: the theme says which.";

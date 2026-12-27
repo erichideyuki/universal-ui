@@ -87,6 +87,47 @@ impl<'a, P: Pixel> Pixels<'a, P> {
     }
 }
 
+impl<P: Pixel> Pixels<'_, P> {
+    /// A mask of a bit for each pixel, as the texts of an old system: most of it is empty, and goes eight at a time. Each of
+    /// the others is looked at: the instruction that finds the next bit is slow on a Pentium.
+    fn bits(&mut self, (x, y): (i32, i32), mask: &Mask<'_>, ink: P) {
+        let c = intersect([x, y, x + mask.width, y + mask.height], self.clip);
+        if is_empty(c) {
+            return;
+        }
+        let stride = (self.area[2] - self.area[0]) as usize;
+        let (skip, wide) = ((c[0] - x) as usize, (c[2] - c[0]) as usize);
+        let mut at = (c[1] - self.area[1]) as usize * stride + (c[0] - self.area[0]) as usize;
+        for y in (c[1] - y) as usize..(c[3] - y) as usize {
+            let line = &mask.bits[y * mask.stride + skip / 8..];
+            let row = &mut self.data[at..at + wide];
+            // the first byte may be cut
+            let (cut, row) = row.split_at_mut(((8 - skip % 8) % 8).min(wide));
+            let line = if cut.is_empty() {
+                line
+            } else {
+                cut.iter_mut().enumerate().filter(|(i, _)| line[0] & 0x80 >> (skip % 8 + i) != 0).for_each(|(_, p)| *p = ink);
+                &line[1..]
+            };
+            let (parts, rest) = row.as_chunks_mut::<8>();
+            for (part, bits) in parts.iter_mut().zip(line) {
+                if *bits != 0 {
+                    let [a, b, c, d, e, f, g, h] = part;
+                    for (p, bit) in [(a, 0x80), (b, 0x40), (c, 0x20), (d, 0x10), (e, 8), (f, 4), (g, 2), (h, 1)] {
+                        if bits & bit != 0 {
+                            *p = ink;
+                        }
+                    }
+                }
+            }
+            if let Some(bits) = line.get(parts.len()) {
+                rest.iter_mut().enumerate().filter(|(i, _)| bits & 0x80 >> i != 0).for_each(|(_, p)| *p = ink);
+            }
+            at += stride;
+        }
+    }
+}
+
 /// The colour of step `i` of `len` of a gradient.
 fn step(from: Rgb, to: Rgb, i: i32, len: i32) -> Rgb {
     if len <= 1 { from } else { mix(from, to, (i * 255 / (len - 1)) as u8) }
@@ -118,11 +159,16 @@ impl<P: Pixel> Target for Pixels<'_, P> {
         let (fg, bg) = (P::new(fg), bg.map(P::new));
         self.rows(r, |x, y, row| {
             let bits = pattern[((y - origin.1) & 7) as usize].rotate_left(((x - origin.0) & 7) as u32);
+            if let Some(bg) = bg {
+                // the same eight again and again
+                let eight: [P; 8] = core::array::from_fn(|i| if bits >> (7 - i) & 1 == 1 { fg } else { bg });
+                let (parts, rest) = row.as_chunks_mut::<8>();
+                parts.iter_mut().for_each(|part| *part = eight);
+                return rest.iter_mut().zip(eight).for_each(|(p, e)| *p = e);
+            }
             for (i, p) in row.iter_mut().enumerate() {
                 if bits >> (7 - (i & 7)) & 1 == 1 {
                     *p = fg;
-                } else if let Some(bg) = bg {
-                    *p = bg;
                 }
             }
         });
@@ -133,20 +179,12 @@ impl<P: Pixel> Target for Pixels<'_, P> {
     }
 
     fn mask(&mut self, x: i32, y: i32, mask: &Mask<'_>, color: Rgb) {
-        let ink = P::new(color);
+        if mask.depth == MaskDepth::A1 {
+            return self.bits((x, y), mask, P::new(color));
+        }
         self.rows([x, y, x + mask.width, y + mask.height], |px, py, row| {
-            let (skip, at) = ((px - x) as usize, (py - y) as usize * mask.stride);
-            match mask.depth {
-                MaskDepth::A8 => P::cover(row, &mask.bits[at + skip..at + skip + row.len()], color),
-                MaskDepth::A1 => {
-                    let bits = &mask.bits[at..];
-                    for (i, p) in (skip..).zip(row) {
-                        if bits[i / 8] >> (7 - i % 8) & 1 == 1 {
-                            *p = ink;
-                        }
-                    }
-                }
-            }
+            let at = (py - y) as usize * mask.stride + (px - x) as usize;
+            P::cover(row, &mask.bits[at..at + row.len()], color);
         });
     }
 

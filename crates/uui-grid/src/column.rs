@@ -4,6 +4,7 @@
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use core::cmp::Ordering;
 
 use uui_core::Align;
 
@@ -33,6 +34,7 @@ pub enum Fixed {
 }
 
 type Display = Box<dyn Fn(&CellValue<'_>) -> String>;
+pub(crate) type Compare = dyn Fn(&CellValue<'_>, &CellValue<'_>) -> Ordering;
 
 /// A column. Measures are in logical pixels.
 pub struct GridColumn {
@@ -50,12 +52,17 @@ pub struct GridColumn {
     pub align: Option<Align>,
     /// The user can change its width, where the grid allows it.
     pub resizable: bool,
+    /// The user can sort by it, where the grid allows it.
+    pub sortable: bool,
+    /// It is in the row of filters and in what is searched.
+    pub filterable: bool,
     /// Places after the point of its numbers; `None` writes those each one has.
     pub decimals: Option<u8>,
     /// Its numbers have a mark between each three digits.
     pub grouped: bool,
     pub(crate) limits: (i32, i32),
     pub(crate) display: Option<Display>,
+    pub(crate) order: Option<Box<Compare>>,
 }
 
 /// Width of a column that says none, as in our `data-grid`.
@@ -74,10 +81,13 @@ impl GridColumn {
             fixed: None,
             align: None,
             resizable: true,
+            sortable: true,
+            filterable: true,
             decimals: None,
             grouped: false,
             limits: (NARROWEST, i32::MAX),
             display: None,
+            order: None,
         }
     }
 
@@ -132,10 +142,37 @@ impl GridColumn {
         self
     }
 
+    /// Whether the user can sort by it.
+    pub fn sortable(mut self, on: bool) -> GridColumn {
+        self.sortable = on;
+        self
+    }
+
+    /// Whether it is in the row of filters and in what is searched.
+    pub fn filterable(mut self, on: bool) -> GridColumn {
+        self.filterable = on;
+        self
+    }
+
+    /// Sorts its values another way, from the smallest to the largest. Cells without a value are not asked: they come first.
+    pub fn ordered(mut self, compare: impl Fn(&CellValue<'_>, &CellValue<'_>) -> Ordering + 'static) -> GridColumn {
+        self.order = Some(Box::new(compare));
+        self
+    }
+
     /// Writes its values another way. An empty value and one that has not come are not asked.
     pub fn display(mut self, write: impl Fn(&CellValue<'_>) -> String + 'static) -> GridColumn {
         self.display = Some(Box::new(write));
         self
+    }
+
+    pub(crate) fn compares(&self) -> Option<&Compare> {
+        self.order.as_deref()
+    }
+
+    /// What it shows is not what the text of a cell says.
+    pub(crate) fn writes(&self) -> bool {
+        self.display.is_some()
     }
 
     /// The width inside the limits.

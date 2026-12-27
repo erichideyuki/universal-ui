@@ -54,6 +54,8 @@ pub struct Words {
     pub date_out_of_range: String,
     /// In the place of a cell whose value did not come yet.
     pub loading: String,
+    /// Name of a field that filters a column; the title of the column is told after it.
+    pub filter: String,
 }
 
 impl Default for Words {
@@ -81,6 +83,7 @@ impl Default for Words {
             not_a_date: "Not a date".into(),
             date_out_of_range: "Date out of range".into(),
             loading: "Loading".into(),
+            filter: "Filter".into(),
         }
     }
 }

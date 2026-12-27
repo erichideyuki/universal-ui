@@ -573,6 +573,27 @@ fn window_frame_buttons_and_hit_test() {
     assert_partial_repaint(&mut ui, (400, 200));
 }
 
+/// A window that is maximized has its buttons in another place, and the pointer that pressed one stands still.
+#[test]
+fn a_button_that_leaves_the_pointer_is_not_lit() {
+    let size = (400, 200);
+    let mut ui = ui(Box::new(Plain::default()), Box::new(Plain::default()), size, WindowFrame::new("Documents"));
+    let id = ui.root();
+    let place = |ui: &mut Ui, name: &str| ui.access().iter().find(|n| n.access.name == name).unwrap().rect;
+    let before = place(&mut ui, "Maximize");
+    ui.get_mut::<WindowFrame>(id).unwrap().set_maximized(true);
+    ui.layout();
+    let after = place(&mut ui, "Restore");
+    // a corner of the first that the second has not
+    let (x, y) = [(before[0], before[1]), (before[2] - 1, before[3] - 1), (before[0], before[3] - 1)].into_iter().find(|(x, y)| !uui_core::shape::contains(after, *x, *y)).expect("they are in other places");
+    ui.get_mut::<WindowFrame>(id).unwrap().set_maximized(false);
+    ui.pointer_move(x, y);
+    ui.get_mut::<WindowFrame>(id).unwrap().set_maximized(true);
+    let still = shot_ui(&mut ui, size);
+    ui.pointer_move(x, y);
+    assert!(still == shot_ui(&mut ui, size));
+}
+
 /// The cursor tells what the host will do with a press there.
 #[test]
 fn the_cursor_agrees_with_hit_test() {

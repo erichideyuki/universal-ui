@@ -272,6 +272,11 @@ translucent layers 18 % and the shadow 11 %; in a wheel step, masks of smooth te
 **The strip is not cleared any more** (2026-12-25, night): after a small paint the strip was made longer again, which cleared all of it, to be painted over. Windows 95, w9x, us, against the table above: wheel step of a list 577 to 450 (5.3 times native),
 of a table 860 to 702 (1.3), of a tree 623 to 465; a menu that opens 722 to 660 (2.4); a step of a bar 83 to 77 (1.2). The rest is the same. The strips stay of 64 KB there: larger ones gain nothing.
 
+**Texts go to the renderer whole** (2026-12-27, `docs/windows-95.md`). Windows 95, w9x, us, the last commit before it and now: the form painted again 6,252 to 5,654; the list 6,039 to 4,892; the table 6,990 to 5,741, a wheel step 711 to 563
+(**1.07** times native); the tree 5,164 to 4,495; a list that opens 660 to 569 (1.6); a menu 686 to 629 (1.6). A letter typed and erased takes 3 to 4 us more.
+The wheel step of a list was 658 in that commit and not 450: since the lists of Material were completed it looked at all the items three times, to know whether one has a second line. The answers are kept with the items now: 442 (5.2). With more
+items it was worse, on every system.
+
 **A trial of large fills by GDI (2026-12-25, thrown away).** In a copy of the renderer, the list of what is drawn was put in cells of 64 x 16; rectangles of four cells or more of one colour went to the screen with `ExtTextOut`, and only the rest was
 painted in strips and copied. The pixels were the same in every example and theme. Windows 95, w9x, us:
 

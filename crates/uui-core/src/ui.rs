@@ -111,6 +111,12 @@ pub trait Widget: Any {
         let _ = (cx, text);
     }
 
+    /// It has work left to do, in pieces. Asked after the app adds or changes it ([`Ui::get_mut`]); then it gets
+    /// [`Event::Tick`] at the next tick, and from there on it asks with [`EventCx::wake_at`].
+    fn has_work(&self) -> bool {
+        false
+    }
+
     /// Its pixels change all the time (progress with no known end): it is
     /// painted at every frame while [`Animation::Progress`] moves. For a change
     /// that ends, use [`Paint::share`] and the like.
@@ -618,6 +624,8 @@ pub struct Ui {
     changes: Vec<Change>,
     /// Nodes that will tell what of them changed, and what they had painted ([`Widget::changed`]).
     touched: Vec<(NodeId, i32)>,
+    /// What the app added or changed since the last layout, for [`Widget::has_work`].
+    given: Vec<NodeId>,
     spare: Vec<Vec<Rect>>,
     spare_layers: Cell<Vec<(NodeId, Layer, Option<Way>)>>,
     /// What changed since the last paint, in few rectangles, once the pixels of `shifts`
@@ -676,6 +684,7 @@ impl Ui {
             moving: Vec::new(),
             changes: Vec::new(),
             touched: Vec::new(),
+            given: Vec::new(),
             spare: Vec::new(),
             spare_layers: Cell::default(),
             damage: Vec::new(),
@@ -720,6 +729,7 @@ impl Ui {
             parent.children.push(id);
         }
         self.invalidate(id);
+        self.given.push(id);
         id
     }
 
@@ -763,6 +773,9 @@ impl Ui {
             self.damage_tree(id);
             self.free_tree(id);
         }
+        // nobody may lay out for long, and then these would be more and more
+        let nodes = &self.nodes;
+        self.given.retain(|g| nodes[g.index as usize].generation == g.generation);
         if let Some(parent) = parent.filter(|_| !ids.is_empty())
             && let Some(p) = self.node_mut(parent)
         {
@@ -884,6 +897,9 @@ impl Ui {
                 self.invalidate(id);
                 self.damage_whole(id);
             }
+        }
+        if self.given.last() != Some(&id) {
+            self.given.push(id);
         }
         // what goes out of it may take something from it, or may be cut now
         if let Some((rect, bound)) = self.node(id).map(|n| (n.place.rect.get(), n.place.bound.get()))
@@ -2318,9 +2334,25 @@ impl Ui {
         same
     }
 
+    /// Who has work to do after a change of the app is woken for it.
+    fn start_work(&mut self) {
+        while let Some(id) = self.given.pop() {
+            let now = self.env.clock;
+            if let Some(n) = self.node_mut(id)
+                && n.widget.as_ref().is_some_and(|w| w.has_work())
+                && n.wake.replace(now).is_none()
+            {
+                self.waiting.push(id);
+            }
+        }
+    }
+
     /// Lays out if something changed.
     pub fn layout(&mut self) {
         self.look_at_touched();
+        // the app changed what the pointer is on: what is in it may be somewhere else, as the buttons of a window that was maximized
+        self.pointer_turned |= self.hot.is_some_and(|id| self.given.contains(&id));
+        self.start_work();
         if self.dirty_layout {
             let at = |ui: &Ui| (ui.hot, ui.hot.map(|id| ui.rect_of(id)));
             let was = at(self);
@@ -2728,6 +2760,8 @@ impl Ui {
     /// what an event starts (a blinking caret, a repeat, a ripple, the wait for
     /// a tooltip) counts from the last time given here.
     pub fn tick(&mut self, milliseconds: u32) {
+        // before the clock goes on: who has work gets this tick
+        self.start_work();
         let before = self.env.clock;
         self.env.clock = milliseconds;
         self.env.ticked = true;
