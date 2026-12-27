@@ -77,6 +77,11 @@ props! {
     BUTTON_WIDTH = 77,
     FAB_COLOR = 78,
     FAB_SIZE = 79,
+    ELEVATED = 80,
+    PERSON = 81,
+    ROW_SURFACES = 82,
+    ROW_MARK = 83,
+    MARK_AT_END = 84,
     // of the surface, component 0
     THEME = 100,
     DARK = 101,

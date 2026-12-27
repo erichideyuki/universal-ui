@@ -41,6 +41,13 @@ pub struct Item<'a> {
     pub icon: Option<Icon>,
     pub flags: u32,
     pub width: Option<i32>,
+    /// Words over the first line.
+    pub over: &'a str,
+    /// Someone whose initials show.
+    pub person: &'a str,
+    /// A button at the end, with its name.
+    pub action: Option<Icon>,
+    pub action_name: &'a str,
 }
 
 impl Item<'_> {
@@ -76,6 +83,10 @@ pub fn items(text: &str) -> Vec<Item<'_>> {
                 icon: icon(next().parse().unwrap_or(0)),
                 flags: next().parse().unwrap_or(0),
                 width: next().parse().ok(),
+                over: next(),
+                person: next(),
+                action: icon(next().parse().unwrap_or(0)),
+                action_name: next(),
             }
         })
         .collect()
@@ -93,7 +104,8 @@ pub fn write_numbers<T: ToString>(numbers: impl IntoIterator<Item = T>) -> Strin
 pub fn rows(text: &str) -> Vec<ListItem> {
     items(text)
         .iter()
-        .map(|i| {
+        .enumerate()
+        .map(|(n, i)| {
             let mut row = ListItem::new(i.text).enabled(!i.has(DISABLED));
             row.icon = i.icon;
             row.strong = i.has(STRONG);
@@ -102,6 +114,15 @@ pub fn rows(text: &str) -> Vec<ListItem> {
             }
             if !i.trailing.is_empty() {
                 row = row.trailing(i.trailing);
+            }
+            if !i.over.is_empty() {
+                row = row.overline(i.over);
+            }
+            if !i.person.is_empty() {
+                row = row.person(i.person);
+            }
+            if let Some(icon) = i.action {
+                row = row.action(icon, i.action_name, n as u32);
             }
             if !i.third.is_empty() {
                 row = row.tertiary(None, i.third);

@@ -7,7 +7,7 @@ use uui_core::{
     Widget,
 };
 use uui_controls::ListItem;
-use uui_inputs::{Chip, ChipField, ComboBox, NumberField, SearchField, SegmentedButton, Select, TextArea, TextField};
+use uui_inputs::{Chip, ChipField, ChipSet, ComboBox, NumberField, SearchField, SegmentedButton, Select, TextArea, TextField};
 use uui_testkit::marks::SCALES;
 use uui_testkit::{Plain, Recorder, Shot, assert_partial_repaint, check, click, press, shot_ui};
 
@@ -924,4 +924,58 @@ fn a_field_writes_in_capital_or_small_letters() {
     ui.get_mut::<TextField>(id).unwrap().set_case(Some(uui_inputs::Case::Lower));
     ui.paste("C");
     assert_eq!(text_of(&ui, id), "A\u{c7}Bc");
+}
+
+#[test]
+fn a_set_of_chips_is_one_choice_or_several() {
+    let labels = ["Any", "Restaurant", "Bar", "Museum"];
+    let on = |ui: &Ui, id| (0..4).filter(|i| ui.get::<ChipSet>(id).unwrap().is_selected(*i)).collect::<Vec<_>>();
+    let (mut ui, id) = focused(ChipSet::new("Kind", &labels).selected(0));
+    for key in [Key::Right, Key::Space, Key::End, Key::Enter, Key::Enter] {
+        assert!(press(&mut ui, key), "{key:?}");
+    }
+    assert_eq!((events(&mut ui), on(&ui, id)), (vec![Action::Select(1), Action::Select(3), Action::Select(3)], vec![]));
+    // one is always chosen
+    let (mut ui, id) = focused(ChipSet::new("Kind", &labels).required().selected(0));
+    press(&mut ui, Key::Enter);
+    assert_eq!((events(&mut ui), on(&ui, id)), (vec![], vec![0]));
+    let (mut ui, id) = focused(ChipSet::new("Kind", &labels).multiple().selected(0));
+    for key in [Key::Left, Key::Space] {
+        press(&mut ui, key);
+    }
+    assert_eq!(on(&ui, id), [0, 3]);
+    // in lines, when there is no room for one, and nothing moves when one is chosen
+    let size = |ui: &Ui, id| { let r = ui.rect(id); (r[2] - r[0], r[3] - r[1]) };
+    let mut narrow = uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (150, 400), Flex::column().align(Align::Start));
+    let set = narrow.add(narrow.root(), ChipSet::new("Kind", &labels).multiple());
+    narrow.layout();
+    let before = size(&narrow, set);
+    assert!(before.0 <= 150 && before.1 > 2 * size(&ui, id).1, "{before:?}");
+    narrow.get_mut::<ChipSet>(set).unwrap().set_selected(&[0, 1, 2, 3]);
+    narrow.layout();
+    assert_eq!(size(&narrow, set), before);
+}
+
+#[test]
+fn a_chip_with_a_menu_has_two_targets() {
+    let menu = || vec![uui_overlays::MenuEntry::new(7, "Anyone"), uui_overlays::MenuEntry::new(8, "Known")];
+    let (mut ui, id) = focused(Chip::new("From").filter(false).menu("Kinds of people", menu()));
+    let r = ui.rect(id);
+    ui.pointer_down(r[0] + 6, r[1] + 6, 1, Pointer::Main, Mods::default());
+    ui.pointer_up(r[0] + 6, r[1] + 6);
+    assert_eq!((events(&mut ui), ui.layer_count()), (vec![Action::Toggle(true)], 0));
+    ui.layout();
+    let r = ui.rect(id);
+    ui.pointer_down(r[2] - 6, r[1] + 6, 1, Pointer::Main, Mods::default());
+    ui.pointer_up(r[2] - 6, r[1] + 6);
+    assert_eq!((events(&mut ui), ui.layer_count()), (vec![], 1));
+    press(&mut ui, Key::Escape);
+    // for assistive technology it is two buttons
+    let told: Vec<_> = ui.access().iter().filter(|n| n.access.role == Role::Button).map(|n| (n.access.name.clone(), n.access.checked, n.access.expanded)).collect();
+    assert_eq!(told, [("From".into(), Some(Checked::On), None), ("Kinds of people".into(), None, Some(false))]);
+    press(&mut ui, Key::Right);
+    press(&mut ui, Key::Enter);
+    press(&mut ui, Key::Down);
+    press(&mut ui, Key::Enter);
+    assert_eq!((events(&mut ui), ui.layer_count()), (vec![Action::Command(8)], 0));
 }

@@ -4,7 +4,7 @@
 
 use alloc::string::String;
 
-use uui_core::{Access, Align, Common, Extent, IconButtonKind, Live, Measure, Paint, Role, Size, State, TextRole, Widget, fit, shape};
+use uui_core::{Access, Align, Common, Extent, Live, Measure, Paint, Rect, Role, Size, State, TextRole, Widget, fit, shape};
 
 /// A small mark with a count or a short word, or a dot.
 #[derive(Clone, Debug, Default)]
@@ -119,6 +119,15 @@ impl Widget for Divider {
     }
 }
 
+/// Paints the initials of a name on the round surface of the theme, in the middle of `r`.
+pub fn draw_avatar(cx: &mut Paint<'_>, name: &str, r: Rect, state: State) {
+    let r = shape::square(r, i32::MAX);
+    let state = state.only(State::ACTIVE.with(State::DISABLED));
+    cx.common(Common::Avatar, r, state);
+    let role = if r[3] - r[1] < cx.env.line(TextRole::Strong) + cx.px(8) { TextRole::Small } else { TextRole::Strong };
+    cx.label_text(role, Common::Avatar, state, &initials(name), r, Align::Centre);
+}
+
 /// A person or a thing shown by its initials.
 #[derive(Clone, Debug)]
 pub struct Avatar {
@@ -140,13 +149,18 @@ impl Avatar {
 
     /// The letters shown.
     pub fn initials(&self) -> String {
-        let mut words = self.name.split_whitespace();
-        let first = words.next().and_then(|w| w.chars().next());
-        let last = words.next_back().and_then(|w| w.chars().next());
-        // Arabic letters would join
-        let apart = last.filter(|_| matches!(first, Some('\u{600}'..='\u{8FF}'))).map(|_| '\u{200C}');
-        first.into_iter().chain(apart).chain(last).flat_map(char::to_uppercase).collect()
+        initials(&self.name)
     }
+}
+
+/// The initials of the first and last word of a name.
+pub fn initials(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let first = words.next().and_then(|w| w.chars().next());
+    let last = words.next_back().and_then(|w| w.chars().next());
+    // Arabic letters would join
+    let apart = last.filter(|_| matches!(first, Some('\u{600}'..='\u{8FF}'))).map(|_| '\u{200C}');
+    first.into_iter().chain(apart).chain(last).flat_map(char::to_uppercase).collect()
 }
 
 impl Widget for Avatar {
@@ -156,12 +170,7 @@ impl Widget for Avatar {
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        // there is no avatar part: the tonal icon button is the soft round surface of a theme
-        let part = Common::IconButton(IconButtonKind::Tonal);
-        let r = shape::square(cx.rect, i32::MAX);
-        let state = cx.state.without(State::HOT.with(State::PUSHED));
-        cx.common(part, r, state);
-        cx.label_text(TextRole::Strong, part, state, &self.initials(), r, Align::Centre);
+        draw_avatar(cx, &self.name, cx.rect, cx.state);
     }
 
     fn access(&self) -> Access {

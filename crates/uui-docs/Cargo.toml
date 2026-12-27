@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 uui-controls = { path = "../uui-controls" }
 uui-core = { path = "../uui-core" }
+uui-grid = { path = "../uui-grid" }
 uui-inputs = { path = "../uui-inputs" }
 uui-lists = { path = "../uui-lists" }
 uui-navigation = { path = "../uui-navigation" }

@@ -13,8 +13,8 @@ namespace UniversalUI.WinForms
     [DefaultProperty("Text"), DesignTimeVisible(false)]
     public class UniversalItem
     {
-        string text = "", detail = "", trailing = "", third = "";
-        UniversalIcon icon;
+        string text = "", detail = "", trailing = "", third = "", overline = "", person = "", actionText = "";
+        UniversalIcon icon, actionIcon;
         bool enabled = true, separator, strong, expanded, showText;
         bool? isChecked;
         UniversalItemCollection items;
@@ -39,6 +39,14 @@ namespace UniversalUI.WinForms
         [DefaultValue(""), Localizable(true)] public string Third { get { return third; } set { Change(ref third, value ?? ""); } }
         /// <summary>Text at the end of the first line; the shortcut of a menu entry, which is only shown.</summary>
         [DefaultValue(""), Localizable(true)] public string Trailing { get { return trailing; } set { Change(ref trailing, value ?? ""); } }
+        /// <summary>A few words over the first line, in a list.</summary>
+        [DefaultValue(""), Localizable(true)] public string Overline { get { return overline; } set { Change(ref overline, value ?? ""); } }
+        /// <summary>Someone whose initials show in a row of a list, in the place of the icon.</summary>
+        [DefaultValue("")] public string Person { get { return person; } set { Change(ref person, value ?? ""); } }
+        /// <summary>A button at the end of a row of a list, which raises ItemAction.</summary>
+        [DefaultValue(UniversalIcon.None)] public UniversalIcon ActionIcon { get { return actionIcon; } set { Change(ref actionIcon, value); } }
+        /// <summary>The name of that button, for who does not see it.</summary>
+        [DefaultValue(""), Localizable(true)] public string ActionText { get { return actionText; } set { Change(ref actionText, value ?? ""); } }
         [DefaultValue(UniversalIcon.None)] public UniversalIcon Icon { get { return icon; } set { Change(ref icon, value); } }
         [DefaultValue(true)] public bool Enabled { get { return enabled; } set { Change(ref enabled, value); } }
         /// <summary>A line between entries; a section title, in a side bar.</summary>
@@ -145,6 +153,8 @@ namespace UniversalUI.WinForms
                 if (id > 0) s.Append('\x1E');
                 s.Append(Clean(i.Text)).Append('\x1F').Append(Clean(i.Detail)).Append('\x1F').Append(Clean(i.Trailing)).Append('\x1F').Append(Clean(i.Third)).Append('\x1F');
                 s.Append(Number(id++)).Append('\x1F').Append(Number(level)).Append('\x1F').Append(Number((int)i.Icon)).Append('\x1F').Append(Number((int)i.Flags));
+                if (i.Overline != "" || i.Person != "" || i.ActionIcon != UniversalIcon.None)
+                    s.Append("\x1F\x1F").Append(Clean(i.Overline)).Append('\x1F').Append(Clean(i.Person)).Append('\x1F').Append(Number((int)i.ActionIcon)).Append('\x1F').Append(Clean(i.ActionText));
                 if (i.HasItems) i.Items.Write(s, ref id, level + 1);
             }
         }

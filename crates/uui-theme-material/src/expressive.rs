@@ -9,8 +9,8 @@
 //! connected button group, and the corners that answer to a press. The page of Material has it all as the present Material (read on 2026-12-26); of these,
 //! only the waves are a choice, and a flat indicator is the default.
 
-use uui_scene::shape::{Corners, disc16, intersect, is_empty, line16, polygon16, ring16, sweep16, towards, SIDES};
-use uui_theme::{Animation, ButtonForm, ButtonKind, ButtonSize, Change, Joint, Common, Move, Moving, ONE, Part, Place, Rect, State, Target, busy_lines, turn};
+use uui_scene::shape::{Corners, disc16, intersect, is_empty, line16, polygon16, ring16, sweep16, towards, SIDES, mix};
+use uui_theme::{Animation, RowForm, Rgb, ButtonForm, ButtonKind, ButtonSize, Change, Joint, Common, Move, Moving, ONE, Part, Place, Rect, State, Target, busy_lines, turn};
 
 use crate::Material;
 use crate::common::{button_look, chosen, levels, readable, there};
@@ -148,8 +148,8 @@ impl Material {
         debug_assert!(c.animation == Animation::Shape);
         let Part::Common(part) = c.part else { return None };
         match (part, c.state) {
-            (Common::Segment(_) | Common::ListRow, State::PUSHED | State::SELECTED | State::CHECKED) => Some(self.fast_spatial()),
-            (Common::ListRow, State::HOT) => Some(self.fast_spatial()),
+            (Common::Segment(_) | Common::ListRow | Common::FormedRow(_), State::PUSHED | State::SELECTED | State::CHECKED) => Some(self.fast_spatial()),
+            (Common::ListRow | Common::FormedRow(_), State::HOT) => Some(self.fast_spatial()),
             _ => None,
         }
     }
@@ -175,6 +175,38 @@ impl Material {
         } else {
             T::RowRestShape
         }
+    }
+
+    /// What a disabled row has behind its text, over the surface, and the text on it.
+    pub(crate) fn row_off(&self, on: bool) -> (Rgb, Rgb) {
+        let ink = self.rgb(T::SysOnSurface);
+        let under = if on { mix(self.rgb(T::SysSurface), ink, self.alpha(T::RowOff)) } else { self.rgb(T::SysSurface) };
+        let under = mix(under, ink, self.alpha(T::RowOffLayer));
+        (under, mix(under, ink, self.alpha(T::Disabled)))
+    }
+
+    /// A row of a list: the corners of its state and, at the ends, those of the list.
+    pub(crate) fn row_of(&self, t: &mut dyn Target, r: Rect, form: RowForm, m: &Moving<'_>) {
+        let s = m.state();
+        let own = self.radius(r, m, |s| self.row_shape(s));
+        let end = own.max(self.px(T::RowsShape)).min((r[2] - r[0]).min(r[3] - r[1]) / 2);
+        let top = if matches!(form.place, Place::First | Place::Only) { end } else { own };
+        let foot = if form.place.is_last() { end } else { own };
+        let shape = Corners { tl: top, tr: top, bl: foot, br: foot };
+        let rest = form.segmented.then_some(T::RowSegment);
+        if s.has(State::DISABLED) {
+            if let Some(face) = rest {
+                self.fill(t, r, shape, self.rgb(face));
+            }
+            if chosen(s) {
+                self.veil(t, r, shape, T::RowOff);
+            }
+            self.veil(t, r, shape, T::RowOffLayer);
+        } else {
+            let face = self.cover(&m.fade, |s| if chosen(s) { Some(T::RowOnFace) } else { rest });
+            self.layer(t, Layer { r, shape, face, ink: self.rgb(T::RowLayer), sees: Layer::ALL }, m);
+        }
+        self.focus(t, r, shape, m, true);
     }
 
     // ----- progress -----

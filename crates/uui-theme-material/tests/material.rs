@@ -76,7 +76,7 @@ fn measures_are_the_published_ones_at_every_density() {
         (Size::CalendarDay, 40), (Size::CalendarDayWidth, 40), (Size::CardPad, 16), (Size::DialogPad, 24),
     ];
     let corners = [
-        (Corner::Button, i32::MAX), (Corner::IconButton, i32::MAX), (Corner::Fab, 16), (Corner::Field, 4), (Corner::Chip, 8), (Corner::Segment, i32::MAX),
+        (Corner::Button, i32::MAX), (Corner::IconButton, i32::MAX), (Corner::Fab, 16), (Corner::Field, 4), (Corner::Chip, 12), (Corner::Segment, i32::MAX),
         (Corner::Check, 2), (Corner::Card, 12), (Corner::Dialog, 28), (Corner::Menu, 16), (Corner::MenuItem, 12), (Corner::Row, 4),
         (Corner::SideItem, i32::MAX), (Corner::Tooltip, 4), (Corner::Snackbar, 4),
     ];
@@ -305,7 +305,7 @@ fn a_part_is_painted_inside_its_rectangle_or_within_the_spill() {
     // a shadow or the circle of a state goes out of these; the focus ring, out of what is not a row
     let raised = |p: Part| {
         matches!(p, Part::MenuPopup | Part::CheckBox | Part::RadioButton | Part::Common(Common::BaselineMenu(MenuPart::Popup) | Common::Dialog { .. } | Common::Snackbar | Common::PopupList | Common::Fab | Common::Switch { .. } | Common::Card(CardKind::Elevated) | Common::Button(ButtonKind::Elevated | ButtonKind::Filled | ButtonKind::Tonal) | Common::FormedButton(ButtonKind::Elevated | ButtonKind::Filled, _)
-            | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { kind: ButtonKind::Tonal | ButtonKind::Filled | ButtonKind::Elevated, .. }))
+            | Common::Chip | Common::FormedChip(_) | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { kind: ButtonKind::Tonal | ButtonKind::Filled | ButtonKind::Elevated, .. }))
     };
     let ringed = |p: Part| {
         matches!(p, Part::PushButton | Part::Common(Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::JoinedButton { .. } | Common::SliderThumb | Common::Chip | Common::Card(_) | Common::Breadcrumb | Common::Field { kind: FieldKind::Search, .. }))

@@ -5,7 +5,7 @@
 use uui_scene::shape::{Corners, blend, blend_round, blend_stroke, centred, disc16, intersect, line16, mix, ring16, sweep16};
 use uui_scene::{fit, mid};
 use uui_theme::{
-    ButtonForm, ButtonKind, CardKind, FabKind, FabSize, Joint, ColorRef, Common, Fade, FieldKind, IconButtonKind, Mark, MenuPart, Moving, Part, Rect, Rgb, ScrollPart, State, Style, Target, TextRole, ONE, busy_ring, part_of,
+    ButtonForm, ButtonKind, CardKind, ChipForm, RowForm, Place, FabKind, FabSize, Joint, ColorRef, Common, Fade, FieldKind, IconButtonKind, Mark, MenuPart, Moving, Part, Rect, Rgb, ScrollPart, State, Style, Target, TextRole, ONE, busy_ring, part_of,
 };
 
 use crate::draw::{Glyph, contrast, light};
@@ -157,8 +157,10 @@ impl Material {
                 Common::FabMenuClose(kind) => fab_menu_look(kind, true).1,
                 Common::FabMenuItem(kind) => fab_menu_look(kind, false).1,
                 Common::Segment(_) => pick(T::FilledRestInk, T::FilledOnInk),
-                Common::ListRow | Common::Card(_) => pick(T::RowInk, T::RowOnInk),
-                Common::Chip => pick(T::ChipInk, T::ChipOnInk),
+                Common::ListRow | Common::FormedRow(_) if s.has(State::DISABLED) => return self.row_off(on).1,
+                Common::ListRow | Common::FormedRow(_) | Common::Card(_) => pick(T::RowInk, T::RowOnInk),
+                Common::Chip | Common::FormedChip(_) => pick(T::ChipInk, T::ChipOnInk),
+                Common::Avatar => T::AvatarInk,
                 Common::SideItem | Common::RailItem => pick(T::RailInk, T::RailOnInk),
                 Common::NavigationItem => pick(T::NavInk, T::NavOnInk),
                 Common::Tab(_) => pick(T::TabInk, T::TabOnInk),
@@ -186,7 +188,7 @@ impl Material {
         let face = match part {
             _ if let Some(look) = look_of(part, s) => look.0,
             Part::Common(Common::Segment(_)) => Some(if on { T::FilledOnFace } else { T::FilledRestFace }),
-            Part::Common(Common::Chip) => on.then_some(T::ChipOnFace),
+            Part::Common(Common::Chip | Common::FormedChip(_)) => on.then_some(T::ChipOnFace),
             Part::Common(Common::CalendarDay) => on.then_some(T::DayOnFace),
             _ => None,
         };
@@ -695,11 +697,34 @@ impl Material {
             Common::Mark(Mark::Tab) => self.tab_bar(t, r, m),
             Common::TabPanel => t.fill(r, self.rgb(T::UView)),
             Common::Segment(place) => self.connected(t, place, r, m),
-            Common::Chip => {
-                let shape = round(T::ChipShape);
-                self.container(t, r, shape, |s| if chosen(s) { (Some(T::ChipOnFace), T::ChipOnInk, Some(T::ChipOnOff)) } else { (None, T::ChipInk, None) }, m);
-                self.fading_line(t, r, shape, self.px(T::ChipLine), self.rest(T::ChipLineColor, T::ChipOffLine, s), there(fade, |s| !chosen(s)));
+            Common::Chip | Common::FormedChip(_) => {
+                let form = if let Common::FormedChip(form) = part { form } else { ChipForm::default() };
+                let radius = self.radius(r, m, |s| {
+                    let rest = if chosen(s) { T::ChipOnShape } else if form.person { T::ChipPersonShape } else { T::ChipShape };
+                    // as with the buttons, only what stays chosen changes under a press
+                    if form.toggle { self.pressed_or(s, T::ChipPressed, rest) } else { rest }
+                });
+                let shape = Corners::all(radius);
+                let off = s.has(State::DISABLED);
+                let face = |s: State| if chosen(s) { Some(T::ChipOnFace) } else { form.elevated.then_some(T::ChipHighFace) };
+                // one with nothing but an outline has no container to rise
+                let contained = i32::from(there(fade, |s| face(s).is_some()));
+                if contained > 0 && !off {
+                    let mut level = if form.elevated { self.lifted(T::ChipHighLevel, T::ChipHighHotLevel, m) } else { self.lifted(T::ChipLevel, T::ChipHotLevel, m) };
+                    // it comes and goes with the container
+                    level.share = level.share * contained / 255;
+                    self.elevate(t, r, radius, level);
+                }
+                let look = |s: State| (face(s), if chosen(s) { T::ChipOnInk } else { T::ChipInk }, face(s).map(|_| T::ChipOnOff));
+                self.container(t, r, shape, look, m);
+                if !form.elevated {
+                    self.fading_line(t, r, shape, self.px(T::ChipLine), self.rest(T::ChipLineColor, T::ChipOffLine, s), there(fade, |s| !chosen(s)));
+                }
                 self.focus(t, r, shape, m, false);
+            }
+            Common::Avatar => {
+                let shape = Corners::all(w.min(h) / 2);
+                if s.has(State::DISABLED) { self.veil(t, r, shape, T::ChipOnOff) } else { self.fill(t, r, shape, self.rgb(T::AvatarFace)) }
             }
             Common::Badge => self.fill(t, r, Corners::FULL, self.rgb(T::BadgeFace)),
             Common::Card(kind) => {
@@ -723,7 +748,8 @@ impl Material {
                 }
                 self.focus(t, r, shape, m, false);
             }
-            Common::ListRow => self.item(t, r, Item { shape: Corners::all(self.radius(r, m, |s| self.row_shape(s))), on_face: T::RowOnFace }, ink(), m),
+            Common::ListRow | Common::FormedRow(_) => self.row_of(t, r, if let Common::FormedRow(form) = part { form } else { RowForm { place: Place::Middle, segmented: false } }, m),
+            Common::RowDivider => self.line(t, r, T::RowLine, T::RowLineColor),
             Common::ColumnHeader(place) => {
                 plain(t, Corners::NONE, Some(T::UView));
                 bottom_line(t);

@@ -205,9 +205,9 @@ pub const FACES: &[&str] = &["-apple-system", "Helvetica Neue", "Segoe UI"];
 /// macOS. `[HIG typography]`; which style a role takes is `[our choice]`.
 pub const fn font(role: TextRole) -> (i32, u16, i32) {
     match role {
-        TextRole::Body | TextRole::Button | TextRole::ButtonMedium | TextRole::FabMedium | TextRole::ButtonLarge | TextRole::ButtonXLarge | TextRole::Menu | TextRole::Tab | TextRole::Segment => (13, 400, 16), // Body
-        TextRole::Strong | TextRole::Caption => (13, 600, 16),               // Body, emphasized
-        TextRole::Small | TextRole::Navigation => (11, 400, 14),                                    // Subheadline
+        TextRole::Body | TextRole::Chip | TextRole::Row | TextRole::Button | TextRole::ButtonMedium | TextRole::FabMedium | TextRole::ButtonLarge | TextRole::ButtonXLarge | TextRole::Menu | TextRole::Tab | TextRole::Segment => (13, 400, 16), // Body
+        TextRole::Strong | TextRole::RowStrong | TextRole::Caption => (13, 600, 16),               // Body, emphasized
+        TextRole::Small | TextRole::RowDetail | TextRole::RowNote | TextRole::Navigation => (11, 400, 14),                                    // Subheadline
         TextRole::Title => (17, 700, 22),                                    // Title 2, emphasized
         TextRole::Headline => (22, 700, 26),                                 // Title 1, emphasized
     }

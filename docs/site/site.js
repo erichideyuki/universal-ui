@@ -461,6 +461,8 @@ class Stage {
       const same = old && old.kind === kind && old.role === role && old.parent === parent && (role !== 'gridcell' || old.n.name === n.name);
       const node = same ? old : this.element(kind, role, key(n), parent);
       Object.assign(node, { n, line, beside, rect: n.rect, behind: false, panel: null, last: null, next: lines[line + 1] });
+      // Only with a header is there a row 0; a list whose rows have buttons is a grid without one.
+      if (n.cell && (role === 'grid' || role === 'table')) node.base = lines[line + 2] && lines[line + 2].role === 'columnheader' ? 1 : 0;
       kept.set(key(n), node);
       path.length = n.depth;
       path[n.depth] = node;
@@ -617,9 +619,10 @@ class Stage {
     const { n, role } = node;
     if (role === 'grid' || role === 'table') {
       // The header is a row too, the first one.
-      if (n.cell) { set('aria-rowcount', n.cell[0] + 1); set('aria-colcount', n.cell[1]); }
+      if (n.cell) { set('aria-rowcount', n.cell[0] + node.base); set('aria-colcount', n.cell[1]); }
     } else if (role === 'row') {
-      set('aria-rowindex', node.next && node.next.cell ? node.next.cell[0] + 1 : n.position ? n.position[0] + 1 : null);
+      const first = node.parent ? node.parent.base : 1;
+      set('aria-rowindex', node.next && node.next.cell ? node.next.cell[0] + first : n.position ? n.position[0] + first : null);
     } else if (n.cell) {
       set('aria-colindex', n.cell[1]);
     }

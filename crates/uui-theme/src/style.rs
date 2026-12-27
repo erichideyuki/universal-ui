@@ -221,6 +221,62 @@ pub struct FabMenuMeasures {
     pub text: TextRole,
 }
 
+/// Where a row of a list is, and how the list keeps its rows apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowForm {
+    /// The first and the last one have the corners of the list.
+    pub place: Place,
+    /// Each row has a surface of its own, with a space after it.
+    pub segmented: bool,
+}
+
+/// Measures of what is in a row of a list, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowMeasures {
+    /// Side of an icon.
+    pub icon: i32,
+    /// Side of the picture of a person.
+    pub picture: i32,
+    /// Space between what is in the row.
+    pub gap: i32,
+    /// Space between two rows with surfaces of their own; `None` in a theme without them, which has lines.
+    pub apart: Option<i32>,
+    /// A line between rows starts and ends at this space from the sides; `None` starts it with the text.
+    pub line: Option<i32>,
+}
+
+/// What a chip has besides its text. A theme without it draws the ordinary chip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChipForm {
+    /// Raised by a shadow, in the place of the outline.
+    pub elevated: bool,
+    /// It stands for a person, with a picture or initials at the start.
+    pub person: bool,
+    /// It stays chosen or not.
+    pub toggle: bool,
+}
+
+/// Measures of a chip, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChipMeasures {
+    /// Height.
+    pub height: i32,
+    /// Space beside the text of a filter or an action.
+    pub pad: i32,
+    /// Space beside the text of an entered value.
+    pub pad_input: i32,
+    /// Space beside an icon.
+    pub pad_icon: i32,
+    /// Space before a picture.
+    pub pad_picture: i32,
+    /// Space between two of the things in it.
+    pub gap: i32,
+    /// Side of an icon.
+    pub icon: i32,
+    /// Side of a picture.
+    pub picture: i32,
+}
+
 /// Look of a text field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FieldKind {
@@ -455,12 +511,20 @@ pub enum Common {
     Segment(Place),
     /// Chip; `CHECKED` marks a chosen filter.
     Chip,
+    /// The same with a [`ChipForm`]. Without a drawing of its own it is the [`Common::Chip`].
+    FormedChip(ChipForm),
+    /// The round surface behind the initials of a person. Without a drawing of its own it is a tonal icon button.
+    Avatar,
     /// Badge; without text it is a dot.
     Badge,
     /// Card; `NESTED` when it stands on another.
     Card(CardKind),
     /// List row; `SELECTED` marks the chosen one.
     ListRow,
+    /// The same with a [`RowForm`]. Without a drawing of its own it is the [`Common::ListRow`].
+    FormedRow(RowForm),
+    /// Line between two rows of a list. Without a drawing of its own it is the [`Common::Divider`].
+    RowDivider,
     /// Column header cell. One with nothing after it ([`Place::is_last`]) has
     /// no divider at its end; a raised one keeps its bevel.
     ColumnHeader(Place),
@@ -528,7 +592,7 @@ pub enum Common {
 impl Common {
     /// Only a few themes have it; the others leave it to the [`nearest`] part.
     pub const fn is_rare(self) -> bool {
-        matches!(self, Common::BaselineMenu(_) | Common::FormedButton(..) | Common::FormedIconButton(..) | Common::FormedFab(..) | Common::JoinedButton { .. } | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::ProgressWave { .. } | Common::ProgressRingWave { .. } | Common::Loading { .. } | Common::LoadingBusy { .. })
+        matches!(self, Common::BaselineMenu(_) | Common::FormedButton(..) | Common::FormedIconButton(..) | Common::FormedFab(..) | Common::JoinedButton { .. } | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::FormedChip(_) | Common::Avatar | Common::FormedRow(_) | Common::RowDivider | Common::ProgressWave { .. } | Common::ProgressRingWave { .. } | Common::Loading { .. } | Common::LoadingBusy { .. })
     }
 }
 
@@ -621,6 +685,16 @@ listed! {
         Tab = "tab",
         /// Label of a segment.
         Segment = "segment",
+        /// Text of a chip.
+        Chip = "chip",
+        /// First line of a row of a list.
+        Row = "row",
+        /// The same when it stands out.
+        RowStrong = "row-strong",
+        /// The other lines of a row.
+        RowDetail = "row-detail",
+        /// A few words over a row or at its end.
+        RowNote = "row-note",
         /// Label below the icon in a rail or in a navigation bar.
         Navigation = "navigation",
     }
@@ -632,7 +706,9 @@ impl TextRole {
     pub const fn parent(self) -> Option<TextRole> {
         match self {
             TextRole::Tab | TextRole::Segment | TextRole::ButtonMedium | TextRole::FabMedium | TextRole::ButtonLarge | TextRole::ButtonXLarge => Some(TextRole::Button),
-            TextRole::Navigation => Some(TextRole::Small),
+            TextRole::Navigation | TextRole::RowDetail | TextRole::RowNote => Some(TextRole::Small),
+            TextRole::Chip | TextRole::Row => Some(TextRole::Body),
+            TextRole::RowStrong => Some(TextRole::Strong),
             _ => None,
         }
     }
@@ -1175,6 +1251,18 @@ pub trait Style: Theme {
         IconButtonMeasures { height: part_in(own[0], height, 40), width: part_in(own[1], widths[width as usize], 40), icon: part_in(own[2], icon, 24) }
     }
 
+    /// Measures of a row of a list.
+    fn row(&self) -> RowMeasures {
+        let [icon, gap, row] = [Size::Icon, Size::Gap, Size::Row].map(|s| self.size(s));
+        RowMeasures { icon, picture: (row - 4).max(icon), gap, apart: None, line: None }
+    }
+
+    /// Measures of a chip.
+    fn chip(&self) -> ChipMeasures {
+        let [height, gap, icon] = [Size::Chip, Size::Gap, Size::ButtonIcon].map(|s| self.size(s));
+        ChipMeasures { height, pad: gap, pad_input: gap, pad_icon: gap, pad_picture: gap / 2, gap: gap / 2, icon, picture: (height - 6).max(icon) }
+    }
+
     /// The actions of a floating action button come over it, each on its own; without it they are a menu.
     fn fab_menu(&self) -> Option<FabMenuMeasures> {
         None
@@ -1443,6 +1531,10 @@ pub fn nearest(part: Part, state: State) -> Option<(Part, State)> {
             let off = form.toggle && kind == ButtonKind::Filled && !state.has(State::CHECKED);
             (Part::Common(Common::Button(if off { ButtonKind::Outlined } else { kind })), state)
         }
+        Common::FormedChip(_) => (Part::Common(Common::Chip), state),
+        Common::FormedRow(_) => (Part::Common(Common::ListRow), state),
+        Common::RowDivider => (Part::Common(Common::Divider), state),
+        Common::Avatar => (Part::Common(Common::IconButton(IconButtonKind::Tonal)), state),
         Common::FormedFab(..) | Common::FabMenuClose(_) => (Part::Common(Common::Fab), state),
         Common::FabMenuItem(_) => (Part::Common(Common::Button(ButtonKind::Filled)), state),
         Common::JoinedButton { place, joint: Joint::Group, .. } => (Part::Common(Common::Segment(place)), state),

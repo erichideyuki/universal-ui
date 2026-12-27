@@ -17,7 +17,8 @@
  *
  * Items. Records separated by U+001E. The fields of a record are separated by U+001F, and those left out at the end are
  * empty:
- *   text, second line, text at the end (the shortcut of a menu entry), third line, id, level, icon, flags (UUI_ITEM_), width
+ *   text, second line, text at the end (the shortcut of a menu entry), third line, id, level, icon, flags (UUI_ITEM_), width,
+ *   and of a row of a list: words over it, name of a person whose initials it shows, icon and name of a button at its end
  * An item with a higher level belongs to the last one before it with a lower one: nodes of a tree, entries of a menu. In
  * a table each field of ITEMS is a cell. More than 100 levels, of items or of components, are UUI_E_ARGUMENT.
  *
@@ -34,7 +35,7 @@ extern "C" {
 #endif
 
 /* The high half changes when something breaks, the low one when something is added. */
-#define UUI_VERSION 0x00010003u
+#define UUI_VERSION 0x00010004u
 
 #define UUI_E_ARGUMENT (-1)
 #define UUI_E_SURFACE (-2) /* no such surface in this thread, or its window was destroyed */
@@ -68,10 +69,10 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 #define UUI_KIND_NUMBER_FIELD 16u /* MIN, MAX, STEP, PAGE, VALUE */
 #define UUI_KIND_SELECT 17u /* ITEMS, SELECTED, OPEN */
 #define UUI_KIND_COMBO_BOX 18u /* ITEMS, SELECTED, TEXT, RESTRICTED, OPEN */
-#define UUI_KIND_CHIP 19u /* TEXT, ICON, TOGGLE, CHECKED, REMOVABLE */
+#define UUI_KIND_CHIP 19u /* TEXT, ICON, TOGGLE, CHECKED, REMOVABLE, ELEVATED, PERSON; ITEMS is a menu at its end, in the place of the remove mark, and NAME is that of its mark */
 #define UUI_KIND_CHIP_FIELD 20u /* ITEMS */
 #define UUI_KIND_SEGMENTED 21u /* ITEMS, SELECTED, or SELECTION with MULTIPLE; BUTTON_SIZE, SQUARE, VARIANT as in the button but 0 is that of the theme and the others are one more */
-#define UUI_KIND_LIST 22u /* ITEMS, SELECTED, or SELECTION with MULTIPLE, SEPARATORS, BORDERLESS, ROWS */
+#define UUI_KIND_LIST 22u /* ITEMS, SELECTED, or SELECTION with MULTIPLE, SEPARATORS, BORDERLESS, ROWS, ROW_SURFACES, ROW_MARK, MARK_AT_END. The button of a row is a COMMAND with the place of the row */
 #define UUI_KIND_TABLE 23u /* COLUMNS, ITEMS with a cell in each field, SORT */
 #define UUI_KIND_TREE 24u /* ITEMS with levels; SELECTED is the id */
 #define UUI_KIND_TABS 25u /* ITEMS, SELECTED; BORDERLESS has no panel */
@@ -95,6 +96,7 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 
 #define UUI_KIND_BUTTON_GROUP 43u /* ITEMS: one that can be checked stays on or off, SHOW_TEXT has its label beside the icon; SELECTION has those that are on; MULTIPLE 0 is one at a time; VARIANT as in the button, and tonal without it, BUTTON_SIZE, SQUARE */
 #define UUI_KIND_SPLIT_BUTTON 44u /* TEXT, ICON, NAME of the second button, ITEMS with levels, VARIANT as in the button, BUTTON_SIZE */
+#define UUI_KIND_CHIP_SET 46u /* ITEMS, SELECTED, or SELECTION with MULTIPLE; REQUIRED keeps one chosen; ELEVATED */
 #define UUI_KIND_FAB_MENU 45u /* TEXT is the name, ICON, ITEMS: commands with an icon, FAB_COLOR, FAB_SIZE */
 
 /* ----- properties: texts ----- */
@@ -159,6 +161,11 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 #define UUI_BUTTON_WIDTH 77u /* 0 the usual one, 1 narrow, 2 wide */
 #define UUI_FAB_COLOR 78u /* 0 primary container, 1 secondary container, 2 tertiary container, 3 primary, 4 secondary, 5 tertiary */
 #define UUI_FAB_SIZE 79u /* 0 the usual one, 1 medium, 2 large */
+#define UUI_ELEVATED 80u
+#define UUI_PERSON 81u /* its initials show */
+#define UUI_ROW_SURFACES 82u /* each row on its own, over what is behind the list */
+#define UUI_ROW_MARK 83u /* 0 none, 1 check box, 2 radio button, 3 switch */
+#define UUI_MARK_AT_END 84u
 
 /* ----- properties of the surface, component 0 ----- */
 

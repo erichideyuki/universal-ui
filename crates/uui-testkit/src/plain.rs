@@ -126,9 +126,9 @@ impl Style for Plain {
 
     fn own_text(&self, role: TextRole) -> TextStyle {
         let (size, weight) = match role {
-            TextRole::Body | TextRole::Menu => (12, 400),
-            TextRole::Strong | TextRole::Button | TextRole::ButtonMedium | TextRole::FabMedium | TextRole::ButtonLarge | TextRole::ButtonXLarge | TextRole::Caption | TextRole::Tab | TextRole::Segment => (12, 600),
-            TextRole::Small | TextRole::Navigation => (10, 400),
+            TextRole::Body | TextRole::Chip | TextRole::Row | TextRole::Menu => (12, 400),
+            TextRole::Strong | TextRole::RowStrong | TextRole::Button | TextRole::ButtonMedium | TextRole::FabMedium | TextRole::ButtonLarge | TextRole::ButtonXLarge | TextRole::Caption | TextRole::Tab | TextRole::Segment => (12, 600),
+            TextRole::Small | TextRole::RowDetail | TextRole::RowNote | TextRole::Navigation => (10, 400),
             TextRole::Title => (16, 600),
             TextRole::Headline => (22, 400),
         };

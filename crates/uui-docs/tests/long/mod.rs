@@ -6,6 +6,7 @@
 use uui_controls::{Icon, ListItem};
 use uui_core::{Flex, NodeId, Scroll, Ui, UiEvent, Widget};
 use uui_docs::Example;
+use uui_grid::{CellValue, Fixed, Grid, GridColumn, GridSource};
 use uui_inputs::{ComboBox, Select, TextArea};
 use uui_lists::{Column, List, SelectionMode, Table, Tree, TreeNode};
 use uui_navigation::{NavItem, SideBar, TaskGroup, TaskItem, TaskPane};
@@ -28,6 +29,32 @@ fn one(ui: &mut Ui, at: NodeId, widget: impl Widget) -> Handler {
 fn table() -> Table {
     let columns = ["Name", "Size", "Kind", "Changed", "Owner"].map(|t| Column::new(t, 110).sortable(true)).into();
     (0..60).fold(Table::new(columns).resizable(true).mode(SelectionMode::Multiple), |t, i| t.row([format!("File {i}"), format!("{}", i * 37 % 100), "Text".into(), format!("{} May", i % 31), "Ana".into()]))
+}
+
+struct Cells;
+
+impl GridSource for Cells {
+    fn rows(&self) -> usize {
+        500
+    }
+    fn value(&self, row: usize, column: usize) -> CellValue<'_> {
+        match column {
+            1 => CellValue::Number((row * 3712) as i64, 2),
+            2 => (!row.is_multiple_of(3)).into(),
+            3 if row.is_multiple_of(7) => CellValue::Pending,
+            _ => format!("Cell {row}/{column}").into(),
+        }
+    }
+}
+
+fn grid(sides: bool) -> Grid {
+    let mut columns = vec![GridColumn::new("Name").width(90), GridColumn::number("Price", 2).width(90), GridColumn::check("On").width(50)];
+    columns.extend((3..9).map(|i| GridColumn::new(&format!("Column {i}")).width(100)));
+    if sides {
+        (columns[0].fixed, columns[8].fixed) = (Some(Fixed::Start), Some(Fixed::End));
+        columns[8].width = 70;
+    }
+    Grid::new(columns, Cells).named("Cells")
 }
 
 fn tree() -> Tree {
@@ -54,6 +81,8 @@ fn entries(n: u32) -> Vec<MenuEntry> {
 pub const LONG: &[Example] = &[
     long("long_table", (340, 400), |ui, at| one(ui, at, table())),
     long("long_bare_table", (300, 440), |ui, at| one(ui, at, table().frameless())),
+    long("long_grid", (340, 400), |ui, at| one(ui, at, grid(false))),
+    long("long_grid_sides", (360, 400), |ui, at| one(ui, at, grid(true))),
     long("long_tree", (260, 400), |ui, at| one(ui, at, tree())),
     long("long_side_bar", (260, 440), |ui, at| one(ui, at, SideBar::new("Places", places()).expanded().selected(2))),
     long("long_rail", (140, 460), |ui, at| one(ui, at, SideBar::new("Places", (0..14).map(|i| NavItem::new(Icon::Folder, &format!("Place {i}"))).collect()).rail().selected(1))),

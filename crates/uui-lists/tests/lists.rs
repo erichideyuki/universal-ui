@@ -439,3 +439,77 @@ fn lists_trees_and_tables_have_a_frame_of_their_own() {
     let plain = build(Box::<Plain>::default(), 2);
     assert_ne!(round.at(3, 2), plain.at(3, 2));
 }
+
+#[test]
+fn a_button_in_a_row_does_not_choose_it() {
+    let items = || (0..3u32).map(|i| ListItem::new(&format!("Item {i}")).action(Icon::More, "More", 10 + i));
+    let (mut ui, id) = screen(List::new(items()), (300, 300));
+    let r = ui.rect(id);
+    let row = (r[3] - r[1]) / 3;
+    let middle = |i: i32| r[1] + row * i + row / 2;
+    press_at(&mut ui, (r[2] - 14, middle(1)), 1, Mods::default());
+    assert_eq!((actions(&mut ui), chosen(&ui, id)), (vec![Action::Command(11)], vec![]));
+    // gone from it before the button of the mouse goes up
+    ui.pointer_down(r[2] - 14, middle(1), 1, Button::Main, Mods::default());
+    ui.pointer_up(r[0] + 10, middle(1));
+    assert_eq!((actions(&mut ui), chosen(&ui, id)), (vec![], vec![]));
+    press_at(&mut ui, (r[0] + 10, middle(2)), 1, Mods::default());
+    assert_eq!((actions(&mut ui), chosen(&ui, id)), (vec![Action::Select(2)], vec![2]));
+    // the arrow to the end goes to it, and back
+    for key in [Key::Right, Key::Enter, Key::Left, Key::Enter, Key::Right, Key::Up, Key::Space] {
+        assert!(press(&mut ui, key), "{key:?}");
+    }
+    assert_eq!(actions(&mut ui), [Action::Command(12), Action::Click, Action::Select(1)]);
+    // assistive technology finds it after its row
+    let (names, all): (Vec<_>, Vec<_>) = ui.access().iter().filter(|n| n.access.role == Role::Button || n.access.role == Role::Row).map(|n| (n.access.name.clone(), n.access.role)).unzip();
+    assert_eq!((names.len(), all[1]), (6, Role::Button), "{names:?}");
+}
+
+#[test]
+fn the_focus_goes_back_from_a_button_to_its_row() {
+    let (mut ui, id) = screen(List::new([ListItem::new("Ana").action(Icon::More, "More", 1), ListItem::new("Bia")]), (300, 300));
+    ui.focus_on(Some(id));
+    for back in ["letter", "home"] {
+        press(&mut ui, Key::Home);
+        press(&mut ui, Key::Right);
+        ui.tick(5000);
+        shot_ui(&mut ui, (300, 300));
+        ui.take_damage();
+        assert!(if back == "home" { press(&mut ui, Key::Home) } else { ui.type_char('a') });
+        assert!(!ui.take_damage().is_empty(), "{back}: the ring of the button stays there");
+    }
+}
+
+#[test]
+fn marks_say_how_many_can_be_chosen() {
+    let days = ["Monday", "Tuesday", "Wednesday"];
+    for (mark, end) in [(RowMark::Check, false), (RowMark::Switch, true)] {
+        let (mut ui, id) = screen(List::new(days).marks(mark, end), (300, 300));
+        for name in ["Monday", "Wednesday", "Monday"] {
+            let at = centre(&mut ui, name);
+            press_at(&mut ui, at, 1, Mods::default());
+        }
+        assert_eq!(chosen(&ui, id), [2], "{mark:?}");
+    }
+    let (mut ui, id) = screen(List::new(days).marks(RowMark::Radio, false), (300, 300));
+    for name in ["Monday", "Wednesday", "Wednesday"] {
+        let at = centre(&mut ui, name);
+        press_at(&mut ui, at, 1, Mods::default());
+    }
+    assert_eq!(chosen(&ui, id), [2]);
+}
+
+#[test]
+fn a_segmented_list_and_words_over_a_row_keep_the_partial_paint() {
+    let item = |i| ListItem::new(&format!("Item {i}")).overline("Over").person("Ana Lima").secondary("Below").action(Icon::More, "More", i);
+    let (mut ui, id) = screen(List::new((0..20).map(item)).segmented().visible_rows(4), (300, 300));
+    let r = ui.rect(id);
+    ui.pointer_move(r[0] + 40, r[1] + 40);
+    assert_partial_repaint(&mut ui, (300, 300));
+    ui.pointer_move(r[2] - 20, r[1] + 40);
+    assert_partial_repaint(&mut ui, (300, 300));
+    press(&mut ui, Key::Down);
+    assert_partial_repaint(&mut ui, (300, 300));
+    press(&mut ui, Key::Right);
+    assert_partial_repaint(&mut ui, (300, 300));
+}

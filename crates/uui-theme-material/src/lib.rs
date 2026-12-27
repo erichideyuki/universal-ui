@@ -33,7 +33,7 @@ use alloc::vec::Vec;
 use tokens::{ButtonSet, COUNT, IconButtonSet, JoinSet, Is, Kind, T, TABLE};
 use uui_scene::shape::{inset, intersect, is_empty, mix};
 use uui_theme::{
-    ButtonMeasures, ButtonSize, FabMeasures, FabMenuMeasures, FabSize, GroupMeasures, SplitMeasures, IconButtonMeasures, IconButtonWidth,
+    ButtonMeasures, ButtonSize, ChipMeasures, RowMeasures, FabMeasures, FabMenuMeasures, FabSize, GroupMeasures, SplitMeasures, IconButtonMeasures, IconButtonWidth,
     ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldKind, FieldLabel, Ink, InkStep, Label, Mark, MenuPart, MenuShape, Metric, Move, Moving, Part, Passage, Rect,
     Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
@@ -331,12 +331,14 @@ impl Material {
             Part::Common(part) => match part {
                 Common::Dialog { .. } => (shadow(T::DialogLevel), false),
                 Common::Snackbar => (shadow(T::SnackbarLevel), false),
+                Common::Chip => (shadow(T::ChipLevel).max(shadow(T::ChipHotLevel)), true),
+                Common::FormedChip(form) => (if form.elevated { shadow(T::ChipHighLevel).max(shadow(T::ChipHighHotLevel)) } else { shadow(T::ChipLevel).max(shadow(T::ChipHotLevel)) }, true),
                 Common::FabMenuClose(_) | Common::FabMenuItem(_) => (shadow(T::FabMenuCloseLevel).max(shadow(T::FabMenuHotLevel)), true),
                 Common::Fab | Common::FormedFab(..) => (shadow(T::FabLevel).max(shadow(T::FabHotLevel)), true),
                 Common::Card(CardKind::Elevated) => (shadow(T::ElevatedCardLevel).max(shadow(T::ElevatedCardHotLevel)), true),
                 Common::Button(kind) | Common::FormedButton(kind, _) | Common::JoinedButton { kind, .. } => (common::levels(kind).map_or(0, |(rest, hot)| shadow(rest).max(shadow(hot))), true),
                 Common::Switch { .. } => (circle(T::SwitchLayer, T::SwitchHeight), true),
-                Common::IconButton(_) | Common::FormedIconButton(..) | Common::SliderThumb | Common::Chip | Common::Card(_) | Common::Breadcrumb => (0, true),
+                Common::IconButton(_) | Common::FormedIconButton(..) | Common::SliderThumb | Common::Card(_) | Common::Breadcrumb => (0, true),
                 Common::Field { kind: FieldKind::Search, .. } => (0, true),
                 _ => (0, false),
             },
@@ -493,6 +495,22 @@ impl Style for Material {
         ButtonMeasures { height, pad, icon, gap, text }
     }
 
+    fn row(&self) -> RowMeasures {
+        let n = |t| self.number(t);
+        // a dense row is lower than a picture
+        RowMeasures { icon: n(T::RowIcon), picture: n(T::RowPicture).min(n(T::RowHeight) - 4), gap: n(T::RowGap), apart: Some(n(T::RowApart)), line: Some(n(T::RowLinePad)) }
+    }
+
+    fn chip(&self) -> ChipMeasures {
+        let n = |t| self.number(t);
+        // a dense chip is lower than its picture and the space around it
+        let height = n(T::ChipHeight);
+        ChipMeasures {
+            height, pad: n(T::ChipPad), pad_input: n(T::ChipPadInput), pad_icon: n(T::ChipPadIcon), pad_picture: n(T::ChipPadPicture), gap: n(T::ChipGap), icon: n(T::ChipIcon),
+            picture: n(T::ChipPicture).min(height - 4),
+        }
+    }
+
     fn fab_menu(&self) -> Option<FabMenuMeasures> {
         let n = |t| self.number(t);
         Some(FabMenuMeasures {
@@ -556,7 +574,7 @@ impl Style for Material {
             Part::Common(part) => match part {
                 // most cards only hold other things
                 Common::Card(_) => state.has(State::PUSHED) || state.has(State::FOCUSED),
-                Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::Fab | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { .. } | Common::Segment(_) | Common::Chip | Common::Tab(_) | Common::ListRow => true,
+                Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::Fab | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { .. } | Common::Segment(_) | Common::Chip | Common::FormedChip(_) | Common::Tab(_) | Common::ListRow | Common::FormedRow(_) => true,
                 Common::SideItem | Common::RailItem | Common::NavigationItem | Common::ColumnHeader(_) | Common::CalendarDay | Common::ExpanderHeader => true,
                 Common::BaselineMenu(MenuPart::Item) | Common::TreeToggle | Common::TaskPaneHeader | Common::NavButton | Common::BreadcrumbSegment => true,
                 _ => false,

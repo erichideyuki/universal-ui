@@ -95,8 +95,8 @@ impl Material {
             Animation::Expand => match c.part {
                 Part::MenuItem => self.fast_effects(),
                 Part::Common(Common::SideBar) => self.default_spatial(),
-                Part::Common(Common::Chip) if c.on => self.fast_spatial(),
-                Part::Common(Common::Chip) => self.default_effects(),
+                Part::Common(Common::Chip | Common::FormedChip(_)) if c.on => self.fast_spatial(),
+                Part::Common(Common::Chip | Common::FormedChip(_)) => self.default_effects(),
                 _ => self.unfold(),
             },
             Animation::Label => self.fast_spatial(),
@@ -131,13 +131,14 @@ impl Material {
             (Part::Common(Common::SliderThumb), State::PUSHED | State::FOCUSED) => Some(self.fast_spatial()),
             (Part::Common(Common::JoinedButton { joint: Joint::Group, .. }), State::PUSHED) => Some(self.fast_spatial()),
             (Part::Common(Common::JoinedButton { joint: Joint::Split, .. }), State::PUSHED | State::HOT | State::OPEN) => Some(self.fast_spatial()),
+            (Part::Common(Common::FormedChip(form)), State::PUSHED) if form.toggle => Some(self.fast_spatial()),
             // the corners of any other stay as they are
             (Part::Common(Common::FormedButton(_, form) | Common::FormedIconButton(_, form)), State::PUSHED) if form.toggle => Some(self.fast_spatial()),
-            (Part::PushButton | Part::Common(Common::Button(_) | Common::FormedButton(..) | Common::JoinedButton { .. }), _) if chosen => Some(self.fast_spatial()),
+            (Part::PushButton | Part::Common(Common::Button(_) | Common::FormedButton(..) | Common::JoinedButton { .. } | Common::Chip | Common::FormedChip(_)), _) if chosen => Some(self.fast_spatial()),
             // it would bounce too much for its size
             (Part::Common(Common::IconButton(_) | Common::FormedIconButton(..)), _) if chosen => Some(self.default_effects()),
             (Part::Common(Common::RailItem | Common::NavigationItem), State::SELECTED) => Some(self.fast_spatial()),
-            (Part::Common(Common::Fab | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::Card(CardKind::Elevated) | Common::Button(_) | Common::FormedButton(..) | Common::JoinedButton { .. }), State::HOT) => {
+            (Part::Common(Common::Fab | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::Card(CardKind::Elevated) | Common::Button(_) | Common::FormedButton(..) | Common::JoinedButton { .. } | Common::Chip | Common::FormedChip(_)), State::HOT) => {
                 Some(Move::bezier(RISE, if c.on { LEGACY } else { EVEN }))
             }
             (_, State::FOCUSED) => ring(),

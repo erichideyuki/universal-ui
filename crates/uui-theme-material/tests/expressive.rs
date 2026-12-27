@@ -64,7 +64,7 @@ fn everything_stays_in_its_place() {
     for scale in [Scale::ONE, Scale::ratio(5, 4), Scale::ratio(3, 2), Scale::ratio(3, 1)] {
         let mut theme = expressive(0);
         theme.set_scale(scale);
-        for part in every_part().into_iter().filter(|p| matches!(p, Part::Common(c) if c.is_rare() && !matches!(c, Common::BaselineMenu(_) | Common::FormedButton(..) | Common::FormedIconButton(..) | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { .. }) || matches!(c, Common::ProgressBusy { .. } | Common::ProgressRingBusy { .. }))) {
+        for part in every_part().into_iter().filter(|p| matches!(p, Part::Common(c) if c.is_rare() && !matches!(c, Common::BaselineMenu(_) | Common::FormedButton(..) | Common::FormedIconButton(..) | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { .. } | Common::FormedChip(_) | Common::FormedRow(_)) || matches!(c, Common::ProgressBusy { .. } | Common::ProgressRingBusy { .. }))) {
             let Part::Common(common) = part else { continue };
             let bar = matches!(common, Common::ProgressWave { .. } | Common::ProgressBusy { .. });
             let (w, h) = if bar { (900, scale.px(10)) } else { (scale.px(48), scale.px(48)) };
@@ -313,4 +313,80 @@ fn buttons_that_touch_have_a_corner_for_the_outside_and_one_for_the_inside() {
         near(group(State::PUSHED), tokens(name, "button-group.connected", ".pressed.inner-corner.corner-size"), "group, pressed");
         near(group(State::SELECTED), h / 2, "group, chosen");
     }
+}
+
+/// `md.comp.chips.*` and `md.comp.list.*` of 42.1.24.
+#[test]
+fn chips_and_rows_have_the_published_measures() {
+    let theme = Material::new(Seed::Purple, false);
+    let c = theme.chip();
+    assert_eq!([c.height, c.pad, c.pad_input, c.pad_icon, c.pad_picture, c.gap, c.icon, c.picture], [32, 16, 12, 8, 4, 4, 18, 24]);
+    assert_eq!(theme.row(), RowMeasures { icon: 20, picture: 40, gap: 12, apart: Some(2), line: Some(16) });
+    let text = |role| { let t = theme.text(role); (t.size, t.line, t.weight) };
+    let roles = [TextRole::Chip, TextRole::Row, TextRole::RowStrong, TextRole::RowDetail, TextRole::RowNote];
+    assert_eq!(roles.map(text), [(14, 20, 500), (16, 24, 400), (16, 24, 500), (14, 20, 400), (11, 16, 500)]);
+}
+
+/// Colour and opacity of each state of a chip and of a row, and their corners.
+#[test]
+fn chips_and_rows_follow_their_tokens() {
+    let over = |under: u32, ink: u32, share: u8| uui_scene::shape::mix(under, ink, share);
+    let near = |a: u32, b: u32| (0..3).all(|i| (a >> (8 * i) & 0xFF).abs_diff(b >> (8 * i) & 0xFF) <= 1);
+    let (hover, press, faint) = (20, 26, 97);
+    for dark in [false, true] {
+        let theme = Material::new(Seed::Purple, dark);
+        let color = |name: &str| match theme.token(&format!("md.sys.color.{name}")) { Some(Value::Color(c)) => c, other => panic!("{name}: {other:?}") };
+        let (surface, on) = (color("surface"), color("on-surface"));
+        let shot_of = |part: Common, s: State| shot(100, 32, surface, |t| _ = theme.draw(t, Part::Common(part), [0, 0, 100, 32], s, theme.default_colors()));
+        let at = |part, s| shot_of(part, s).at(50, 16);
+        let ink = |part, s| rgb(theme.label(Part::Common(part), s, theme.default_colors()).color);
+        let filter = Common::FormedChip(ChipForm { toggle: true, ..ChipForm::default() });
+        let raised = Common::FormedChip(ChipForm { toggle: true, elevated: true, person: false });
+        let row = |segmented| Common::FormedRow(RowForm { place: Place::Middle, segmented });
+        // part and state, container, content, and the colour of the layer
+        let table = [
+            (Common::Chip, State::NONE, "surface", "on-surface-variant", "on-surface-variant"), (filter, State::CHECKED, "secondary-container", "on-secondary-container", "on-secondary-container"),
+            (raised, State::NONE, "surface-container-low", "on-surface-variant", "on-surface-variant"), (raised, State::CHECKED, "secondary-container", "on-secondary-container", "on-secondary-container"),
+            (Common::ListRow, State::NONE, "surface", "on-surface", "on-surface"), (Common::ListRow, State::SELECTED, "secondary-container", "on-secondary-container", "on-surface"),
+            (row(true), State::NONE, "surface", "on-surface", "on-surface"),
+        ];
+        for (part, s, face, content, layer) in table {
+            let (face, what) = (color(face), format!("{part:?} {s:?} dark={dark}"));
+            assert!(near(at(part, s), face), "{what}");
+            assert_eq!(ink(part, s), color(content), "{what}");
+            for (state, share) in [(State::HOT, hover), (State::FOCUSED, press), (State::HOT.with(State::PUSHED), press)] {
+                assert!(near(at(part, s.with(state)), over(face, color(layer), share)), "{what} {state:?}");
+            }
+        }
+        // disabled: 10 % for a chip that has a container; 10 % for a row, over 38 % when it is chosen
+        let off = State::DISABLED;
+        assert!(near(at(Common::Chip, off), surface));
+        assert!(near(at(filter, off.with(State::CHECKED)), over(surface, on, press)));
+        let rest = over(surface, on, press);
+        let chosen = over(over(surface, on, faint), on, press);
+        assert!(near(at(Common::ListRow, off), rest) && near(at(Common::ListRow, off.with(State::SELECTED)), chosen));
+        assert!(near(ink(Common::ListRow, off), over(rest, on, faint)) && near(ink(Common::ListRow, off.with(State::SELECTED)), over(chosen, on, faint)));
+        let mut flat = Material::new(Seed::Purple, dark);
+        assert!(flat.set_token("uui.effect.shadow", Some(Value::Number(0))));
+        let shot_of = |part: Common, s: State| shot(100, 32, surface, |t| _ = flat.draw(t, Part::Common(part), [0, 0, 100, 32], s, flat.default_colors()));
+        // corners: how far from the side the container starts in the first line
+        let start = |part, s| { let i = shot_of(part, s); (0..50).find(|x| i.at(*x, 0) != surface).unwrap_or(50) };
+        let [rest, chosen, pressed] = [State::NONE, State::CHECKED, State::CHECKED.with(State::PUSHED)].map(|s| start(raised, s));
+        assert!(chosen > rest && rest > pressed, "{chosen} {rest} {pressed}");
+        assert_eq!(start(Common::FormedChip(ChipForm { person: true, ..ChipForm::default() }), State::CHECKED), chosen);
+    }
+}
+
+/// The corners of the list are those of its first and its last row, and 4 inside.
+#[test]
+fn the_ends_of_a_list_are_round() {
+    let mut theme = Material::new(Seed::Purple, false);
+    assert!(theme.set_token("md.comp.list.list-item.segmented.container.color", Some(Value::Color(0))));
+    let start = |place, foot: bool| {
+        let i = draw(&theme, (100, 56), Common::FormedRow(RowForm { place, segmented: true }), [0, 0, 100, 56], State::NONE);
+        (0..50).find(|x| i.at(*x, if foot { 55 } else { 0 }) != BACK).unwrap()
+    };
+    let (small, large) = (start(Place::Middle, false), start(Place::First, false));
+    assert!(small < 4 && large > 6, "{small} {large}");
+    assert_eq!([Place::First, Place::Middle, Place::Last, Place::Only].map(|p| (start(p, false), start(p, true))), [(large, small), (small, small), (small, large), (large, large)]);
 }

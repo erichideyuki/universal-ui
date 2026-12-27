@@ -129,6 +129,15 @@ only gets a layer; that it is the one of the pointer is ours. The label of the s
 Ours: what a wider button takes from those beside it (half from each, never more than the padding of one); it happens only where things move; the press of a toggle that turns it on or off is the same movement. The actions of a FAB keep to its start when there is no room at
 its end, and are a menu when there is none over it. In the baseline of the web PAGE has a menu in their place: here it is what the other themes do.
 
+**Chips and lists against their tokens (2026-12-26).** DOC of the same day and version: `md.comp.chips.*`, which takes the place of the four sets of the baseline, and `md.comp.list.*`; the rest from PAGE (`components/{chips,lists}/{specs,accessibility}`).
+
+- A chip: corner 12, full when it is chosen and 8 under a press, which only one that stays chosen shows (as with the buttons); label of 14 with weight 500; icons of 18; the spaces beside it depend on what is at each end. `chips.hovered.container.elevation` has no colour
+  of a container for a chip that is not chosen, so only one that has a container rises. The colour of the raised one is told by PAGE only.
+- A row: label of 16, the other lines of 14, the words over it and at its end of 11; corners of 4, and of 16 at the ends of the list; icons of 20; 12 between things. The layer of a chosen row is of `on-surface`, and not of its text. A disabled row has a layer of 10 %, and a
+  chosen one 38 % under it, as DOC says. The line between rows is of `outline` and starts 16 from each side; PAGE says `outline-variant`, and DOC is followed.
+- Ours: the outline around a list and its corner; the height of a row at each step of density; a radio button, a check box or a switch may be in the row; the names of a set of chips.
+- Not here: pictures and films in a row, rows that expand, that are dragged to another place or that are swiped (only in Android, says PAGE).
+
 Not here: floating toolbar, vibrant menus, the gap between groups of a menu. No component of ours asks for them yet. Docked toolbar, navigation bar and slider already have the sizes of Expressive in Material.
 
 ## Different from what Material publishes, on purpose

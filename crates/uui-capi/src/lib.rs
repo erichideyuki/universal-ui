@@ -44,7 +44,7 @@ use tree::{Queue, Told, Tree};
 
 /// Version of the interface: the high half changes when something breaks, the
 /// low one when something is added.
-const VERSION: u32 = 1 << 16 | 3;
+const VERSION: u32 = 1 << 16 | 4;
 
 /// Answers of the functions; 0 or more is success.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -7,6 +7,7 @@ use uui_controls::ListItem;
 use uui_core::shape::{Brush, Shape, intersect, is_empty};
 use uui_core::{Common, Direction, Env, Flex, Motion, Part, Rect, Rgb, State, Target, Ui};
 use uui_docs::{Choice, THEMES, make};
+use uui_grid::{CellValue, Grid, GridColumn};
 use uui_lists::{Column, List, Table, Tree, TreeNode};
 use uui_render_soft::Pixels;
 use uui_scene::{Axis, Image, Mask, Pattern8};
@@ -59,6 +60,7 @@ fn screen(style: usize, what: usize, rtl: bool) -> Ui {
     let one = match what {
         0 => ui.add(root, List::new((0..200).map(|i| ListItem::new(&name(i))))),
         1 => ui.add(root, (0..200).fold(Table::new(vec![Column::new("Name", 200), Column::new("Size", 100)]), |t, i| t.row([name(i), i.to_string()]))),
+        2 => ui.add(root, Grid::new(vec![GridColumn::new("Name").width(200), GridColumn::new("Size").width(100)], (0..200).map(|i| vec![CellValue::from(name(i)), CellValue::from(i as i32)]).collect::<Vec<_>>())),
         _ => ui.add(root, Tree::new((0..200).map(|i| TreeNode::new(i as u32, &name(i))).collect())),
     };
     ui.set_grow(one, 1);
@@ -84,7 +86,7 @@ fn paint(ui: &mut Ui, image: &mut [u32]) -> (i32, usize) {
 
 #[test]
 fn the_background_is_painted_once_and_a_step_paints_what_came_in() {
-    for (theme, what) in (0..THEMES.len()).flat_map(|t| (0..3).map(move |w| (t, w))) {
+    for (theme, what) in (0..THEMES.len()).flat_map(|t| (0..4).map(move |w| (t, w))) {
         for rtl in [false, true] {
             let mut ui = screen(theme, what, rtl);
             let id = format!("{} {what}, rtl {rtl}", THEMES[theme].id);

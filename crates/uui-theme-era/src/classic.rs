@@ -521,21 +521,21 @@ impl Style for Classic {
         use TextRole::*;
         let (faces, (size, line, weight)) = match self.era {
             ClassicEra::W311 => (W311, match role {
-                Small | Navigation => (11, 13, 400),
+                Small | RowDetail | RowNote | Navigation => (11, 13, 400),
                 Title => (13, 16, 700),
                 Headline => (18, 22, 700),
                 _ => (12, 15, 700),
             }),
             ClassicEra::W9x => (W9X, match role {
-                Body | Button | ButtonMedium | FabMedium | ButtonLarge | ButtonXLarge | Small | Menu | Tab | Segment | Navigation => (11, 13, 400),
-                Strong | Caption => (11, 13, 700),
+                Body | Chip | Row | Button | ButtonMedium | FabMedium | ButtonLarge | ButtonXLarge | Small | RowDetail | RowNote | Menu | Tab | Segment | Navigation => (11, 13, 400),
+                Strong | RowStrong | Caption => (11, 13, 700),
                 Title => (13, 16, 700),
                 Headline => (18, 22, 700),
             }),
             // H6: 9 pt everywhere, and 12 pt for the main instruction
             ClassicEra::W10 => (W10, match role {
-                Body | Button | ButtonMedium | FabMedium | ButtonLarge | ButtonXLarge | Menu | Small | Tab | Segment | Navigation => (12, 15, 400),
-                Strong => (12, 15, 700),
+                Body | Chip | Row | Button | ButtonMedium | FabMedium | ButtonLarge | ButtonXLarge | Menu | Small | RowDetail | RowNote | Tab | Segment | Navigation => (12, 15, 400),
+                Strong | RowStrong => (12, 15, 700),
                 Title => (16, 21, 400),
                 Headline => (20, 28, 400),
                 // w11/01 §1.1

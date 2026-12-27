@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-grid"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "The data grid of universal-ui"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-controls = { path = "../uui-controls" }
+uui-lists = { path = "../uui-lists" }
+uui-pickers = { path = "../uui-pickers" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }

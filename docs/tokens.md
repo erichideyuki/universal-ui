@@ -218,6 +218,21 @@ The same texts are on the Tokens page, which also shows the values of each theme
 | `uui.text.segment.size` | Label of a segment: height of the characters |
 | `uui.text.segment.line` | Label of a segment: height of a line |
 | `uui.text.segment.weight` | Label of a segment: weight, 1 to 1000 |
+| `uui.text.chip.size` | Text of a chip: height of the characters |
+| `uui.text.chip.line` | Text of a chip: height of a line |
+| `uui.text.chip.weight` | Text of a chip: weight, 1 to 1000 |
+| `uui.text.row.size` | First line of a row of a list: height of the characters |
+| `uui.text.row.line` | First line of a row of a list: height of a line |
+| `uui.text.row.weight` | First line of a row of a list: weight, 1 to 1000 |
+| `uui.text.row-strong.size` | First line of a row that stands out: height of the characters |
+| `uui.text.row-strong.line` | First line of a row that stands out: height of a line |
+| `uui.text.row-strong.weight` | First line of a row that stands out: weight, 1 to 1000 |
+| `uui.text.row-detail.size` | The other lines of a row: height of the characters |
+| `uui.text.row-detail.line` | The other lines of a row: height of a line |
+| `uui.text.row-detail.weight` | The other lines of a row: weight, 1 to 1000 |
+| `uui.text.row-note.size` | A few words over a row or at its end: height of the characters |
+| `uui.text.row-note.line` | A few words over a row or at its end: height of a line |
+| `uui.text.row-note.weight` | A few words over a row or at its end: weight, 1 to 1000 |
 | `uui.text.navigation.size` | Label below the icon in a rail or in a navigation bar: height of the characters |
 | `uui.text.navigation.line` | Label below the icon in a rail or in a navigation bar: height of a line |
 | `uui.text.navigation.weight` | Label below the icon in a rail or in a navigation bar: weight, 1 to 1000 |

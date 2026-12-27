@@ -10,7 +10,7 @@ From this folder, with Rust (targets `x86_64-pc-windows-msvc` and `i686-pc-windo
 powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Run
 ```
 
-- `-Test` runs the tests instead (about 2 minutes, no window shows). `-SkipNative` builds only the C#.
+- `-Test` runs the tests instead (about 3 minutes, on a desktop of their own that nobody sees). `-SkipNative` builds only the C#.
 - The demo is `demo\bin\Release\net48\UniversalUI.Demo.exe [theme] [dark] [page from 1 to 8]`; for example `material dark 3`.
 
 ## Use
@@ -31,6 +31,7 @@ Controls.Add(save);
 
 - Buttons: `UniversalButton` in the place of `Button`, `UniversalIconButton`, `UniversalButtonGroup` (an item with `Checked` set stays on or off), `UniversalSplitButton` (`Click` is of the action and `ItemClick` of the menu), `UniversalFloatingButton`,
   and `UniversalFloatingMenuButton`. Sizes, shapes and colours are properties; a theme without them draws the nearest it has.
+- Chips and rows: `UniversalChip` (a filter, a person, with a menu in `Items`), `UniversalChipSet`, and `UniversalListBox` with `RowSurfaces`, `RowMark` and, in its items, `Overline`, `Person` and `ActionIcon`, whose press is `ItemAction`.
 - Themes: `UniversalTheme.Names`. A control may have its own `Theme`, `Dark` and `Accent`. `SetToken` changes a token
   (`docs/tokens.md`).
 - `UniversalTheme.Motion` is `Auto` (as Windows says), `On` or `Off`. Each sort of movement can be set alone, whatever `Motion` is:

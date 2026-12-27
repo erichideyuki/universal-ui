@@ -11,6 +11,9 @@ using System.Windows.Forms;
 
 namespace UniversalUI.WinForms
 {
+    /// <summary>What shows that a row of a list is chosen.</summary>
+    public enum UniversalRowMark { None, CheckBox, RadioButton, Switch }
+
     [ToolboxBitmap(typeof(ListBox)), Description("List with up to three lines a row. Only the rows in view are drawn.")]
     public class UniversalListBox : UniversalItemsControl
     {
@@ -25,6 +28,17 @@ namespace UniversalUI.WinForms
         public bool Separators { get { return GetBool(Prop.Separators); } set { Set(Prop.Separators, value); } }
         [DefaultValue(false), Category("Appearance"), Description("Without the frame and the background.")]
         public bool Borderless { get { return GetBool(Prop.Borderless); } set { Set(Prop.Borderless, value); } }
+
+        [DefaultValue(false), Category("Appearance"), Description("Each row on a surface of its own, over what is behind the list; in a theme without them, lines.")]
+        public bool RowSurfaces { get { return GetBool(Prop.RowSurfaces); } set { Set(Prop.RowSurfaces, value); } }
+        [DefaultValue(UniversalRowMark.None), Category("Appearance"), Description("What shows that a row is chosen, besides its colour. A check box and a switch take any number of rows.")]
+        public UniversalRowMark RowMark { get { return (UniversalRowMark)GetInt(Prop.RowMark, 0); } set { Set(Prop.RowMark, (int)value); } }
+        [DefaultValue(false), Category("Appearance"), Description("The mark is at the end of the row.")]
+        public bool MarkAtEnd { get { return GetBool(Prop.MarkAtEnd); } set { Set(Prop.MarkAtEnd, value); } }
+
+        /// <summary>The button at the end of a row was pressed: <see cref="UniversalItem.ActionIcon"/>.</summary>
+        public event EventHandler<UniversalItemEventArgs> ItemAction;
+        protected virtual void OnItemAction(UniversalItemEventArgs e) { if (ItemAction != null) ItemAction(this, e); }
 
         public override int SelectedIndex
         {
@@ -45,7 +59,7 @@ namespace UniversalUI.WinForms
         /// <summary>Enter or a double click on a row.</summary>
         public event EventHandler ItemActivate;
         protected virtual void OnItemActivate(EventArgs e) { if (ItemActivate != null) ItemActivate(this, e); }
-        internal override void On(Happened what, int value) { if (what == Happened.Click) OnItemActivate(EventArgs.Empty); else base.On(what, value); }
+        internal override void On(Happened what, int value) { if (what == Happened.Click) OnItemActivate(EventArgs.Empty); else if (what == Happened.Command) Menus.Chosen(Items, what, value, OnItemAction); else base.On(what, value); }
     }
 
     /// <summary>A column of a table.</summary>

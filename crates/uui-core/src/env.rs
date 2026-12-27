@@ -13,7 +13,7 @@ use uui_text::{FontId, FontMetrics, FontSpec, Smoothing, Text, TextEngine};
 use crate::line::{LineMap, Resolved, Run};
 use crate::shape::{contains, inset, intersect, is_empty};
 use crate::motion::{NodeMotion, same_kind};
-use crate::{Animation, ButtonMeasures, ButtonSize, CaptionShape, FabMeasures, FabMenuMeasures, FabSize, GroupMeasures, SplitMeasures, IconButtonMeasures, IconButtonWidth, ColorRef, Drawn, Fade, Ink, InkStep, Moving, NodeId, Part, Rect, Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Token, Value, Words, ONE, between, mid, nearest, rgb, upright};
+use crate::{Animation, ButtonMeasures, ButtonSize, CaptionShape, ChipMeasures, FabMeasures, FabMenuMeasures, FabSize, GroupMeasures, SplitMeasures, IconButtonMeasures, RowMeasures, IconButtonWidth, ColorRef, Drawn, Fade, Ink, InkStep, Moving, NodeId, Part, Rect, Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Token, Value, Words, ONE, between, mid, nearest, rgb, upright};
 
 /// Horizontal alignment. The start is the side the window reads from, whatever the
 /// direction of the text: the right one from right to left.
@@ -314,6 +314,18 @@ impl Env {
     pub fn icon_button(&self, size: Option<ButtonSize>, width: IconButtonWidth) -> IconButtonMeasures {
         let m = self.style.icon_button(size, width);
         IconButtonMeasures { height: self.scale.px(m.height), width: self.scale.px(m.width), icon: self.scale.px(m.icon) }
+    }
+
+    /// Measures of what is in a row of a list; the row itself is in [`Env::size`].
+    pub fn row_parts(&self) -> RowMeasures {
+        let (m, px) = (self.style.row(), |v| self.scale.px(v));
+        RowMeasures { icon: px(m.icon), picture: px(m.picture), gap: px(m.gap), apart: m.apart.map(px), line: m.line.map(px) }
+    }
+
+    /// Measures of a chip.
+    pub fn chip(&self) -> ChipMeasures {
+        let (m, px) = (self.style.chip(), |v| self.scale.px(v));
+        ChipMeasures { height: px(m.height), pad: px(m.pad), pad_input: px(m.pad_input), pad_icon: px(m.pad_icon), pad_picture: px(m.pad_picture), gap: px(m.gap), icon: px(m.icon), picture: px(m.picture) }
     }
 
     /// Measures of the actions of a floating action button, in a theme that has them.

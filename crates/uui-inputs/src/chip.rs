@@ -6,82 +6,140 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use uui_controls::items::{Pointer as Tracked, Track};
-use uui_controls::{Icon, draw_icon};
+use uui_controls::{Icon, draw_avatar, draw_icon};
 use uui_core::shape::{contains, intersect};
 use uui_core::{Button as Pointer, *};
+use uui_overlays::{MenuEntry, MenuPopup};
 
 use crate::edit::Editor;
 use crate::field::{Blink, Frame, Line};
 
+/// What is at the start of a chip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Lead {
+    #[default]
+    Nothing,
+    Icon(Icon),
+    /// The initials of its text.
+    Person,
+}
+
+/// What a chip is made of, for its measures.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Make {
+    pub lead: Lead,
+    /// The mark that removes it, or the one that opens its menu.
+    pub tail: Option<Icon>,
+    /// An entered value, and not a filter or an action.
+    pub input: bool,
+}
+
 /// Places of the pieces of a chip.
-struct Pieces {
-    icon: Option<Rect>,
+pub(crate) struct Pieces {
+    lead: Option<Rect>,
     text: Rect,
-    remove: Option<Rect>,
+    pub tail: Option<Rect>,
 }
 
 /// The check mark of a filter that makes room for itself, for the tree that moves it.
 const LEAD: u8 = 0;
 
-/// Width of a chip.
-fn chip_width(env: &mut Env, text: &str, icon: bool, removable: bool) -> i32 {
-    let side = env.size(Size::ButtonIcon);
-    let gap = env.size(Size::Gap) / 2;
-    let pad = env.size(Size::Gap);
-    let lead = if icon { side + gap } else { 0 };
-    let tail = if removable { side + gap } else { 0 };
-    pad + lead + env.width(TextRole::Body, text) + tail + pad
+impl Make {
+    /// Space at each end, and what the things there take with the space beside them.
+    fn ends(self, env: &Env) -> [(i32, i32); 2] {
+        let m = env.chip();
+        let bare = if self.input { m.pad_input } else { m.pad };
+        let lead = match self.lead {
+            Lead::Nothing => (bare, 0),
+            Lead::Icon(_) => (m.pad_icon, m.icon + m.gap),
+            Lead::Person => (m.pad_picture, m.picture + m.gap),
+        };
+        [lead, if self.tail.is_some() { (m.pad_icon, m.icon + m.gap) } else { (bare, 0) }]
+    }
+
+    pub fn width(self, env: &mut Env, text: &str) -> i32 {
+        self.ends(env).iter().map(|e| e.0 + e.1).sum::<i32>() + env.width(TextRole::Chip, text)
+    }
+
+    pub fn pieces(self, env: &Env, r: Rect) -> Pieces {
+        let (m, [lead, tail]) = (env.chip(), self.ends(env));
+        let (left, right) = (r[0] + lead.0, r[2] - tail.0);
+        Pieces {
+            lead: (lead.1 > 0).then(|| [left, r[1], left + lead.1 - m.gap, r[3]]),
+            text: [left + lead.1, r[1], right - tail.1, r[3]],
+            tail: (tail.1 > 0).then(|| [right - m.icon, r[1], right, r[3]]),
+        }
+    }
+
+    fn paint_lead(self, cx: &mut Paint<'_>, part: Common, state: State, text: &str, q: Rect) {
+        match self.lead {
+            Lead::Nothing => {}
+            Lead::Icon(icon) => {
+                let color = cx.label(part, state);
+                draw_icon(cx.target, icon, q, q[2] - q[0], color, false);
+            }
+            Lead::Person => draw_avatar(cx, text, q, state),
+        }
+    }
+
+    fn paint_tail(self, cx: &mut Paint<'_>, part: Common, state: State, q: Rect) {
+        if let Some(icon) = self.tail {
+            let (size, color) = (q[2] - q[0] - cx.px(2), cx.label(part, state));
+            draw_icon(cx.target, icon, q, size, color, false);
+        }
+    }
+
+    pub fn paint(self, cx: &mut Paint<'_>, part: Common, r: Rect, state: State, text: &str) {
+        cx.common(part, r, state);
+        self.paint_inside(cx, part, r, state, text);
+    }
+
+    /// What is in it, right after its container.
+    pub fn paint_inside(self, cx: &mut Paint<'_>, part: Common, r: Rect, state: State, text: &str) {
+        let p = self.pieces(cx.env, r);
+        if let Some(q) = p.lead {
+            self.paint_lead(cx, part, state, text, q);
+        }
+        cx.label_text(TextRole::Chip, part, state, text, p.text, Align::Start);
+        if let Some(q) = p.tail {
+            self.paint_tail(cx, part, state, q);
+        }
+    }
 }
 
 /// Height of a chip.
-fn chip_height(env: &Env) -> i32 {
-    env.row(Size::Chip, TextRole::Body)
+pub(crate) fn chip_height(env: &Env) -> i32 {
+    env.chip().height.max(env.line(TextRole::Chip))
 }
 
-fn pieces(env: &Env, r: Rect, icon: bool, removable: bool) -> Pieces {
-    let side = env.size(Size::ButtonIcon).min(r[3] - r[1]);
-    let gap = env.size(Size::Gap) / 2;
-    let pad = env.size(Size::Gap);
-    let square = |x: i32| [x, r[1], x + side, r[3]];
-    let mut left = r[0] + pad;
-    let icon = icon.then(|| {
-        left += side + gap;
-        square(left - side - gap)
-    });
-    let mut right = r[2] - pad;
-    let remove = removable.then(|| {
-        right -= side + gap;
-        square(right + gap)
-    });
-    Pieces { icon, text: [left, r[1], right, r[3]], remove }
+/// The part of a chip: with its form only when it has one.
+pub(crate) fn chip_part(form: ChipForm) -> Common {
+    if form == ChipForm::default() { Common::Chip } else { Common::FormedChip(form) }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_chip(cx: &mut Paint<'_>, r: Rect, state: State, text: &str, icon: Option<Icon>, removable: bool) {
-    cx.common(Common::Chip, r, state);
-    let p = pieces(cx.env, r, icon.is_some(), removable);
-    let color = cx.label(Common::Chip, state);
-    if let (Some(icon), Some(q)) = (icon, p.icon) {
-        draw_icon(cx.target, icon, q, q[2] - q[0], color, false);
-    }
-    cx.label_text(TextRole::Body, Common::Chip, state, text, p.text, Align::Start);
-    if let Some(q) = p.remove {
-        let size = q[2] - q[0] - cx.px(2);
-        draw_icon(cx.target, Icon::Close, q, size, color, false);
-    }
-}
+/// A chip of a field: an entered value that can be removed.
+const VALUE: Make = Make { lead: Lead::Nothing, tail: Some(Icon::Close), input: true };
 
 /// A compact action, filter or entered value.
 ///
 /// A filter chip emits [`Action::Toggle`]; the others [`Action::Click`]. The
 /// remove mark, Delete and Backspace emit [`Action::Dismiss`]: the app removes
-/// the chip.
+/// the chip. One with a menu emits `Command(n)` for the chosen entry; the mark at
+/// its end opens it, and so does Down.
 #[derive(Clone, Debug)]
 pub struct Chip {
     text: String,
     icon: Option<Icon>,
+    person: bool,
+    elevated: bool,
     checked: Option<bool>,
     removable: bool,
+    menu: Vec<MenuEntry>,
+    /// The name of the mark that opens it.
+    more: String,
+    open: bool,
+    /// The keyboard is on that mark.
+    second: bool,
     track: Track<Piece>,
 }
 
@@ -89,18 +147,30 @@ pub struct Chip {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Piece {
     Body,
-    Remove,
+    Tail,
 }
 
 impl Chip {
-    /// An action chip.
+    /// An action chip. The page of Material asks for an extra small button in its place.
     pub fn new(text: &str) -> Chip {
-        Chip { text: text.into(), icon: None, checked: None, removable: false, track: Track::default() }
+        Chip { text: text.into(), icon: None, person: false, elevated: false, checked: None, removable: false, menu: Vec::new(), more: String::new(), open: false, second: false, track: Track::default() }
     }
 
     /// An icon before the text.
     pub fn icon(mut self, icon: Icon) -> Chip {
         self.icon = Some(icon);
+        self
+    }
+
+    /// It stands for the person of its text, whose initials come before it.
+    pub fn person(mut self) -> Chip {
+        self.person = true;
+        self
+    }
+
+    /// Raised by a shadow in the place of its outline, over a background that is not plain.
+    pub fn elevated(mut self) -> Chip {
+        self.elevated = true;
         self
     }
 
@@ -113,6 +183,14 @@ impl Chip {
     /// With a remove mark.
     pub fn removable(mut self) -> Chip {
         self.removable = true;
+        self
+    }
+
+    /// With a mark at its end that opens more choices, such as the kinds of a filter. It takes the place of the remove mark. `name` is
+    /// that of the mark for assistive technology, to which the chip is two buttons; Left and Right go from one to the other.
+    pub fn menu(mut self, name: &str, entries: Vec<MenuEntry>) -> Chip {
+        self.more = name.into();
+        self.menu = entries;
         self
     }
 
@@ -131,28 +209,51 @@ impl Chip {
         self.checked = Some(on);
     }
 
-    fn lead(&self) -> Option<Icon> {
-        // a chosen filter shows a check mark in the place of its icon
-        if self.is_checked() { Some(Icon::Check) } else { self.icon }
+    fn part(&self) -> Common {
+        chip_part(ChipForm { elevated: self.elevated, person: self.person, toggle: self.checked.is_some() })
+    }
+
+    fn make(&self) -> Make {
+        let lead = match self.icon {
+            // a chosen filter shows a check mark in the place of its icon
+            _ if self.is_checked() => Lead::Icon(Icon::Check),
+            _ if self.person => Lead::Person,
+            Some(icon) => Lead::Icon(icon),
+            None => Lead::Nothing,
+        };
+        let tail = if !self.menu.is_empty() { Some(Icon::Chevron) } else { self.removable.then_some(Icon::Close) };
+        Make { lead, tail, input: self.checked.is_none() && (self.removable || self.person) }
+    }
+
+    /// The mark comes and goes: a chip that has something at its start in both states does not move.
+    fn grows(&self) -> bool {
+        self.checked.is_some() && self.icon.is_none() && !self.person
+    }
+
+    /// The chip without the mark and with it.
+    fn ways(&self) -> [Make; 2] {
+        let now = self.make();
+        if !self.grows() {
+            return [now; 2];
+        }
+        [Make { lead: Lead::Nothing, ..now }, Make { lead: Lead::Icon(Icon::Check), ..now }]
     }
 
     /// The mark is uncovered from the start, and the text goes to its side.
     fn paint_moving(&self, cx: &mut Paint<'_>, state: State, share: i32) {
-        let (r, side) = (cx.rect, cx.size(Size::ButtonIcon));
-        cx.common(Common::Chip, r, state);
-        let color = cx.label(Common::Chip, state);
-        let (with, without) = (pieces(cx.env, r, true, self.removable), pieces(cx.env, r, false, self.removable));
+        let (r, part, [bare, whole]) = (cx.rect, self.part(), self.ways());
+        cx.common(part, r, state);
+        let (with, without) = (whole.pieces(cx.env, r), bare.pieces(cx.env, r));
         let left = between(without.text[0], with.text[0], share);
         let clip = cx.target.clip();
-        if let Some(q) = with.icon {
-            cx.target.set_clip(intersect(clip, [q[0], q[1], q[0] + part_of(side, share), q[3]]));
-            draw_icon(cx.target, self.lead().unwrap_or(Icon::Check), q, q[2] - q[0], color, false);
+        if let Some(q) = with.lead {
+            cx.target.set_clip(intersect(clip, [q[0], q[1], q[0] + part_of(q[2] - q[0], share), q[3]]));
+            whole.paint_lead(cx, part, state, &self.text, q);
             cx.target.set_clip(clip);
         }
-        cx.label_text(TextRole::Body, Common::Chip, state, &self.text, [left, r[1], with.text[2], r[3]], Align::Start);
-        if let Some(q) = with.remove {
-            let size = q[2] - q[0] - cx.px(2);
-            draw_icon(cx.target, Icon::Close, q, size, color, false);
+        cx.label_text(TextRole::Chip, part, state, &self.text, [left, r[1], with.text[2], r[3]], Align::Start);
+        if let Some(q) = with.tail {
+            whole.paint_tail(cx, part, state, q);
         }
     }
 
@@ -166,13 +267,24 @@ impl Chip {
             None => cx.emit(Action::Click),
         }
     }
+
+    fn show(&mut self, cx: &mut EventCx<'_>, mark: Option<bool>) {
+        cx.open(MenuPopup::new(self.menu.clone()).named(&self.text).marked(mark), MenuPopup::layer_below(cx.rect));
+        self.open = true;
+        cx.redraw();
+    }
+
+    fn hide(&mut self, cx: &mut EventCx<'_>) {
+        cx.close_owned();
+        self.open = false;
+        cx.redraw();
+    }
 }
 
 impl Widget for Chip {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let share = cx.share(LEAD, Animation::Expand, Part::Common(Common::Chip), self.lead().is_some()).clamp(0, ONE);
-        let bare = chip_width(cx.env, &self.text, false, self.removable);
-        let whole = chip_width(cx.env, &self.text, true, self.removable);
+        let share = cx.share(LEAD, Animation::Expand, Part::Common(self.part()), self.is_checked()).clamp(0, ONE);
+        let [bare, whole] = self.ways().map(|m| m.width(cx.env, &self.text));
         ((bare + part_of(whole - bare, share)).min(max.0), chip_height(cx.env))
     }
 
@@ -182,49 +294,81 @@ impl Widget for Chip {
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let state = cx.state.when(self.is_checked(), State::CHECKED);
-        let share = cx.share(LEAD, Animation::Expand, Part::Common(Common::Chip), self.lead().is_some(), cx.rect).clamp(0, ONE);
-        if share != if self.lead().is_some() { ONE } else { 0 } {
+        let share = cx.share(LEAD, Animation::Expand, Part::Common(self.part()), self.is_checked(), cx.rect).clamp(0, ONE);
+        if self.grows() && share != if self.is_checked() { ONE } else { 0 } {
             return self.paint_moving(cx, state, share);
         }
-        paint_chip(cx, cx.rect, state, &self.text, self.lead(), self.removable);
+        self.make().paint(cx, self.part(), cx.rect, state, &self.text);
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let remove = pieces(cx.env, cx.rect, self.lead().is_some(), self.removable).remove;
-        let r = cx.rect;
-        let at = |x, y| contains(r, x, y).then(|| if remove.is_some_and(|q| contains(q, x, y)) { Piece::Remove } else { Piece::Body });
+        let (r, gap) = (cx.rect, cx.env.chip().gap);
+        // all that is after the text belongs to the mark
+        let tail = self.make().pieces(cx.env, r).tail.map(|q| [q[0] - gap, r[1], r[2], r[3]]);
+        let at = |x, y| contains(r, x, y).then(|| if tail.is_some_and(|q| contains(q, x, y)) { Piece::Tail } else { Piece::Body });
         if let Some(pointer) = self.track.pointer(cx, event, at) {
             match pointer {
+                Tracked::Down(Piece::Tail) if self.open => self.hide(cx),
+                Tracked::Down(Piece::Tail) if !self.menu.is_empty() => self.show(cx, None),
                 Tracked::Activate(Piece::Body) => self.activate(cx),
-                Tracked::Activate(Piece::Remove) => cx.emit(Action::Dismiss),
+                Tracked::Activate(Piece::Tail) if self.menu.is_empty() => cx.emit(Action::Dismiss),
                 _ => {}
             }
             return true;
         }
         match event {
             Event::Key(Key::Enter | Key::Space, m) if !(m.ctrl || m.alt || m.meta) => {
-                self.activate(cx);
-                true
+                if self.second { self.show(cx, Some(true)) } else { self.activate(cx) }
             }
-            Event::Key(Key::Delete | Key::Backspace, _) if self.removable => {
-                cx.emit(Action::Dismiss);
-                true
+            Event::Key(key @ (Key::Left | Key::Right), m) if !self.menu.is_empty() && !(m.ctrl || m.alt || m.meta) => {
+                self.second = key == Key::Right;
+                cx.redraw();
             }
-            Event::Item(_) => {
-                self.activate(cx);
-                true
+            Event::Item(1) if !self.menu.is_empty() => {
+                if self.open { self.hide(cx) } else { self.show(cx, Some(true)) }
             }
-            _ => false,
+            Event::Access(Some(i), AccessAction::Focus) if !self.menu.is_empty() => {
+                self.second = i == 1;
+                cx.redraw();
+            }
+            Event::Key(Key::Down, _) if !self.menu.is_empty() => self.show(cx, Some(true)),
+            Event::Key(Key::Delete | Key::Backspace, _) if self.removable => cx.emit(Action::Dismiss),
+            Event::Item(_) => self.activate(cx),
+            Event::Access(Some(1), what @ (AccessAction::Expand | AccessAction::Collapse)) if !self.menu.is_empty() => match (what, self.open) {
+                (AccessAction::Expand, false) => self.show(cx, Some(true)),
+                (AccessAction::Collapse, true) => self.hide(cx),
+                _ => {}
+            },
+            Event::Layer(action) => {
+                self.open = false;
+                if let Action::Command(n) = action {
+                    cx.emit(Action::Command(n));
+                }
+                cx.redraw();
+            }
+            _ => return false,
         }
+        true
     }
 
     fn access(&self) -> Access {
+        if !self.menu.is_empty() {
+            return Access { active_item: Some(usize::from(self.second)), vertical: Some(false), ..Access::new(Role::Group, &self.text) };
+        }
         Access { checked: self.checked.map(Checked::from), ..Access::new(Role::Button, &self.text) }
+    }
+
+    fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
+        let Some(tail) = self.make().pieces(env, r).tail.filter(|_| !self.menu.is_empty()) else { return Vec::new() };
+        let chip = Access { checked: self.checked.map(Checked::from), ..Access::new(Role::Button, &self.text) };
+        let more = Access { popup: Some(Popup::Menu), expanded: Some(self.open), ..Access::new(Role::Button, &self.more) };
+        let at = tail[0] - env.chip().gap;
+        [(chip, [r[0], r[1], at, r[3]]), (more, [at, r[1], r[2], r[3]])].into_iter().enumerate().map(|(index, (access, rect))| AccessItem { index, rect, depth: 0, access }).collect()
     }
 
     fn access_in(&self, env: &Env) -> Access {
         // a button is read as a single thing: the mark cannot be one more
-        let description = if self.removable { env.words.delete_removes.clone() } else { String::new() };
+        let description = if self.removable && self.menu.is_empty() { env.words.delete_removes.clone() } else { String::new() };
         Access { description, ..self.access() }
     }
 }
@@ -311,7 +455,7 @@ impl ChipField {
         let (mut cx, mut cy) = (0, 0);
         let mut rects = Vec::new();
         for chip in &self.chips {
-            let w = chip_width(env, chip, false, true).min(width);
+            let w = VALUE.width(env, chip).min(width);
             if cx > 0 && cx + w > width {
                 (cx, cy) = (0, cy + h + gap);
             }
@@ -446,7 +590,7 @@ impl Widget for ChipField {
             let st = state
                 .only(State::ACTIVE.with(State::DISABLED))
                 .when(cx.focused && self.at == Some(i), State::FOCUSED);
-            paint_chip(cx, q, st, text, None, true);
+            VALUE.paint(cx, Common::Chip, q, st, text);
         }
         let color = cx.label(Common::Field { kind: self.frame.kind, notch: None }, state);
         let writing = cx.focused && self.at.is_none();
@@ -461,7 +605,7 @@ impl Widget for ChipField {
             Event::Down { x, y, count, mods, button: Pointer::Main, .. } => {
                 let chips = self.places(cx.env, cx.rect).0;
                 if let Some(i) = chips.iter().position(|q| contains(*q, x, y)) {
-                    if pieces(cx.env, chips[i], false, true).remove.is_some_and(|q| contains(q, x, y)) {
+                    if VALUE.pieces(cx.env, chips[i]).tail.is_some_and(|q| contains(q, x, y)) {
                         self.at = None;
                         self.remove(cx, i);
                     } else {
@@ -559,7 +703,7 @@ impl Widget for ChipField {
             access.position = Some((index as u32 + 1, n as u32));
             access.description = env.words.delete_removes.clone();
             out.push(AccessItem { index, rect, depth: 0, access });
-            if let Some(rect) = pieces(env, rect, false, true).remove {
+            if let Some(rect) = VALUE.pieces(env, rect).tail {
                 let access = Access { description: text.clone(), ..Access::new(Role::Button, &env.words.remove) };
                 out.push(AccessItem { index: n + index, rect, depth: 1, access });
             }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! What the three components share: selection, row movement, typed prefix and
-//! the frame around the rows.
+//! What the components with rows share, the grid of `uui-grid` too: selection, row movement, typed prefix and
+//! the frame around the rows. For the crates of this library, not for apps.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
@@ -22,7 +22,7 @@ pub enum SelectionMode {
 
 /// Selected rows (data indexes) and the start of a range (a position).
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Selection {
+pub struct Selection {
     pub mode: SelectionMode,
     pub set: BTreeSet<usize>,
     pub anchor: usize,
@@ -92,7 +92,7 @@ impl Selection {
 }
 
 /// The position a movement key leads to, among `n` rows.
-pub(crate) fn target(key: Key, from: Option<usize>, n: usize, page: usize) -> Option<usize> {
+pub fn target(key: Key, from: Option<usize>, n: usize, page: usize) -> Option<usize> {
     if n == 0 {
         return None;
     }
@@ -110,7 +110,7 @@ pub(crate) fn target(key: Key, from: Option<usize>, n: usize, page: usize) -> Op
 }
 
 /// Space the frame takes on each side.
-pub(crate) fn border(env: &Env, framed: bool) -> i32 {
+pub fn border(env: &Env, framed: bool) -> i32 {
     if !framed {
         return 0;
     }
@@ -123,7 +123,7 @@ pub(crate) fn border(env: &Env, framed: bool) -> i32 {
 
 /// Paints the frame and the view background; returns the inside. Without a
 /// frame what is behind shows.
-pub(crate) fn paint_frame(cx: &mut Paint<'_>, framed: bool) -> Rect {
+pub fn paint_frame(cx: &mut Paint<'_>, framed: bool) -> Rect {
     let r = cx.rect;
     if !framed {
         return r;
@@ -154,7 +154,7 @@ pub(crate) fn paint_frame(cx: &mut Paint<'_>, framed: bool) -> Rect {
 
 /// The clips that keep rows, headers and bars off the round corners of the
 /// frame, whose inside is `inner`.
-pub(crate) fn frame_clips(cx: &Paint<'_>, framed: bool, inner: Rect) -> Vec<Rect> {
+pub fn frame_clips(cx: &Paint<'_>, framed: bool, inner: Rect) -> Vec<Rect> {
     let env = &*cx.env;
     let radius = if framed { env.px(env.style.corner(env.style.list_corner())) } else { 0 };
     let (clip, middle) = (cx.target.clip(), inset(inner, radius));
@@ -166,7 +166,7 @@ pub(crate) fn frame_clips(cx: &Paint<'_>, framed: bool, inner: Rect) -> Vec<Rect
 }
 
 /// The part of a row its theme fills.
-pub(crate) fn highlight(env: &Env, row: Rect) -> Rect {
+pub fn highlight(env: &Env, row: Rect) -> Rect {
     let side = env.size(Size::ListInset);
     [row[0] + side, row[1], row[2] - side, row[3]]
 }
@@ -174,15 +174,15 @@ pub(crate) fn highlight(env: &Env, row: Rect) -> Rect {
 /// Space before the first row and after the last one of a framed component: a
 /// highlight that is off the sides of the frame is off its top too (half as
 /// much, our choice).
-pub(crate) fn row_pad(env: &Env, framed: bool) -> i32 {
+pub fn row_pad(env: &Env, framed: bool) -> i32 {
     if framed { env.size(Size::ListInset) / 2 } else { 0 }
 }
 
 /// Colour of the secondary text of a row: dim, unless the state gives the label
 /// a colour of its own, which is then the one that can be read there.
-pub(crate) fn dim(cx: &Paint<'_>, st: State) -> Rgb {
-    let label = cx.label(Common::ListRow, st);
-    if label == cx.label(Common::ListRow, st.only(State::ACTIVE)) {
+pub fn dim(cx: &Paint<'_>, part: Common, st: State) -> Rgb {
+    let label = cx.label(part, st);
+    if label == cx.label(part, st.only(State::ACTIVE)) {
         let own = if st.has(State::SELECTED) { cx.env.style.selected_dim() } else { None };
         own.unwrap_or_else(|| cx.color(ColorRole::TextDim))
     } else {
@@ -191,7 +191,7 @@ pub(crate) fn dim(cx: &Paint<'_>, st: State) -> Rgb {
 }
 
 /// What a row shows of the selection: chosen, and with the focus.
-pub(crate) type Mark = (bool, bool);
+pub type Mark = (bool, bool);
 
 /// The rows whose marks can be seen: those in view and the next one, which
 /// takes away the separator before it.
@@ -201,37 +201,37 @@ fn seen(rows: &Rows) -> core::ops::Range<usize> {
 }
 
 /// The marks of the rows in view, for [`changed`].
-pub(crate) fn marks(rows: &Rows, mark: impl Fn(usize) -> Mark) -> Vec<Mark> {
+pub fn marks(rows: &Rows, mark: impl Fn(usize) -> Mark) -> Vec<Mark> {
     seen(rows).map(mark).collect()
 }
 
 /// `bar` scrolled the rows from where they were, `rows` with the bar `before`: they go along, and none is lit until
 /// the pointer is told again. `clear` says that no row paints below the bar.
-pub(crate) fn scrolled(cx: &mut EventCx<'_>, bar: &ScrollBar, before: &ScrollBar, rows: &Rows, hot: &mut Option<usize>, clear: bool) {
+pub fn scrolled(cx: &mut EventCx<'_>, bar: &ScrollBar, before: &ScrollBar, rows: &Rows, hot: &mut Option<usize>, clear: bool) {
     hover(cx, rows, hot, None, false, clear);
     let scrolled = if clear { ScrollBar::scrolled_clear } else { ScrollBar::scrolled };
     scrolled(bar, cx, before, rows.view, rows.content(), rows.view, rows.area());
 }
 
 /// A row that starts to paint `from` its start has room for two icons and a few letters: nothing of it goes past its end.
-pub(crate) fn is_clear(env: &Env, row: Rect, from: i32) -> bool {
+pub fn is_clear(env: &Env, row: Rect, from: i32) -> bool {
     from + env.size(Size::Gap) + 2 * (env.size(Size::Icon) + env.size(Size::RowPad)) + env.px(40) <= highlight(env, row)[2] - row[0]
 }
 
 /// Asks for the paint of a row, and of the bar beside it unless no row paints below it.
-pub(crate) fn redraw_row(cx: &mut EventCx<'_>, rows: &Rows, i: usize, clear: bool) {
+pub fn redraw_row(cx: &mut EventCx<'_>, rows: &Rows, i: usize, clear: bool) {
     let r = rows.rect(i);
     cx.redraw_in([r[0], r[1], if clear { r[2] } else { rows.view[2] }, r[3]]);
 }
 
 /// Asks for the paint of the rows whose marks changed, where they are `now`.
-pub(crate) fn changed(cx: &mut EventCx<'_>, before: &Rows, old: &[Mark], now: &Rows, mark: impl Fn(usize) -> Mark, clear: bool) {
+pub fn changed(cx: &mut EventCx<'_>, before: &Rows, old: &[Mark], now: &Rows, mark: impl Fn(usize) -> Mark, clear: bool) {
     seen(before).zip(old).filter(|(i, old)| mark(*i) != **old).for_each(|(i, _)| redraw_row(cx, now, i, clear));
 }
 
 /// The pointer is over another row, or over none. Nothing is painted for it where the theme shows no
 /// difference; `lines` when the lines between the rows change with it.
-pub(crate) fn hover(cx: &mut EventCx<'_>, rows: &Rows, hot: &mut Option<usize>, now: Option<usize>, lines: bool, clear: bool) {
+pub fn hover(cx: &mut EventCx<'_>, rows: &Rows, hot: &mut Option<usize>, now: Option<usize>, lines: bool, clear: bool) {
     let now = now.filter(|_| lines || cx.env.style.lights_rows());
     let old = core::mem::replace(hot, now);
     if old != now {
@@ -240,7 +240,7 @@ pub(crate) fn hover(cx: &mut EventCx<'_>, rows: &Rows, hot: &mut Option<usize>, 
 }
 
 /// State of a row from the state of the component.
-pub(crate) fn row_state(cx: &Paint<'_>, selected: bool, hot: bool, focus: bool, enabled: bool) -> State {
+pub fn row_state(cx: &Paint<'_>, selected: bool, hot: bool, focus: bool, enabled: bool) -> State {
     let widget = cx.state;
     widget
         .only(State::ACTIVE.with(State::DISABLED).with(State::NESTED))

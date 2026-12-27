@@ -96,12 +96,14 @@ examples! {
         part text_fields, "Text fields", (720, 0), "Caret, selection, clipboard, helper and error text. Type an address without an @ to see the error.";
         part text_areas, "Text area", (720, 0), "Several lines.";
         part selects, "Select, combo box and number", (720, 340), "The lists are drawn by us. The combo box filters while you type.";
-        part chips, "Chips and segments", (720, 0), "Filters, actions, a chip that can be removed, a segmented button and a field of chips.";
+        part chips, "Chips and segments", (720, 380), "Filters, plain, raised and with a menu; a set of them; entered values and people, which can be removed; a segmented button and a field of chips.";
         part dates, "Dates", (720, 380), "Arrow keys move by day and week, Page Up and Page Down by month.";
     }
     "Lists" {
         part lists, "List", (720, 0), "The first list has a second line, a text at the end and separators. The second one has 10,000 rows and allows several choices, with Ctrl and Shift.";
+        part list_kinds, "Rows with more in them", (720, 0), "Rows on surfaces of their own, people, words over a row and a button in it, which the arrow to the end reaches; and marks for what is chosen. A theme without such surfaces has lines.";
         part tables, "Table", (720, 0), "Click a header to sort; drag its edge to resize. This is the simple table, not the data grid.";
+        part grids, "Data grid", (720, 0), "A million rows, of which only the cells in view are asked for. The first and the last column stay while the others scroll. The arrows go from cell to cell and up into the header, where Shift with an arrow changes a width; a double click on an edge fits the column.";
         part trees, "Tree", (720, 0), "Left and Right close and open a branch.";
     }
     "Navigation" {

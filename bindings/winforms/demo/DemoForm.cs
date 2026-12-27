@@ -298,6 +298,17 @@ namespace UniversalUI.Demo
             mail.ItemActivate += delegate { Say("Opened: " + mail.SelectedItem); };
             var small = new ListBox { Size = new Size(260, 190) };
             small.Items.AddRange(new object[] { "Ana Lima", "Bruno Reis", "Clara Dias" });
+            var people = new UniversalListBox { AccessibleName = "People", RowSurfaces = true, RowMark = UniversalRowMark.CheckBox, Size = new Size(340, 250) };
+            foreach (string[] p in new[] { new[] { "Ana Lima", "Design" }, new[] { "Bruno Reis", "Finance" }, new[] { "Clara Dias", "Travel" } })
+                people.Items.Add(new UniversalItem(p[0]) { Overline = p[1], Person = p[0], ActionIcon = UniversalIcon.More, ActionText = "More about " + p[0] });
+            people.ItemAction += (s, e) => Say("More about " + e.Item.Text);
+            people.SelectedIndexChanged += delegate { Say(people.SelectedIndices.Length + " people"); };
+            var places = new UniversalChipSet { AccessibleName = "Kind of place", SelectionRequired = true, Size = new Size(420, 90) };
+            places.Items.AddRange("Any", "Restaurant", "Bar", "Museum", "Park");
+            places.SelectedIndex = 0;
+            places.SelectedIndexChanged += delegate { Say("Place: " + places.SelectedItem); };
+            Pair(t, people, null);
+            Pair(t, places, null);
             Pair(t, mail, small);
             var many = new UniversalListBox { AccessibleName = "Long list", MultiSelect = true, Size = new Size(340, 220) };
             var rows = new string[10000];

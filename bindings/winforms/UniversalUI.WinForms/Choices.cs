@@ -113,6 +113,37 @@ namespace UniversalUI.WinForms
         }
     }
 
+    [ToolboxBitmap(typeof(CheckBox)), Description("Chips that belong together: one choice, or several.")]
+    public class UniversalChipSet : UniversalItemsControl
+    {
+        public UniversalChipSet() : base(Kind.ChipSet) { }
+        protected override Size DefaultSize { get { return new Size(320, 40); } }
+        protected override bool UsesCharacters { get { return false; } }
+        [DefaultValue(false), Category("Behavior"), Description("Each chip turns on and off by itself.")]
+        public bool MultiSelect { get { return GetBool(Prop.Multiple); } set { Set(Prop.Multiple, value); } }
+        [DefaultValue(false), Category("Behavior"), Description("The last one that is chosen cannot be turned off.")]
+        public bool SelectionRequired { get { return GetBool(Prop.Required); } set { Set(Prop.Required, value); } }
+        [DefaultValue(false), Category("Appearance"), Description("Raised by a shadow, in the place of the outlines.")]
+        public bool Elevated { get { return GetBool(Prop.Elevated); } set { Set(Prop.Elevated, value); } }
+        internal override Prop[] State { get { return new[] { Prop.Selection }; } }
+        public override int SelectedIndex
+        {
+            get { int[] all = SelectedIndices; return all.Length == 0 ? -1 : all[0]; }
+            set
+            {
+                if (value < -1 || value >= Items.Count) throw new ArgumentOutOfRangeException("value");
+                if (SelectedIndex != value || SelectedIndices.Length > 1) SelectedIndices = value < 0 ? new int[0] : new[] { value };
+            }
+        }
+        internal override int[] Chosen { get { return SelectedIndices; } set { Set(Prop.Selection, UniversalItemCollection.Join(value)); } }
+        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int[] SelectedIndices
+        {
+            get { return UniversalItemCollection.Numbers(GetText(Prop.Selection)); }
+            set { Set(Prop.Selection, UniversalItemCollection.Join(value)); OnSelectedIndexChanged(EventArgs.Empty); }
+        }
+    }
+
     [ToolboxBitmap(typeof(CheckBox)), DefaultEvent("Click"), Description("Small button with a text: a filter, an action, something that can be removed.")]
     public class UniversalChip : UniversalButtonBase
     {
@@ -124,12 +155,24 @@ namespace UniversalUI.WinForms
         public bool Removable { get { return GetBool(Prop.Removable); } set { Set(Prop.Removable, value); } }
         [DefaultValue(false), Category("Appearance")]
         public bool Checked { get { return GetBool(Prop.Checked); } set { if (Checked != value) { Set(Prop.Checked, value); OnCheckedChanged(EventArgs.Empty); } } }
+        [DefaultValue(false), Category("Appearance"), Description("Raised by a shadow, in the place of its outline.")]
+        public bool Elevated { get { return GetBool(Prop.Elevated); } set { Set(Prop.Elevated, value); } }
+        [DefaultValue(false), Category("Appearance"), Description("It stands for the person of its text, whose initials show.")]
+        public bool Person { get { return GetBool(Prop.Person); } set { Set(Prop.Person, value); } }
+        UniversalItemCollection items;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Content), Category("Data"), Description("More choices, in a menu at its end; it takes the place of the mark that removes.")]
+        public UniversalItemCollection Items { get { return items ?? (items = new UniversalItemCollection(this)); } }
+        public event EventHandler<UniversalItemEventArgs> ItemClick;
+        protected virtual void OnItemClick(UniversalItemEventArgs e) { e.Item.RaiseClick(); if (ItemClick != null) ItemClick(this, e); }
+        internal override void WriteItems(Action<Prop, string> set) { if (items != null) set(Prop.Items, items.Write()); }
+        protected override bool UsesKey(Keys key) { return (key == Keys.Down || key == Keys.Left || key == Keys.Right) && items != null && items.Count > 0; }
         public event EventHandler CheckedChanged, Removed;
         protected virtual void OnCheckedChanged(EventArgs e) { if (CheckedChanged != null) CheckedChanged(this, e); }
         internal override Prop[] State { get { return new[] { Prop.Checked }; } }
         internal override void On(Happened what, int value)
         {
             if (what == Happened.Toggle) { OnCheckedChanged(EventArgs.Empty); OnClick(EventArgs.Empty); }
+            else if (what == Happened.Command) Menus.Chosen(Items, what, value, OnItemClick);
             else if (what == Happened.Dismiss) { if (Removed != null) Removed(this, EventArgs.Empty); }
             else base.On(what, value);
         }

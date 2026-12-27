@@ -52,6 +52,8 @@ pub struct Words {
     pub not_a_date: String,
     /// The date typed is not one of those accepted.
     pub date_out_of_range: String,
+    /// In the place of a cell whose value did not come yet.
+    pub loading: String,
 }
 
 impl Default for Words {
@@ -78,6 +80,7 @@ impl Default for Words {
             next_month: "Next month".into(),
             not_a_date: "Not a date".into(),
             date_out_of_range: "Date out of range".into(),
+            loading: "Loading".into(),
         }
     }
 }

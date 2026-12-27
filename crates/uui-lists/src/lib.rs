@@ -10,11 +10,12 @@
 extern crate alloc;
 
 mod list;
-mod rows;
+#[doc(hidden)]
+pub mod rows;
 mod table;
 mod tree;
 
-pub use list::List;
+pub use list::{List, RowMark};
 pub use rows::SelectionMode;
 pub use table::{Column, Table};
 pub use tree::{Tree, TreeNode};

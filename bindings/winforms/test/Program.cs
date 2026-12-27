@@ -24,8 +24,6 @@ namespace UniversalUI.WinForms.Test
 
         [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, int m, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr h, int m, IntPtr w, IntPtr l);
-        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int process);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Native.Box r);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr h, int what);
@@ -37,7 +35,6 @@ namespace UniversalUI.WinForms.Test
         [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, int flags);
 
         static int checks, failures;
-        static bool stole;
         internal static void Check(bool ok, string what)
         {
             checks++;
@@ -58,9 +55,6 @@ namespace UniversalUI.WinForms.Test
                 // a client of accessibility waits for each answer
                 Thread.Sleep(until == null ? 1 : 0);
             } while (t.ElapsedMilliseconds < ms);
-            int process;
-            GetWindowThreadProcessId(GetForegroundWindow(), out process);
-            stole |= process == Process.GetCurrentProcess().Id;
             return until == null || until();
         }
 
@@ -199,6 +193,15 @@ namespace UniversalUI.WinForms.Test
         [STAThread]
         static int Main(string[] args)
         {
+            if (!Desk.IsHere) return Desk.Run();
+            // "2/3" is the second of three parts, which can run at the same time
+            int part = 0, parts = 1, number = 0;
+            if (args.Length > 0 && args[0].Length == 3 && args[0][1] == '/')
+            {
+                part = args[0][0] - '1';
+                parts = args[0][2] - '0';
+                args = args.Skip(1).ToArray();
+            }
 #if NET
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
 #endif
@@ -213,14 +216,13 @@ namespace UniversalUI.WinForms.Test
             UniversalTheme.Default.Motion = UniversalMotion.Off;
             foreach (var test in Tests())
             {
-                if (args.Length > 0 && !args.Contains(test.Key)) continue;
+                if (args.Length > 0 && !args.Contains(test.Key) || number++ % parts != part) continue;
                 int before = failures;
                 Stopwatch t = Stopwatch.StartNew();
                 try { test.Value(); }
                 catch (Exception e) { failures++; Console.WriteLine("  FAIL " + test.Key + ": " + e); }
                 Console.WriteLine((failures == before ? "ok   " : "FAIL ") + test.Key + ", " + t.ElapsedMilliseconds + " ms");
             }
-            Check(!stole, "a window of the test was in the foreground");
             Console.WriteLine((IntPtr.Size == 8 ? "x64 " : "x86 ") + Environment.Version + ": " + failures + " failures in " + checks + " checks, " + all.ElapsedMilliseconds + " ms");
             return failures == 0 ? 0 : 1;
         }

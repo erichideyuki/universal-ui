@@ -29,6 +29,7 @@ namespace UniversalUI.WinForms.Test
             yield return t("button sizes", ButtonSizes);
             yield return t("button edges", ButtonEdges);
             yield return t("button families", ButtonFamilies);
+            yield return t("chips and rows", ChipsAndRows);
             yield return t("handles", Handles);
             yield return t("throwing", Throwing);
             yield return t("access", Access);
@@ -681,6 +682,49 @@ namespace UniversalUI.WinForms.Test
             }
         }
 
+        /// <summary>A set of chips, a chip with a menu, and rows with more in them.</summary>
+        static void ChipsAndRows()
+        {
+            foreach (string name in new[] { "winui", "w9x", "material" })
+            {
+                var told = new List<string>();
+                var set = new UniversalChipSet { Theme = name, SelectionRequired = true };
+                set.Items.AddRange("Any", "Bar", "Museum");
+                set.SelectedIndex = 0;
+                set.SelectedIndexChanged += delegate { told.Add("set " + set.SelectedIndex); };
+                var chip = new UniversalChip { Text = "From", Filter = true, Theme = name };
+                chip.Items.AddRange(new UniversalItem("Anyone"), new UniversalItem("Known"));
+                chip.ItemClick += (s, e) => told.Add(e.Item.Text);
+                var list = new UniversalListBox { Theme = name, RowSurfaces = true, RowMark = UniversalRowMark.CheckBox, Size = new Size(300, 240) };
+                list.Items.AddRange(new UniversalItem("Ana") { Overline = "Design", Person = "Ana Lima", ActionIcon = UniversalIcon.More, ActionText = "More" }, new UniversalItem("Bruno") { Overline = "Travel" });
+                list.ItemAction += (s, e) => told.Add("more " + e.Item.Text);
+                using (With(set, chip, list))
+                {
+                    Focus(set);
+                    Stroke(set, Keys.Right);
+                    Stroke(set, Keys.Space);
+                    Stroke(set, Keys.Space);
+                    Same(string.Join(", ", told.ToArray()), "set 1", name + ": a set of chips");
+                    told.Clear();
+                    Focus(chip);
+                    Stroke(chip, Keys.Down);
+                    Pump(200);
+                    Stroke(chip, Keys.Enter);
+                    Pump(200);
+                    Same(string.Join(", ", told.ToArray()), "Anyone", name + ": the menu of a chip");
+                    // the mark that opens it is a button of its own
+                    foreach (Keys k in new[] { Keys.Right, Keys.Enter, Keys.Down, Keys.Enter }) { Stroke(chip, k); Pump(100); }
+                    Same(string.Join(", ", told.ToArray()) + " " + chip.Checked, "Anyone, Known False", name + ": and its mark");
+                    told.Clear();
+                    Focus(list);
+                    foreach (Keys k in new[] { Keys.Home, Keys.Space, Keys.Down, Keys.Space }) Stroke(list, k);
+                    Same(string.Join(",", list.SelectedIndices), "0,1", name + ": a check box in each row");
+                    foreach (Keys k in new[] { Keys.Home, Keys.Right, Keys.Enter }) Stroke(list, k);
+                    Same(string.Join(", ", told.ToArray()), "more Ana", name + ": the button of a row");
+                }
+            }
+        }
+
         static void ButtonSizes()
         {
             // published for each size: height, and the widths narrow, usual and wide
@@ -801,7 +845,7 @@ namespace UniversalUI.WinForms.Test
                 Stopwatch time = Stopwatch.StartNew();
                 Pump(20000, () => !client.IsAlive);
                 if (Environment.GetEnvironmentVariable("UUI_TIMES") != null) Console.WriteLine("  client " + time.ElapsedMilliseconds + " ms, " + string.Join(" ", times));
-                Pump(50);
+                Pump(5000, () => select.DroppedDown || problem != null);
                 Check(problem == null, "client: " + problem);
                 Same(string.Join("; ", got), "button Save; edit Name=Ana; check Agree; list People 2; combo City; root ControlType.Pane", "what a client sees");
                 Same(clicks, 1, "pressed by a client");

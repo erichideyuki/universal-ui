@@ -14,7 +14,7 @@ namespace UniversalUI.WinForms
         Button = 1, IconButton = 2, Fab = 3, CheckBox = 4, RadioGroup = 5, Switch = 6, Slider = 7, Progress = 8, Label = 9, Badge = 10, Divider = 11, Avatar = 12, TextField = 13,
         SearchField = 14, TextArea = 15, NumberField = 16, Select = 17, ComboBox = 18, Chip = 19, ChipField = 20, Segmented = 21, List = 22, Table = 23, Tree = 24, Tabs = 25,
         Breadcrumb = 26, DateField = 27, Calendar = 28, MenuButton = 29, MenuBar = 30, ToolBar = 31, StatusBar = 32, SideBar = 33, NavigationBar = 34, TaskPane = 35, Card = 36,
-        GroupBox = 37, Expander = 38, Column = 39, Row = 40, Slot = 41, LoadingIndicator = 42, ButtonGroup = 43, SplitButton = 44, FabMenu = 45,
+        GroupBox = 37, Expander = 38, Column = 39, Row = 40, Slot = 41, LoadingIndicator = 42, ButtonGroup = 43, SplitButton = 44, ChipSet = 46, FabMenu = 45,
     }
 
     /// <summary>Properties of a component; those from 100 on are of the surface (UUI_SURFACE_).</summary>
@@ -24,8 +24,9 @@ namespace UniversalUI.WinForms
         Min = 36, Max = 37, Step = 38, Page = 39, Selected = 40, Variant = 41, Icon = 42, Default = 43, Open = 44, Busy = 45, ReadOnly = 46, Password = 47, Required = 48,
         MaxLength = 49, Rows = 50, Width = 51, Height = 52, Grow = 53, Multiple = 54, Horizontal = 55, Separators = 56, Borderless = 57, Resizable = 58, Toggle = 59,
         Removable = 60, Restricted = 61, Today = 62, TextRole = 63, ColorRole = 64, Wrap = 65, Align = 66, Heading = 67, Sort = 68, Focused = 69, Gap = 70, Pad = 71,
-        Clickable = 72, FirstWeekday = 73, Toggled = 74, ButtonSize = 75, Square = 76, ButtonWidth = 77, FabColor = 78, FabSize = 79, Theme = 100, Dark = 101, Accent = 102,
-        Scale = 103, Background = 104, Active = 105, Inset = 106, Motion = 107, PopupOpen = 108, Direction = 109,
+        Clickable = 72, FirstWeekday = 73, Toggled = 74, ButtonSize = 75, Square = 76, ButtonWidth = 77, FabColor = 78, FabSize = 79, Elevated = 80, Person = 81, RowSurfaces = 82,
+        RowMark = 83, MarkAtEnd = 84, Theme = 100, Dark = 101, Accent = 102, Scale = 103, Background = 104, Active = 105, Inset = 106, Motion = 107, PopupOpen = 108,
+        Direction = 109,
     }
 
     /// <summary>Events (UUI_EVENT_).</summary>

@@ -7,8 +7,8 @@ use std::sync::Mutex;
 
 use uui_controls::{Avatar, Badge, Button, ButtonGroup, CheckBox, Divider, Fab, GroupButton, Icon, IconButton, Label, LoadingIndicator, Progress, RadioGroup, Slider, Switch};
 use uui_core::{Align, ButtonKind, ButtonSize, CardKind, Checked, ColorRole, Event, Extent, FabKind, FabSize, FieldKind, Flex, IconButtonKind, IconButtonWidth, Measure, NodeId, TextRole, Ui, Widget};
-use uui_inputs::{Chip, ChipField, ComboBox, NumberField, SearchField, SegmentedButton, Select, TextArea, TextField};
-use uui_lists::{List, SelectionMode, Table, Tree};
+use uui_inputs::{Chip, ChipField, ChipSet, ComboBox, NumberField, SearchField, SegmentedButton, Select, TextArea, TextField};
+use uui_lists::{List, RowMark, SelectionMode, Table, Tree};
 use uui_navigation::{Breadcrumb, MenuBar, NavigationBar, SideBar, StatusBar, Tabs, TaskPane, ToolBar};
 use uui_overlays::{FabMenu, MenuButton, MenuEntry, MenuPopup, SplitButton};
 use uui_pickers::{Calendar, CalendarNames, Date, DateField, DateFormat, DateOrder};
@@ -131,6 +131,7 @@ kinds! {
     ButtonGroupK = 43,
     SplitButtonK = 44,
     FabMenuK = 45,
+    ChipSetK = 46,
 }
 
 /// `$w = $w.f(..)` for each property that was given.
@@ -717,7 +718,8 @@ impl Kind for ChipK {
         if p.on(TOGGLE) {
             w = w.filter(p.on(CHECKED));
         }
-        when!(w, p, REMOVABLE => removable);
+        when!(w, p, REMOVABLE => removable, ELEVATED => elevated, PERSON => person);
+        w = w.menu(p.text(NAME), items::menu(p.text(ITEMS)));
         match icon(p) {
             Some(i) => w.icon(i),
             None => w,
@@ -731,6 +733,30 @@ impl Kind for ChipK {
             w.set_checked(p.on(CHECKED));
         }
         prop == CHECKED
+    }
+}
+
+struct ChipSetK;
+impl Kind for ChipSetK {
+    type W = ChipSet;
+    fn build(p: &Props) -> ChipSet {
+        let mut w = ChipSet::new(p.text(NAME), &items::labels(p.text(ITEMS)));
+        when!(w, p, MULTIPLE => multiple, REQUIRED => required, ELEVATED => elevated);
+        w.set_selected(&items::numbers(p.text(SELECTION)));
+        w
+    }
+    fn read(w: &ChipSet, p: &mut Props) {
+        let n = items::items(p.text(ITEMS)).len();
+        p.set_text(SELECTION, &items::write_numbers((0..n).filter(|i| w.is_selected(*i))));
+        p.set_index(SELECTED, w.chosen());
+    }
+    fn put(w: &mut ChipSet, prop: u32, p: &Props) -> bool {
+        match prop {
+            SELECTION => w.set_selected(&items::numbers(p.text(SELECTION))),
+            SELECTED => w.set_selected(p.index(SELECTED).as_slice()),
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -803,7 +829,10 @@ impl Kind for ListK {
         if let Some(rows) = p.index(ROWS) {
             w = w.visible_rows(rows);
         }
-        when!(w, p, BORDERLESS => frameless, SEPARATORS => separators);
+        when!(w, p, BORDERLESS => frameless, SEPARATORS => separators, ROW_SURFACES => segmented);
+        if let Some(Some(mark)) = pick(&[None, Some(RowMark::Check), Some(RowMark::Radio), Some(RowMark::Switch)], p, ROW_MARK) {
+            w = w.marks(mark, p.on(MARK_AT_END));
+        }
         w.select(&items::numbers(p.text(SELECTION)));
         w
     }

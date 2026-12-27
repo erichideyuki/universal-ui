@@ -91,6 +91,7 @@ version = "0.0.0"
 dependencies = [
  "uui-controls",
  "uui-core",
+ "uui-grid",
  "uui-inputs",
  "uui-lists",
  "uui-memory",
@@ -110,6 +111,17 @@ dependencies = [
  "uui-theme-material",
  "uui-theme-winui",
  "uui-view",
+]
+
+[[package]]
+name = "uui-grid"
+version = "0.0.0"
+dependencies = [
+ "uui-controls",
+ "uui-core",
+ "uui-lists",
+ "uui-pickers",
+ "uui-testkit",
 ]
 
 [[package]]

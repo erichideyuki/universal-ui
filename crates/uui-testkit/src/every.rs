@@ -39,6 +39,9 @@ pub fn every_common() -> Vec<Common> {
     ];
     v.extend([ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Outlined, ButtonKind::Text, ButtonKind::Elevated].map(C::Button));
     v.extend([IconButtonKind::Standard, IconButtonKind::Filled, IconButtonKind::Tonal, IconButtonKind::Outlined].map(C::IconButton));
+    v.extend([(true, false, true), (false, true, false), (false, false, true)].map(|(elevated, person, toggle)| C::FormedChip(ChipForm { elevated, person, toggle })));
+    v.extend([C::Avatar, C::RowDivider]);
+    v.extend([(Place::First, false), (Place::Middle, true), (Place::Only, true)].map(|(place, segmented)| C::FormedRow(RowForm { place, segmented })));
     v.extend([C::FabMenuClose(FabKind::Primary), C::FabMenuItem(FabKind::TertiaryContainer)]);
     for (kind, size, square, joint) in [(ButtonKind::Tonal, None, false, Joint::Group), (ButtonKind::Outlined, Some(ButtonSize::Large), true, Joint::Group), (ButtonKind::Filled, Some(ButtonSize::Medium), false, Joint::Split), (ButtonKind::Elevated, None, true, Joint::Split)] {
         v.extend([Place::First, Place::Middle, Place::Last].map(|place| C::JoinedButton { kind, form: ButtonForm { size, square, toggle: false }, place, joint }));

@@ -14,6 +14,7 @@ extern crate alloc;
 
 mod area;
 mod chip;
+mod chip_set;
 mod edit;
 mod field;
 mod segmented;
@@ -22,6 +23,7 @@ mod text;
 
 pub use area::TextArea;
 pub use chip::{Chip, ChipField};
+pub use chip_set::ChipSet;
 pub use edit::Case;
 pub use segmented::SegmentedButton;
 pub use select::{ComboBox, Select};

@@ -81,7 +81,7 @@ const OPEN: u32 = 44;
 const THEME: u32 = 100;
 const SCALE: u32 = 103;
 const MOTION: u32 = 107;
-const KINDS: std::ops::RangeInclusive<u32> = 1..=45;
+const KINDS: std::ops::RangeInclusive<u32> = 1..=46;
 /// Of the main colours of what there is: an old one, one of thin lines, one with shadows.
 const LOOKS: [&str; 3] = ["w9x", "w10", "material"];
 
