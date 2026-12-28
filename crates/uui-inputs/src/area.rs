@@ -437,7 +437,7 @@ impl Widget for TextArea {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        if matches!(event, Event::Wheel(_) | Event::Down { .. } | Event::Move { .. } | Event::Up { .. } | Event::Leave) && !self.dragging {
+        if matches!(event, Event::Wheel(_) | Event::Down { .. } | Event::Move { .. } | Event::Up { .. } | Event::Leave | Event::Repeat { .. }) && !self.dragging {
             let (area, lines, height) = self.layout(cx.env, cx.rect);
             let view = self.view(cx.env, cx.rect);
             let content = self.content(view, area, lines.len(), height);

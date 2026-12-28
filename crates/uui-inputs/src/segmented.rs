@@ -179,11 +179,9 @@ impl Widget for SegmentedButton {
         let edge = cx.px(2);
         let mut on_way = None;
         if self.multiple {
-            // each has its own, which goes nowhere
-            let apart = cx.env.style.slides(Mark::Segment);
-            for (i, q) in self.rects(r).into_iter().enumerate().filter(|(i, _)| apart && self.on[*i]) {
+            for (i, q) in self.rects(r).into_iter().enumerate().filter(|(i, _)| self.on[*i]) {
                 let state = self.track.state(cx.state, base, i);
-                cx.common(Common::Mark(Mark::Segment), q, state);
+                cx.mark_of(Mark::Segment, q, state);
             }
         } else {
             let rects = self.rects(r);
@@ -215,7 +213,9 @@ impl Widget for SegmentedButton {
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let rects = self.rects(cx.rect);
-        if let Some(pointer) = self.track.follow(cx, event, among(&rects), |i| rects[i]) {
+        // a shadow comes and goes with the pointer
+        let reach = (cx.spill() - cx.px(2)).max(0); // besides what `redraw_in` adds
+        if let Some(pointer) = self.track.follow(cx, event, among(&rects), |i| shape::inset(rects[i], -reach)) {
             if let Pointer::Activate(i) = pointer {
                 self.choose(cx, i);
             }

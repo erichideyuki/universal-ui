@@ -122,6 +122,13 @@ pub enum Event {
     Focus(bool),
     /// The time asked with `EventCx::wake_at` has come.
     Tick,
+    /// The time asked with `EventCx::repeat_at` has come, and the press still holds; with where the pointer is.
+    Repeat {
+        /// Horizontal position.
+        x: i32,
+        /// Vertical position.
+        y: i32,
+    },
     /// Bring this rectangle into view; only scrolling widgets use it.
     Reveal(Rect),
     /// Assistive technology activated an item of `Widget::access_items`.

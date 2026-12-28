@@ -459,6 +459,10 @@ impl Widget for MenuPopup {
         let view = [x0, y0, x1 - self.bar.thickness(cx.env, cx.rect, content), y1];
         let at = |x, y| row_at(view, &rows, x, y).filter(|i| !entries[*i].separator);
         if let Some(pointer) = self.track.follow(cx, event, at, |i| intersect(rows[i], inner)) {
+            if matches!(event, Event::Down { .. }) && self.track.pressed.is_none() {
+                // on the border, over the end of a row that is cut there
+                cx.no_ink();
+            }
             let before = [self.active, self.open_sub];
             match (pointer, self.track.hot) {
                 (Pointer::Down(i), _) => {

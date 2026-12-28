@@ -151,7 +151,9 @@ impl Widget for ChipSet {
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         let r = cx.rect;
         let rects = self.flow(cx.env, r[0], r[1], r[2] - r[0]);
-        if let Some(pointer) = self.track.follow(cx, event, among(&rects), |i| rects[i]) {
+        // a raised one has a shadow, which comes and goes with the pointer
+        let reach = (cx.spill() - cx.px(2)).max(0); // besides what `redraw_in` adds
+        if let Some(pointer) = self.track.follow(cx, event, among(&rects), |i| shape::inset(rects[i], -reach)) {
             if let Pointer::Activate(i) = pointer {
                 self.choose(cx, i);
             }

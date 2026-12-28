@@ -69,8 +69,8 @@ fn travels(part: Part) -> bool {
 
 /// The part that was painted in `l` is the same thing as the one in `r`: one that starts
 /// there too may have another size, as a chip that makes room for its mark.
-fn is_same(l: &Lit, part: Part, r: Rect, frame: bool) -> bool {
-    l.frame == frame && if travels(part) { l.part == part } else { l.r[..2] == r[..2] && same_kind(l.part, part) && !travels(l.part) }
+fn is_same(l: &Lit, part: Part, r: Rect, frame: bool, stands: bool) -> bool {
+    l.frame == frame && if travels(part) && !stands { l.part == part && !l.stands } else { l.r[..2] == r[..2] && same_kind(l.part, part) && !l.travels() }
 }
 
 /// `r` in the coordinates of a node, or back with `to` negative.
@@ -119,6 +119,14 @@ struct Lit {
     frame: bool,
     /// The last frame it was painted in.
     seen: u32,
+    /// One of several marks, each of an item that stays where it is ([`crate::Paint::mark_of`]).
+    stands: bool,
+}
+
+impl Lit {
+    fn travels(&self) -> bool {
+        travels(self.part) && !self.stands
+    }
 }
 
 /// A bit of the state of a [`Lit`] on its way.
@@ -315,7 +323,7 @@ impl NodeMotion {
     pub fn shift(&mut self, frame: u32, area: Rect) {
         self.note_shift(frame, area, Settled::None);
         for i in (0..self.lits.len()).rev() {
-            if !is_empty(intersect(self.lits[i].r, area)) && !travels(self.lits[i].part) {
+            if !is_empty(intersect(self.lits[i].r, area)) && !self.lits[i].travels() {
                 self.drop_lit(i);
             }
         }
@@ -337,7 +345,7 @@ impl NodeMotion {
         if self.crowded || self.tweens.iter().any(|t| t.moving && !t.place && t.rows.is_none() && !is_empty(intersect(t.area, rows))) {
             return false;
         }
-        let stays = |l: &Lit| settled == Settled::Rows && (travels(l.part) || is_empty(intersect(l.r, area)));
+        let stays = |l: &Lit| settled == Settled::Rows && (l.travels() || is_empty(intersect(l.r, area)));
         let mut labels = false;
         for s in self.slots.iter().filter(|s| !stays(&self.lits[s.lit])) {
             paint(self.area(env, s, corner));
@@ -676,9 +684,9 @@ impl Env {
         if motion.is_none() && lit == State::NONE {
             return rest;
         }
-        let place = from(r, corner);
+        let (place, stands) = (from(r, corner), self.stands.get());
         let now = self.frames;
-        let found = motion.as_ref().and_then(|m| m.lits.iter().position(|l| is_same(l, part, place, frame)));
+        let found = motion.as_ref().and_then(|m| m.lits.iter().position(|l| is_same(l, part, place, frame, stands)));
         let fresh = fresh || motion.as_ref().is_some_and(|m| m.shifted.0 == now && !is_empty(intersect(m.shifted.1, place)));
         let (at, before) = match found {
             Some(at) => {
@@ -692,7 +700,7 @@ impl Env {
                 let before = core::mem::replace(&mut l.state, lit);
                 let at_once = match m.settled {
                     Settled::None => false,
-                    Settled::Rows => !travels(part),
+                    Settled::Rows => stands || !travels(part),
                     Settled::All => true,
                 };
                 (at, if at_once && m.shifted.0 == now && !is_empty(intersect(m.shifted.1, place)) { lit } else { before })
@@ -709,7 +717,7 @@ impl Env {
                     m.drop_lit(old);
                 }
                 m.lits.reserve_exact(1);
-                m.lits.push(Lit { part, r: place, state: lit, frame, seen: now });
+                m.lits.push(Lit { part, r: place, state: lit, frame, seen: now, stands });
                 // of what is not kept it is not known how it was
                 let known = if m.crowded { PASSING } else { TRACKED };
                 (m.lits.len() - 1, if fresh { lit } else { lit.without(known) })
@@ -756,7 +764,7 @@ impl Env {
         let (Some((corner, _)), motion) = (self.painting.get(), self.motion.borrow()) else { return false };
         let Some(m) = motion.as_ref().filter(|m| !m.slots.is_empty()) else { return false };
         let r = from(r, corner);
-        m.slots.iter().any(|s| s.bit.0 & state.0 != 0 && is_same(&m.lits[s.lit], part, r, false))
+        m.slots.iter().any(|s| s.bit.0 & state.0 != 0 && is_same(&m.lits[s.lit], part, r, false, self.stands.get()))
     }
 
     /// The value of a key is not kept any more.

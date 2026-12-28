@@ -588,6 +588,7 @@ enum Request {
     TellOwned(Event),
     Focus(NodeId),
     Wake(u32),
+    Repeat(u32),
     Reveal(Rect),
     Copy(String),
     Paste,
@@ -647,7 +648,11 @@ pub struct Ui {
     show_focus: bool,
     hot: Option<NodeId>,
     captured: Option<NodeId>,
+    /// Who asked for an [`Event::Repeat`], and when; it ends with the press.
+    repeat: Option<(NodeId, u32)>,
     pointer: (i32, i32),
+    /// The last input was of the pointer, and not of the keyboard or of assistive technology.
+    points: bool,
     /// It stands still on the screen and has another place in the tree: what is under it
     /// is to be told, though nothing there moved.
     pointer_turned: bool,
@@ -701,7 +706,8 @@ impl Ui {
             show_focus: false,
             hot: None,
             captured: None,
-            pointer: (AWAY, AWAY), pointer_turned: false, glided: None,
+            repeat: None,
+            pointer: (AWAY, AWAY), points: false, pointer_turned: false, glided: None,
             tip: None,
             tip_shown: None,
             tip_gone: None,
@@ -1820,6 +1826,11 @@ impl Ui {
             let up = at.is_none().then_some(self.env.clock);
             self.inks.push((id, LiveInk { at, down: self.env.clock, up, area: None, step: None, place: [0; 4] }));
             self.damage_change(id);
+            if let Some((x, y)) = at.filter(|_| self.node(id).and_then(|n| n.widget.as_ref()).is_some_and(|w| w.repaints_items())) {
+                // it may not ask for the item that is pressed, when nothing else of it changes: the paint of the pixel there finds the
+                // part, and then all of that is asked for
+                self.damage_seen(id, [x, y, x + 1, y + 1]);
+            }
         }
     }
 
@@ -2693,8 +2704,14 @@ impl Ui {
         self.env.painting.set(None);
         if let Some(mut m) = self.env.motion.get_mut().take() {
             m.painted();
+            let glides = m.glides(&self.env);
             self.nodes[id.index as usize].motion.set(Some(m));
             self.list_moving(id);
+            if glides && self.points && self.glided.is_none() {
+                // no event told of it: a click made what it shows shorter, and it goes back to where that ends. After a key what is
+                // under a pointer that stands still does not light up
+                self.glided = Some((id, true));
+            }
         }
     }
 
@@ -2819,6 +2836,15 @@ impl Ui {
         for id in due {
             self.send(id, Event::Tick);
         }
+        if let Some((id, _)) = self.repeats().filter(|r| milliseconds.wrapping_sub(r.1) < 1 << 31) {
+            self.repeat = None;
+            self.send(id, Event::Repeat { x: self.pointer.0, y: self.pointer.1 });
+        }
+    }
+
+    /// The repeat that was asked for, while the press holds.
+    fn repeats(&self) -> Option<(NodeId, u32)> {
+        self.repeat.filter(|r| self.captured == Some(r.0))
     }
 
     /// When the next [`Ui::tick`] matters to a component or a tooltip, so that
@@ -2830,7 +2856,7 @@ impl Ui {
             Some(Phase::Waits(at)) => Some(at),
             _ => None,
         };
-        self.waiting.iter().filter_map(|id| self.node(*id)?.wake).chain(tip).chain(later).min_by_key(|t| t.wrapping_sub(now).cast_signed())
+        self.waiting.iter().filter_map(|id| self.node(*id)?.wake).chain(tip).chain(later).chain(self.repeats().map(|r| r.1)).min_by_key(|t| t.wrapping_sub(now).cast_signed())
     }
 
     /// The window became active or inactive.
@@ -3010,6 +3036,7 @@ impl Ui {
                         self.waiting.push(id);
                     }
                 }
+                Request::Repeat(at) => self.repeat = Some((id, at)),
                 Request::Reveal(r) => self.reveal(id, r),
                 Request::Copy(text) => self.copied = Some(text),
                 Request::Paste => self.paste_to = Some(id),
@@ -3108,6 +3135,7 @@ impl Ui {
     /// Ends the capture; the node under the pointer, which could not be hot
     /// during it, is painted again too.
     fn release(&mut self) -> Option<NodeId> {
+        self.repeat = None;
         let held = self.captured.take()?;
         self.damage_change(held);
         if let Some(hot) = self.hot {
@@ -3195,7 +3223,7 @@ impl Ui {
 
     fn point(&mut self, x: i32, y: i32) {
         self.layout();
-        self.pointer = (x, y);
+        (self.pointer, self.points) = ((x, y), true);
         let over = self.target_at(x, y).0;
         self.hover(over);
         if let Some(id) = self.captured {
@@ -3231,6 +3259,10 @@ impl Ui {
         let Some(id) = id.filter(|id| self.node(*id).is_some()) else { return };
         let layers = self.layers.len();
         self.no_ink = false;
+        if button == Button::Main {
+            // of a press that nobody held
+            self.repeat = None;
+        }
         let used = self.bubble(id, Event::Down { x, y, count, button, mods });
         if button == Button::Main
             && let Some(used) = used
@@ -3276,7 +3308,7 @@ impl Ui {
     /// Main button up.
     pub fn pointer_up(&mut self, x: i32, y: i32) {
         let x = self.turned_x(x);
-        self.pointer = (x, y);
+        (self.pointer, self.points) = ((x, y), true);
         self.release_ink();
         if let Some(id) = self.release() {
             let inside = contains(self.rect_of(id), x, y);
@@ -3331,6 +3363,7 @@ impl Ui {
     }
 
     fn key_down(&mut self, key: Key, mods: Mods, round: bool) -> bool {
+        self.points = false;
         self.layout();
         self.set_show_focus(true);
         let top = self.layers.iter().rposition(|l| !l.how.is_message());
@@ -3355,6 +3388,7 @@ impl Ui {
 
     /// A typed character.
     pub fn type_char(&mut self, c: char) -> bool {
+        self.points = false;
         self.focus.is_some_and(|id| self.bubble(id, Event::Text(c)).is_some())
     }
 
@@ -3602,6 +3636,7 @@ impl Ui {
     /// the focus, as Tab does. `Reveal` does not move the focus; everything else does what the same
     /// thing done by hand does with it.
     pub fn access_do(&mut self, id: NodeId, item: Option<usize>, action: AccessAction) -> bool {
+        self.points = false;
         self.layout();
         if !self.shown(id) {
             return false;
@@ -4136,6 +4171,15 @@ impl Paint<'_> {
         value
     }
 
+    /// Paints the mark of an item when several may be chosen: each has one of its own, which goes nowhere, and is known by its place.
+    pub fn mark_of(&mut self, mark: crate::Mark, r: Rect, state: State) {
+        if self.env.style.slides(mark) {
+            self.env.stands.set(true);
+            self.part(Part::Common(crate::Common::Mark(mark)), r, state);
+            self.env.stands.set(false);
+        }
+    }
+
     /// Draws one line of text, its capitals centred vertically in `r`.
     pub fn text<'a>(&mut self, role: TextRole, text: impl Into<Run<'a>>, r: Rect, align: Align, color: crate::Rgb) {
         self.env.draw_text(self.target, role, text, r, align, color);
@@ -4339,6 +4383,12 @@ impl EventCx<'_> {
     /// it replaces the previous request of this widget.
     pub fn wake_at(&mut self, milliseconds: u32) {
         self.requests.push(Request::Wake(milliseconds));
+    }
+
+    /// Asks for [`Event::Repeat`] when the clock gets to a time, if the press that is held then is still the one on this
+    /// widget: for what goes on while a button is held. It is apart from [`EventCx::wake_at`].
+    pub fn repeat_at(&mut self, milliseconds: u32) {
+        self.requests.push(Request::Repeat(milliseconds));
     }
 
     /// Asks the scrolling ancestors to show a rectangle of this widget.

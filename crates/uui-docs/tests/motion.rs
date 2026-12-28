@@ -488,13 +488,26 @@ fn what_comes_to_rest_is_what_never_moved() {
                 tree.paint();
             }
             // frames until the slowest thing is over
-            let end = clock + 1500;
-            while clock < end {
+            let mut rest = |on: &mut Tree<u32>, off: &mut Tree<u32>| for _ in 0..25 {
                 clock += 60;
-                for tree in [&mut on, &mut off] {
+                for tree in [&mut *on, off] {
                     tree.tick(clock);
                     tree.paint();
                 }
+            };
+            rest(&mut on, &mut off);
+            // a button of a scroll bar that is held goes on for as long as there is something to show
+            if on.ui.next_wake().is_some()
+                && let Some((x, y)) = down.take()
+            {
+                for tree in [&mut on, &mut off] {
+                    tree.act(&Step::Up(x, y));
+                }
+                rest(&mut on, &mut off);
+            }
+            // its last step may have been in the last of these frames
+            if on.ui.needs_paint() {
+                rest(&mut on, &mut off);
             }
             // what is busy goes on, and has its own look when it does not move; so does a value shown as a wave
             let waves = on.ui.env.style.waves().is_some();

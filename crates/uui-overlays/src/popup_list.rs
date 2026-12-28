@@ -284,6 +284,10 @@ impl Widget for PopupList {
         let inner = in_border(cx.env, &Look::of(cx.env, false), Part::Common(Common::PopupList), cx.rect);
         let seen = |i| intersect(row(i), inner);
         if let Some(pointer) = self.track.follow(cx, event, at, seen) {
+            if matches!(event, Event::Down { .. }) && self.track.pressed.is_none() {
+                // on the border, over the end of a row that is cut there
+                cx.no_ink();
+            }
             // the last option pointed at stays the active one
             if self.track.hot.is_some() && self.track.hot != before {
                 self.active = self.track.hot;

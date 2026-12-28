@@ -83,6 +83,7 @@ another state, and give the theme how far it has come; the label painted right a
 
 - ask for the paint of what changed (`redraw_in`), as always;
 - when it scrolls its own rows, tell it with `ScrollBar::scrolled` and `glide_rows`, or with `ScrollBar::jumped` when they do not glide, and paint them in `Paint::in_scroll`: the states of the parts go along with their pixels;
+- give every event to `ScrollBar::follow` and then to `ScrollBar::event`: a button or the track of the bar that is held scrolls on by `Event::Repeat`, which the tree sends while the press holds (`EventCx::repeat_at`: 400 ms first, then each 60). It stops where the thumb comes to the pointer, out of the button and at the end, and wakes nobody then;
 - call `EventCx::drop_ink` or `no_ink` when what is at a place is another thing: rows that scrolled, a branch that opened. The tree does it after a wheel;
 - call `Paint::renew` in the frame where parts at the end of the rows go along with a scroll bar that comes or goes;
 - draw with the colour of `label` only inside the rectangle of the part, or with `label_text` anywhere: that is what is painted again.

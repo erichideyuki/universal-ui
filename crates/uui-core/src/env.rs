@@ -140,6 +140,8 @@ pub struct Env {
     pub(crate) moving: RefCell<Vec<NodeId>>,
     /// What stands still is only looked for ([`crate::still`]): nothing that moves changes.
     pub(crate) probing: Cell<bool>,
+    /// The mark that is being painted is one of several, and goes nowhere.
+    pub(crate) stands: Cell<bool>,
     /// What the node being painted scrolls has these ([`Target::anchored`]).
     pub(crate) anchored: Cell<u8>,
     /// The container of a layer that grows: where it will be, where it is, and
@@ -206,7 +208,7 @@ impl Env {
 
     /// The controls and the frame may use different themes.
     pub fn new(style: Box<dyn Style>, frame: Box<dyn Style>, text: Box<dyn TextEngine>) -> Env {
-        Env { style, frame, scale: Scale::ONE, measures: [const { Cell::new(Env::UNKNOWN) }; Env::MEASURES], inks: RefCell::default(), watched: Cell::default(), text, spare: Default::default(), resolved: Vec::new(), wrapped: None, resolves: 0, rtl: false, fonts: [None; 2 * TextRole::ALL.len()], between: Vec::new(), clock: 0, system_motion: true, ticked: false, hurried: false, frames: 1, motion: RefCell::default(), painting: Cell::default(), faded: Cell::default(), fading: Cell::default(), moving: RefCell::default(), probing: Cell::default(), anchored: Cell::default(), grown: Cell::default(), active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
+        Env { style, frame, scale: Scale::ONE, measures: [const { Cell::new(Env::UNKNOWN) }; Env::MEASURES], inks: RefCell::default(), watched: Cell::default(), text, spare: Default::default(), resolved: Vec::new(), wrapped: None, resolves: 0, rtl: false, fonts: [None; 2 * TextRole::ALL.len()], between: Vec::new(), clock: 0, system_motion: true, ticked: false, hurried: false, frames: 1, motion: RefCell::default(), painting: Cell::default(), faded: Cell::default(), fading: Cell::default(), moving: RefCell::default(), probing: Cell::default(), stands: Cell::default(), anchored: Cell::default(), grown: Cell::default(), active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
     }
 
     /// Replaces both themes; fonts are opened again when used.

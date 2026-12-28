@@ -290,6 +290,8 @@ pub struct ScrollBar {
     grab: Option<i32>,
     /// What else of it is held.
     held: Option<Held>,
+    /// An [`Event::Repeat`] was asked for.
+    repeats: bool,
     /// The pointer is over the bar.
     near: bool,
     /// The last change is one that a theme may show little by little.
@@ -307,6 +309,9 @@ enum Held {
     /// The track before the thumb, or after it.
     Track(bool),
 }
+
+/// How long a button or the track is held before the scroll repeats, and then between two steps, in milliseconds.
+const REPEAT: (u32, u32) = (400, 60);
 
 /// The thumb, which says how a scroll glides.
 const fn thumb(horizontal: bool) -> Part {
@@ -519,10 +524,55 @@ impl ScrollBar {
         }
     }
 
+    /// What of the bar is at a point, other than the thumb.
+    fn part_at(&self, env: &Env, view: Rect, content: i32, x: i32, y: i32) -> Option<Held> {
+        let bar = self.bar(env, view, content)?;
+        let p = if self.horizontal { x } else { y };
+        match p {
+            _ if !contains(self.strip(env, view, content), x, y) => None,
+            _ if p < bar.track.0 => Some(Held::Arrow(ScrollPart::ArrowStart)),
+            _ if p >= bar.track.1 => Some(Held::Arrow(ScrollPart::ArrowEnd)),
+            _ if p < bar.thumb.0 => Some(Held::Track(true)),
+            _ if p >= bar.thumb.0 + bar.thumb.1 => Some(Held::Track(false)),
+            _ => None,
+        }
+    }
+
+    /// How far a step on a part goes.
+    fn step(&self, env: &Env, view: Rect, part: Held) -> i32 {
+        match part {
+            Held::Arrow(ScrollPart::ArrowStart) => -env.px(40),
+            Held::Arrow(_) => env.px(40),
+            Held::Track(true) => -self.length(view),
+            Held::Track(false) => self.length(view),
+        }
+    }
+
+    /// Where what is held scrolls to next. Nowhere when the pointer left the button, when the thumb came to the pointer
+    /// (where it goes counts, for it may still glide there) and at the limit.
+    fn next(&self, env: &Env, view: Rect, content: i32, x: i32, y: i32) -> Option<i32> {
+        let held = self.held.filter(|h| self.part_at(env, view, content, x, y) == Some(*h))?;
+        let now = self.goal(view, content);
+        let to = (now + self.step(env, view, held)).clamp(0, self.most(view, content));
+        (to != now).then_some(to)
+    }
+
     /// Notes whether the pointer is over the bar, and asks for the paint of the
-    /// bar when that changes. Give it every event, before
+    /// bar when that changes; while a button or the track is held, it also asks for the
+    /// [`Event::Repeat`] that scrolls on. Give it every event, before
     /// [`ScrollBar::event`]; it uses none.
     pub fn follow(&mut self, cx: &mut EventCx<'_>, view: Rect, content: i32, event: Event) {
+        let wait = match event {
+            Event::Down { x, y, button: Button::Main, .. } if self.now(cx.env).part_at(cx.env, view, content, x, y).is_some() => Some(REPEAT.0),
+            Event::Repeat { x, y } => self.next(cx.env, view, content, x, y).map(|_| REPEAT.1),
+            // it stopped, and there is something to do again
+            Event::Move { x, y } if !self.repeats => self.next(cx.env, view, content, x, y).map(|_| REPEAT.1),
+            _ => None,
+        };
+        self.repeats = wait.is_some() || self.repeats && !matches!(event, Event::Repeat { .. } | Event::Up { .. });
+        if let Some(wait) = wait {
+            cx.repeat_at(cx.env.clock.wrapping_add(wait));
+        }
         let before = self.near || self.grab.is_some();
         let strip = self.strip(cx.env, view, content);
         self.near = match event {
@@ -545,34 +595,24 @@ impl ScrollBar {
         // the thumb is where it is seen, and what it moves by counts from where it goes
         let bar = self.now(env).bar(env, view, content)?;
         let (now, page) = (self.goal(view, content), self.length(view));
-        let thick = env.size(Size::ScrollBar);
         let to = match event {
             Event::Wheel(dy) => now + dy,
             Event::Key(Key::PageDown, _) if !self.horizontal => now + page,
             Event::Key(Key::PageUp, _) if !self.horizontal => now - page,
             Event::Down { x, y, button: Button::Main, .. } => {
-                let (along, across, edge) = if self.horizontal { (x, y, view[3]) } else { (y, x, view[2]) };
-                if across < edge - thick || across >= edge {
+                if !contains(self.strip(env, view, content), x, y) {
                     return None;
                 }
-                let thumb_end = bar.thumb.0 + bar.thumb.1;
-                self.held = match along {
-                    p if p < bar.track.0 => Some(Held::Arrow(ScrollPart::ArrowStart)),
-                    p if p >= bar.track.1 => Some(Held::Arrow(ScrollPart::ArrowEnd)),
-                    p if p < bar.thumb.0 || p >= thumb_end => Some(Held::Track(p < bar.thumb.0)),
-                    _ => None,
-                };
-                match along {
-                    p if p < bar.track.0 => now - env.px(40),
-                    p if p >= bar.track.1 => now + env.px(40),
-                    p if p < bar.thumb.0 => now - page,
-                    p if p >= thumb_end => now + page,
-                    p => {
-                        self.grab = Some(p - bar.thumb.0);
+                self.held = self.now(env).part_at(env, view, content, x, y);
+                match self.held {
+                    Some(part) => now + self.step(env, view, part),
+                    None => {
+                        self.grab = Some(if self.horizontal { x } else { y } - bar.thumb.0);
                         self.now(env).offset(view, content)
                     }
                 }
             }
+            Event::Repeat { x, y } => self.next(env, view, content, x, y)?,
             Event::Move { x, y } => {
                 let grab = self.grab?;
                 let along = if self.horizontal { x } else { y };
