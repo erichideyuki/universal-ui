@@ -12,7 +12,7 @@
     "Icon": {"net": "UniversalIcon", "pas": "TUniversalIcon", "prefix": "ui", "doc": "An icon of the library.", "values": [
       "None", "Menu", "Edit", "Inbox", "Article", "Chat", "Video", "Gear", "Search", "Star", "Trash", "Chevron", "Check", "Grid", "More", "Close", "Min", "Max", "Reply", "ReplyAll", "Forward", "Print",
       "Folder", "Mute", "Open", "Save", "Exit", "Undo", "Redo", "Cut", "Copy", "Paste", "Info", "Keyboard", "Back", "Pie", "Layers", "Play", "Bell", "Disk", "Dir", "Clock", "App", "Shield", "Brush",
-      "Code", "Theme", "Scale", "Win", "Button", "Font", "Palette", "File", "Rows", "Right", "Up", "Diag", "Plus", "Left", "UpDown", "SideBar", "Calendar", "Warning"]}
+      "Code", "Theme", "Scale", "Win", "Button", "Font", "Palette", "File", "Rows", "Right", "Up", "Diag", "Plus", "Left", "UpDown", "SideBar", "Calendar", "Warning", "Filter"]}
   },
   "components": [
     {

@@ -505,6 +505,11 @@ impl Style for Classic {
         self.flat()
     }
 
+    // of the older systems (Eric, 2026-12-27)
+    fn dotted_marks(&self) -> bool {
+        !self.flat()
+    }
+
     fn name(&self) -> &'static str {
         match self.era {
             ClassicEra::W311 => "Windows 3.11",

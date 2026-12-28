@@ -7,7 +7,8 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use uui_controls::items::Rows;
-use uui_core::shape::{Brush, Corners, Smoothing, fill_round, inset, is_empty};
+use uui_controls::{Icon, draw_turning};
+use uui_core::shape::{Brush, Corners, Smoothing, centred, fill_round, inset, is_empty};
 use uui_core::*;
 
 /// How many rows can be chosen.
@@ -169,6 +170,30 @@ pub fn frame_clips(cx: &Paint<'_>, framed: bool, inner: Rect) -> Vec<Rect> {
 pub fn highlight(env: &Env, row: Rect) -> Rect {
     let side = env.size(Size::ListInset);
     [row[0] + side, row[1], row[2] - side, row[3]]
+}
+
+/// The room of the mark that opens a branch in a row: a column as wide as an icon, or as
+/// a level when that is more, so that the marks of a level are under the
+/// labels of the level above. The mark itself is about half an icon wide:
+/// at the first level it starts where the text of other rows does.
+pub fn toggle_room(env: &Env, row: Rect, depth: i32) -> Rect {
+    let (level, icon, q) = (env.size(Size::SideIndent), env.size(Size::Icon), highlight(env, row));
+    let column = level.max(icon);
+    let x = q[0] + (env.size(Size::RowPad) - (column - icon / 2) / 2).max(0) + depth * level;
+    [x, q[1], x + column, q[3]]
+}
+
+/// Paints that mark, in the state of its row; `turn` is how far it is from closed to open.
+pub fn draw_toggle(cx: &mut Paint<'_>, room: Rect, st: State, open: bool, turn: i32) {
+    // near a square, with the parity of its room: the theme's glyph
+    // is then in the exact middle
+    let (w, h) = (room[2] - room[0], room[3] - room[1]);
+    let side = w.min(h) * 16;
+    let mark = centred(room, fit(w, side), fit(h, side));
+    if !cx.try_part(Part::Common(Common::TreeToggle), mark, st.without(State::FOCUSED).when(open, State::OPEN)) {
+        let (color, size) = (cx.label(Common::ListRow, st), cx.size(Size::Icon).min(mark[3] - mark[1]));
+        draw_turning(cx.target, Icon::Right, Icon::Chevron, turn, mark, size, color);
+    }
 }
 
 /// Space before the first row and after the last one of a framed component: a

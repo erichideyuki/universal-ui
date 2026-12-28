@@ -177,13 +177,13 @@ const strips = {
 
 // Roles whose current item is told with aria-activedescendant: their items come and go as they scroll. In the others
 // the DOM focus goes to the item, which every screen reader follows, on touch screens too.
-const KEEPS_FOCUS = /^(listbox|tree|grid|table|textbox|searchbox|spinbutton|combobox)$/;
+const KEEPS_FOCUS = /^(listbox|tree|grid|treegrid|table|textbox|searchbox|spinbutton|combobox)$/;
 const FIELD = /^(textbox|searchbox)$/;
 // Can have the focus when it is not one of the stops of Tab: a screen reader puts it on the item it reads.
 const INTERACTIVE = /^(button|link|checkbox|radio|switch|slider|tab|menuitem|menuitemcheckbox|combobox|textbox|searchbox|spinbutton)$/;
 // What WAI-ARIA lets each of these have inside. The engine also has the buttons of a calendar and the page of a tab
 // there: they go next to it.
-const OWNS = { listbox: /^option$/, list: /^listitem$/, tree: /^treeitem$/, tablist: /^tab$/, grid: /^row$/, table: /^row$/, menu: /^menuitem/, menubar: /^menuitem/ };
+const OWNS = { listbox: /^option$/, list: /^listitem$/, tree: /^treeitem$/, tablist: /^tab$/, grid: /^row$/, treegrid: /^row$/, table: /^row$/, menu: /^menuitem/, menubar: /^menuitem/ };
 // The name is the text inside; the others have aria-label.
 const TEXT = /^(|heading|status|alert|tooltip|cell|gridcell|columnheader)$/;
 // Where WAI-ARIA 1.2 allows a property that is not for every role.
@@ -195,12 +195,12 @@ const ALLOWED = {
   'aria-posinset': /^(listitem|menuitem|menuitemcheckbox|option|radio|row|tab|treeitem)$/,
   'aria-invalid': /^(checkbox|combobox|gridcell|listbox|radiogroup|slider|spinbutton|textbox|tree|searchbox|switch)$/,
   'aria-required': /^(checkbox|combobox|gridcell|listbox|radiogroup|spinbutton|textbox|tree|searchbox|switch)$/,
-  'aria-readonly': /^(checkbox|combobox|grid|gridcell|listbox|radiogroup|slider|spinbutton|textbox|searchbox|switch|columnheader)$/,
+  'aria-readonly': /^(checkbox|combobox|grid|treegrid|gridcell|listbox|radiogroup|slider|spinbutton|textbox|searchbox|switch|columnheader)$/,
   'aria-orientation': /^(listbox|menu|menubar|radiogroup|tree|slider|tablist|toolbar|separator)$/,
-  'aria-multiselectable': /^(grid|listbox|tablist|tree)$/,
+  'aria-multiselectable': /^(grid|treegrid|listbox|tablist|tree)$/,
   'aria-haspopup': /^(button|combobox|gridcell|columnheader|link|menuitem|menuitemcheckbox|slider|tab|textbox|searchbox|treeitem)$/,
   'aria-valuenow': /^(progressbar|slider|spinbutton|separator)$/,
-  'aria-rowcount': /^(grid|table)$/,
+  'aria-rowcount': /^(grid|treegrid|table)$/,
   'aria-rowindex': /^(row|cell|gridcell|columnheader)$/,
   'aria-colindex': /^(row|cell|gridcell|columnheader)$/,
 };
@@ -225,12 +225,18 @@ function roleOf(n, parent, next) {
   switch (n.role || '') {
     case 'group': return next && next.depth > n.depth && next.item !== undefined && next.role === 'radio' ? 'radiogroup' : 'group';
     case 'menuitem': return n.checked ? 'menuitemcheckbox' : 'menuitem';
-    case 'cell': return parent && parent.parent && parent.parent.role === 'grid' ? 'gridcell' : 'cell';
+    case 'cell': return parent && parent.parent && /^(tree)?grid$/.test(parent.parent.role) ? 'gridcell' : 'cell';
     // a list of places to go to is links; a list box chooses a value
     case 'option': return inside === 'navigation' ? 'link' : parent && parent.kind !== 'div' ? 'listitem' : 'option';
     case 'img': return n.name ? 'img' : '';
     default: return n.role || '';
   }
+}
+
+// A grid whose rows have levels is a tree grid: only there may a row open and close.
+function hasLevels(lines, line) {
+  for (let i = line + 1; i < lines.length && lines[i].depth > lines[line].depth; i++) if (lines[i].role === 'row' && lines[i].level) return true;
+  return false;
 }
 
 // What changed from one text to another: [from, to, new text], in UTF-16 units. `caret` is where the second one has
@@ -418,6 +424,8 @@ class Stage {
       }
       this.tell();
     }
+    // a copy of many rows ends some time after the key; the browser takes it for a few seconds
+    this.copied();
     const last = out(ex.uui_last(this.id));
     if (last !== this.last.textContent) this.last.textContent = last;
     const wait = ex.uui_wake(this.id);
@@ -470,7 +478,7 @@ class Stage {
     this.focused = null;
     const order = lines.map((n, line) => {
       let parent = path[n.depth - 1] || null;
-      const role = roleOf(n, parent, lines[line + 1]), kind = kindOf(n), beside = parent && OWNS[parent.role] && !OWNS[parent.role].test(role) ? parent : null;
+      const role = n.role === 'grid' && hasLevels(lines, line) ? 'treegrid' : roleOf(n, parent, lines[line + 1]), kind = kindOf(n), beside = parent && OWNS[parent.role] && !OWNS[parent.role].test(role) ? parent : null;
       if (beside) parent = beside.parent;
       const old = this.nodes.get(key(n));
       // Another day in the same place of a calendar is another cell: with the same element nobody hears that it changed.
@@ -478,7 +486,11 @@ class Stage {
       const node = same ? old : this.element(kind, role, key(n), parent);
       Object.assign(node, { n, line, beside, rect: n.rect, behind: false, panel: null, last: null, next: lines[line + 1] });
       // Only with a header is there a row 0; a list whose rows have buttons is a grid without one.
-      if (n.cell && (role === 'grid' || role === 'table')) node.base = lines[line + 2] && lines[line + 2].role === 'columnheader' ? 1 : 0;
+      // A strip with its buttons may come before it.
+      if (n.cell && /^(grid|treegrid|table)$/.test(role)) {
+        const row = lines.findIndex((l, i) => i > line && l.role === 'row');
+        node.base = row > 0 && lines[row + 1] && lines[row + 1].role === 'columnheader' ? 1 : 0;
+      }
       kept.set(key(n), node);
       path.length = n.depth;
       path[n.depth] = node;
@@ -573,7 +585,9 @@ class Stage {
     // The value of a list item, a button or a tab is a part of what it says.
     const spoken = (n.name || '') + (n.value !== undefined && n.value !== '' && !n.range && !field && !select && role !== 'dialog' ? (n.name ? ', ' : '') + n.value : '');
     const texts = TEXT.test(role);
-    if (!texts) set('aria-label', spoken || n.placeholder || (n.stop ? n.description : null));
+    // what is inside a header is not a part of its name
+    const holds = role === 'columnheader' && node.next && node.next.depth > n.depth;
+    if (!texts || holds) set('aria-label', spoken || n.placeholder || (n.stop ? n.description : null));
     if (node.text) {
       const text = texts ? spoken : select ? n.value || '' : '';
       if (node.text.data !== text) node.text.data = text;
@@ -635,7 +649,7 @@ class Stage {
 
   cells(node, set) {
     const { n, role } = node;
-    if (role === 'grid' || role === 'table') {
+    if (/^(grid|treegrid|table)$/.test(role)) {
       // The header is a row too, the first one.
       if (n.cell) { set('aria-rowcount', n.cell[0] + node.base); set('aria-colcount', n.cell[1]); }
     } else if (role === 'row') {
@@ -779,7 +793,7 @@ class Stage {
       if (popup && popup.role === 'listbox' && (n === node || popup === node)) { node = n; list = popup; }
     }
     const item = list.n.active === undefined ? null : this.nodes.get(list.key + '-' + list.n.active) || null;
-    if (item && (item.beside || !KEEPS_FOCUS.test(node.role))) return { node: item, active: null };
+    if (item && (item.beside || (item.parent && item.parent.beside) || !KEEPS_FOCUS.test(node.role))) return { node: item, active: null };
     return { node, active: item };
   }
 
@@ -839,9 +853,13 @@ class Stage {
     this.el.tabIndex = -1;
   }
 
-  after() {
+  copied() {
     const copied = ex.uui_copied(this.id);
     if (copied >= 0 && navigator.clipboard) navigator.clipboard.writeText(out(copied)).catch(() => {});
+  }
+
+  after() {
+    this.copied();
     this.el.style.cursor = CURSORS[ex.uui_cursor(this.id)];
     this.wake();
   }

@@ -31,6 +31,15 @@ pub type Rgb = u32;
 /// 50 % grey of the era themes.
 pub type Pattern8 = [u8; 8];
 
+/// A checker of 1, 2 or 4 pixels, for a scale of so many whole pixels: what fits the eight of a pattern.
+pub const fn checker(whole: i32) -> Pattern8 {
+    match whole {
+        i32::MIN..=1 => [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
+        2 | 3 => [0xCC, 0xCC, 0x33, 0x33, 0xCC, 0xCC, 0x33, 0x33],
+        _ => [0xF0, 0xF0, 0xF0, 0xF0, 0x0F, 0x0F, 0x0F, 0x0F],
+    }
+}
+
 /// Depth of a coverage mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaskDepth {

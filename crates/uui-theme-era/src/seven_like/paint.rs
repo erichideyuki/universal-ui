@@ -328,6 +328,8 @@ impl Ctx<'_> {
             self.sides(r, line, p.mist_200);
         }
         match part {
+            // the stretch that is held
+            ScrollPart::Track if pushed => self.fill(body, p.mist_300),
             ScrollPart::Track => {}
             ScrollPart::Thumb => {
                 if !disabled {

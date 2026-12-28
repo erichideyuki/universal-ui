@@ -75,7 +75,7 @@ namespace UniversalUI.WinForms
         Close = 15, Min = 16, Max = 17, Reply = 18, ReplyAll = 19, Forward = 20, Print = 21, Folder = 22, Mute = 23, Open = 24, Save = 25, Exit = 26, Undo = 27, Redo = 28,
         Cut = 29, Copy = 30, Paste = 31, Info = 32, Keyboard = 33, Back = 34, Pie = 35, Layers = 36, Play = 37, Bell = 38, Disk = 39, Dir = 40, Clock = 41, App = 42, Shield = 43,
         Brush = 44, Code = 45, Theme = 46, Scale = 47, Win = 48, Button = 49, Font = 50, Palette = 51, File = 52, Rows = 53, Right = 54, Up = 55, Diag = 56, Plus = 57, Left = 58,
-        UpDown = 59, SideBar = 60, Calendar = 61, Warning = 62,
+        UpDown = 59, SideBar = 60, Calendar = 61, Warning = 62, Filter = 63,
     }
 
     [ToolboxBitmap(typeof(TextBox)), Description("Text field of one line.")]

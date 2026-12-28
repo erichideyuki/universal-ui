@@ -121,6 +121,7 @@ dependencies = [
  "uui-core",
  "uui-inputs",
  "uui-lists",
+ "uui-overlays",
  "uui-pickers",
  "uui-testkit",
 ]

@@ -7,11 +7,11 @@ use alloc::vec::Vec;
 use core::cell::{Ref, RefCell};
 
 use uui_controls::items::{Fold, Rows, Typed};
-use uui_controls::{Icon, draw_icon, draw_turning};
-use uui_core::shape::{centred, contains, inset, intersect};
+use uui_controls::{Icon, draw_icon};
+use uui_core::shape::{contains, inset, intersect};
 use uui_core::*;
 
-use crate::rows::{border, frame_clips, highlight, hover, is_clear, paint_frame, redraw_row, row_pad, row_state, scrolled, target};
+use crate::rows::{border, frame_clips, highlight, hover, is_clear, draw_toggle, paint_frame, redraw_row, row_pad, row_state, scrolled, target, toggle_room};
 
 /// A node of a [`Tree`]. The `id` is chosen by the app and must be unique in
 /// the tree.
@@ -225,22 +225,11 @@ impl Tree {
         Rows::with_gap(env, &self.bar, view, height, count, row_pad(env, self.framed), gap)
     }
 
-    /// The room of the expand mark in a row: a column as wide as an icon, or as
-    /// a level when that is more, so that the marks of a level are under the
-    /// labels of the level above. The mark itself is about half an icon wide:
-    /// at the first level it starts where the text of other rows does.
-    fn mark(env: &Env, row: Rect, depth: i32) -> Rect {
-        let (level, icon, q) = (env.size(Size::SideIndent), env.size(Size::Icon), highlight(env, row));
-        let column = level.max(icon);
-        let x = q[0] + (env.size(Size::RowPad) - (column - icon / 2) / 2).max(0) + depth * level;
-        [x, q[1], x + column, q[3]]
-    }
-
     /// No row that is or was in view is so deep that it paints below the bar.
     fn is_clear(&self, env: &Env, before: &Rows, now: &Rows) -> bool {
         let (lines, row) = (self.lines(), now.area());
         let deep = before.shown().chain(now.shown()).filter_map(|i| lines.all.get(i)).map(|l| l.depth).max().unwrap_or(0);
-        self.fold.is_none_or(|f| !f.moves(env)) && is_clear(env, row, Tree::mark(env, row, deep)[2] - row[0])
+        self.fold.is_none_or(|f| !f.moves(env)) && is_clear(env, row, toggle_room(env, row, deep)[2] - row[0])
     }
 
     /// Scrolls to a line, without choosing it.
@@ -402,17 +391,9 @@ impl Tree {
             let fill = highlight(cx.env, q);
             cx.common(Common::ListRow, fill, st);
             let color = cx.label(Common::ListRow, st);
-            let room = Tree::mark(cx.env, q, lines.all[i].depth);
+            let room = toggle_room(cx.env, q, lines.all[i].depth);
             if !node.children.is_empty() {
-                // near a square, with the parity of its room: the theme's glyph
-                // is then in the exact middle
-                let (w, h) = (room[2] - room[0], room[3] - room[1]);
-                let side = w.min(h) * 16;
-                let mark = centred(room, fit(w, side), fit(h, side));
-                let open = st.without(State::FOCUSED).when(node.expanded, State::OPEN);
-                if !cx.try_part(Part::Common(Common::TreeToggle), mark, open) {
-                    draw_turning(cx.target, Icon::Right, Icon::Chevron, turn, mark, icon_side.min(mark[3] - mark[1]), color);
-                }
+                draw_toggle(cx, room, st, node.expanded, turn);
             }
             let mut left = room[2] + gap / 2;
             if let Some(icon) = node.icon {
@@ -469,7 +450,7 @@ impl Widget for Tree {
                     && let Some(node) = self.node(i)
                 {
                     let (id, open, has) = (node.id, node.expanded, !node.children.is_empty());
-                    let mark = Tree::mark(cx.env, rows.rect(i), self.lines().all[i].depth);
+                    let mark = toggle_room(cx.env, rows.rect(i), self.lines().all[i].depth);
                     if has && contains(mark, x, y) {
                         self.expand(cx, id, !open);
                     } else {

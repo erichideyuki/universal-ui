@@ -56,6 +56,34 @@ pub struct Words {
     pub loading: String,
     /// Name of a field that filters a column; the title of the column is told after it.
     pub filter: String,
+    /// Name of the strip of a grid with the columns that group its rows.
+    pub grouping: String,
+    /// What it says while there is none.
+    pub drag_to_group: String,
+    /// The group of the rows without a value.
+    pub blank: String,
+    /// What a total is of the values of a column.
+    pub sum: String,
+    /// The same.
+    pub average: String,
+    /// The smallest value.
+    pub least: String,
+    /// The largest value.
+    pub most: String,
+    /// How many rows.
+    pub count: String,
+    /// Name of a list of the values of a column, and of what opens it; the title of the column is told after it.
+    pub values_of: String,
+    /// The first line of a list of values with boxes.
+    pub select_all: String,
+    /// Name of a field that looks for something in a list.
+    pub search: String,
+    /// Button that takes what was chosen.
+    pub accept: String,
+    /// Button that leaves all as it was.
+    pub cancel: String,
+    /// What the header of a column with a filter says.
+    pub filtered: String,
 }
 
 impl Default for Words {
@@ -84,6 +112,20 @@ impl Default for Words {
             date_out_of_range: "Date out of range".into(),
             loading: "Loading".into(),
             filter: "Filter".into(),
+            grouping: "Grouping".into(),
+            drag_to_group: "Drag a column header here to group by it".into(),
+            blank: "(Blank)".into(),
+            sum: "Sum".into(),
+            average: "Average".into(),
+            least: "Min".into(),
+            most: "Max".into(),
+            count: "Count".into(),
+            values_of: "Values of".into(),
+            select_all: "(Select all)".into(),
+            search: "Search".into(),
+            accept: "OK".into(),
+            cancel: "Cancel".into(),
+            filtered: "Filtered".into(),
         }
     }
 }

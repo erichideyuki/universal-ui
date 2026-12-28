@@ -124,6 +124,12 @@ pub trait Widget: Any {
         false
     }
 
+    /// The order its children are read and Tab goes through them, by the places they have among them, when that is not the one they were added in. Each
+    /// is told once.
+    fn children_order(&self) -> Option<Vec<usize>> {
+        None
+    }
+
     /// It asks for the paint of every change by itself, with
     /// [`EventCx::redraw_in`]: also of the item that is pressed, activated or
     /// chosen. Otherwise the whole widget is painted again when the pointer
@@ -576,7 +582,7 @@ struct OpenLayer {
 
 enum Request {
     /// The root of the layer, and what is inside it.
-    Open(Box<dyn Widget>, Option<Box<dyn Widget>>, Layer),
+    Open(Box<dyn Widget>, Vec<Box<dyn Widget>>, Layer),
     CloseLayer,
     CloseOwned,
     TellOwned(Event),
@@ -2974,8 +2980,10 @@ impl Ui {
             match request {
                 Request::Open(widget, inside, how) => {
                     let root = self.open(widget, how, Some(id));
-                    if let Some(inside) = inside {
-                        self.insert(Some(root), inside);
+                    if !inside.is_empty() {
+                        for widget in inside {
+                            self.insert(Some(root), widget);
+                        }
                         self.layout();
                     }
                 }
@@ -3426,6 +3434,13 @@ impl Ui {
         true
     }
 
+    /// The children as they are read.
+    fn in_order(&self, id: NodeId) -> Vec<NodeId> {
+        let all = self.children(id);
+        let order = self.node(id).and_then(|n| n.widget.as_ref()).and_then(|w| w.children_order());
+        order.map_or_else(|| all.to_vec(), |order| order.iter().filter_map(|i| all.get(*i).copied()).collect())
+    }
+
     /// Visits the visible and enabled nodes in order.
     fn collect(&self, id: NodeId, f: &mut dyn FnMut(&Ui, NodeId)) {
         let Some(n) = self.node(id) else { return };
@@ -3433,8 +3448,8 @@ impl Ui {
             return;
         }
         f(self, id);
-        for child in &n.children {
-            self.collect(*child, f);
+        for child in self.in_order(id) {
+            self.collect(child, f);
         }
     }
 
@@ -3532,7 +3547,7 @@ impl Ui {
             next -= usize::from(single);
         }
         n.motion.set(self.env.motion.get_mut().take());
-        for c in self.children(id).to_vec() {
+        for c in self.in_order(id) {
             self.access_node(c, next, disabled, out);
         }
         if from_content {
@@ -3971,6 +3986,11 @@ impl Paint<'_> {
         self.env.part(self.target, part, r, state);
     }
 
+    /// A part with the look of its state at once, whatever the theme animates: one of which there are many alike, or that is there only for a moment.
+    pub fn part_at_rest(&mut self, part: Part, r: Rect, state: State) {
+        self.env.part_at_rest(self.target, part, r, state);
+    }
+
     /// A part that changes its place or its width inside a cell: [`Env::part_in`].
     pub fn part_in(&mut self, part: Part, cell: Rect, r: Rect, state: State) {
         self.env.part_in(self.target, part, cell, r, state);
@@ -4273,12 +4293,17 @@ impl EventCx<'_> {
 
     /// Opens a layer owned by this widget.
     pub fn open(&mut self, widget: impl Widget, how: Layer) {
-        self.requests.push(Request::Open(Box::new(widget), None, how));
+        self.requests.push(Request::Open(Box::new(widget), Vec::new(), how));
     }
 
     /// The same, with a component inside the one of the layer.
     pub fn open_with(&mut self, widget: impl Widget, inside: impl Widget, how: Layer) {
-        self.requests.push(Request::Open(Box::new(widget), Some(Box::new(inside)), how));
+        self.open_all(widget, alloc::vec![Box::new(inside)], how);
+    }
+
+    /// The same, with several.
+    pub fn open_all(&mut self, widget: impl Widget, inside: Vec<Box<dyn Widget>>, how: Layer) {
+        self.requests.push(Request::Open(Box::new(widget), inside, how));
     }
 
     /// Closes the layer this widget lives in. Actions emitted in the same event

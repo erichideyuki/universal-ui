@@ -55,7 +55,7 @@ pub use pace::{Ask, Micros, Pacer};
 pub use ui::{Anchor, Arrange, EventCx, Inherited, Layer, Measure, NodeId, Paint, PopupLayer, Slide, Ui, Widget};
 pub use words::Words;
 pub use uui_bidi::Direction;
-pub use uui_scene::{Mirror, Offset, Rect, Rgb, Scale, Scaled, Target, fit, mid, shape, upright};
+pub use uui_scene::{Mirror, Offset, Rect, Rgb, Scale, Scaled, Target, checker, fit, mid, shape, upright};
 pub use uui_theme::*;
 
 /// What an arrow crosses and what a word is, the same for the caret and for who

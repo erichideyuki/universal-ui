@@ -56,6 +56,10 @@ pub struct GridColumn {
     pub sortable: bool,
     /// It is in the row of filters and in what is searched.
     pub filterable: bool,
+    /// The user can put it in another place, where the grid allows it.
+    pub movable: bool,
+    /// The user can group by it, where the grid allows it.
+    pub groupable: bool,
     /// Places after the point of its numbers; `None` writes those each one has.
     pub decimals: Option<u8>,
     /// Its numbers have a mark between each three digits.
@@ -83,6 +87,8 @@ impl GridColumn {
             resizable: true,
             sortable: true,
             filterable: true,
+            movable: true,
+            groupable: true,
             decimals: None,
             grouped: false,
             limits: (NARROWEST, i32::MAX),
@@ -151,6 +157,18 @@ impl GridColumn {
     /// Whether it is in the row of filters and in what is searched.
     pub fn filterable(mut self, on: bool) -> GridColumn {
         self.filterable = on;
+        self
+    }
+
+    /// Whether the user can put it in another place. Others can still go to one side of it or the other.
+    pub fn movable(mut self, on: bool) -> GridColumn {
+        self.movable = on;
+        self
+    }
+
+    /// Whether the user can group by it.
+    pub fn groupable(mut self, on: bool) -> GridColumn {
+        self.groupable = on;
         self
     }
 

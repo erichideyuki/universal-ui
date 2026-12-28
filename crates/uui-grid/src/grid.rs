@@ -11,14 +11,29 @@ use uui_controls::items::Rows;
 use uui_controls::{Icon, draw_icon};
 use uui_core::shape::{Brush, Corners, Smoothing, contains, fill_round, inset, intersect, is_empty};
 use uui_core::*;
-use uui_lists::rows::{border, frame_clips, highlight, hover, paint_frame, redraw_row, row_pad, row_state, scrolled};
+use uui_lists::rows::{border, dim, draw_toggle, frame_clips, highlight, hover, paint_frame, redraw_row, row_pad, row_state, scrolled, toggle_room};
 
-use crate::arrange::{Arranger, MOST, ROW, Sort};
+use crate::arrange::{Arranger, Done, MOST, ROW, Sort, in_column};
+use crate::chosen::Chosen;
 use crate::column::{Fixed, GridColumn};
 use crate::filter::{Data, Filter, Ready};
 use crate::fold::Needle;
+use crate::groups::{Groups, Line};
 use crate::peek::{Look, Page};
+use crate::summary::Summary;
 use crate::value::{CellValue, Formats, GridSource};
+
+mod choosing;
+mod groups;
+mod listing;
+mod moving;
+mod panel;
+mod totals;
+
+pub use choosing::Selecting;
+use choosing::{Area, Copying};
+use listing::{Listing, Pace};
+use panel::Grip;
 
 /// So many rows are put in order at once; more, a piece at a time.
 const AT_ONCE: usize = 10_000;
@@ -79,18 +94,26 @@ type Zones = [(Rect, Vec<Span>); 3];
 
 /// Where the parts are, in display pixels.
 struct Places {
+    /// Where the columns that group are, above the headers.
+    panel: Rect,
     /// Header row, clear of the vertical bar.
     head: Rect,
     /// The fields that filter, under it.
     filters: Rect,
     /// Rows, vertical bar included.
     body: Rect,
+    /// The totals, under the rows.
+    foot: Rect,
     /// Area of the horizontal bar.
     across: Rect,
     /// Each with its columns; the height is that of the header and the rows.
     zones: Zones,
     /// Width of all the columns.
     total: i32,
+    /// The columns that start where the words of a group are: what is told of them goes with the words.
+    early: Vec<usize>,
+    /// What the first column has before its text, for the rows to be inside of their groups.
+    lead: i32,
 }
 
 impl Places {
@@ -109,7 +132,7 @@ impl Places {
     }
 
     fn sideways(&self) -> bool {
-        self.across[3] > self.body[3]
+        self.across[3] > self.foot[3]
     }
 
     /// Whether columns stay at the start and at the end.
@@ -129,9 +152,12 @@ impl Places {
 
 /// The data grid.
 ///
+/// The rows can be in groups by one or more columns, which are not shown as columns then: [`Grid::set_groups`], or, with
+/// [`Grid::group_panel`], the user drags a header to a strip above the headers. Each group has a line of its own that opens and closes it.
+///
 /// Emits `Select(row)` when another row becomes the current one, `Click` when a cell is activated (Enter or a double
-/// click; see [`Grid::current`]) and `Edit` when the user changed the width of a column. `Value(rows)` tells that the rows are in
-/// place after a sort or a filter, and how many are shown; with [`Grid::arranged_by_app`], that the user asked for another sort.
+/// click; see [`Grid::current`]) and `Edit` when the user changed the width of a column or put it in another place. `Value(rows)` tells that the rows are in
+/// place after a sort or a filter, and how many are shown; with [`Grid::arranged_by_app`], that the user asked for another sort or other groups. `Open(on)` when the user opened or closed a group.
 ///
 /// Rows are told and asked by their number in the source, wherever they are shown. Many rows are put in order a piece at a time, and
 /// the ones that were there stay until all is done. It takes 4 bytes for each row that is sorted, as many for each one that passes a filter, and 8 to 18 more while it sorts.
@@ -144,6 +170,18 @@ pub struct Grid {
     active: Option<Cell>,
     /// The row shown as chosen.
     current: Option<usize>,
+    current_key: Option<u64>,
+    selecting: Selecting,
+    boxes: bool,
+    chosen: Chosen,
+    all_chosen: Checked,
+    /// The row where a choice of several began.
+    anchor: Option<usize>,
+    areas: Vec<Area>,
+    /// What is being copied, a piece at a time.
+    copies: Option<(Copying, Pace)>,
+    /// Where the pointer is while it is dragged over cells.
+    sweep: Option<(i32, i32)>,
     hot: Option<usize>,
     /// Column, pointer position and width when a drag started.
     drag: Option<(usize, i32, i32)>,
@@ -153,6 +191,9 @@ pub struct Grid {
     down: ScrollBar,
     across: ScrollBar,
     resizable: bool,
+    movable: bool,
+    /// The columns in their places; empty while nobody has moved one.
+    order_of_columns: Vec<usize>,
     lines: bool,
     framed: bool,
     visible: usize,
@@ -163,6 +204,12 @@ pub struct Grid {
     /// What the app asks of the rows, the user of each column, and both of all the columns.
     filter: Option<Filter>,
     by_column: Vec<(usize, Filter)>,
+    /// What was chosen among the values of each column, whether they can be, and the list of them that is open.
+    by_list: Vec<(usize, Filter)>,
+    lists: bool,
+    listing: Option<Listing>,
+    /// How nothing is written.
+    blank: String,
     search: String,
     needle: Needle,
     /// The rows of the source in the order of `sorts`.
@@ -174,8 +221,27 @@ pub struct Grid {
     /// Those that pass, in that order.
     shown: Option<Vec<u32>>,
     work: Option<Arranger>,
-    /// Rows of the next piece of work, and when the last one began.
-    piece: (usize, Option<u32>),
+    /// The columns that are asked to group, the outermost first, and the groups that were made of the rows.
+    groups: Vec<Sort>,
+    tree: Option<Groups>,
+    /// So many levels are open, but for the groups with these values, which are the other way.
+    open: usize,
+    turned: Vec<Vec<CellValue<'static>>>,
+    /// What the rows on screen were made by: groups and sorts. The source has changed since, when `stale`.
+    made: (Vec<Sort>, Vec<Sort>),
+    stale: bool,
+    panel: bool,
+    /// What is told of all the rows and of each group; the values of the first ones, which hold while the same rows are shown.
+    totals: Vec<Summary>,
+    by_group: Vec<Summary>,
+    sums: Vec<CellValue<'static>>,
+    summed: bool,
+    /// The column that the keyboard is on in the panel, by its level, and the one under the pointer.
+    chip: Option<usize>,
+    hot_chip: Option<usize>,
+    /// A header or a column of the panel that is held, and may be dragged.
+    grip: Option<Grip>,
+    piece: Pace,
     by_app: bool,
     short: bool,
     after: AfterSort,
@@ -210,6 +276,15 @@ impl Grid {
             formats: Formats::default(),
             active: None,
             current: None,
+            current_key: None,
+            selecting: Selecting::default(),
+            boxes: false,
+            chosen: Chosen::default(),
+            all_chosen: Checked::Off,
+            anchor: None,
+            areas: Vec::new(),
+            copies: None,
+            sweep: None,
             hot: None,
             drag: None,
             dragged: false,
@@ -217,6 +292,8 @@ impl Grid {
             down: ScrollBar::default(),
             across,
             resizable: true,
+            movable: true,
+            order_of_columns: Vec::new(),
             lines: true,
             framed: true,
             visible: 10,
@@ -225,6 +302,10 @@ impl Grid {
             sorts: Vec::new(),
             filter: None,
             by_column: Vec::new(),
+            by_list: Vec::new(),
+            lists: false,
+            listing: None,
+            blank: String::new(),
             search: String::new(),
             needle: Needle::new(""),
             order: None,
@@ -232,7 +313,21 @@ impl Grid {
             alike: false,
             shown: None,
             work: None,
-            piece: (PIECE, None),
+            groups: Vec::new(),
+            tree: None,
+            open: 0,
+            turned: Vec::new(),
+            made: (Vec::new(), Vec::new()),
+            stale: false,
+            panel: false,
+            totals: Vec::new(),
+            by_group: Vec::new(),
+            sums: Vec::new(),
+            summed: false,
+            chip: None,
+            hot_chip: None,
+            grip: None,
+            piece: Pace::default(),
             by_app: false,
             short: false,
             after: AfterSort::default(),
@@ -308,21 +403,27 @@ impl Grid {
     /// Other data: from the first row again, with no current one.
     pub fn set_source(&mut self, source: impl GridSource + 'static) {
         self.source = Box::new(source);
-        (self.active, self.current, self.hot) = (None, None, None);
+        (self.active, self.current, self.hot, self.held) = (None, None, None, (None, None));
         self.down.scroll_to(0);
+        self.find_chosen(false);
         self.arrange_rows(false);
     }
 
     /// The source has other values, or more or fewer rows. To be called through [`Ui::get_mut`], which paints it again.
     pub fn refresh(&mut self) {
         self.hot = None;
+        let together = self.current.is_some() && self.active.and_then(|a| a.row) == self.current;
+        self.find_chosen(true);
         self.arrange_rows(false);
         self.stay_inside();
+        if let (true, Some(line), Some(cell)) = (together, self.current, &mut self.active) {
+            cell.row = Some(line);
+        }
     }
 
     /// What was in a row that is not there any more.
     fn stay_inside(&mut self) {
-        let rows = self.rows();
+        let rows = self.lines_count();
         self.current = self.current.filter(|r| *r < rows);
         if let Some(cell) = &mut self.active {
             cell.row = cell.row.filter(|_| rows > 0).map(|r| r.min(rows - 1));
@@ -353,9 +454,18 @@ impl Grid {
 
     /// Sorted from the start.
     pub fn sorted(mut self, column: usize, ascending: bool) -> Grid {
-        self.sorts.push(Sort { column, ascending });
+        self.add_sort(Sort { column, ascending });
         self.arrange_rows(false);
         self
+    }
+
+    /// One more; that of a column that groups is the order of its groups.
+    fn add_sort(&mut self, sort: Sort) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.column == sort.column) {
+            *group = sort;
+        } else if sort.column < self.columns.len() && self.sorts.iter().all(|o| o.column != sort.column) {
+            self.sorts.push(sort);
+        }
     }
 
     /// The app, or the server behind it, sorts and filters: the grid only shows how, tells when the user wants another sort, and
@@ -366,19 +476,15 @@ impl Grid {
         self
     }
 
-    /// The columns it is sorted by; the first one counts most.
+    /// The columns it is sorted by, inside of the groups; the first one counts most.
     pub fn sorts(&self) -> &[Sort] {
         &self.sorts
     }
 
-    /// Sorts by these columns, whatever the user may; none leaves the rows as the source has them.
+    /// Sorts by these columns, whatever the user may; none leaves the rows as the source has them. One that groups gives its order to the groups.
     pub fn set_sorts(&mut self, sorts: &[Sort]) {
         self.sorts.clear();
-        for s in sorts {
-            if s.column < self.columns.len() && self.sorts.iter().all(|o| o.column != s.column) {
-                self.sorts.push(*s);
-            }
-        }
+        sorts.iter().for_each(|s| self.add_sort(*s));
         self.arrange_rows(true);
     }
 
@@ -391,6 +497,7 @@ impl Grid {
     pub fn set_filter(&mut self, filter: Option<Filter>) {
         if self.filter != filter {
             self.filter = filter;
+            self.summed = false;
             self.arrange_rows(true);
         }
     }
@@ -405,6 +512,7 @@ impl Grid {
         if self.column_filter(column) != filter.as_ref() {
             self.by_column.retain(|f| f.0 != column);
             self.by_column.extend(filter.map(|f| (column, f)));
+            self.summed = false;
             self.arrange_rows(true);
         }
     }
@@ -420,13 +528,19 @@ impl Grid {
         self.search = text.into();
         if self.needle != needle {
             self.needle = needle;
+            self.summed = false;
             self.arrange_rows(true);
         }
     }
 
-    /// How many rows are shown.
+    /// How many rows are shown, those in closed groups too.
     pub fn rows(&self) -> usize {
         self.shown.as_ref().map(Vec::len).or(self.order.as_ref().map(|o| o.len())).unwrap_or_else(|| self.source.rows())
+    }
+
+    /// It is still copying what the user asked for, of many rows.
+    pub fn is_copying(&self) -> bool {
+        self.copies.is_some()
     }
 
     /// It is still sorting or filtering; it tells with `Value` when it ends.
@@ -445,19 +559,32 @@ impl Grid {
         self.loading
     }
 
-    /// The number in the source of the row that is shown in a place, from 0; `None` also while a sort has not told it yet.
+    /// The number in the source of the row that is shown in a place, from 0; `None` for the line of a group, and while a sort has not told it yet.
+    /// With groups their lines count too: see [`Grid::lines_count`].
     pub fn row_at(&self, place: usize) -> Option<usize> {
         if let Some(page) = &self.page {
             return page.row(place);
         }
-        (place < self.rows()).then(|| self.data(place))
+        match &self.tree {
+            Some(tree) => match tree.line(place)? {
+                Line::Row(at) => Some(self.data(at)),
+                Line::Group(..) => None,
+            },
+            None => (place < self.rows()).then(|| self.data(place)),
+        }
     }
 
-    /// The place where a row of the source is shown.
+    /// The place where a row of the source is shown; `None` also when it is in a group that is closed.
     pub fn place_of(&self, row: usize) -> Option<usize> {
         if let Some(page) = &self.page {
             return page.place(row);
         }
+        let at = self.position_of(row)?;
+        self.tree.as_ref().map_or(Some(at), |tree| tree.place(Line::Row(at)))
+    }
+
+    /// The same without the groups.
+    fn position_of(&self, row: usize) -> Option<usize> {
         match (&self.shown, &self.order) {
             (None, None) => (row < self.source.rows()).then_some(row),
             (Some(all), _) => all.iter().position(|r| *r as usize == row),
@@ -465,6 +592,7 @@ impl Grid {
         }
     }
 
+    /// The row of the source at a place, without the groups.
     fn data(&self, place: usize) -> usize {
         match (&self.shown, &self.order) {
             (None, None) => place,
@@ -474,19 +602,26 @@ impl Grid {
     }
 
     fn value(&self, place: usize, column: usize) -> CellValue<'_> {
-        self.row_at(place).map_or(CellValue::Pending, |row| self.source.value(row, column))
+        self.row_at(place).map_or(CellValue::Pending, |row| self.ask(row, column))
+    }
+
+    /// The source may have fewer rows than when they were put in place, and be the only one that knows.
+    fn ask(&self, row: usize, column: usize) -> CellValue<'_> {
+        if row < self.source.rows() && column < self.columns.len() { self.source.value(row, column) } else { CellValue::Pending }
     }
 
     /// Starts to put the rows in place; `same_rows` when the source has not changed.
     fn arrange_rows(&mut self, same_rows: bool) {
         if !same_rows {
             self.order_of.clear();
+            self.stale = true;
+            self.summed = false;
+            // an open list of values is of the old ones
+            self.gather();
         }
         self.sorts.retain(|s| s.column < self.columns.len());
-        let all = self.filter.iter().chain(self.by_column.iter().map(|f| &f.1)).map(Ready::new);
-        let filter = all.fold(Ready::search(&self.columns, &self.search), Ready::and);
-        // with only another filter, as at each letter that is typed, the order is there already
-        let kept = self.order.clone().filter(|_| !self.sorts.is_empty() && self.order_of == self.sorts);
+        self.groups.retain(|s| s.column < self.columns.len());
+        let filter = self.ready(None);
         self.work = None;
         self.short = false;
         (self.since, self.loading) = (None, None);
@@ -495,24 +630,45 @@ impl Grid {
             self.keep_rows(|g| g.page = None);
         }
         let look = self.look.take();
-        if self.by_app || self.sorts.is_empty() && filter.always() {
+        // the rows of an app are in order already, and those of a group together
+        let sorts = if self.by_app { Vec::new() } else { self.sorts_wanted() };
+        let summed = self.summed || self.totals.is_empty();
+        if self.groups.is_empty() && summed && (self.by_app || sorts.is_empty() && filter.always()) {
             self.order_of.clear();
             self.alike = false;
-            return self.place_rows(None, None);
+            return self.place_rows(Done::default());
         }
         let rows = self.source.rows().min(MOST);
-        let turned = match (&*self.sorts, &*self.order_of) {
+        let turned = match (&*sorts, &*self.order_of) {
             ([now], [old]) if now.column == old.column && now.ascending != old.ascending && self.alike => self.order.clone(),
             _ => None,
         };
-        self.work = Some(match turned {
+        let new = match turned {
             Some(order) => Arranger::turned(rows, order, filter),
-            None => Arranger::new(rows, &self.sorts, kept, filter).looking(look.filter(|_| rows > AT_ONCE)),
-        });
-        self.piece = (PIECE, None);
+            None => {
+                // with only another filter, as at each letter that is typed, the order is there already; with one more group outside of the
+                // others, that of the rows inside of it is
+                let kept = self.order.clone().filter(|_| !self.order_of.is_empty() && sorts.ends_with(&self.order_of));
+                let left = sorts.len() - if kept.is_some() { self.order_of.len() } else { 0 };
+                let filter = if self.by_app { Ready::Pass } else { filter };
+                // the places of the rows are not known before the groups are
+                let look = look.filter(|_| rows > AT_ONCE && self.groups.is_empty() && self.tree.is_none());
+                Arranger::new(rows, &sorts[..left], kept.map(|o| (o, self.alike)), filter).looking(look)
+            }
+        };
+        let new = if self.groups.is_empty() { new } else { new.grouping(&self.groups) };
+        // another order leaves the totals as they are
+        let (each, all) = (if self.groups.is_empty() { &[][..] } else { &self.by_group }, if summed { &[][..] } else { &self.totals });
+        self.work = Some(new.summing(each, all, self.columns.len()));
+        self.piece = Pace::default();
         if rows <= AT_ONCE {
             self.go_on(usize::MAX);
         }
+    }
+
+    /// By what the rows are put in order: a group is of rows that are together.
+    fn sorts_wanted(&self) -> Vec<Sort> {
+        self.groups.iter().chain(&self.sorts).copied().collect()
     }
 
     /// Some of the work; true when that was the end of it.
@@ -522,40 +678,67 @@ impl Grid {
         if done && work.failed {
             self.short = true;
             // the headers tell the order that is seen
-            self.sorts.clone_from(&self.order_of);
-        } else if done {
-            // with only another filter the order is still the same
-            if self.order_of != self.sorts {
-                self.alike = work.alike();
+            (self.groups, self.sorts) = self.made.clone();
+            if self.stale {
+                // what was seen was of other rows
+                (self.groups, self.sorts) = (Vec::new(), Vec::new());
+                self.sums.clear();
+                self.place_rows(Done::default());
             }
-            let (order, shown) = work.done();
-            self.order_of.clone_from(&self.sorts);
-            self.place_rows(order, shown);
+        } else if done {
+            self.alike = work.alike();
+            let done = work.done();
+            self.order_of = if self.by_app { Vec::new() } else { self.sorts_wanted() };
+            if !self.summed {
+                self.keep_sums(done.totals.clone());
+            }
+            self.place_rows(done);
         } else {
             self.work = Some(work);
         }
         done
     }
 
-    fn place_rows(&mut self, order: Option<Rc<Vec<u32>>>, shown: Option<Vec<u32>>) {
-        self.keep_rows(|g| (g.order, g.shown, g.page) = (order, shown, None));
+    fn place_rows(&mut self, done: Done) {
+        self.made = (self.groups.clone(), self.sorts.clone());
+        self.stale = false;
+        self.keep_rows(|g| {
+            (g.order, g.shown, g.page, g.tree) = (done.order, done.shown, None, None);
+            g.tree = done.groups.map(|tree| g.unfolded(tree));
+        });
     }
 
     /// The rows are in other places: the current one is still the same.
     fn keep_rows(&mut self, change: impl FnOnce(&mut Grid)) {
         let held = core::mem::take(&mut self.held);
         let current = self.current.and_then(|p| self.row_at(p)).or(held.0);
-        let active = self.active.and_then(|a| a.row).and_then(|p| self.row_at(p)).or(held.1);
+        let line = self.active.and_then(|a| a.row);
+        // the line of a group is known by the values of the group
+        let group = line.and_then(|p| self.path_at(p));
+        let active = line.filter(|_| group.is_none()).and_then(|p| self.row_at(p).or(held.1));
         change(self);
         self.hot = None;
+        self.areas.clear();
+        // its places are of the rows as they were
+        self.copies = None;
+        self.count_chosen();
         self.current = current.and_then(|r| self.place_of(r));
-        if let (Some(row), Some(cell)) = (active, self.active) {
-            // a row that is not shown leaves the keyboard where it was
-            let place = if current == active { self.current } else { self.place_of(row) };
-            self.active = Some(Cell { row: place.or(cell.row), ..cell });
+        if let Some(cell) = self.active {
+            // a row that is not shown leaves the keyboard where it was, or on the group that hides it
+            let place = match (&group, active) {
+                (Some(path), _) => self.place_of_group(path),
+                (None, Some(_)) if current == active && self.current.is_some() => self.current,
+                (None, Some(row)) => self.nearest_to(row),
+                _ => None,
+            };
+            let column = if self.is_hidden(cell.column) { self.first_column().unwrap_or(0) } else { cell.column };
+            self.active = Some(Cell { row: place.or(cell.row), column });
         }
         if self.page.is_some() {
             self.held = (current, active);
+        } else if self.tree.is_some() && self.current.is_none() {
+            // it is the current one again when its group opens
+            self.held.0 = current.filter(|r| self.position_of(*r).is_some());
         }
         self.stay_inside();
     }
@@ -569,7 +752,7 @@ impl Grid {
         let around = match self.after {
             AfterSort::Place => None,
             // the first one that is whole
-            AfterSort::Row => self.current.filter(|c| shown.contains(c)).or_else(|| shown.clone().find(|i| rows.at_rest().rect(*i)[1] >= view[1])),
+            AfterSort::Row => self.current.filter(|c| shown.contains(c)).or_else(|| shown.clone().find(|i| rows.at_rest().rect(*i)[1] >= view[1] && (self.tree.is_none() || self.row_at(*i).is_some()))),
         };
         let row = around.and_then(|place| self.row_at(place));
         self.follow = around.zip(row).map(|(place, row)| (row, place, offset));
@@ -619,6 +802,15 @@ impl Grid {
         self.arranged(cx);
     }
 
+    /// With fewer lines the bar is at their end, and does not go back to where it was when there are more again.
+    fn rest_inside(&mut self, env: &Env, r: Rect) {
+        if self.tree.is_some() {
+            let p = self.places(env, r);
+            let content = self.rows_in(env, p.body).content();
+            self.down.scroll_to(self.down.offset(p.body, content));
+        }
+    }
+
     /// Tells that the rows are in place, or goes on with the work.
     fn arranged(&mut self, cx: &mut EventCx<'_>) {
         if self.work.is_some() {
@@ -627,6 +819,7 @@ impl Grid {
             cx.redraw_in(self.places(cx.env, cx.rect).head);
         } else {
             self.follow(cx.env, cx.rect);
+            self.rest_inside(cx.env, cx.rect);
             (self.follow, self.since, self.loading) = (None, None, None);
             cx.emit(Action::Value(self.rows().min(i32::MAX as usize) as i32));
             cx.relayout();
@@ -638,17 +831,12 @@ impl Grid {
             return;
         }
         let now = cx.env.clock;
-        // a piece should take one or two pictures of the display: the rest of the window has to answer
-        self.piece = match self.piece {
-            (rows, Some(last)) if now.wrapping_sub(last) <= 20 => (rows.saturating_mul(2).min(1 << 22), Some(now)),
-            (rows, Some(last)) if now.wrapping_sub(last) > 50 => ((rows / 2).max(PIECE / 4), Some(now)),
-            (rows, _) => (rows, Some(now)),
-        };
-        if self.go_on(self.piece.0) {
+        let rows = self.piece.next(now);
+        if self.go_on(rows) {
             return self.arranged(cx);
         }
         cx.wake_at(now);
-        let since = *self.since.get_or_insert(now);
+        self.since.get_or_insert(now);
         let Some(work) = &mut self.work else { return };
         let done = work.progress();
         if let Some(page) = work.page.take() {
@@ -658,7 +846,13 @@ impl Grid {
             self.loading = None;
             return cx.redraw();
         }
-        let took = now.wrapping_sub(since);
+        self.tell_progress(cx, done);
+    }
+
+    /// Tells how much of a long work is done, once it takes long.
+    fn tell_progress(&mut self, cx: &mut EventCx<'_>, done: u32) {
+        let now = cx.env.clock;
+        let took = now.wrapping_sub(*self.since.get_or_insert(now));
         let left = u64::from(took) * u64::from(1000 - done.min(1000)) / u64::from(done.max(1));
         let told = self.loading.is_some() || self.page.is_none() && took >= PATIENCE && left >= LEFT.into();
         // not at each piece: the panel is painted again when the bar has gone on
@@ -677,12 +871,13 @@ impl Grid {
         Some((self.row_at(cell.row?)?, cell.column))
     }
 
-    /// Makes a cell the current one, where it is; not one of a row that is not shown.
+    /// Makes a cell the current one, where it is; not one of a row that is not shown, or is in a closed group.
     pub fn set_current(&mut self, row: usize, column: usize) {
         if let Some(place) = self.place_of(row)
             && column < self.columns.len()
         {
             (self.active, self.current) = (Some(Cell { row: Some(place), column }), Some(place));
+            self.current_key = self.source.key(row);
         }
     }
 
@@ -693,7 +888,7 @@ impl Grid {
 
     /// The columns or the rows may be fewer since.
     fn active(&self) -> Option<Cell> {
-        self.active.filter(|c| c.column < self.columns.len() && c.row.is_none_or(|r| r < self.rows()))
+        self.active.filter(|c| c.column < self.columns.len() && c.row.is_none_or(|r| r < self.lines_count()))
     }
 
     fn header_height(env: &Env) -> i32 {
@@ -704,20 +899,32 @@ impl Grid {
         let height = env.row(Size::TableRow, TextRole::Body).max(1);
         // the rows are placed with whole numbers of 32 bits
         let most = (i32::MAX / 2 / height) as usize;
-        Rows::new(env, &self.down, body, height, self.rows().min(most), row_pad(env, self.framed))
+        Rows::new(env, &self.down, body, height, self.lines_count().min(most), row_pad(env, self.framed))
+    }
+
+    /// The width of each column without what is left; that of one that groups is nothing.
+    fn least_widths(&self, env: &Env) -> Vec<i32> {
+        let (first, lead) = (self.first_column(), self.lead(env));
+        self.columns.iter().enumerate().map(|(i, c)| if self.is_hidden(i) { 0 } else { env.px(c.wide()) + if first == Some(i) { lead } else { 0 } }).collect()
+    }
+
+    /// What is seen of the width that a column was given.
+    fn seen_width(&self, p: &Places, column: usize) -> i32 {
+        p.spans().find(|(_, s)| s.column == column).map_or(0, |(_, s)| s.to - s.from - if self.first_column() == Some(column) { p.lead } else { 0 })
     }
 
     /// Widths on screen, by column, with the room that is left shared out.
     fn widths(&self, env: &Env, room: i32) -> Vec<i32> {
-        let mut widths: Vec<i32> = self.columns.iter().map(|c| env.px(c.wide())).collect();
+        let mut widths = self.least_widths(env);
         let left = room - widths.iter().sum::<i32>();
         if left <= 0 {
             return widths;
         }
-        let mut shares: Vec<(usize, i64)> = self.columns.iter().enumerate().filter(|(_, c)| c.fill > 0).map(|(i, c)| (i, c.fill.into())).collect();
+        let mut shares: Vec<(usize, i64)> = self.column_order().into_iter().filter(|i| self.columns[*i].fill > 0 && !self.is_hidden(*i)).map(|i| (i, self.columns[i].fill.into())).collect();
         if shares.is_empty() {
             // the last of those that scroll goes on to the end
-            let last = self.columns.iter().rposition(|c| c.fixed.is_none()).or(self.columns.len().checked_sub(1));
+            let order = self.seen_order();
+            let last = order.iter().rev().find(|i| self.columns[**i].fixed.is_none()).or(order.last()).copied();
             shares.extend(last.map(|i| (i, 1)));
         }
         let all: i64 = shares.iter().map(|s| s.1).sum();
@@ -735,13 +942,16 @@ impl Grid {
         let inner = inset(r, border(env, self.framed));
         // squeezed, the rows go first and then the header
         let inner = [inner[0], inner[1], inner[2].max(inner[0]), inner[3].max(inner[1])];
-        let least: i32 = self.columns.iter().map(|c| env.px(c.wide())).sum();
-        let under = (inner[1] + Grid::header_height(env)).min(inner[3]);
+        let least: i32 = self.least_widths(env).iter().sum();
+        let top = (inner[1] + self.panel_height(env)).min(inner[3]);
+        let under = (top + Grid::header_height(env)).min(inner[3]);
         let mut body = [inner[0], (under + self.fields_high.get()).min(inner[3]), inner[2], inner[3]];
+        let high = self.foot_height(env);
+        body[3] = (inner[3] - high).max(body[1]);
         let content = self.rows_in(env, body).content();
         let mut vertical = self.down.thickness(env, body, content);
         if least > inner[2] - inner[0] - vertical {
-            body[3] = (body[3] - env.size(Size::ScrollBar)).max(body[1]);
+            body[3] = (inner[3] - high - env.size(Size::ScrollBar)).max(body[1]);
             vertical = self.down.thickness(env, body, content);
         }
         let end = (inner[2] - vertical).max(inner[0]);
@@ -750,7 +960,8 @@ impl Grid {
         let total: i32 = widths.iter().sum();
         let across = [inner[0], body[1], end, inner[3]];
         let x = if total > room { self.across.now(env).offset(across, total) } else { 0 };
-        let of = |side| -> Vec<usize> { (0..self.columns.len()).filter(|i| self.columns[*i].fixed == side).collect() };
+        let seen = self.seen_order();
+        let of = |side| -> Vec<usize> { seen.iter().copied().filter(|i| self.columns[*i].fixed == side).collect() };
         let mut order = [of(Some(Fixed::Start)), of(None), of(Some(Fixed::End))];
         let wide = |columns: &[usize]| columns.iter().map(|i| widths[*i]).sum::<i32>();
         if total > room && wide(&order[0]) + wide(&order[2]) + env.px(LEAST_MIDDLE) > room {
@@ -759,16 +970,22 @@ impl Grid {
         }
         let (first, last) = (inner[0] + wide(&order[0]), end - wide(&order[2]));
         let edges = [(inner[0], first, inner[0]), (first, last, first - x), (last, end, last)];
+        let foot = [inner[0], body[3], inner[2], (body[3] + high).min(inner[3])];
         let mut order = order.into_iter();
-        let zones = edges.map(|(from, to, mut at)| {
+        // where they are when nothing is scrolled, or a scroll would move the words
+        let line = inner[0] + room * 2 / 5;
+        let zones: Zones = edges.map(|(from, to, mut at)| {
             let spans = order.next().unwrap_or_default().into_iter().map(|column| {
                 let start = at;
                 at += widths[column];
                 Span { column, from: start, to: at }
             });
-            ([from, inner[1], to, body[3]], spans.collect())
+            ([from, top, to, foot[3]], spans.collect())
         });
-        Places { head: [inner[0], inner[1], end, under], filters: [inner[0], under, end, body[1]], body, across, zones, total }
+        let panel = [inner[0], inner[1], inner[2], top];
+        let at_rest = |z: usize, s: &Span| s.from + if z == 1 { x } else { 0 };
+        let early = zones.iter().enumerate().flat_map(|(z, (_, spans))| spans.iter().filter(move |s| at_rest(z, s) < line).map(|s| s.column)).collect();
+        Places { panel, head: [inner[0], top, end, under], filters: [inner[0], under, end, body[1]], body, foot, across, zones, total, early, lead: self.lead(env) }
     }
 
     /// The rows, clear of the vertical bar.
@@ -817,8 +1034,9 @@ impl Grid {
         let p = self.places(cx.env, cx.rect);
         let rows = self.rows_in(cx.env, p.body).shown();
         let role = cx.env.style.header_text();
-        let mark = if self.sorts.iter().any(|s| s.column == column) { cx.env.size(Size::Icon) + cx.px(2) } else { 0 };
+        let mark = if self.sorts.iter().any(|s| s.column == column) { cx.env.size(Size::Icon) + cx.px(2) } else { 0 } + self.mark_width(cx.env, column);
         let mut most = cx.env.width(role, &*self.columns[column].title) + mark;
+        most = most.max(self.widest_told(cx.env, &p, rows.clone(), column));
         for row in rows {
             let value = self.value(row, column);
             let c = &self.columns[column];
@@ -863,8 +1081,8 @@ impl Grid {
             let now = g.rows_in(env, p.body);
             Rows::new(env, &bar, p.body, now.height, now.count, now.pad)
         };
-        if self.loading.is_some() {
-            // the panel stays where it is, over what moves
+        if self.covers() {
+            // what is over the rows stays where it is, and they move
             return self.jump(cx, p);
         }
         let before = rows(self, cx.env, down);
@@ -888,7 +1106,8 @@ impl Grid {
     }
 
     fn went_sideways(&mut self, cx: &mut EventCx<'_>, p: &Places, before: &ScrollBar) {
-        if self.loading.is_some() {
+        if self.covers() || self.tree.is_some() {
+            // the lines of the groups do not go sideways
             return self.jump(cx, p);
         }
         if !self.fields.is_empty() {
@@ -919,11 +1138,18 @@ impl Grid {
         let p = self.places(cx.env, cx.rect);
         let (old, bars) = ([self.active(), self.current.map(|r| Cell { row: Some(r), column: 0 })], (self.down, self.across));
         self.active = Some(cell);
+        if self.chip.take().is_some() {
+            cx.redraw_in(p.panel);
+        }
         // one that is still to come cannot be chosen
         if choose && self.current != cell.row && let Some(row) = cell.row.and_then(|place| self.row_at(place)) {
             self.current = cell.row;
             self.held = (None, None);
-            cx.emit(Action::Select(row));
+            self.current_key = self.source.key(row);
+            // of several rows or of cells it is told when they change
+            if self.selecting == Selecting::Row {
+                cx.emit(Action::Select(row));
+            }
         }
         self.bring(cx.env, cx.rect, cell);
         self.went(cx, &p, bars);
@@ -935,6 +1161,12 @@ impl Grid {
     }
 
     fn key(&mut self, cx: &mut EventCx<'_>, key: Key, mods: Mods) -> bool {
+        if key == Key::Escape && self.grip.as_ref().is_some_and(|g| g.lifted) {
+            // what was dragged stays where it was
+            self.grip = None;
+            cx.redraw();
+            return true;
+        }
         if !self.focused {
             // from a field that filters: down is to the rows, and the rest is not for them
             if key == Key::Down && !self.fields.is_empty() {
@@ -944,19 +1176,38 @@ impl Grid {
             return false;
         }
         let p = self.places(cx.env, cx.rect);
-        let (order, rows) = (p.order(), self.rows());
+        if self.chip.is_some() {
+            return self.chip_key(cx, key, mods);
+        }
+        let (order, rows) = (p.order(), self.lines_count());
         let Some(first) = order.first() else { return false };
         let at = self.active().unwrap_or(Cell { row: (rows > 0).then_some(0), column: *first });
         let place = order.iter().position(|c| *c == at.column).unwrap_or(0);
         let (ctrl, last, page) = (mods.ctrl || mods.meta, rows.saturating_sub(1), self.rows_in(cx.env, p.body).page());
         // down from the header is the first row
         let below = |by: usize| if rows == 0 { None } else { Some(at.row.map_or(0, |r| r.saturating_add(by).min(last))) };
+        if key == Key::Down && mods.alt && at.row.is_none() && self.lists(at.column) {
+            self.go(cx, at, false);
+            self.show_list(cx, at.column);
+            return true;
+        }
+        if let Some(used) = self.choosing_key(cx, at, key, mods) {
+            return used;
+        }
+        if let Some(used) = self.group_key(cx, at, key, mods) {
+            return used;
+        }
         let to = match key {
+            Key::Left | Key::Right if at.row.is_none() && mods.shift && mods.alt => {
+                self.go(cx, at, false);
+                self.step_column(cx, at.column, key == Key::Right);
+                return true;
+            }
             Key::Left | Key::Right if at.row.is_none() && mods.shift => {
                 let c = &self.columns[at.column];
                 if self.resizable && c.resizable {
                     // from the width it is seen with
-                    let seen = p.spans().find(|(_, s)| s.column == at.column).map_or(0, |(_, s)| s.to - s.from);
+                    let seen = self.seen_width(&p, at.column);
                     let step = if key == Key::Right { STEP } else { -STEP };
                     if self.resize(at.column, cx.env.scale().logical(seen) + step) {
                         cx.emit(Action::Edit);
@@ -965,6 +1216,7 @@ impl Grid {
                 }
                 return true;
             }
+            Key::Left | Key::Right | Key::Up | Key::Down if ctrl && self.edge_of(at, key).is_some() => self.edge_of(at, key).unwrap_or(at),
             Key::Left => Cell { column: order[place.saturating_sub(1)], ..at },
             Key::Right => Cell { column: order[(place + 1).min(order.len() - 1)], ..at },
             Key::Home if ctrl => Cell { row: (rows > 0).then_some(0), column: order[0] },
@@ -992,6 +1244,7 @@ impl Grid {
             _ => return false,
         };
         self.go(cx, to, true);
+        self.moved(cx, at, to, mods);
         true
     }
 
@@ -1003,19 +1256,42 @@ impl Grid {
                 self.drag = None;
                 return self.fit(cx, column);
             }
-            let seen = p.spans().find(|(_, s)| s.column == column).map_or(0, |(_, s)| s.to - s.from);
+            let seen = self.seen_width(&p, column);
             (self.drag, self.dragged) = (Some((column, x, seen)), false);
             return;
         }
         let row = self.rows_in(cx.env, p.body).at(x, y);
+        if let Some(line) = row
+            && let Some((level, at)) = self.group_at(line)
+        {
+            let column = p.column_at(x).or(p.order().first().copied()).unwrap_or(0);
+            self.go(cx, Cell { row, column }, true);
+            // the second press of a double click is not one more
+            if count != 2 {
+                self.toggle(cx, level, at);
+            }
+            return;
+        }
         let head = contains(p.head, x, y);
         match p.column_at(x) {
             Some(column) if head || row.is_some() => {
+                if head && self.mark_at(cx.env, &p, x, y).is_some() {
+                    cx.no_ink();
+                    self.go(cx, Cell { row: None, column }, false);
+                    return self.show_list(cx, column);
+                }
+                if head && self.on_box(cx.env, &p, x, y) {
+                    cx.no_ink();
+                    return self.press_all(cx);
+                }
                 if head {
                     cx.no_ink();
                     self.pressed = Some((column, mods));
+                    self.grip = (self.panel && self.columns[column].groupable || self.can_move(column)).then(|| Grip::new(&p, column, None, (x, y)));
                 }
+                let before = self.active();
                 self.go(cx, Cell { row, column }, true);
+                self.press_cell(cx, Cell { row, column }, before, (x, y), mods);
                 if count == 2 && row.is_some() {
                     cx.emit(Action::Click);
                 }
@@ -1048,6 +1324,8 @@ impl Grid {
         cx.in_scroll(|cx| {
             cx.target.set_clip(intersect(old, Grid::view(&p)));
             self.paint_rows(cx, &p);
+            cx.target.set_clip(intersect(old, p.foot));
+            self.paint_foot(cx, &p);
             cx.target.set_clip(intersect(old, p.head));
             self.paint_headers(cx, &p);
             if !is_empty(p.filters) {
@@ -1062,6 +1340,7 @@ impl Grid {
         if let Some(done) = self.loading {
             self.paint_panel(cx, done);
         }
+        self.paint_group_panel(cx, &p);
         // the header goes on above the vertical bar
         if p.head[2] < p.body[2] {
             let base = cx.state.only(State::ACTIVE.with(State::DISABLED).with(State::NESTED));
@@ -1071,6 +1350,9 @@ impl Grid {
         if p.sideways() {
             self.across.paint(cx, p.across, p.total);
         }
+        // under what is dragged, which goes over all the rest
+        self.paint_beside(cx, &p);
+        self.paint_dragged(cx, &p);
         cx.target.set_clip(whole);
     }
 
@@ -1095,6 +1377,9 @@ impl Grid {
         if is_empty(intersect(r, cx.target.clip())) {
             return;
         }
+        // with little room for the rows it is cut, and does not go over what is above them
+        let clip = cx.target.clip();
+        cx.target.set_clip(intersect(clip, r));
         let (line, pad) = (cx.env.stroke(1), cx.px(12));
         let corners = Corners::all(cx.px(cx.env.style.corner(cx.env.style.list_corner())));
         let (edge, face, ink) = (cx.color(ColorRole::TextDim), cx.color(ColorRole::Window), cx.color(ColorRole::Text));
@@ -1105,11 +1390,12 @@ impl Grid {
         cx.text(TextRole::Body, &*words, [bar[0], r[1] + pad, bar[2], bar[1] - pad], Align::Centre, ink);
         let base = cx.state.only(State::ACTIVE.with(State::DISABLED));
         cx.common(Common::Progress { value: done as u16 }, bar, base);
+        cx.target.set_clip(clip);
     }
 
     /// Paints each group of columns in its place; `f` gets those in view, with whether each is the first and the last of
-    /// all. A line parts the ones that stay from the others.
-    fn in_zones(&self, cx: &mut Paint<'_>, p: &Places, bottom: i32, mut f: impl FnMut(&mut Paint<'_>, Span, [bool; 2])) {
+    /// all. A line parts the ones that stay from the others, from top to bottom of each of `parts`.
+    fn in_zones(&self, cx: &mut Paint<'_>, p: &Places, parts: &[(i32, i32)], mut f: impl FnMut(&mut Paint<'_>, Span, [bool; 2])) {
         // what has the focus may be painted a little over its neighbours
         let (clip, reach) = (cx.target.clip(), cx.px(2));
         let (first, last) = (p.spans().next().map(|s| s.1.column), p.spans().last().map(|s| s.1.column));
@@ -1124,11 +1410,13 @@ impl Grid {
             }
         }
         cx.target.set_clip(clip);
-        if p.sideways() && bottom > clip[1] {
+        if p.sideways() {
             let (thick, line, middle) = (cx.env.stroke(1), cx.color(ColorRole::Line), p.zones[1].0);
             let [start, end] = p.sides();
             for (_, x) in [(start, middle[0] - thick), (end, middle[2])].into_iter().filter(|s| s.0) {
-                cx.target.fill([x, clip[1], x + thick, clip[3].min(bottom)], line);
+                for q in parts.iter().map(|(from, to)| intersect(clip, [x, *from, x + thick, *to])).filter(|q| !is_empty(*q)) {
+                    cx.target.fill(q, line);
+                }
             }
         }
     }
@@ -1140,12 +1428,16 @@ impl Grid {
         }
         let (rows, pads, (from, to)) = (self.rows_in(cx.env, p.body), pads(cx.env), p.fill());
         let painted = rows.painted(clip);
-        let states: Vec<State> = painted.clone().map(|row| row_state(cx, self.current == Some(row), self.hot == Some(row), false, true)).collect();
+        let groups: Vec<Option<(usize, usize)>> = painted.clone().map(|line| self.group_at(line)).collect();
+        let states: Vec<State> = painted.clone().zip(&groups).map(|(row, group)| {
+            let ring = group.is_some() && self.chip.is_none() && self.active().is_some_and(|a| a.row == Some(row));
+            row_state(cx, self.is_marked(row), self.hot == Some(row), ring, true)
+        }).collect();
         // that of the columns that stay, for the two to be one drawing
         let (thick, line) = (cx.env.stroke(1), cx.color(ColorRole::Line));
         // over a row whose text has a colour of its own, a ring for the others could not be seen; where it has not, only the
         // ring is wanted, and not the mark of a chosen row again. Asked before any row is painted, while no colour is on its way
-        let ring = self.active().filter(|_| cx.state.has(State::FOCUSED)).and_then(|cell| {
+        let ring = self.active().filter(|_| cx.state.has(State::FOCUSED) && self.chip.is_none()).and_then(|cell| {
             let st = states.get(cell.row?.checked_sub(painted.start)?)?.without(State::HOT);
             let rest = st.without(State::SELECTED.with(State::EMPHASIZED));
             let own = cx.label(Common::ListRow, st) != cx.label(Common::ListRow, rest);
@@ -1153,26 +1445,56 @@ impl Grid {
         });
         // of a row that is changing the colour is known only right after it is painted
         let mut inks = Vec::with_capacity(states.len());
+        // where the words of each group end: what would be under them is not shown
+        let mut words = Vec::with_capacity(states.len());
+        let first = self.first_cell(p);
         for (row, st) in painted.clone().zip(&states) {
             let q = rows.rect(row);
+            // the line of a group goes from side to side whatever is seen of the columns
+            let group = groups[row - painted.start];
+            let (from, to) = if group.is_some() { (p.head[0], p.head[2]) } else { (from, to) };
             cx.common(Common::ListRow, highlight(cx.env, [from, q[1], to, q[3]]), *st);
             inks.push(cx.label(Common::ListRow, *st));
             if self.lines && row + 1 < rows.count {
                 cx.target.fill([from, q[3] - thick, to, q[3]], line);
             }
+            // at least these many parts of the line are theirs
+            let most = first.map(|x| x.max(from + (to - from) * 2 / 5));
+            words.push(group.map_or(0, |group| self.paint_group(cx, p, group, [from, q[1], to, q[3]], most, *st)));
         }
-        // the line goes to the last row, whichever are painted now
-        let bottom = rows.count.checked_sub(1).map_or(clip[1], |last| rows.rect(last)[3]);
-        self.in_zones(cx, p, bottom, |cx, s, ends| {
+        let order = p.order();
+        // from the first to the last of the rows that follow each other
+        let mut parts: Vec<(i32, i32)> = Vec::new();
+        for (row, _) in painted.clone().zip(&groups).filter(|(_, g)| g.is_none()) {
+            let q = rows.rect(row);
+            match parts.last_mut() {
+                Some(last) if last.1 == q[1] => last.1 = q[3],
+                _ => parts.push((q[1], q[3])),
+            }
+        }
+        self.in_zones(cx, p, &parts, |cx, s, ends| {
             for (row, (st, ink)) in painted.clone().zip(states.iter().zip(&inks)) {
                 let q = rows.rect(row);
+                if let Some(group) = groups[row - painted.start] {
+                    let (a, b) = inside(pads, p.lead, s, ends);
+                    if self.has_cell(p, s.column) && a >= words[row - painted.start] {
+                        self.paint_group_cell(cx, group, s.column, [a, q[1], b, q[3]], *ink);
+                    }
+                    continue;
+                }
                 if let Some((_, ring)) = ring.filter(|(cell, _)| *cell == Cell { row: Some(row), column: s.column }) {
                     let side = cx.size(Size::ListInset);
                     // off the line below it, and not at the place of the row: parts are told apart by where they start
                     let cell = [s.from + if ends[0] { side } else { 0 }, q[1], s.to - if ends[1] { side } else { 0 }, q[3]];
                     cx.common(Common::ListRow, inset(cell, thick), ring);
                 }
-                let (a, b) = inside(pads, s, ends);
+                if !self.areas.is_empty() && order.iter().position(|c| *c == s.column).is_some_and(|c| self.is_cell_marked(row, c)) {
+                    self.paint_tint(cx, [s.from, q[1], s.to, q[3]]);
+                }
+                if ends[0] {
+                    self.paint_box(cx, p, s, Some(row), q, self.hot == Some(row));
+                }
+                let (a, b) = inside(pads, p.lead, s, ends);
                 self.paint_cell(cx, row, s.column, [a, q[1], b, q[3]], *st, *ink);
             }
         });
@@ -1213,20 +1535,21 @@ impl Grid {
                 let text = c.text(&self.formats, &value);
                 cx.text(TextRole::Body, &*text, r, c.aligned(), ink);
                 if c.filterable && !self.needle.is_empty() {
-                    self.paint_found(cx, &text, r, c.aligned(), ink);
+                    self.paint_found(cx, TextRole::Body, &text, r, c.aligned(), ink);
                 }
             }
         }
     }
 
     /// Marks what is searched in a text that was painted. One with letters from right to left stays without marks.
-    fn paint_found(&self, cx: &mut Paint<'_>, text: &str, r: Rect, align: Align, ink: Rgb) {
+    #[allow(clippy::too_many_arguments)]
+    fn paint_found(&self, cx: &mut Paint<'_>, role: TextRole, text: &str, r: Rect, align: Align, ink: Rgb) {
         let (old, mut from) = (cx.target.clip(), 0);
         let whole = Run::from(text);
         if !whole.is_plain() {
             return;
         }
-        let wide = cx.env.width(TextRole::Body, text);
+        let wide = cx.env.width(role, text);
         let left = match align {
             Align::End if wide <= r[2] - r[0] => r[2] - wide,
             Align::Centre if wide <= r[2] - r[0] => r[0] + (r[2] - r[0] - wide) / 2,
@@ -1239,13 +1562,13 @@ impl Grid {
         }
         while let Some((a, b)) = self.needle.find(text, from) {
             from = b;
-            let (x, y) = (left + cx.env.width(TextRole::Body, &text[..a]), left + cx.env.width(TextRole::Body, &text[..b]));
-            let (top, bottom) = cx.env.letters(TextRole::Body, r);
+            let (x, y) = (left + cx.env.width(role, &text[..a]), left + cx.env.width(role, &text[..b]));
+            let (top, bottom) = cx.env.letters(role, r);
             let mark = intersect(intersect(old, [x, top, y, bottom]), r);
             if !is_empty(mark) {
                 cx.target.set_clip(mark);
                 cx.target.fill(mark, back);
-                cx.text(TextRole::Body, text, r, align, over);
+                cx.text(role, text, r, align, over);
             }
         }
         cx.target.set_clip(old);
@@ -1256,9 +1579,9 @@ impl Grid {
             return;
         }
         let base = cx.state.only(State::ACTIVE.with(State::DISABLED).with(State::NESTED));
-        let ring = self.active().filter(|_| cx.state.has(State::FOCUSED));
+        let ring = self.active().filter(|_| cx.state.has(State::FOCUSED) && self.chip.is_none());
         let (role, pads, above_bar) = (cx.env.style.header_text(), pads(cx.env), p.head[2] < p.body[2]);
-        self.in_zones(cx, p, p.head[3], |cx, s, ends| {
+        self.in_zones(cx, p, &[(p.head[1], p.head[3])], |cx, s, ends| {
             let place = match ends {
                 [true, true] if !above_bar => Place::of(0, 1),
                 [true, _] => Place::of(0, 3),
@@ -1269,7 +1592,11 @@ impl Grid {
             let held = self.sorting != Sorting::None && column.sortable && self.pressed.is_some_and(|p| p.0 == s.column);
             let st = base.when(held, State::PUSHED).when(ring == Some(Cell { row: None, column: s.column }), State::FOCUSED);
             cx.common(part, [s.from, p.head[1], s.to, p.head[3]], st);
-            let (a, mut b) = inside(pads, s, ends);
+            if ends[0] {
+                self.paint_box(cx, p, s, None, p.head, false);
+            }
+            let (a, b) = inside(pads, p.lead, s, ends);
+            let mut b = self.paint_mark(cx, s.column, [s.from, p.head[1], s.to, p.head[3]], b, part, st);
             if let Some(at) = self.sorts.iter().position(|o| o.column == s.column) {
                 let q = [s.from, p.head[1], s.to, p.head[3]];
                 let side = cx.size(Size::Icon).min(q[3] - q[1] - cx.px(2));
@@ -1290,15 +1617,20 @@ impl Grid {
         });
     }
 
-    /// Lines of a column and one more, for the row itself; the header comes first.
+    /// Lines of a column and one more, for the row itself. The first line is of the columns that group, and the second of the header.
     fn index_of(&self, row: Option<usize>, column: Option<usize>) -> usize {
-        row.map_or(0, |r| r + 1).saturating_mul(self.columns.len() + 1).saturating_add(column.map_or(0, |c| c + 1))
+        row.map_or(1, |r| r + 2).saturating_mul(self.columns.len() + 1).saturating_add(column.map_or(0, |c| c + 1))
     }
 
-    /// The row of an item, `None` for the header, and its column when it is a cell.
+    /// The row of an item, `None` for the header, and its column when it is a cell; not of the columns that group.
     fn named_by(&self, index: usize) -> Option<(Option<usize>, Option<usize>)> {
         let (line, column) = (index / (self.columns.len() + 1), index % (self.columns.len() + 1));
-        (line <= self.rows()).then(|| (line.checked_sub(1), column.checked_sub(1)))
+        (1..=self.lines_count() + 1).contains(&line).then(|| (line.checked_sub(2), column.checked_sub(1)))
+    }
+
+    /// The level of a column of the panel, by its item.
+    fn chip_by(&self, index: usize) -> Option<usize> {
+        self.groups.iter().position(|g| g.column + 1 == index)
     }
 
     fn told(&self, env: &Env, row: usize, column: usize) -> String {
@@ -1316,24 +1648,25 @@ fn pads(env: &Env) -> (i32, i32) {
 }
 
 /// Where what a cell holds starts and ends.
-fn inside((gap, end): (i32, i32), s: Span, ends: [bool; 2]) -> (i32, i32) {
-    (s.from + if ends[0] { end } else { gap }, s.to - if ends[1] { end } else { gap })
+fn inside((gap, end): (i32, i32), lead: i32, s: Span, ends: [bool; 2]) -> (i32, i32) {
+    (s.from + if ends[0] { end + lead } else { gap }, s.to - if ends[1] { end } else { gap })
 }
 
 impl Widget for Grid {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let edge = 2 * border(cx.env, self.framed);
-        let rows = self.rows();
-        let wide: i32 = self.columns.iter().map(|c| cx.env.px(c.wide())).sum();
+        // with groups as high as without: it does not shrink when they close
+        let rows = self.lines_count().max(self.rows());
+        let wide: i32 = self.least_widths(cx.env).iter().sum();
         let fields: Vec<NodeId> = cx.kids().collect();
         let one = fields.into_iter().map(|f| cx.child(f, (UNBOUNDED, UNBOUNDED)).1).max();
         self.fields_high.set(one.map_or(0, |h| h + 2 * cx.px(4)));
-        let high = self.fields_high.get() + Grid::header_height(cx.env) + cx.env.row(Size::TableRow, TextRole::Body) * rows.clamp(1, self.visible) as i32 + edge + 2 * row_pad(cx.env, self.framed);
+        let high = self.panel_height(cx.env) + self.foot_height(cx.env) + self.fields_high.get() + Grid::header_height(cx.env) + cx.env.row(Size::TableRow, TextRole::Body) * rows.clamp(1, self.visible) as i32 + edge + 2 * row_pad(cx.env, self.framed);
         let bar = cx.size(Size::ScrollBar);
         let wide = wide + edge + if rows > self.visible { bar } else { 0 };
         let high = high + if wide > max.0 { bar } else { 0 };
         // it takes the room there is for the columns that share it
-        let fills = max.0 < UNBOUNDED && self.columns.iter().any(|c| c.fill > 0);
+        let fills = max.0 < UNBOUNDED && self.columns.iter().enumerate().any(|(i, c)| c.fill > 0 && !self.is_hidden(i));
         (if fills { max.0 } else { wide.min(max.0) }, high.min(max.1))
     }
 
@@ -1354,12 +1687,23 @@ impl Widget for Grid {
         }
     }
 
+    fn children_order(&self) -> Option<Vec<usize>> {
+        // the fields go along with their columns
+        if self.order_of_columns.is_empty() || self.fields.is_empty() {
+            return None;
+        }
+        let order = self.seen_order();
+        let mut all: Vec<usize> = (0..self.fields.len()).collect();
+        all.sort_by_key(|i| order.iter().position(|c| *c == self.fields[*i]).unwrap_or(usize::MAX));
+        Some(all)
+    }
+
     fn clips(&self) -> bool {
         !self.fields.is_empty()
     }
 
     fn has_work(&self) -> bool {
-        self.work.is_some()
+        self.work.is_some() || self.gathers() || self.copies.is_some()
     }
 
     fn focusable(&self) -> bool {
@@ -1388,10 +1732,13 @@ impl Widget for Grid {
             self.across.follow(cx, p.across, p.total, event);
         }
         let bars = (self.down, self.across);
+        if let Some(used) = self.panel_event(cx, &p, event) {
+            return used;
+        }
         if !matches!(event, Event::Key(..)) && self.drag.is_none() {
             if let Some(used) = self.down.event(cx.env, p.body, rows.content(), event) {
                 // a wheel at the limit moves nothing
-                if used && self.loading.is_some() {
+                if used && self.covers() {
                     self.jump(cx, &p);
                 } else if used {
                     scrolled(cx, &self.down, &bars.0, &rows, &mut self.hot, true);
@@ -1407,11 +1754,31 @@ impl Widget for Grid {
             }
         }
         match event {
+            Event::Layer(action) => {
+                self.list_event(cx, action);
+                true
+            }
+            Event::Down { x, y, .. } if self.listing.is_some() => {
+                // a press beside it closes it; one on the mark of another column opens that
+                let (open, other) = (self.open_list(), self.mark_at(cx.env, &p, x, y));
+                cx.no_ink();
+                self.close_list(cx);
+                if let Some(column) = other.filter(|c| Some(*c) != open) {
+                    self.go(cx, Cell { row: None, column }, false);
+                    self.show_list(cx, column);
+                }
+                true
+            }
             Event::Down { x, y, count, button: Button::Main, mods } => {
                 self.down(cx, x, y, count, mods);
                 true
             }
             Event::Move { x, y } => {
+                if self.sweep.is_some() {
+                    self.sweep = Some((x, y));
+                    self.sweep(cx);
+                    return true;
+                }
                 if let Some(drag) = self.drag {
                     self.drag(cx, drag, x);
                     return true;
@@ -1422,7 +1789,7 @@ impl Widget for Grid {
                 true
             }
             Event::Up { x, y, .. } => {
-                self.drag = None;
+                (self.drag, self.grip, self.sweep) = (None, None, None);
                 if let Some((column, mods)) = self.pressed.take() {
                     cx.redraw_in(p.head);
                     if contains(p.head, x, y) && p.column_at(x) == Some(column) {
@@ -1445,17 +1812,44 @@ impl Widget for Grid {
                 false
             }
             Event::Key(key, mods) => self.key(cx, key, mods),
+            Event::Item(i) if self.all_index() == Some(i) => {
+                self.press_all(cx);
+                true
+            }
             Event::Item(i) => {
+                if let Some(level) = self.chip_by(i) {
+                    self.go_to_chip(cx, Some(level));
+                    self.turn_group(cx, level);
+                    return true;
+                }
+                if let Some(column) = self.mark_by(i) {
+                    let open = self.open_list() == Some(column);
+                    self.close_list(cx);
+                    self.go(cx, Cell { row: None, column }, false);
+                    if !open {
+                        self.show_list(cx, column);
+                    }
+                    return true;
+                }
                 let Some((row, column)) = self.named_by(i) else { return false };
                 let Some(column) = column.or(self.active().map(|c| c.column)).or(p.order().first().copied()) else { return false };
                 self.go(cx, Cell { row, column }, true);
+                self.press_cell(cx, Cell { row, column }, None, (i32::MIN / 2, 0), Mods::default());
+                self.sweep = None;
                 if row.is_none() {
                     self.sort_by(cx, column, Mods::default());
+                } else if let Some((level, at)) = row.and_then(|line| self.group_at(line)) {
+                    self.toggle(cx, level, at);
                 }
                 true
             }
             Event::Tick => {
                 self.work(cx);
+                self.work_on_list(cx);
+                self.copy_on(cx);
+                // the pointer is held out of the rows
+                self.sweep(cx);
+                self.scroll_columns(cx);
                 true
             }
             // a field that got the focus, or its caret
@@ -1466,7 +1860,39 @@ impl Widget for Grid {
                 }
                 false
             }
+            Event::Access(Some(i), what @ (AccessAction::Expand | AccessAction::Collapse)) => {
+                if let Some(column) = self.mark_by(i) {
+                    match (what == AccessAction::Expand, self.open_list() == Some(column)) {
+                        (true, false) => {
+                            self.close_list(cx);
+                            self.go(cx, Cell { row: None, column }, false);
+                            self.show_list(cx, column);
+                        }
+                        (false, true) => self.close_list(cx),
+                        _ => {}
+                    }
+                    return true;
+                }
+                let Some((line, (level, at))) = self.named_by(i).and_then(|n| n.0).and_then(|line| Some((line, self.group_at(line)?))) else { return false };
+                if self.tree.as_ref().is_some_and(|t| t.is_open(level, at) != (what == AccessAction::Expand)) {
+                    let column = self.active().map(|c| c.column).or(p.order().first().copied()).unwrap_or(0);
+                    self.go(cx, Cell { row: Some(line), column }, true);
+                    self.toggle(cx, level, at);
+                }
+                true
+            }
             Event::Access(Some(i), what @ (AccessAction::Focus | AccessAction::Reveal)) => {
+                if let Some(level) = self.chip_by(i) {
+                    if what == AccessAction::Focus {
+                        self.go_to_chip(cx, Some(level));
+                    }
+                    return true;
+                }
+                // the keyboard has no place on the mark but its header
+                if let Some(column) = self.mark_by(i) {
+                    self.go(cx, Cell { row: None, column }, false);
+                    return true;
+                }
                 let Some((row, column)) = self.named_by(i) else { return false };
                 let Some(column) = column.or(self.active().map(|c| c.column)).or(p.order().first().copied()) else { return false };
                 let cell = Cell { row, column };
@@ -1484,8 +1910,16 @@ impl Widget for Grid {
 
     fn access(&self) -> Access {
         let mut a = Access::new(Role::Grid, &self.name);
-        a.active_item = self.active().map(|c| self.index_of(c.row, Some(c.column)));
-        a.cell = Some((self.rows() as u32, self.columns.len() as u32));
+        a.active_item = match self.chip.and_then(|level| self.groups.get(level)) {
+            Some(group) => Some(group.column + 1),
+            // the line of a group is one thing
+            None => self.active().map(|c| {
+                let group = c.row.is_some_and(|line| self.group_at(line).is_some());
+                self.index_of(c.row, (!group).then_some(c.column))
+            }),
+        };
+        a.multiselect = self.selecting != Selecting::Row;
+        a.cell = Some((self.lines_count() as u32 + u32::from(!self.totals.is_empty()), (0..self.columns.len()).filter(|i| !self.is_hidden(*i)).count() as u32));
         a
     }
 
@@ -1512,8 +1946,12 @@ impl Widget for Grid {
             let by = if z == 1 && p.sideways() { shift } else { 0 };
             spans.iter().map(move |s| Span { from: (s.from - by).max(zone[0]), to: (s.to - by).min(zone[2]), ..*s })
         }).enumerate().filter(|(_, s)| s.from < s.to).collect();
-        let mut out = Vec::new();
-        let mut line = |row: Option<usize>, q: Rect, name: &dyn Fn(usize) -> String| {
+        let mut out = self.panel_items(env, p.panel);
+        let depth = self.tree.as_ref().map(|t| t.by.len() as u32 + 1);
+        let filtered = &env.words.filtered.clone();
+        let all = self.all_item(env, &p);
+        let marks: Vec<AccessItem> = cells.iter().filter_map(|(_, s)| self.mark_item(env, &p, s.column)).collect();
+        let line = |out: &mut Vec<AccessItem>, row: Option<usize>, q: Rect, name: &dyn Fn(usize) -> String| {
             if is_empty(q) {
                 return;
             }
@@ -1521,8 +1959,9 @@ impl Widget for Grid {
             let told: Vec<&str> = texts.iter().map(|t| &**t).filter(|t| !t.trim().is_empty()).collect();
             let mut access = Access::new(Role::Row, &told.join(", "));
             if let Some(row) = row {
-                access.selected = Some(self.current == Some(row));
-                access.position = Some((row as u32 + 1, self.rows() as u32));
+                access.selected = Some(self.is_marked(row));
+                access.position = Some((row as u32 + 1, self.lines_count() as u32));
+                access.level = depth;
             }
             out.push(AccessItem { index: self.index_of(row, None), rect: q, depth: 0, access });
             for ((at, s), text) in cells.iter().zip(&texts) {
@@ -1530,16 +1969,36 @@ impl Widget for Grid {
                 access.cell = Some((row.map_or(0, |r| r as u32 + 1), *at as u32 + 1));
                 if row.is_none() {
                     access.sorted = self.sorts.iter().find(|o| o.column == s.column).map(|o| o.ascending);
+                    if self.value_filter(s.column).is_some() {
+                        access.description.clone_from(filtered);
+                    }
                 }
                 out.push(AccessItem { index: self.index_of(row, Some(s.column)), rect: [s.from, q[1], s.to, q[3]], depth: 1, access });
+                if row.is_none() && out.last().is_some_and(|l| l.access.cell == Some((0, 1))) {
+                    out.extend(all.clone());
+                }
+                if let Some(line) = row.filter(|_| self.selecting == Selecting::Cells)
+                    && let Some(cell) = out.last_mut()
+                {
+                    cell.access.selected = Some(self.is_cell_marked(line, *at));
+                }
+                // the mark in the header is a button of its own, for a press on the header sorts
+                if row.is_none() && self.mark_index(s.column).is_some() {
+                    out.extend(marks.iter().find(|m| Some(m.index) == self.mark_index(s.column)).cloned());
+                }
             }
         };
         if !self.columns.is_empty() {
-            line(None, p.head, &|c| self.columns[c].title.clone());
+            line(&mut out, None, p.head, &|c| self.columns[c].title.clone());
         }
         for row in rows.shown() {
-            line(Some(row), intersect(rows.rect(row), view), &|c| self.told(env, row, c));
+            let q = intersect(rows.rect(row), view);
+            match self.group_at(row) {
+                Some(group) => self.group_items(env, &p, row, group, q, &cells, &mut out),
+                None => line(&mut out, Some(row), q, &|c| self.told(env, row, c)),
+            }
         }
+        self.foot_items(env, &p, &cells, &mut out);
         out
     }
 }

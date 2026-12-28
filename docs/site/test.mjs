@@ -76,6 +76,19 @@ async function button(t) {
   return Math.round((await t.line('button', 'OK').boundingBox()).height);
 }
 
+/** The examples above one are made meanwhile, and push it down: a drag has to wait until it stays where it is. */
+async function steady(t) {
+  await t.stage.evaluate(async (el) => {
+    for (let still = 0, top; still < 20; await new Promise(requestAnimationFrame)) {
+      el.scrollIntoView({ block: 'center' });
+      const now = el.getBoundingClientRect().top;
+      still = now === top ? still + 1 : 0;
+      top = now;
+    }
+  });
+  await t.frame();
+}
+
 const tests = {
   async 'the canvas has the pixels of the display'() {
     for (const dpr of [1, 1.25, 1.5, 1.75, 2]) {
@@ -532,6 +545,7 @@ const tests = {
   },
   async 'a grid sorts and filters'() {
     const t = await example('data-grid', 'grid_sorting');
+    await steady(t);
     const r = await t.stage.locator('.mirror [role=columnheader]', { hasText: 'Hours' }).boundingBox();
     await t.page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
     await t.frame();
@@ -542,6 +556,83 @@ const tests = {
     await f.page.keyboard.type('joao');
     await f.page.waitForFunction(() => open.find((o) => o.example.id === 'grid_filter').last.textContent.startsWith('Value('));
     assert.equal(await f.page.evaluate(() => open.find((o) => o.example.id === 'grid_filter').last.textContent), 'Value(166663)');
+  },
+  async 'rows and cells of a grid are chosen'() {
+    const t = await example('data-grid', 'grid_choosing');
+    await steady(t);
+    await t.frame();
+    const rows = t.stage.locator('.mirror [role=grid]').first(), cells = t.stage.locator('.mirror [role=grid]').nth(1);
+    assert.equal(await rows.getAttribute('aria-multiselectable'), 'true');
+    const at = async (of) => { const r = await of.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    await t.page.keyboard.down('Control');
+    for (const n of [1, 11]) await t.page.mouse.click(...(await at(rows.locator('[role=gridcell]').nth(n))));
+    await t.page.keyboard.up('Control');
+    await t.frame();
+    assert.equal(await rows.locator('[role=row][aria-selected=true]').count(), 2);
+    const [from, to] = [await at(cells.locator('[role=gridcell]').nth(1)), await at(cells.locator('[role=gridcell]').nth(12))];
+    await t.page.mouse.move(...from);
+    await t.page.mouse.down();
+    await t.page.mouse.move(...to, { steps: 4 });
+    await t.page.mouse.up();
+    await t.frame();
+    assert.equal(await cells.locator('[role=gridcell][aria-selected=true]').count(), 6);
+  },
+  async 'a header is dragged to another place'() {
+    const t = await example('data-grid', 'grid_columns');
+    await steady(t);
+    const names = () => t.stage.locator('.mirror [role=columnheader]').evaluateAll((all) => all.map((e) => e.textContent));
+    const box = (name) => t.stage.locator('.mirror [role=columnheader]', { hasText: name }).boundingBox();
+    assert.deepEqual(await names(), ['Product', 'Notes', 'Weight', 'Size']);
+    const [from, to] = [await box('Weight'), await box('Product')];
+    await t.page.mouse.move(from.x + 40, from.y + from.height / 2);
+    await t.page.mouse.down();
+    await t.page.mouse.move(to.x + 20, to.y + to.height / 2, { steps: 4 });
+    await t.page.mouse.up();
+    await t.frame();
+    assert.deepEqual(await names(), ['Weight', 'Product', 'Notes', 'Size']);
+    // and back with the keyboard, which is on it
+    await t.press('Alt+Shift+ArrowRight');
+    assert.deepEqual(await names(), ['Product', 'Weight', 'Notes', 'Size']);
+  },
+  async 'values of a column are chosen from its header'() {
+    const t = await example('data-grid', 'grid_filter');
+    await steady(t);
+    const city = t.line('button', 'Values of City');
+    assert.equal(await city.getAttribute('aria-haspopup'), 'dialog');
+    await t.click('button', 'Values of City');
+    await t.stage.locator('.mirror [role=option]', { hasText: '' }).nth(5).waitFor({ state: 'attached' });
+    const options = () => t.stage.locator('.mirror [role=option]').evaluateAll((all) => all.map((e) => e.getAttribute('aria-label').replace(/, .*/, '') + ' ' + e.getAttribute('aria-checked')));
+    assert.deepEqual(await options(), ['(Select all) true', 'Kyoto true', 'Lisbon true', 'Oslo true', 'Recife true', 'São Paulo true']);
+    assert.equal(await city.getAttribute('aria-expanded'), 'true');
+    // the field has the keyboard
+    await t.page.keyboard.type('sao');
+    await t.frame();
+    assert.deepEqual(await options(), ['(Select all) true', 'São Paulo true']);
+    await t.press('Enter');
+    await t.page.waitForFunction(() => /^Value\(200,?\d+\)|^Value\(199,?\d+\)/.test(open.find((o) => o.example.id === 'grid_filter').last.textContent));
+    assert.equal(await t.stage.locator('.mirror [role=dialog]').count(), 0);
+  },
+  async 'a header is dragged to group the rows of a grid'() {
+    const t = await example('data-grid', 'grid_groups');
+    await steady(t);
+    const told = (text) => t.page.waitForFunction((text) => open.find((o) => o.example.id === 'grid_groups').mirror.textContent.includes(text), text);
+    const rows = () => t.stage.locator('.mirror [role=treegrid] [role=row][aria-expanded]').evaluateAll((all) => all.map((e) => e.getAttribute('aria-level') + ' ' + e.getAttribute('aria-label')));
+    await t.stage.locator('.mirror [role=treegrid]').waitFor({ state: 'attached' });
+    assert.match((await rows())[0], /^1 City: Kyoto \([12]\d\d,\d{3}\), Total Sum: [\d,]+\.\d\d$/);
+    const middle = async (of) => { const r = await of.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    const from = await middle(t.stage.locator('.mirror [role=columnheader]', { hasText: 'Customer' })), strip = await middle(t.stage.locator('.mirror [role=toolbar]'));
+    await t.page.mouse.move(...from);
+    await t.page.mouse.down();
+    await t.page.mouse.move(...strip, { steps: 5 });
+    await t.page.mouse.up();
+    await told('By City, Customer');
+    // the first press of the keyboard on the strip gives it the focus of the page
+    await t.line('button', 'City').evaluate((el) => el.focus());
+    await t.frame();
+    assert.equal(await t.page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'City, ascending');
+    await t.press('Delete');
+    await told('By Customer');
+    assert.match((await rows())[0], /^1 Customer: Ana Lima \(1\d\d,\d{3}\), Total Sum: /);
   },
   async 'every example is described by the rules of ARIA'() {
     const wrong = new Set();
@@ -1233,13 +1324,13 @@ function audited(index) {
     searchbox: field + ' multiline', separator: 'orientation valuemax valuemin valuenow valuetext', slider: 'errormessage haspopup invalid orientation readonly valuemax valuemin valuenow valuetext',
     spinbutton: 'activedescendant errormessage invalid readonly required valuemax valuemin valuenow valuetext', status: '', switch: 'checked errormessage expanded invalid readonly required',
     tab: 'expanded haspopup posinset selected setsize', table: 'colcount rowcount', tablist: 'activedescendant multiselectable orientation', tabpanel: '', textbox: field + ' multiline',
-    toolbar: 'activedescendant orientation', tooltip: '', tree: 'activedescendant errormessage invalid multiselectable orientation required', treeitem: 'checked expanded haspopup level posinset selected setsize',
+    treegrid: 'activedescendant colcount multiselectable readonly rowcount', toolbar: 'activedescendant orientation', tooltip: '', tree: 'activedescendant errormessage invalid multiselectable orientation required', treeitem: 'checked expanded haspopup level posinset selected setsize',
   };
   const NEEDS = { checkbox: 'checked', combobox: 'expanded', heading: 'level', menuitemcheckbox: 'checked', option: '', radio: 'checked', switch: 'checked' };
   const INSIDE = {
-    option: 'listbox', listitem: 'list', treeitem: 'tree', tab: 'tablist', row: 'grid table', gridcell: 'row', cell: 'row', columnheader: 'row', menuitem: 'menu menubar', menuitemcheckbox: 'menu menubar',
+    option: 'listbox', listitem: 'list', treeitem: 'tree', tab: 'tablist', row: 'grid treegrid table', gridcell: 'row', cell: 'row', columnheader: 'row', menuitem: 'menu menubar', menuitemcheckbox: 'menu menubar',
   };
-  const OWNED = { listbox: 'option', list: 'listitem', tree: 'treeitem', tablist: 'tab', grid: 'row', table: 'row', row: 'gridcell cell columnheader', menu: 'menuitem menuitemcheckbox', menubar: 'menuitem menuitemcheckbox' };
+  const OWNED = { listbox: 'option', list: 'listitem', tree: 'treeitem', tablist: 'tab', grid: 'row', treegrid: 'row', table: 'row', row: 'gridcell cell columnheader', menu: 'menuitem menuitemcheckbox', menubar: 'menuitem menuitemcheckbox' };
   const SINGLE = 'button checkbox img menuitemcheckbox option progressbar radio separator slider switch tab'.split(' ');
   const NATIVE = { INPUT: (e) => (e.type === 'range' ? 'slider' : 'textbox'), TEXTAREA: () => 'textbox' };
   const roleOf = (e) => e.getAttribute('role') || (NATIVE[e.tagName] ? NATIVE[e.tagName](e) : '');

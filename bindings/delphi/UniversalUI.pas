@@ -36,7 +36,7 @@ type
     uiMore, uiClose, uiMin, uiMax, uiReply, uiReplyAll, uiForward, uiPrint, uiFolder, uiMute, uiOpen, uiSave, uiExit, uiUndo,
     uiRedo, uiCut, uiCopy, uiPaste, uiInfo, uiKeyboard, uiBack, uiPie, uiLayers, uiPlay, uiBell, uiDisk, uiDir, uiClock, uiApp,
     uiShield, uiBrush, uiCode, uiTheme, uiScale, uiWin, uiButton, uiFont, uiPalette, uiFile, uiRows, uiRight, uiUp, uiDiag,
-    uiPlus, uiLeft, uiUpDown, uiSideBar, uiCalendar, uiWarning
+    uiPlus, uiLeft, uiUpDown, uiSideBar, uiCalendar, uiWarning, uiFilter
   );
 
   { Text field of one line. }

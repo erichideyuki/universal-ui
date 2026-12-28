@@ -785,6 +785,13 @@ impl Env {
         self.part_in(t, part, r, r, state);
     }
 
+    /// The same with the look of its state at once, and nothing noted of it for another paint.
+    pub fn part_at_rest(&self, t: &mut dyn Target, part: Part, r: Rect, state: State) {
+        let (own, at) = resolve(&*self.style, part, state);
+        self.note_reach(&*self.style, own, r, t.clip());
+        paint_part(&*self.style, t, own, r, at);
+    }
+
     /// The same of a part that changes its place or its width inside `cell`, which stays where it is: by the cell it is
     /// known from one paint to the next, and all of it is painted again while something moves in it.
     pub fn part_in(&self, t: &mut dyn Target, part: Part, cell: Rect, r: Rect, state: State) {

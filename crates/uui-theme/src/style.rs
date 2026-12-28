@@ -1412,6 +1412,11 @@ pub trait Style: Theme {
         true
     }
 
+    /// The line that shows where something that is dragged will go is of dots, and not of the accent colour.
+    fn dotted_marks(&self) -> bool {
+        false
+    }
+
     /// Secondary text over a selected row whose label keeps its colour; `None`
     /// is [`ColorRole::TextDim`] there too.
     fn selected_dim(&self) -> Option<Rgb> {

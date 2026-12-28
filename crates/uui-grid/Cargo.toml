@@ -13,6 +13,7 @@ uui-core = { path = "../uui-core" }
 uui-controls = { path = "../uui-controls" }
 uui-inputs = { path = "../uui-inputs" }
 uui-lists = { path = "../uui-lists" }
+uui-overlays = { path = "../uui-overlays" }
 uui-pickers = { path = "../uui-pickers" }
 
 [dev-dependencies]

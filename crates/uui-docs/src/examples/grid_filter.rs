@@ -40,9 +40,9 @@ pub fn build(ui: &mut Ui, at: NodeId) -> impl FnMut(&mut Ui, UiEvent) + use<> {
         GridColumn::new("City").width(120),
         GridColumn::date("Day").width(120),
         GridColumn::number("Total", 2).width(110),
-        GridColumn::check("Paid").width(80),
+        GridColumn::check("Paid").width(100),
     ];
-    let grid = ui.add(at, Grid::new(columns, Orders).named("Orders").visible_rows(8));
+    let grid = ui.add(at, Grid::new(columns, Orders).named("Orders").visible_rows(8).value_lists(true));
     let filters = FilterRow::new(ui, grid);
     let stays = ui.add(at, CheckBox::new("After a sort, keep the row in view and move the bar to it"));
 
@@ -58,6 +58,8 @@ pub fn build(ui: &mut Ui, at: NodeId) -> impl FnMut(&mut Ui, UiEvent) + use<> {
             ui.get_mut::<SearchField>(search).unwrap().set_text("");
             ui.get_mut::<Grid>(grid).unwrap().search("");
             filters.clear(ui);
+            let g = ui.get_mut::<Grid>(grid).unwrap();
+            (0..g.columns().len()).for_each(|column| g.set_value_filter(column, None));
         } else if !filters.event(ui, &event) && !(event.source == grid && matches!(event.action, Action::Value(_))) {
             return;
         }

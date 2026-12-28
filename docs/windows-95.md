@@ -179,6 +179,27 @@ before all the others are in order: once the values are read, one pass tells how
 
 All of it takes 0.5 to 1 s more than without it. Before the values are read nothing is known of the order, and that is most of the time.
 
+**Groups** (2026-12-27, `sorts:1000000 groups`, w9x, P100): the order by the columns that group, and one look at the rows in that order to find where each group starts.
+
+| 1,000,000 rows | until all is in place |
+|---|---|
+| by customer (5 groups) | 10.9 s |
+| the same, and by city outside of it: only the city is sorted, over the order there was | 19.4 s |
+| the rows inside of them by price | 35.7 s |
+| by price (90,000 groups) | 11.3 s |
+| all opened, or one closed | 0.15 s |
+| 90,000 closed | 0.22 s |
+
+**Totals** of the same million: a sum, an average and a last day take 18.3 s for all the rows (29.5 before two days were compared without counting the days of each), and 21.1 s for each customer, with the groups there already.
+Another order leaves the totals of all the rows as they are.
+
+**The values of a column** (the list that opens from a header): the 4 cities of the million are there after 10.0 s, with the window answering meanwhile; to show only two of them takes 7.5 s.
+
+**Copying** (`groups:choose`): 100,000 rows of 8 columns, 5.8 MB of text, take 21.8 s in pieces, and 56.5 before the numbers and the days were written without 128 bits and without `format!`, which every paint of a cell gains from too.
+A million is 59 MB, more than the machine has: it goes through the disk for 3.7 min, with 4.9 s at most without an answer, and ends.
+
+The longest wait for an answer is 0.55 s, as before, and the memory at most 16 MB. The program did not fit in the floppy any more, by 6 KB: it was linked without the table that moves it in memory (`/FIXED`), and for the totals without three themes.
+
 **A trap of the counter:** with `--trace`, more than half of the instructions of a long piece of work seem to be of Windows. Without it they are not there: a loop of four instructions takes the time of four. Use it for the shares inside the program only.
 
 **Texts go to the renderer whole** (2026-12-27). By instructions, letters were nearly half of a paint: each was an item of its own, kept, compared, put in its strip and cut. In `uui-text-gdi` the letters of an

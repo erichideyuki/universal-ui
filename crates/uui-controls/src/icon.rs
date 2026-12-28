@@ -75,11 +75,13 @@ pub enum Icon {
     SideBar,
     Calendar,
     Warning,
+    /// A funnel.
+    Filter,
 }
 
 impl Icon {
     /// Every icon, in order.
-    pub const ALL: [Icon; 62] = [
+    pub const ALL: [Icon; 63] = [
         Icon::Menu,
         Icon::Edit,
         Icon::Inbox,
@@ -142,6 +144,7 @@ impl Icon {
         Icon::SideBar,
         Icon::Calendar,
         Icon::Warning,
+        Icon::Filter,
     ];
 
     /// It turns over in a window from right to left: it points to the start or the end, or shows
@@ -171,7 +174,7 @@ const fn s(lines: &'static [Line], rings: &'static [[i8; 3]], dots: &'static [[i
 
 /// In the order of [`Icon`].
 #[rustfmt::skip]
-static SHAPES: [Shape; 62] = [
+static SHAPES: [Shape; 63] = [
     s(&[&[[-14, -10], [14, -10]], &[[-14, 0], [14, 0]], &[[-14, 10], [14, 10]]], &[], &[]),
     s(&[&[[-12, 12], [-12, 6], [6, -12], [12, -6], [-6, 12], [-12, 12]]], &[], &[]),
     s(&[&[[-14, -12], [14, -12], [14, 12], [-14, 12], [-14, -12]], &[[-14, 2], [-6, 2], [-4, 7], [4, 7], [6, 2], [14, 2]]], &[], &[]),
@@ -234,6 +237,7 @@ static SHAPES: [Shape; 62] = [
     s(&[&[[-14, -11], [14, -11], [14, 11], [-14, 11], [-14, -11]], &[[-5, -11], [-5, 11]]], &[], &[]),
     s(&[&[[-13, -10], [13, -10], [13, 13], [-13, 13], [-13, -10]], &[[-13, -3], [13, -3]], &[[-7, -14], [-7, -8]], &[[7, -14], [7, -8]]], &[], &[]),
     s(&[&[[0, -13], [14, 12], [-14, 12], [0, -13]], &[[0, -4], [0, 4]]], &[], &[[0, 8, 1]]),
+    s(&[&[[-12, -10], [12, -10], [3, 1], [3, 11], [-3, 7], [-3, 1], [-12, -10]]], &[], &[]),
 ];
 
 /// Draws an icon in a square of `size` pixels in the middle of `r`. `filled`

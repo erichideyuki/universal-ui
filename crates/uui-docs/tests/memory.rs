@@ -106,6 +106,13 @@ impl Use {
         self.stage.ui.pointer_leave();
         self.stage.describe();
         self.after(3000);
+        // work in pieces, as the order of a million rows, has memory of its own until it ends; it asks to go on at once
+        let mut pieces = 0;
+        while self.stage.ui.next_wake().is_some_and(|at| at <= self.clock) {
+            self.after(16);
+            pieces += 1;
+            assert!(pieces < 10_000, "it never ends");
+        }
     }
 }
 

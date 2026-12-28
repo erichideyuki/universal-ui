@@ -32,7 +32,12 @@ pub fn build(ui: &mut Ui, at: NodeId) -> impl FnMut(&mut Ui, UiEvent) + use<> {
         let text = match (event.action, place) {
             (Action::Select(row), _) => format!("Row {} is the current one", row + 1),
             (Action::Click, Some((row, column))) => format!("Row {}, column {} was activated", row + 1, column + 1),
-            (Action::Edit, _) => "A width was changed".into(),
+            (Action::Edit, _) => {
+                // the app may keep the places and the widths
+                let g = ui.get::<Grid>(grid).unwrap();
+                let names: Vec<String> = g.column_order().iter().map(|c| format!("{} {}", g.columns()[*c].title, g.columns()[*c].width)).collect();
+                names.join(", ")
+            }
             _ => return,
         };
         ui.get_mut::<Label>(label).unwrap().set_text(&text);

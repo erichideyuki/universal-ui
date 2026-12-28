@@ -141,13 +141,8 @@ impl Classic {
         }
     }
 
-    /// A checker of 1, 2 or 4 pixels: what fits the eight of a pattern.
     fn checker(&self) -> Pattern8 {
-        match self.tune.scale.whole() {
-            1 => [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
-            2 | 3 => [0xCC, 0xCC, 0x33, 0x33, 0xCC, 0xCC, 0x33, 0x33],
-            _ => [0xF0, 0xF0, 0xF0, 0xF0, 0x0F, 0x0F, 0x0F, 0x0F],
-        }
+        uui_theme::checker(self.tune.scale.whole())
     }
 
     /// A triangle about four pixels deep in the middle of `room`; where the

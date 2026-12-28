@@ -19,7 +19,7 @@
 
 extern crate alloc;
 
-pub use uui_scene::{Rect, Rgb, Scale, Target};
+pub use uui_scene::{Rect, Rgb, Scale, Target, checker};
 
 mod edge;
 mod motion;

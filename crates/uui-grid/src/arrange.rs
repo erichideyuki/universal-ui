@@ -14,9 +14,12 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::mem;
 
+use crate::column::Compare;
 use crate::filter::{Data, Ready};
 use crate::fold::ordered;
+use crate::groups::Groups;
 use crate::peek::{Look, Nearest, Page};
+use crate::summary::{Answer, Summary, Summing};
 use crate::value::CellValue;
 
 /// The rows by a column.
@@ -87,10 +90,28 @@ pub(crate) fn compare(a: &CellValue<'_>, b: &CellValue<'_>) -> Ordering {
     match (a, b) {
         (CellValue::Number(a, p), CellValue::Number(b, q)) => numbers((*a, *p), (*b, *q)),
         (CellValue::Text(a), CellValue::Text(b)) => ordered(a).cmp(ordered(b)),
-        (CellValue::Date(a), CellValue::Date(b)) => a.days().cmp(&b.days()),
+        (CellValue::Date(a), CellValue::Date(b)) => a.cmp(b),
         (CellValue::Bool(a), CellValue::Bool(b)) => a.cmp(b),
         _ => class(a).cmp(&class(b)),
     }
+}
+
+/// The same in a column, which may have an order of the app. Nothing is asked of it about cells without a value.
+pub(crate) fn in_column(own: Option<&Compare>, a: &CellValue<'_>, b: &CellValue<'_>) -> Ordering {
+    match own {
+        Some(own) if class(a) > 0 && class(b) > 0 => own(a, b),
+        _ => compare(a, b),
+    }
+}
+
+/// The two go in one group. Most are told apart, or are the very same text, without a look at their letters.
+fn go_together(own: Option<&Compare>, a: &CellValue<'_>, b: &CellValue<'_>) -> bool {
+    if let (CellValue::Text(Cow::Borrowed(a)), CellValue::Text(Cow::Borrowed(b))) = (a, b)
+        && core::ptr::eq(*a, *b)
+    {
+        return true;
+    }
+    in_column(own, a, b) == Ordering::Equal
 }
 
 /// Most rows that can be put in order: the number of one leaves 4 bits.
@@ -299,6 +320,22 @@ enum Stage {
     /// Runs of this many rows are in order. The pair that is being merged: its start, and how far each side is.
     Merge { width: usize, start: usize, left: usize, right: usize },
     Filter,
+    /// Where the groups start.
+    Group,
+    /// The totals.
+    Sum,
+}
+
+/// What was made: [`Arranger::done`].
+#[derive(Default)]
+pub(crate) struct Done {
+    /// Of all the rows ([`ROW`] of each item); `None` is as in the source.
+    pub order: Option<Rc<Vec<u32>>>,
+    /// `None` is all of them.
+    pub shown: Option<Vec<u32>>,
+    pub groups: Option<Groups>,
+    /// Of all that are shown.
+    pub totals: Vec<Answer>,
 }
 
 /// The work of putting the rows in order.
@@ -337,6 +374,12 @@ pub(crate) struct Arranger {
     alike: bool,
     before: Vec<u32>,
     shown: Vec<u32>,
+    /// The columns that group, and the first row of each group of each one of them.
+    by: Vec<Sort>,
+    starts: Vec<Vec<u32>>,
+    /// What is told of the groups, and the work of it and of the totals.
+    summaries: Vec<Summary>,
+    summing: Summing,
     /// There was not enough memory.
     pub failed: bool,
     /// By how many columns there was to sort.
@@ -348,22 +391,33 @@ pub(crate) struct Arranger {
 }
 
 impl Arranger {
-    /// `kept` is the order of the same sorts, made before.
-    pub fn new(count: usize, sorts: &[Sort], kept: Option<Rc<Vec<u32>>>, filter: Ready) -> Arranger {
-        let sorts = if kept.is_some() { Vec::new() } else { sorts.to_vec() };
+    /// `kept` is an order that was made before, for the rows that these sorts leave alike, and whether it says which ones are alike.
+    pub fn new(count: usize, sorts: &[Sort], kept: Option<(Rc<Vec<u32>>, bool)>, filter: Ready) -> Arranger {
+        let sorts = sorts.to_vec();
+        let (kept, alike) = kept.map_or((None, false), |(order, alike)| (Some(order), alike && sorts.is_empty()));
         let stage = if sorts.is_empty() { Stage::Filter } else { Stage::Keys };
-        Arranger { all: sorts.len(), look: None, near: Nearest::default(), page: None, sorts, filter, count, stage, at: 0, items: Vec::new(), spare: Vec::new(), short: Vec::new(), long: false, from: None, ends: (u32::MAX, 0), digits: Vec::new(), pairs: [Vec::new(), Vec::new()], places: None, mixed: false, sort_of: None, texts: Texts::default(), order: kept, sorted: Vec::new(), alike: false, before: Vec::new(), shown: Vec::new(), failed: false }
+        Arranger { all: sorts.len(), look: None, near: Nearest::default(), page: None, sorts, filter, count, stage, at: 0, items: Vec::new(), spare: Vec::new(), short: Vec::new(), long: false, from: None, ends: (u32::MAX, 0), digits: Vec::new(), pairs: [Vec::new(), Vec::new()], places: None, mixed: false, sort_of: None, texts: Texts::default(), order: kept, sorted: Vec::new(), alike, before: Vec::new(), shown: Vec::new(), by: Vec::new(), starts: Vec::new(), summaries: Vec::new(), summing: Summing::default(), failed: false }
     }
 
     /// For the order `kept` the other way round.
     pub fn turned(count: usize, kept: Rc<Vec<u32>>, filter: Ready) -> Arranger {
-        let new = Arranger::new(count, &[], Some(kept), filter);
-        Arranger { stage: Stage::Turn, at: count, alike: true, ..new }
+        let new = Arranger::new(count, &[], Some((kept, true)), filter);
+        Arranger { stage: Stage::Turn, at: count, ..new }
     }
 
     /// Finds these rows as soon as the values are known. With a filter there is no telling where they will be.
     pub fn looking(self, look: Option<Look>) -> Arranger {
         Arranger { look: look.filter(|_| self.filter.always()), ..self }
+    }
+
+    /// Finds where the groups of these columns start, in the order there will be.
+    pub fn grouping(self, by: &[Sort]) -> Arranger {
+        Arranger { by: by.to_vec(), starts: alloc::vec![Vec::new(); by.len()], ..self }
+    }
+
+    /// Finds these of the groups and of all the rows, when they are in order.
+    pub fn summing(self, groups: &[Summary], totals: &[Summary], columns: usize) -> Arranger {
+        Arranger { summaries: groups.to_vec(), summing: Summing::new(groups, totals, columns), ..self }
     }
 
     /// How much is done, in thousandths: about, by what each part took when it was measured.
@@ -384,9 +438,12 @@ impl Arranger {
                 350 + (650 * (width / RUN).trailing_zeros() + part(0, 650, start)) / turns
             }
             Stage::Filter => part(0, 1000, self.at),
+            Stage::Group => return 800 + part(0, 100, self.at),
+            Stage::Sum => return 900 + part(0, 100, self.at),
         };
         let left = self.sorts.len() as u32;
-        if self.all == 0 || left == 0 { now.min(1000) } else { ((self.all as u32 - left) * 1000 + now.min(1000)) / self.all as u32 }
+        let done = if self.all == 0 || left == 0 { now.min(1000) } else { ((self.all as u32 - left) * 1000 + now.min(1000)) / self.all as u32 };
+        if self.by.is_empty() && self.summing.is_empty() { done } else { done * 4 / 5 }
     }
 
     fn row(&self, at: usize) -> u32 {
@@ -783,7 +840,11 @@ impl Arranger {
                 }
                 Stage::Filter => {
                     if self.filter.always() || self.at == self.count {
-                        return true;
+                        if self.by.is_empty() && self.summing.is_empty() {
+                            return true;
+                        }
+                        (self.stage, self.at) = (if self.by.is_empty() { Stage::Sum } else { Stage::Group }, 0);
+                        continue;
                     }
                     let end = (self.at + RUN).min(self.count);
                     if self.shown.try_reserve(end - self.at).is_err() {
@@ -799,6 +860,65 @@ impl Arranger {
                     rows = rows.saturating_sub(end - self.at);
                     self.at = end;
                 }
+                Stage::Group => {
+                    let all = self.filter.always();
+                    let count = if all { self.count } else { self.shown.len() };
+                    let end = (self.at + RUN).min(count);
+                    let mut starts = mem::take(&mut self.starts);
+                    if starts.iter_mut().any(|s| s.try_reserve(end - self.at).is_err()) {
+                        self.failed = true;
+                        return true;
+                    }
+                    let row = |at: usize| if all { self.row(at) } else { self.shown[at] } as usize;
+                    let value = |row: usize, level: usize| data.source.value(row, self.by[level].column);
+                    // the values of the row before, or others that go together with them
+                    let mut last: Vec<CellValue<'_>> = self.at.checked_sub(1).map_or(Vec::new(), |at| (0..self.by.len()).map(|l| value(row(at), l)).collect());
+                    let alike = self.order.as_ref().filter(|_| all && self.alike);
+                    for at in self.at..end {
+                        let row = row(at);
+                        let from = if last.is_empty() {
+                            last.extend((0..self.by.len()).map(|l| value(row, l)));
+                            0
+                        } else {
+                            let known = usize::from(alike.is_some_and(|o| o[at] & SAME != 0));
+                            let Some(level) = (known..self.by.len()).find(|l| {
+                                let now = value(row, *l);
+                                let same = go_together(data.columns[self.by[*l].column].compares(), &last[*l], &now);
+                                if !same {
+                                    last[*l] = now;
+                                }
+                                !same
+                            }) else { continue };
+                            (level + 1..self.by.len()).for_each(|l| last[l] = value(row, l));
+                            level
+                        };
+                        starts[from..].iter_mut().for_each(|s| s.push(at as u32));
+                    }
+                    drop(last);
+                    self.starts = starts;
+                    rows = rows.saturating_sub(end - self.at);
+                    self.at = end;
+                    if end == count {
+                        if self.summing.is_empty() {
+                            return true;
+                        }
+                        (self.stage, self.at) = (Stage::Sum, 0);
+                    }
+                }
+                Stage::Sum => {
+                    let all = self.filter.always();
+                    let count = if all { self.count } else { self.shown.len() };
+                    let end = (self.at + RUN).min(count);
+                    let mut summing = mem::take(&mut self.summing);
+                    let row = |at: usize| if all { self.row(at) } else { self.shown[at] } as usize;
+                    self.failed = !summing.read(data, self.at..end, count, row, &self.starts);
+                    self.summing = summing;
+                    rows = rows.saturating_sub(end - self.at);
+                    self.at = end;
+                    if self.failed || end == count {
+                        return true;
+                    }
+                }
             }
         }
         false
@@ -809,10 +929,12 @@ impl Arranger {
         self.alike
     }
 
-    /// The order of all the rows ([`ROW`] of each item), and those that are shown; `None` is as in the source, and all of them.
-    pub fn done(self) -> (Option<Rc<Vec<u32>>>, Option<Vec<u32>>) {
+    /// What was made.
+    pub fn done(self) -> Done {
         let shown = (!self.filter.always()).then_some(self.shown);
-        (self.order, shown)
+        let rows = shown.as_ref().map_or(self.count, Vec::len);
+        let groups = (!self.by.is_empty()).then(|| Groups::new(self.by, self.starts, rows).telling(self.summaries, self.summing.answers));
+        Done { order: self.order, shown, groups, totals: self.summing.all }
     }
 }
 
@@ -827,7 +949,7 @@ mod tests {
         let data = Data { source: rows, columns, formats: &formats };
         let mut a = Arranger::new(rows.len(), sorts, None, filter.map_or(Ready::Pass, Ready::new));
         while !a.step(&data, step) {}
-        let (order, shown) = a.done();
+        let Done { order, shown, .. } = a.done();
         shown.or(order.map(|o| o.iter().map(|r| r & ROW).collect())).unwrap_or_else(|| (0..rows.rows() as u32).collect())
     }
 
@@ -910,7 +1032,7 @@ mod tests {
                 let mut first = Arranger::new(count, &[Sort { column: 0, ascending: true }], None, Ready::Pass);
                 while !first.step(&data, step) {}
                 let mut alike = first.alike();
-                let mut order = first.done().0.unwrap();
+                let mut order = first.done().order.unwrap();
                 for ascending in [false, true, false] {
                     // with nothing to tell apart no digit was looked at
                     if !alike {
@@ -920,7 +1042,7 @@ mod tests {
                     let mut turned = Arranger::turned(count, order, Ready::Pass);
                     while !turned.step(&data, step) {}
                     alike = turned.alike();
-                    order = turned.done().0.unwrap();
+                    order = turned.done().order.unwrap();
                     assert_eq!(order.iter().map(|r| r & ROW).collect::<Vec<u32>>(), arranged(&rows, &columns, &[Sort { column: 0, ascending }], None, usize::MAX), "{count}, {values}, {step}");
                 }
             }

@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::cmp::Ordering;
 
-use crate::arrange::{Lent, compare};
+use crate::arrange::{Lent, compare, in_column};
 use crate::column::{ColumnKind, GridColumn};
 use crate::fold::Needle;
 use crate::value::{CellValue, Formats, GridSource};
@@ -29,7 +29,7 @@ pub enum Test {
     AtLeast(CellValue<'static>),
     /// From one to the other, both included.
     Between(CellValue<'static>, CellValue<'static>),
-    /// One of these.
+    /// One of these, as a sort by the column takes them for alike.
     OneOf(Vec<CellValue<'static>>),
     /// The text that is shown has this in it.
     Contains(String),
@@ -130,7 +130,8 @@ pub(crate) enum Ready {
     Is(usize, CellValue<'static>),
     IsText(usize, Needle),
     Range(usize, Option<(CellValue<'static>, bool)>, Option<(CellValue<'static>, bool)>),
-    OneOf(usize, Vec<CellValue<'static>>),
+    /// In their order, with what is known of the texts that the source lends.
+    OneOf(usize, Vec<CellValue<'static>>, Box<RefCell<Lent<bool>>>),
     /// With what is known of the texts that the source lends.
     Contains(usize, Needle, Box<RefCell<Lent<bool>>>),
     Starts(usize, Needle),
@@ -156,7 +157,11 @@ impl Ready {
                 Test::More(v) => Ready::Range(*c, Some((v.clone(), false)), None),
                 Test::AtLeast(v) => Ready::Range(*c, Some((v.clone(), true)), None),
                 Test::Between(a, b) => Ready::Range(*c, Some((a.clone(), true)), Some((b.clone(), true))),
-                Test::OneOf(v) => Ready::OneOf(*c, v.clone()),
+                Test::OneOf(v) => {
+                    let mut all = v.clone();
+                    all.sort_by(compare);
+                    Ready::OneOf(*c, all, Box::default())
+                }
                 Test::Contains(t) => Ready::Contains(*c, Needle::new(t), Box::default()),
                 Test::StartsWith(t) => Ready::Starts(*c, Needle::new(t)),
                 Test::EndsWith(t) => Ready::Ends(*c, Needle::new(t)),
@@ -189,7 +194,7 @@ impl Ready {
     /// The texts of the source may be others from here on.
     pub fn forget(&mut self) {
         match self {
-            Ready::Contains(_, _, lent) => *lent.get_mut() = Lent::default(),
+            Ready::Contains(_, _, lent) | Ready::OneOf(_, _, lent) => *lent.get_mut() = Lent::default(),
             Ready::Not(f) => f.forget(),
             Ready::All(f) | Ready::Any(f) => f.iter_mut().for_each(Ready::forget),
             _ => {}
@@ -233,9 +238,20 @@ impl Ready {
                 };
                 inside(from, Ordering::Greater) && inside(to, Ordering::Less)
             }
-            Ready::OneOf(c, all) => {
+            Ready::OneOf(c, all, lent) => {
                 let v = value(*c);
-                all.iter().any(|one| compare(&v, one) == Ordering::Equal)
+                let known = if let CellValue::Text(Cow::Borrowed(t)) = v { lent.borrow().get(t) } else { None };
+                known.unwrap_or_else(|| {
+                    // as a sort by the column takes them, for its order may be of the app
+                    let found = match data.columns.get(*c).and_then(|c| c.compares()) {
+                        Some(own) => all.iter().any(|one| in_column(Some(own), &v, one) == Ordering::Equal),
+                        None => all.binary_search_by(|one| compare(one, &v)).is_ok(),
+                    };
+                    if let CellValue::Text(Cow::Borrowed(t)) = v {
+                        lent.borrow_mut().put(t, found);
+                    }
+                    found
+                })
             }
             Ready::Contains(c, n, lent) => {
                 if let Some(column) = data.columns.get(*c)

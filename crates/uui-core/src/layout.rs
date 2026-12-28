@@ -288,6 +288,8 @@ pub struct ScrollBar {
     offset: i32,
     /// Distance from the start of the thumb to the pointer while it is dragged.
     grab: Option<i32>,
+    /// What else of it is held.
+    held: Option<Held>,
     /// The pointer is over the bar.
     near: bool,
     /// The last change is one that a theme may show little by little.
@@ -295,6 +297,15 @@ pub struct ScrollBar {
     /// While it glides, how far what is seen is from `offset`; only in a copy made by
     /// [`ScrollBar::now`].
     behind: i32,
+}
+
+/// A part of the bar that a press does not move, and only shows that it is held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// The button at the start, or that at the end.
+    Arrow(ScrollPart),
+    /// The track before the thumb, or after it.
+    Track(bool),
 }
 
 /// The thumb, which says how a scroll glides.
@@ -425,8 +436,9 @@ impl ScrollBar {
         let was = before.now(cx.env).offset(view, content);
         let now = cx.asks(&self.wish(view, content, area, rows)).clamp(0, self.most(view, content));
         cx.scrolled(area, rows, self.along(was - now));
-        // while it glides it was painted last in some other place, and when it did not move all of it may light up
-        let thumbs = if was == now || cx.env.moved(self.key()).is_some() { [None; 2] } else { [Some(was), Some(now)] };
+        // while it glides it was painted last in some other place, and when it did not move all of it may light up; what is held shows
+        // that beside the thumb
+        let thumbs = if was == now || self.held.is_some() || cx.env.moved(self.key()).is_some() { [None; 2] } else { [Some(was), Some(now)] };
         self.redraw(cx, thumbs, view, content);
     }
 
@@ -519,7 +531,9 @@ impl ScrollBar {
             _ => return,
         };
         let held = self.grab.is_some() && !matches!(event, Event::Up { .. });
-        if (self.near || held) != before && !is_empty(strip) {
+        // a press on it shows, and its end
+        let pressed = matches!(event, Event::Down { .. }) && self.near || matches!(event, Event::Up { .. }) && self.held.is_some();
+        if ((self.near || held) != before || pressed) && !is_empty(strip) {
             cx.redraw_in(strip);
         }
     }
@@ -542,6 +556,12 @@ impl ScrollBar {
                     return None;
                 }
                 let thumb_end = bar.thumb.0 + bar.thumb.1;
+                self.held = match along {
+                    p if p < bar.track.0 => Some(Held::Arrow(ScrollPart::ArrowStart)),
+                    p if p >= bar.track.1 => Some(Held::Arrow(ScrollPart::ArrowEnd)),
+                    p if p < bar.thumb.0 || p >= thumb_end => Some(Held::Track(p < bar.thumb.0)),
+                    _ => None,
+                };
                 match along {
                     p if p < bar.track.0 => now - env.px(40),
                     p if p >= bar.track.1 => now + env.px(40),
@@ -560,8 +580,8 @@ impl ScrollBar {
                 (i64::from(along - grab - bar.track.0) * i64::from(bar.most) / room) as i32
             }
             Event::Up { .. } => {
-                self.grab.take()?;
-                return Some(true);
+                let held = self.held.take().is_some();
+                return (self.grab.take().is_some() || held).then_some(true);
             }
             _ => return None,
         };
@@ -579,14 +599,37 @@ impl ScrollBar {
         // most of what a step of the wheel paints is beside it, and then nothing is drawn
         let old = cx.target.clip();
         cx.target.set_clip(intersect(old, if horizontal { [view[0], view[3] - thick, view[2], view[3]] } else { [view[2] - thick, view[1], view[2], view[3]] }));
+        let place = |from, to| if horizontal { [from, view[3] - thick, to, view[3]] } else { [view[2] - thick, from, view[2], to] };
+        let near = cx.state.at_rest().when(self.near || self.grab.is_some() || self.held.is_some(), State::NEAR);
         let mut part = |part, from, to| {
-            let r = if horizontal { [from, view[3] - thick, to, view[3]] } else { [view[2] - thick, from, view[2], to] };
-            let state = cx.state.at_rest().when(self.near || self.grab.is_some(), State::NEAR).when(self.grab.is_some() && part == ScrollPart::Thumb, State::PUSHED);
-            cx.part(Part::Scroll { part, vertical: !horizontal }, r, state);
+            let pushed = self.grab.is_some() && part == ScrollPart::Thumb;
+            cx.part(Part::Scroll { part, vertical: !horizontal }, place(from, to), near.when(pushed, State::PUSHED));
         };
         let (start, end) = if horizontal { (view[0], view[2]) } else { (view[1], view[3]) };
-        part(ScrollPart::Track, bar.track.0, bar.track.1);
-        part(ScrollPart::Thumb, bar.thumb.0, bar.thumb.0 + bar.thumb.1);
+        if let Some(Held::Track(before)) = self.held {
+            // the stretch between the button and the thumb is held, and not the other: the same track, each through its own clip
+            let (clip, middle, track) = (cx.target.clip(), bar.thumb.0 + bar.thumb.1 / 2, Part::Scroll { part: ScrollPart::Track, vertical: !horizontal });
+            for (from, to, pushed) in [(bar.track.0, middle, before), (middle, bar.track.1, !before)] {
+                let whole = place(bar.track.0, bar.track.1);
+                cx.target.set_clip(intersect(clip, place(from, to)));
+                if pushed {
+                    // it is there only while it is held: nothing leads to it or away from it
+                    cx.part_at_rest(track, whole, near.with(State::PUSHED));
+                } else {
+                    cx.part(track, whole, near);
+                }
+            }
+            cx.target.set_clip(clip);
+            let r = place(bar.thumb.0, bar.thumb.0 + bar.thumb.1);
+            cx.part(thumb(horizontal), r, near);
+        } else {
+            part(ScrollPart::Track, bar.track.0, bar.track.1);
+            part(ScrollPart::Thumb, bar.thumb.0, bar.thumb.0 + bar.thumb.1);
+        }
+        let mut part = |part, from, to| {
+            let pushed = self.held == Some(Held::Arrow(part));
+            cx.part(Part::Scroll { part, vertical: !horizontal }, place(from, to), near.when(pushed, State::PUSHED));
+        };
         if bar.track.0 > start {
             part(ScrollPart::ArrowStart, start, bar.track.0);
             part(ScrollPart::ArrowEnd, bar.track.1, end);

@@ -27,6 +27,20 @@ pub enum CellValue<'a> {
     Date(Date),
 }
 
+impl CellValue<'_> {
+    /// The same with a text of its own.
+    pub fn into_owned(self) -> CellValue<'static> {
+        match self {
+            CellValue::Empty => CellValue::Empty,
+            CellValue::Pending => CellValue::Pending,
+            CellValue::Text(text) => CellValue::Text(Cow::Owned(text.into_owned())),
+            CellValue::Number(units, places) => CellValue::Number(units, places),
+            CellValue::Bool(on) => CellValue::Bool(on),
+            CellValue::Date(day) => CellValue::Date(day),
+        }
+    }
+}
+
 impl<'a> From<&'a str> for CellValue<'a> {
     fn from(text: &'a str) -> CellValue<'a> {
         CellValue::Text(Cow::Borrowed(text))
@@ -73,6 +87,13 @@ pub trait GridSource {
 
     /// The value of a cell. `column` is the place of the column in the list the grid was made with.
     fn value(&self, row: usize, column: usize) -> CellValue<'_>;
+
+    /// What tells a row from all the others and stays the same when it goes to another place, as its number in a data base. With it the
+    /// rows that are chosen are found again in other data; all the rows have one, or none.
+    fn key(&self, row: usize) -> Option<u64> {
+        let _ = row;
+        None
+    }
 }
 
 /// Rows in memory; a cell that is missing is empty.
@@ -114,32 +135,53 @@ impl Default for Formats {
 impl Formats {
     /// `units` with `places` of them after the point, written with `show` places: more are rounded, half away from zero.
     pub fn number(&self, units: i64, places: u8, show: Option<u8>, grouped: bool) -> String {
+        let mut out = String::new();
+        self.push_number(&mut out, units, places, show, grouped);
+        out
+    }
+
+    /// The same at the end of a text. An old processor divides 32 bits at a time: with more, each digit would take a call.
+    pub(crate) fn push_number(&self, out: &mut String, units: i64, places: u8, show: Option<u8>, grouped: bool) {
         let (places, show) = (usize::from(places), usize::from(show.unwrap_or(places)));
-        let mut n = u128::from(units.unsigned_abs());
+        let mut n = units.unsigned_abs();
         if show < places {
             // past these places nothing is left of any number
-            let by = 10u128.checked_pow((places - show) as u32).unwrap_or(u128::MAX);
-            n = n / by + u128::from(n % by >= by.div_ceil(2));
+            n = 10u64.checked_pow((places - show) as u32).map_or(0, |by| n / by + u64::from(n % by >= by.div_ceil(2)));
         }
+        let negative = units < 0 && n != 0;
+        // from the last one
+        let (mut digits, mut len) = ([0u8; 20], 0);
+        let mut push = |mut part: u32, least: usize| {
+            let from = len;
+            while part > 0 || len - from < least {
+                digits[len] = b'0' + (part % 10) as u8;
+                part /= 10;
+                len += 1;
+            }
+        };
+        while n > u32::MAX.into() {
+            push((n % 1_000_000_000) as u32, 9);
+            n /= 1_000_000_000;
+        }
+        push(n as u32, 0);
         let kept = places.min(show);
-        let digits = alloc::format!("{n:0>width$}", width = kept + 1);
-        let (whole, rest) = digits.split_at(digits.len() - kept);
-        let mut out = String::new();
-        if units < 0 && n != 0 {
+        let total = len.max(kept + 1);
+        let digit = |place: usize| if place < len { char::from(digits[place]) } else { '0' };
+        out.reserve(total + total / 3 + 2 + show - kept);
+        if negative {
             out.push('-');
         }
-        for (i, c) in whole.chars().enumerate() {
-            if grouped && i > 0 && (whole.len() - i).is_multiple_of(3) {
+        for place in (kept..total).rev() {
+            out.push(digit(place));
+            if grouped && place > kept && (place - kept).is_multiple_of(3) {
                 out.push(self.group);
             }
-            out.push(c);
         }
         if show > 0 {
             out.push(self.decimal);
-            out.push_str(rest);
+            (0..kept).rev().for_each(|place| out.push(digit(place)));
             out.extend(core::iter::repeat_n('0', show - kept));
         }
-        out
     }
 
     /// The text of a value; `show` and `grouped` are for numbers.
@@ -173,6 +215,10 @@ mod tests {
             (100, 0, None, true, "100"),
             (i64::MIN, 0, None, false, "-9223372036854775808"),
             (i64::MAX, 255, Some(0), false, "0"),
+            (i64::MAX, 19, Some(0), false, "1"),
+            (4_294_967_296, 0, None, true, "4,294,967,296"),
+            (1_000_000_005, 9, None, false, "1.000000005"),
+            (7_000_000_000_000_000_012, 3, Some(4), true, "7,000,000,000,000,000.0120"),
         ] {
             assert_eq!(f.number(units, places, show, grouped), text);
         }

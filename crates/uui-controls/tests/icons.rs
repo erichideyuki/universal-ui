@@ -143,7 +143,7 @@ fn small_icons_keep_the_room_between_their_strokes() {
 #[test]
 fn reference_sheet() {
     let sides = [12, 13, 14, 16, 18, 20, 24];
-    let half = Icon::ALL.len() / 2;
+    let half = Icon::ALL.len().div_ceil(2);
     let rows = || [100, 125, 150].into_iter().map(|p| Scale::ratio(p, 100)).flat_map(move |s| sides.map(|side| (s, s.px(side))));
     let height: i32 = rows().map(|(_, side)| 2 * (side + 4)).sum();
     let sheet = shot(half as i32 * 40, height, BACK, |t| {

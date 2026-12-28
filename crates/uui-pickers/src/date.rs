@@ -123,12 +123,25 @@ impl Default for DateFormat {
 impl DateFormat {
     /// The date as text.
     pub fn write(self, d: Date) -> String {
-        let (y, m, day, s) = (d.year, d.month, d.day, self.separator);
-        match self.order {
-            DateOrder::Ymd => format!("{y:04}{s}{m:02}{s}{day:02}"),
-            DateOrder::Dmy => format!("{day:02}{s}{m:02}{s}{y:04}"),
-            DateOrder::Mdy => format!("{m:02}{s}{day:02}{s}{y:04}"),
+        let (y, m, day) = ((d.year.unsigned_abs(), 4), (d.month, 2), (d.day, 2));
+        let parts = match self.order {
+            DateOrder::Ymd => [y, m, day],
+            DateOrder::Dmy => [day, m, y],
+            DateOrder::Mdy => [m, day, y],
+        };
+        let mut out = String::with_capacity(12);
+        for (i, (number, digits)) in parts.into_iter().enumerate() {
+            if i > 0 {
+                out.push(self.separator);
+            }
+            // a grid writes many of them: the machinery of `format!` takes several times this
+            let mut by = 10u32.pow(digits - 1);
+            while by > 0 {
+                out.push(char::from(b'0' + (number / by % 10) as u8));
+                by /= 10;
+            }
         }
+        out
     }
 
     /// Reads three numbers in this order, with anything but digits between
