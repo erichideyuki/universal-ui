@@ -449,6 +449,10 @@ impl Pen<'_> {
                 self.face(r, radius, argb(self.p.view, 255));
                 self.raised_line(r, radius, self.raised());
             }
+            ButtonKind::Outlined if !toggled(self.state) => {
+                self.face(r, radius, argb(self.p.view, 255));
+                self.stroke(r, radius, self.line(1), argb(self.p.line, 255));
+            }
             _ => {
                 let on = kind == ButtonKind::Tonal || toggled(self.state);
                 self.face(r, radius, if on { self.tinted() } else { self.p.fills[2] });
@@ -463,7 +467,10 @@ impl Pen<'_> {
             _ if is_filled_icon(kind, self.state) => self.face(r, radius, argb(self.accent, 255)),
             IconButtonKind::Tonal | IconButtonKind::Filled => self.face(r, radius, self.tinted()),
             _ if on && !self.disabled() => self.face(r, radius, self.tinted()),
-            IconButtonKind::Outlined => self.face(r, radius, self.p.fills[2]),
+            IconButtonKind::Outlined => {
+                self.face(r, radius, argb(self.p.view, 255));
+                self.stroke(r, radius, self.line(1), argb(self.p.line, 255));
+            }
             IconButtonKind::Standard => {
                 self.over(r, radius);
                 self.halo(r, radius);
@@ -888,9 +895,9 @@ impl Pen<'_> {
     // ----- the other common parts -----
 
     /// An item of a side bar or of a rail.
-    fn item(&mut self, r: Rect) {
+    fn item(&mut self, r: Rect, face: Argb) {
         let radius = self.corner(Corner::SideItem);
-        let face = self.veil(|s| if s.has(State::SELECTED) && !s.has(State::DISABLED) { self.p.fills[0] } else { self.answer(s) });
+        let face = self.veil(|s| if s.has(State::SELECTED) && !s.has(State::DISABLED) { face } else { self.answer(s) });
         self.tint(r, radius, face);
         self.ring(r, radius);
     }
@@ -1004,7 +1011,16 @@ impl Pen<'_> {
                 if kind == CardKind::Elevated {
                     self.cast(r, radius, m::CARD_SHADOW);
                 }
-                self.fill(r, radius, group);
+                // the filled one is a step to the ink from the darker, or the lighter, of what it may be on
+                let face = if kind == CardKind::Filled {
+                    let (window, view) = (self.theme.color(ColorRole::Window), self.theme.color(ColorRole::View));
+                    // one on another card goes a step further, to show on a filled one
+                    let step = if self.theme.dark() { 34 } else { 16 } * if self.has(State::NESTED) { 2 } else { 1 };
+                    mix(if self.theme.dark() { window.max(view) } else { window.min(view) }, self.theme.color(ColorRole::Text), step)
+                } else {
+                    group
+                };
+                self.fill(r, radius, face);
                 match kind {
                     CardKind::Outlined => self.stroke(r, radius, 1, argb(p.line, 255)),
                     CardKind::Elevated => self.raised_line(r, radius, 255),
@@ -1050,7 +1066,9 @@ impl Pen<'_> {
                 self.t.fill(r, p.side_bar);
                 self.hairline([r[2] - 1, r[1], r[2], r[3]], argb(p.line, 255));
             }
-            Common::SideItem | Common::RailItem => self.item(r),
+            Common::SideItem => self.item(r, self.tinted()),
+            // as in the bar at the foot, the chosen one is told by its colour alone
+            Common::RailItem => self.item(r, argb(0, 0)),
             // the current one is told by its colour alone
             Common::NavigationItem => {
                 let (radius, d) = (self.corner(Corner::SideItem), self.px(2));
@@ -1148,7 +1166,7 @@ pub(crate) fn draw(theme: &Ios, t: &mut dyn Target, part: Part, r: Rect, fade: F
     let p = pen.p;
     match part {
         Part::DialogFace => pen.t.fill(r, pen.color(15)),
-        Part::PushButton => pen.button(r, ButtonKind::Outlined),
+        Part::PushButton => pen.button(r, ButtonKind::Standard),
         Part::CheckBox => pen.check(r, false),
         Part::RadioButton => pen.check(r, true),
         Part::GroupBox => pen.group(r),

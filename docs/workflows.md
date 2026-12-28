@@ -198,7 +198,7 @@ For the components of `universal-material`, of `data-grid` and of the page of Ma
     as it has an example. With `-- --ignored --nocapture peaks` it tells the most that each example has at once: 70 to 220 KB on 2026-12-26, and 1.5 MB in the list of 10,000 rows;
   - `cargo test -p uui-capi --test memory`: every kind through the C interface, with and without a window, painted, pressed, read through `IAccessible` and closed in both orders; the objects of Windows (GDI and USER) are counted too.
     A new kind goes into `KINDS` there;
-  - in the bindings: "leaks" in the tests of Windows Forms, and `bindings/delphi/test/test.py` (memory of Pascal and objects of Windows, over 30 forms);
+  - in the bindings: "leaks" in the tests of Windows Forms, and `bindings/delphi/test/test.py` (memory of Pascal and objects of Windows, over 100 forms);
   - not covered yet: the objects of UI Automation and the web page.
   - **What it found at first:** snackbars piled up, each over the one before; a component that asked to be woken and was removed stayed in a list; the letters kept by a font had no limit, which matters in Chinese (now 512 KB for each font).
 

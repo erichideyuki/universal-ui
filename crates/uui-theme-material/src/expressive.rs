@@ -187,13 +187,17 @@ impl Material {
 
     /// A row of a list: the corners of its state and, at the ends, those of the list.
     pub(crate) fn row_of(&self, t: &mut dyn Target, r: Rect, form: RowForm, m: &Moving<'_>) {
-        let s = m.state();
         let own = self.radius(r, m, |s| self.row_shape(s));
         let end = own.max(self.px(T::RowsShape)).min((r[2] - r[0]).min(r[3] - r[1]) / 2);
         let top = if matches!(form.place, Place::First | Place::Only) { end } else { own };
         let foot = if form.place.is_last() { end } else { own };
         let shape = Corners { tl: top, tr: top, bl: foot, br: foot };
-        let rest = form.segmented.then_some(T::RowSegment);
+        self.row_in(t, r, shape, form.segmented.then_some(T::RowSegment), m);
+    }
+
+    /// A row in a shape, with what is behind it at rest.
+    pub(crate) fn row_in(&self, t: &mut dyn Target, r: Rect, shape: Corners, rest: Option<T>, m: &Moving<'_>) {
+        let s = m.state();
         if s.has(State::DISABLED) {
             if let Some(face) = rest {
                 self.fill(t, r, shape, self.rgb(face));
@@ -417,8 +421,12 @@ impl Material {
             Joint::Split if s.has(State::PUSHED) => set.split[2],
             Joint::Split => if s.has(State::HOT) || s.has(State::FOCUSED) { set.split[1] } else { set.split[0] },
         }).min(most);
-        // the page gives a square group the corners of its inside, outside too
-        let outer = if form.square { self.px(if joint == Joint::Group { set.group[0] } else { ButtonSet::of(form.size).shape(true, false) }) } else { most }.min(most);
+        // the page gives a square group the corners of its inside, outside too: its chosen button is round on both sides, also at an end
+        let outer = match joint {
+            _ if !form.square => most,
+            Joint::Group => inner,
+            Joint::Split => self.px(ButtonSet::of(form.size).shape(true, false)).min(most),
+        };
         let (start, end) = (if before { inner } else { outer }, if after { inner } else { outer });
         let shape = Corners { tl: start, bl: start, tr: end, br: end };
         let level = levels(kind).filter(|_| !off).map(|(rest, hot)| self.lifted(rest, hot, m));
@@ -438,7 +446,7 @@ impl Material {
         // an open menu does not choose its button: it only has the layer of the pointer
         let look = |s: State| button_look(kind, joint == Joint::Group, joint == Joint::Group && chosen(s));
         self.container_as(t, r, shape, look, m, |s| s.when(s.has(State::OPEN), State::HOT));
-        if kind == ButtonKind::Outlined {
+        if matches!(kind, ButtonKind::Outlined | ButtonKind::Standard) {
             let there = there(&m.fade, |s| joint == Joint::Split || !chosen(s));
             self.fading_line(t, r, shape, self.px(ButtonSet::of(form.size).line), self.rgb(T::OutlinedLine), there);
         }

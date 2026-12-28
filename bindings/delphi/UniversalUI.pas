@@ -15,9 +15,9 @@ uses
   Windows, Messages, Classes, Graphics, Controls, StdCtrls{$IFDEF FPC}, LCLType{$ENDIF}, UniversalUISkin;
 
 type
-  { Emphasis of a button. }
+  { Emphasis of a button; the first one is the button of the theme. }
   TUniversalButtonStyle = (
-    ubsOutlined, ubsFilled, ubsTonal, ubsText, ubsElevated
+    ubsStandard, ubsFilled, ubsTonal, ubsText, ubsElevated, ubsOutlined
   );
 
   { Size of a button; the first one is that of the theme. }
@@ -138,8 +138,8 @@ type
     property Dark: TUniversalDark read ReadDark write PutDark default udAsTheme;
     { Accent colour of this control; clNone is that of the form. }
     property Accent: TColor read ReadAccent write PutAccent default clNone;
-    { Emphasis; a theme without it draws the nearest one. }
-    property ButtonStyle: TUniversalButtonStyle read ReadButtonStyle write PutButtonStyle default ubsOutlined;
+    { Emphasis; the standard one is the button of the theme. }
+    property ButtonStyle: TUniversalButtonStyle read ReadButtonStyle write PutButtonStyle default ubsStandard;
     { Icon before the text. }
     property Icon: TUniversalIcon read ReadIcon write PutIcon default uiNone;
     { Size of the text, the icon and the corners; the rectangle is that of the form. }

@@ -229,7 +229,10 @@ P100, 800 x 600 (the cost of a copy at 1024 x 768 is the same), ms:
 | 256 colours | numbers of the palette | 3.1 | not built | | |
 
 - **The strip has to have the format of the screen.** The conversion of the system costs 12 to 17 times the copy.
-- In 256 colours the system takes the nearest of its fixed colours: Material becomes grey. With a strip of 8 bits the copy would be
+- In 256 colours the system takes the nearest of its fixed colours, unless the program has a palette: Material becomes grey. With one, the
+  copy looks for the nearest in it, and the themes 3.11 and 9x come out exact (2026-12-28, 800 x 600, this driver): `#ECECEC` covered
+  the navigation, which without the palette was white. The palette has to have the twenty of the system too. See `looks.md`.
+  With a strip of 8 bits the copy would be
   2.4 times cheaper, and the colours ours. The engine does not have it.
 
 ### The rate of the monitor

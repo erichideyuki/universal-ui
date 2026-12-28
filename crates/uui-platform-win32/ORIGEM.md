@@ -75,7 +75,11 @@ Measured here on Windows 11 (tests in `src/slide.rs`, `src/popup.rs` and `tests/
 - Inside `WS_EX_COMPOSITED` the pixels and the bounds are right, so they are moved there too. The system asks again for what was drawn when the DC is given back, so a `WM_PAINT` of the
   area comes after each step all the same: what is saved there is one of two paints.
 - With a child window in it, all is painted: it is on the DC too.
-- `SetDIBitsToDevice` gives a colour of 32 bits the same value at every place of an image of 16 or 8 bits, so any step may be moved. It was not measured on a real screen of so few colours.
+- `SetDIBitsToDevice` gives a colour of 32 bits the same value at every place of an image of 16 or 8 bits, so any step may be moved.
+- The palette of a screen of 256 colours (`colors.rs`): the published functions `CreatePalette`, `SelectPalette` and `RealizePalette`, and the messages
+  `WM_QUERYNEWPALETTE` and `WM_PALETTECHANGED`. That the twenty static colours have to be in it is prior knowledge. Tried in Windows 95 with
+  256 colours, by another host with the same calls (`poc/w95`, 2026-12-28): with it the greys of the theme are there, without it they are white. The messages, and
+  another program that takes the colours, were not tried.
 
 From right to left (2026-12-24), after `docs/rtl.md` section 6. `WS_EX_LAYOUTRTL` says that the program wants it; the bit is taken from the window, at the start and at `WM_STYLECHANGED`, because GDI and the
 tree would both turn the drawing over. Published (learn.microsoft.com, read on 2026-12-24): "Window Features", Window Layout and Mirroring (`SetWindowLong` and then `InvalidateRect`; child windows

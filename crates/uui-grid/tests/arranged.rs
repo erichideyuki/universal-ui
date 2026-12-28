@@ -424,6 +424,70 @@ fn fields_under_the_headers_filter() {
     assert_accessible(&mut ui);
 }
 
+/// The bar at the foot tells the filters in words, leaves them out and takes them again, and takes them away.
+#[test]
+fn a_bar_tells_the_filters_and_turns_them_off() {
+    let (mut ui, id) = screen(Grid::new(columns(), People(12)));
+    let filters = FilterRow::new(&mut ui, id);
+    let root = ui.root();
+    let bar = FilterBar::new(&mut ui, root, id).with_button(&mut ui, "Customize...");
+    ui.layout();
+    let boxes = |ui: &mut Ui| ui.access().iter().filter(|n| n.access.role == Role::CheckBox).map(|n| (n.id, n.access.name.clone(), n.access.checked)).next().unwrap();
+    assert_eq!(boxes(&mut ui).1, "No filter");
+    let take = |ui: &mut Ui| {
+        let mut left = 0;
+        while let Some(e) = ui.poll() {
+            let typed = filters.event(ui, &e);
+            left += usize::from(!bar.event(ui, &e, Some(&filters)) && !typed);
+        }
+        ui.layout();
+        left
+    };
+    for (column, text) in [(0, "an"), (1, "<>50")] {
+        ui.focus_on(filters.field(column));
+        text.chars().for_each(|c| _ = ui.type_char(c));
+        take(&mut ui);
+    }
+    let some = rows(&ui, id);
+    assert_eq!(some, [1, 4, 7, 10]);
+    let (check, told, on) = boxes(&mut ui);
+    assert_eq!((&*told, on), ("(Name contains \"an\") and (Hours <> 50.0)", Some(Checked::On)));
+    // left out, and taken again
+    uui_testkit::click(&mut ui, check);
+    take(&mut ui);
+    assert_eq!((grid(&ui, id).rows(), grid(&ui, id).is_filtering(), boxes(&mut ui).1), (12, false, told));
+    uui_testkit::click(&mut ui, check);
+    take(&mut ui);
+    assert_eq!(rows(&ui, id), some);
+    // the button is of the app
+    uui_testkit::click(&mut ui, bar.button().unwrap());
+    assert_eq!(take(&mut ui), 1);
+    // taken away, with the texts of the fields
+    let clear = ui.access().iter().find(|n| n.access.name == "Clear the filters").map(|n| n.id).unwrap();
+    uui_testkit::click(&mut ui, clear);
+    take(&mut ui);
+    assert_eq!((grid(&ui, id).rows(), boxes(&mut ui).1), (12, "No filter".into()));
+    assert_eq!(ui.get::<TextField>(filters.field(0).unwrap()).unwrap().value(), "");
+    assert_accessible(&mut ui);
+}
+
+#[test]
+fn filters_are_told_in_words() {
+    let mut g = Grid::new(columns(), People(12));
+    let words = Words::default();
+    let of = |g: &mut Grid, f: Filter| {
+        g.set_column_filter(0, Some(f));
+        g.filter_text(&words)
+    };
+    let texts = |all: &[&str]| all.iter().map(|t| CellValue::from(t.to_string())).collect::<Vec<_>>();
+    assert_eq!(of(&mut g, Filter::Column(0, Test::OneOf(texts(&["a", "b"])))), "(Name is one of \"a\", \"b\")");
+    assert_eq!(of(&mut g, Filter::Column(0, Test::OneOf(texts(&["a", "b", "c", "d", "e"])))), "(Name is one of \"a\", \"b\", \"c\", 2 more)");
+    assert_eq!(of(&mut g, Filter::Column(0, Test::Blank).not()), "not (Name is blank)");
+    assert_eq!(of(&mut g, Filter::Any(vec![Filter::Column(0, Test::StartsWith("x".into())), Filter::Column(0, Test::Blank)])), "((Name starts with \"x\") or (Name is blank))");
+    // a column that is not there
+    assert_eq!(of(&mut g, Filter::Column(99, Test::Blank)), "");
+}
+
 #[test]
 fn the_fields_go_along_with_their_columns() {
     let mut c: Vec<GridColumn> = (0..9).map(|i| GridColumn::new(&format!("C{i}")).width(90)).collect();

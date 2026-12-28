@@ -98,7 +98,7 @@ namespace UniversalUI.WinForms
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Content), Category("Data"), Description("The entries of the menu.")]
         public UniversalItemCollection Items { get { return items; } }
-        [DefaultValue(UniversalButtonStyle.Outlined), Category("Appearance")]
+        [DefaultValue(UniversalButtonStyle.Standard), Category("Appearance")]
         public UniversalButtonStyle ButtonStyle { get { return (UniversalButtonStyle)GetInt(Prop.Variant, 0); } set { Set(Prop.Variant, (int)value); } }
         [DefaultValue(false), Category("Appearance"), Description("Only the \"more\" icon; the text is its name.")]
         public bool Overflow { get { return GetBool(Prop.Toggle); } set { Set(Prop.Toggle, value); } }
@@ -182,7 +182,7 @@ namespace UniversalUI.WinForms
     public class UniversalSplitButton : UniversalButtonWithItems
     {
         public UniversalSplitButton() : base(Kind.SplitButton) { }
-        [DefaultValue(UniversalButtonStyle.Outlined), Category("Appearance")]
+        [DefaultValue(UniversalButtonStyle.Standard), Category("Appearance")]
         public UniversalButtonStyle ButtonStyle { get { return (UniversalButtonStyle)GetInt(Prop.Variant, 0); } set { Set(Prop.Variant, (int)value); } }
         [DefaultValue(UniversalButtonSize.Default), Category("Appearance"), Description("Size of the button; the first one is that of the theme.")]
         public UniversalButtonSize ButtonSize { get { return (UniversalButtonSize)GetInt(Prop.ButtonSize, 0); } set { Set(Prop.ButtonSize, (int)value); } }

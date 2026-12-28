@@ -51,7 +51,7 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 
 /* ----- kinds ----- */
 
-#define UUI_KIND_BUTTON 1u /* text, ICON, VARIANT 0 outlined 1 filled 2 tonal 3 text 4 elevated, DEFAULT, BUTTON_SIZE, SQUARE, TOGGLE, CHECKED */
+#define UUI_KIND_BUTTON 1u /* text, ICON, VARIANT 0 standard 1 filled 2 tonal 3 text 4 elevated 5 outlined, DEFAULT, BUTTON_SIZE, SQUARE, TOGGLE, CHECKED */
 #define UUI_KIND_ICON_BUTTON 2u /* TEXT is the name, ICON, VARIANT 0 standard 1 filled 2 tonal 3 outlined, TOGGLE, CHECKED, BUTTON_SIZE, SQUARE, BUTTON_WIDTH */
 #define UUI_KIND_FAB 3u /* TEXT, ICON; WRAP shows the text; FAB_COLOR, FAB_SIZE */
 #define UUI_KIND_CHECK_BOX 4u /* TEXT, CHECKED (2 is partly on) */

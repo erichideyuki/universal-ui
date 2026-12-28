@@ -267,6 +267,9 @@ Glifos (nossos, centrados, gerados de parâmetros em `src/pixel.rs`; tamanhos no
 
 ### 5.3 Navegação e conteúdo
 
+> **2026-12-28 [D]:** the navigation pane is the neutral grey `#F3F3F3`, and not white, with a line at the end; the icon of the chosen item
+> is in `ceu-600`. See `looks.md`, also for the kinds of button and the switch.
+
 Como as do XP-like §5.3, são partes que o `uui_theme::Part` ainda não tem. Entram numa rodada F, com os nomes
 propostos: `NavButton` (redondo), `Breadcrumb`, `BreadcrumbSegment`, `SearchField`, `CommandBar`, `CommandButton`,
 `NavPane`, `NavGroupHeader`, `NavItem`, `SectionHeader`, `ViewItem`, `DetailsBar`, `TabItem`, `TabPanel`,

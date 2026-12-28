@@ -12,11 +12,11 @@
 use uui_scene::shape::inset;
 use uui_scene::{Rect, Rgb, Target};
 use uui_theme::{
-    CaptionAlign, CaptionButton, CaptionShape, ColorRef, ColorRole, Common, Corner, Drawn, Effect, IconButtonKind, Label, Metric, Part, ScrollPart, Side, Size, State, Style,
+    ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, IconButtonKind, Label, Metric, Part, ScrollPart, Side, Size, State, Style,
     TextRole, TextStyle, Theme, Tuning, rgb,
 };
 
-use crate::pixel::{accent, shade, system};
+use crate::pixel::{CARD_REACH, accent, shade, system};
 
 mod paint;
 
@@ -214,7 +214,8 @@ impl Theme for SevenLike {
             Part::Common(Common::ListRow | Common::CalendarDay | Common::SideItem | Common::RailItem | Common::NavigationItem | Common::Card(_)) if selected => {
                 paint::solid_selection(self).unwrap_or(self.tune.color_or(ColorRole::OnSelection, p.mist_900))
             }
-            Part::Common(Common::IconButton(IconButtonKind::Filled) | Common::Badge) => p.white,
+            Part::Common(Common::Button(ButtonKind::Filled) | Common::IconButton(IconButtonKind::Filled) | Common::Badge) => p.white,
+            Part::Common(Common::Button(ButtonKind::Text | ButtonKind::Elevated)) => p.sky_700,
             Part::Common(Common::ListRow | Common::Field { .. } | Common::CalendarDay | Common::Card(_) | Common::TabPanel) | Part::FieldFrame => c(index::WINDOW_TEXT),
             // an option of a drop-down list
             Part::MenuItem if s.has(State::EMPHASIZED) => paint::solid_selection(self).unwrap_or(self.tune.color_or(ColorRole::OnSelection, p.mist_900)),
@@ -282,6 +283,19 @@ impl Style for SevenLike {
         i32::from(effect == Effect::Smooth && self.glass != Glass::Plain)
     }
 
+    fn side_icon(&self, _: Common, state: State) -> Option<Rgb> {
+        (state.has(State::SELECTED) && paint::solid_selection(self).is_none()).then(|| self.color(ColorRole::Accent))
+    }
+
+    fn spill(&self) -> i32 {
+        CARD_REACH
+    }
+
+    fn reach(&self, part: Part) -> i32 {
+        // the others have at most the shadow an app turns on
+        if part == Part::Common(Common::Card(CardKind::Elevated)) { CARD_REACH } else { 4 }
+    }
+
     fn draws(&self, part: Common) -> bool {
         !part.is_rare() && !matches!(part, Common::MenuTitle | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
     }
@@ -322,8 +336,9 @@ impl Style for SevenLike {
             Size::Icon => 16,
             Size::Fab => 32,
             Size::FieldPad | Size::TabPad => 6,
-            Size::Check | Size::SwitchHeight => 13,
-            Size::SwitchWidth => 26,
+            Size::Check => 13,
+            Size::SwitchWidth => 32,
+            Size::SwitchHeight => 16,
             Size::CheckRow => 17,
             Size::ButtonGap => 5,
             Size::LabelGap => 5,
@@ -359,7 +374,8 @@ impl Style for SevenLike {
         let p = self.palette();
         match role {
             ColorRole::Window => p.mist_50,
-            ColorRole::View | ColorRole::SideBar | ColorRole::OnAccent | ColorRole::OnSelection | ColorRole::OnError => p.white,
+            ColorRole::SideBar => crate::xp_like::SIDE,
+            ColorRole::View | ColorRole::OnAccent | ColorRole::OnSelection | ColorRole::OnError => p.white,
             ColorRole::Text => p.mist_900,
             ColorRole::TextDim => p.mist_700,
             ColorRole::Placeholder | ColorRole::TextDisabled => p.grey_text,

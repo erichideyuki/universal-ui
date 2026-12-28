@@ -173,6 +173,29 @@ const tests = {
     await t.frame();
     assert.equal(await ok(), before);
   },
+  async 'a page tells that tokens were changed, and takes them back'() {
+    const t = await example('tokens', 'settings', undefined, { theme: 'macos' });
+    const told = () => t.page.locator('#changed').textContent(), back = t.page.locator('#changed-reset');
+    const before = await button(t);
+    assert.deepEqual([await told(), await back.isVisible()], ['', false]);
+    await t.page.fill('#token-filter', 'size button');
+    await t.page.getByRole('spinbutton', { name: 'uui.size.button', exact: true }).fill('50');
+    await t.frame();
+    assert.equal(await button(t), 50);
+    assert.equal(await told(), '1 token of this theme changed by you');
+    // on the other pages too, and only for that theme
+    await t.page.evaluate(() => { location.hash = 'buttons'; });
+    await t.frame();
+    assert.ok(await back.isVisible());
+    await t.page.selectOption('#theme', 'w9x');
+    assert.deepEqual([await told(), await back.isVisible()], ['', false]);
+    await t.page.selectOption('#theme', 'macos');
+    await back.click();
+    assert.deepEqual([await told(), await back.isVisible()], ['', false]);
+    await t.page.evaluate(() => { location.hash = 'tokens'; });
+    await t.frame();
+    assert.equal(await button(t), before);
+  },
   async 'a token of Material reaches the ones that point to it'() {
     const t = await example('tokens', 'settings', undefined, { theme: 'material' });
     const value = (name) => t.page.locator('.tokens input[aria-label="' + name + '"]').inputValue();

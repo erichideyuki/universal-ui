@@ -285,7 +285,7 @@ fn edges_follow_the_measured_contract() {
 
 #[test]
 fn focus_shows_on_the_default_button() {
-    let kinds = [ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Outlined, ButtonKind::Text, ButtonKind::Elevated].map(Common::Button);
+    let kinds = [ButtonKind::Standard, ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Outlined, ButtonKind::Text, ButtonKind::Elevated].map(Common::Button);
     let icons = [IconButtonKind::Standard, IconButtonKind::Filled, IconButtonKind::Tonal, IconButtonKind::Outlined].map(Common::IconButton);
     for (theme, _, name) in looks() {
         for part in kinds.into_iter().chain(icons).chain([Common::Fab]) {
@@ -389,8 +389,8 @@ const MEASURES: &[(Size, [&str; 3])] = &[
     (Size::Radio, ["", "13 WPF", "13 H6"]),
     (Size::CheckRow, ["16 ours", "16 L-99", "17 L-7"]),
     (Size::LabelGap, ["5 ours", "5 L-99", "5 H6"]),
-    (Size::SwitchWidth, ["13 ours", "13 ours", "26 ours"]),
-    (Size::SwitchHeight, ["13 ours", "13 ours", "13 ours"]),
+    (Size::SwitchWidth, ["28 ours", "28 ours", "32 ours"]),
+    (Size::SwitchHeight, ["14 ours", "14 ours", "16 ours"]),
     (Size::SliderThumb, ["11 ours", "11 H5", "11 H6"]),
     (Size::SliderThumbHeight, ["21 ours", "21 WPF", "22 H6"]),
     (Size::SliderTrack, ["23 ours", "23 H5", "24 L-7"]),
@@ -515,9 +515,7 @@ fn every_part_is_drawn_or_has_a_nearest() {
                 assert!(nearest(part, State::NONE).is_some(), "{name} {part:?}");
             }
         }
-        for own in [Common::Switch { position: 0 }, Common::MenuTitle] {
-            assert_eq!(theme.draws(own), theme == Classic::w10(), "{name} {own:?}");
-        }
+        assert_eq!(theme.draws(Common::MenuTitle), theme == Classic::w10(), "{name}");
     }
 }
 
@@ -689,8 +687,11 @@ fn w10_marks_what_is_chosen_with_a_fill_and_a_line() {
         (at(40), at(0))
     };
     let (on, idle) = ((0xCCE8FF, 0x0078D4), (0xD9D9D9, 0x949494));
+    // the navigation has a quiet grey, and a mark of the accent at the start (docs/looks.md)
     for part in [Common::SideItem, Common::RailItem, Common::NavigationItem] {
-        assert_eq!(look(part, State::SELECTED), on, "{part:?}");
+        let image = part_shot(&theme, Part::Common(part), (81, 40), State::SELECTED, BACK);
+        let at = |x, y| image.at(MARGIN + x, MARGIN + y);
+        assert_eq!([at(1, 20), at(1, 4), at(40, 20), at(80, 20)], [0x0078D4, 0xE2E2E2, 0xE2E2E2, 0xE2E2E2], "{part:?}");
     }
     // a list that does not have the focus turns grey
     for part in [Common::ListRow, Common::CalendarDay] {
@@ -1175,7 +1176,7 @@ fn controls(sheet: &mut Sheet<'_>) {
         [x, y, x + w, y + h]
     };
     // buttons
-    for kind in [ButtonKind::Outlined, ButtonKind::Filled, ButtonKind::Text] {
+    for kind in [ButtonKind::Standard, ButtonKind::Elevated, ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Outlined, ButtonKind::Text] {
         for (i, s) in COLUMNS.into_iter().enumerate() {
             let s = if s == State::SELECTED { State::DEFAULT } else { s };
             sheet.labelled(Part::Common(Common::Button(kind)), at(i, y, 90, height), s, "Button");
@@ -1358,13 +1359,13 @@ fn controls(sheet: &mut Sheet<'_>) {
 fn control_sheets() {
     for (theme, _, name) in looks() {
         let back = theme.color(ColorRole::Window);
-        let image = shot(760, 735, back, |t| controls(&mut Sheet { theme: theme.clone(), t }));
+        let image = shot(760, 830, back, |t| controls(&mut Sheet { theme: theme.clone(), t }));
         check(env!("CARGO_MANIFEST_DIR"), &format!("classic-{name}-controls"), &image);
         if theme == Classic::w10() {
             for percent in [150, 200] {
                 let theme = scaled(theme.clone(), Scale::ratio(percent, 100));
                 let k = theme.tuning().scale;
-                let image = shot(k.px(760), k.px(735), back, |t| controls(&mut Sheet { theme: theme.clone(), t }));
+                let image = shot(k.px(760), k.px(830), back, |t| controls(&mut Sheet { theme: theme.clone(), t }));
                 check(env!("CARGO_MANIFEST_DIR"), &format!("classic-{name}-controls-{percent}"), &image);
             }
         }

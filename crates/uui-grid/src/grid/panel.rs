@@ -319,6 +319,10 @@ impl Grid {
             return;
         }
         cx.target.set_clip(view);
+        // apart from the rows, as the navigation is
+        let (side, line, thick) = (cx.color(ColorRole::SideBar), cx.color(ColorRole::Line), cx.env.stroke(1));
+        cx.target.fill(p.panel, side);
+        cx.target.fill([p.panel[0], p.panel[3] - thick, p.panel[2], p.panel[3]], line);
         let base = cx.state.only(State::ACTIVE.with(State::DISABLED).with(State::NESTED));
         let chips = self.chips(cx.env, p.panel);
         if chips.is_empty() {

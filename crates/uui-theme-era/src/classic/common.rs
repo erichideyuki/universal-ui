@@ -5,7 +5,9 @@
 
 use uui_scene::shape::{Corners, arc16, centred, inset, mix, ring16};
 use uui_scene::{fit, mid};
-use uui_theme::{ButtonKind, CardKind, ColorRef, ColorRole, Common, Corner, IconButtonKind, Place, Rect, State, Style, Target, along, turn};
+use uui_theme::{CardKind, ColorRef, ColorRole, Common, Corner, Effect, Place, Rect, State, Style, Target, along, turn};
+
+use crate::pixel::card_shadow;
 
 use super::draw::{Point, dent, layer, outline};
 use super::{Classic, ClassicEra, index::*, win32};
@@ -18,35 +20,11 @@ fn part_of(len: i32, value: u16) -> i32 {
 impl Classic {
     /// The focus mark of a part that has no focus look of its own: dots `d`
     /// inside.
-    fn focus(&self, t: &mut dyn Target, r: Rect, d: i32, state: State, colors: &[ColorRef]) {
+    pub(super) fn focus(&self, t: &mut dyn Target, r: Rect, d: i32, state: State, colors: &[ColorRef]) {
         if !state.has(State::FOCUSED) || state.has(State::DISABLED) {
             return;
         }
         self.dots(t, inset(r, self.px(d)), self.c(colors, WINDOW_TEXT));
-    }
-
-    /// A tool button: nothing at rest on 9x and 10/11, always raised on 3.11.
-    fn tool(&self, t: &mut dyn Target, r: Rect, corners: Corners, state: State, colors: &[ColorRef]) {
-        let disabled = state.has(State::DISABLED);
-        let on = state.has(State::CHECKED) || state.has(State::SELECTED);
-        let pushed = !disabled && state.has(State::PUSHED);
-        let hot = !disabled && state.has(State::HOT);
-        match self.era {
-            ClassicEra::W311 => self.raised311(t, r, pushed || on, colors),
-            ClassicEra::W9x => {
-                if on {
-                    // the lighter face of a latched button
-                    t.fill(r, self.tone(colors, LIGHT, 128));
-                }
-                if pushed || on {
-                    self.thin(t, r, true, colors);
-                } else if hot {
-                    self.thin(t, r, false, colors);
-                }
-            }
-            ClassicEra::W10 => self.tool10(t, r, corners, state, colors),
-        }
-        self.focus(t, r, 2, state, colors);
     }
 
     /// A day of the calendar, with a line of the accent around today.
@@ -70,19 +48,9 @@ impl Classic {
         }
     }
 
-    /// A button that stays in: segments, `joined` to the one before, and chips.
+    /// A button of 10/11 that stays in: segments, `joined` to the one before, and chips.
     fn latch(&self, t: &mut dyn Target, r: Rect, corners: Corners, joined: bool, state: State, colors: &[ColorRef]) {
-        let on = state.has(State::SELECTED) || state.has(State::CHECKED);
-        let s = self.stroke(1);
-        if self.flat() {
-            self.latch10(t, r, corners, joined, state, colors);
-        } else {
-            self.push(t, r, corners, state.when(on, State::PUSHED).without(State::FOCUSED), colors);
-            if on {
-                let tone = if self.era == ClassicEra::W9x { self.tone(colors, LIGHT, 128) } else { self.tone(colors, SHADOW, 96) };
-                t.fill(inset(r, 2 * s), tone);
-            }
-        }
+        self.latch10(t, r, corners, joined, state, colors);
         self.focus(t, r, 3, state, colors);
     }
 
@@ -253,26 +221,13 @@ impl Classic {
     }
 
     fn card(&self, t: &mut dyn Target, kind: CardKind, r: Rect, state: State, colors: &[ColorRef]) {
-        let c = |i| self.c(colors, i);
-        let selected = state.has(State::SELECTED);
-        let fill = c(if selected { HIGHLIGHT } else { WINDOW });
-        let corners = self.corners(Corner::Card);
-        if kind == CardKind::Elevated {
-            self.cast(t, r, corners.tl, colors);
-        }
-        match self.era {
-            ClassicEra::W311 => self.boxed(t, r, corners, fill, self.line(colors)),
-            ClassicEra::W9x => {
-                t.fill(r, fill);
-                match kind {
-                    CardKind::Elevated => self.bevel9x(t, r, false, colors),
-                    CardKind::Outlined | CardKind::Pane => outline(t, r, self.stroke(1), self.line(colors)),
-                    // the etched line of a group box: a raised edge is white
-                    // on two sides, and is not seen on a white pane
-                    CardKind::Filled => self.group(t, r, colors),
-                }
+        if self.flat() {
+            if kind == CardKind::Elevated && self.effect(Effect::Shadow) > 0 {
+                card_shadow(t, r, self.corners(Corner::Card).tl, self.tune.scale);
             }
-            ClassicEra::W10 => self.card10(t, r, state, colors),
+            self.card10(t, r, kind == CardKind::Filled, state, colors);
+        } else {
+            self.card9x(t, r, kind, state, colors);
         }
         self.focus(t, r, 3, state, colors);
     }
@@ -283,41 +238,18 @@ impl Classic {
         let s = self.stroke(1);
         let w311 = self.era == ClassicEra::W311;
         match part {
-            Common::Button(ButtonKind::Text) => {
-                let corners = self.corners(Corner::Button);
-                if w311 {
-                    // flat at rest, so that it is not another tool button
-                    if state.has(State::PUSHED) || state.has(State::HOT) {
-                        self.raised311(t, r, state.has(State::PUSHED), colors);
-                    }
-                    self.focus(t, r, 3, state, colors);
-                } else {
-                    self.tool(t, r, corners, state, colors);
-                }
-            }
-            Common::Button(kind) => {
-                let corners = self.corners(Corner::Button);
-                // a toggle button that is on stays down
-                let state = state.when(state.has(State::CHECKED), State::PUSHED).when(kind == ButtonKind::Filled, State::DEFAULT);
-                self.push(t, self.button_box(r), corners, state, colors);
-                self.focus(t, r, 4, state, colors);
-            }
+            Common::Button(kind) => self.button(t, self.button_box(r), kind, self.corners(Corner::Button), state, colors),
             Common::Fab => {
                 let corners = self.corners(Corner::Fab);
                 self.push(t, self.button_box(r), corners, state.with(State::DEFAULT), colors);
                 self.focus(t, r, 5, state, colors);
             }
-            Common::IconButton(IconButtonKind::Standard) => self.tool(t, r, self.corners(Corner::IconButton), state, colors),
-            Common::IconButton(kind) => {
-                let corners = self.corners(Corner::IconButton);
-                let on = state.has(State::CHECKED) || state.has(State::SELECTED);
-                let state = state.when(on, State::PUSHED).when(kind == IconButtonKind::Filled, State::DEFAULT);
-                self.push(t, r, corners, state, colors);
-                self.focus(t, r, 4, state, colors);
-            }
+            // the same buttons; the standard one is the one of text
+            Common::IconButton(kind) => self.button(t, r, kind.button(), self.corners(Corner::IconButton), state, colors),
             // a group is only where its buttons are
             Common::ToolGroup | Common::CaptionGroup | Common::SegmentTrack | Common::Scrim => {}
-            Common::Switch { position } => self.switch10(t, r, position, state, colors),
+            Common::Switch { position } if self.flat() => self.switch10(t, r, position, state, colors),
+            Common::Switch { position } => self.switch9x(t, r, position, state, colors),
             Common::SliderTrack { .. } => {
                 // the two layers of the groove need four lines; one more when
                 // the thumb, as tall as the area, has its middle in a pixel
@@ -377,8 +309,19 @@ impl Classic {
                     ClassicEra::W10 => self.boxed(t, r, Corners::NONE, self.tint(colors, win32::TAB_ON), self.tint(colors, win32::HAIR)),
                 }
             }
+            Common::Segment(place) if !self.flat() => self.choice9x(t, r, true, matches!(place, Place::Middle | Place::Last), state, colors),
+            Common::Chip if !self.flat() => self.choice9x(t, r, false, false, state, colors),
+            Common::GridRow => self.side_item(t, r, state.without(State::HOT), colors),
+            Common::GridHeader(place) => {
+                let line = self.header9x(t, r, state.without(State::HOT), colors);
+                t.fill([x0, y1 - s, x1, y1], line);
+                if !place.is_last() {
+                    t.fill([x1 - s, y0, x1, y1], line);
+                }
+                self.focus(t, r, 3, state, colors);
+            }
             Common::Segment(place) => {
-                let corners = if self.flat() { place.corners(self.px(self.corner(Corner::Segment))) } else { Corners::NONE };
+                let corners = place.corners(self.px(self.corner(Corner::Segment)));
                 self.latch(t, r, corners, matches!(place, Place::Middle | Place::Last), state, colors);
             }
             Common::Chip => self.latch(t, r, self.corners(Corner::Chip), false, state, colors),
@@ -390,7 +333,8 @@ impl Classic {
             }
             Common::Card(kind) => self.card(t, kind, r, state, colors),
             Common::ListRow => self.row(t, r, Corner::Row, part, state, colors),
-            Common::SideItem | Common::RailItem | Common::NavigationItem => self.row(t, r, Corner::SideItem, part, state, colors),
+            Common::SideItem | Common::RailItem | Common::NavigationItem if self.flat() => self.row(t, r, Corner::SideItem, part, state, colors),
+            Common::SideItem | Common::RailItem | Common::NavigationItem => self.side_item(t, r, state, colors),
             Common::CalendarDay => self.day(t, r, state, colors),
             Common::ColumnHeader(place) => {
                 let pushed = state.has(State::PUSHED) && !state.has(State::DISABLED);
@@ -441,8 +385,13 @@ impl Classic {
                     t.fill([x0, y0, x1, y0 + s], self.line(colors));
                 }
             }
-            // docs/temas.md §3.3: the rail takes the window colour
-            Common::SideBar => t.fill(r, self.role(colors, ColorRole::SideBar, if w311 { WINDOW } else { FACE })),
+            // docs/temas.md §3.3: a surface of its own, and a line
+            Common::SideBar => {
+                let side = self.side(colors);
+                t.fill(r, side);
+                let line = if self.flat() || self.tuned(ColorRole::SideBar).is_some() { mix(side, c(SHADOW), 68) } else { self.faint(colors) };
+                t.fill([x1 - s, y0, x1, y1], line);
+            }
             Common::NavigationBar => {
                 t.fill(r, self.ground(colors));
                 t.fill([x0, y0, x1, y0 + s], self.line(colors));
@@ -469,6 +418,12 @@ impl Classic {
                 }
             }
             Common::Snackbar => self.surface(t, r, Corner::Snackbar, self.ground(colors), colors),
+            Common::ExpanderHeader if !self.flat() => {
+                let line = self.header9x(t, r, state, colors);
+                outline(t, r, s, line);
+                self.focus(t, r, 3, state, colors);
+            }
+            Common::ExpanderBody if !self.flat() => self.boxed(t, r, Corners::NONE, c(WINDOW), self.quiet(colors)),
             Common::ExpanderHeader => {
                 let corners = self.corners(Corner::Button);
                 self.push(t, r, corners, state.without(State::FOCUSED).without(State::DEFAULT), colors);

@@ -123,7 +123,7 @@ the test `a_state_is_a_colour_at_an_opacity` has 18 looks, plain, chosen and not
 Where the page and DOC disagree, DOC is followed: the inner corner of an `xsmall` connected group is 8 there and 4 in the text.
 
 **What is made of buttons (2026-12-26).** DOC of the same day and version: `md.comp.button-group.*`, `md.comp.split-button.*`, `md.comp.fab.*`, `md.comp.extended-fab.*`, `md.comp.fab-menu.*`; keyboard and names, PAGE (`components/{button-groups,split-button,
-fab-menu}/accessibility`). From PAGE and without a token: how far the mark of a split button is from the middle (1, 1, 2, 3, 6), the 48 of the smallest joined button, that a square group has outside the corners of its inside, and that an open split button keeps its colour and
+fab-menu}/accessibility`). From PAGE and without a token: how far the mark of a split button is from the middle (1, 1, 2, 3, 6), the 48 of the smallest joined button, that a square group has outside the corners of its inside and that its chosen button is round on both sides (PAGE, specs, Variants, figure of the connected group; guidelines, "Selected": from square to round; corrected on 2026-12-28), and that an open split button keeps its colour and
 only gets a layer; that it is the one of the pointer is ours. The label of the small extended FAB is `title-medium` (16), and was `label-large` (14).
 
 Ours: what a wider button takes from those beside it (half from each, never more than the padding of one); it happens only where things move; the press of a toggle that turns it on or off is the same movement. The actions of a FAB keep to its start when there is no room at

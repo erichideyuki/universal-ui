@@ -8,8 +8,10 @@
 //! app or the caller changes that colour, the tone is made again from it.
 
 use uui_scene::shape::{Corners, centred, inset, intersect, is_empty, mix};
-use uui_scene::fit;
-use uui_theme::{ColorRef, ColorRole, Common, Corner, Place, Rect, Rgb, State, Style, Target};
+use uui_scene::{fit, mid};
+use uui_theme::{ButtonKind, ColorRef, ColorRole, Common, Corner, Place, Rect, Rgb, State, Style, Target};
+
+use crate::pixel::switch_block;
 
 use super::{Classic, index::*};
 
@@ -53,7 +55,7 @@ const BUTTON_OFF_EDGE: Tone = tone(0xE9E9E9, Base::Face, -8);
 pub(super) const EDGE: Tone = tone(0x0078D4, Base::Accent, 0);
 const EDGE_FOOT: Tone = tone(0x006BBE, Base::Accent, -26);
 // BUTTON, check box and radio button
-const BOX: Tone = tone(0xF3F3F3, Base::View, 0);
+pub(super) const BOX: Tone = tone(0xF3F3F3, Base::View, 0);
 const BOX_HOT: Tone = tone(0xEAEAEA, Base::View, -20);
 const BOX_PUSHED: Tone = tone(0xE2E2E2, Base::View, -29);
 const BOX_OFF: Tone = tone(0xF9F9F9, Base::View, -6);
@@ -337,6 +339,43 @@ impl Classic {
         self.tone_box(t, r, corners, look, colors);
     }
 
+    /// The kinds of button the common controls do not have.
+    pub(super) fn kind10(&self, t: &mut dyn Target, r: Rect, kind: ButtonKind, corners: Corners, state: State, colors: &[ColorRef]) {
+        let (on, pushed, hot) = (state.has(State::CHECKED), state.has(State::PUSHED), state.has(State::HOT));
+        let off = state.has(State::DISABLED);
+        match kind {
+            ButtonKind::Standard | ButtonKind::Text => self.tool10(t, r, corners, state, colors),
+            ButtonKind::Elevated => {
+                if !off && !pushed && !on {
+                    // a shadow of one line, in the room the host leaves around a button
+                    let (s, ground) = (self.stroke(1), self.ground(colors));
+                    self.round(t, [r[0], r[1] + s, r[2], r[3] + s], corners, mix(ground, self.c(colors, MENU_TEXT), 48));
+                }
+                self.push10(t, r, corners, state.when(on, State::PUSHED).without(State::FOCUSED), colors);
+            }
+            _ if off => self.tone_box(t, r, corners, (BUTTON_OFF, BUTTON_OFF_EDGE), colors),
+            ButtonKind::Filled => {
+                let tone = if pushed { MARK_PUSHED } else if hot { MARK_HOT } else { MARK };
+                self.round(t, r, corners, self.tint(colors, tone));
+            }
+            ButtonKind::Tonal => {
+                let tone = if pushed || on { HEADER_PUSHED } else if hot { BUTTON_HOT } else { BUTTON_PUSHED };
+                self.round(t, r, corners, self.tint(colors, tone));
+            }
+            ButtonKind::Outlined if on => self.tone_box(t, r, corners, (ROW_ON, TOOL_EDGE), colors),
+            ButtonKind::Outlined => {
+                let (face, line) = if pushed {
+                    (self.tint(colors, BOX_PUSHED), BUTTON_PUSHED_EDGE)
+                } else if hot {
+                    (self.tint(colors, BOX), EDGE)
+                } else {
+                    (self.c(colors, WINDOW), BUTTON_EDGE)
+                };
+                self.boxed(t, r, corners, face, self.tint(colors, line));
+            }
+        }
+    }
+
     /// A tool button: nothing at rest.
     pub(super) fn tool10(&self, t: &mut dyn Target, r: Rect, corners: Corners, state: State, colors: &[ColorRef]) {
         let on = state.has(State::CHECKED) || state.has(State::SELECTED);
@@ -360,7 +399,13 @@ impl Classic {
             let list = matches!(part, Common::ListRow | Common::CalendarDay);
             if let Some(fill) = self.tuned(ColorRole::Selection) {
                 self.round(t, r, corners, fill);
-            } else if off || (list && !state.has(State::EMPHASIZED)) {
+            } else if !list && !off {
+                // the current page: a quiet grey with a mark of the accent
+                self.round(t, r, corners, self.tint(colors, BOX_PUSHED));
+                let (h, w) = (fit(r[3] - r[1], self.tune.scale.px16(16)), self.px(3));
+                let y = mid(r[1], r[3], h);
+                self.round(t, [r[0], y, r[0] + w, y + h], Corners::FULL, self.tint(colors, EDGE));
+            } else if off || !state.has(State::EMPHASIZED) {
                 self.tone_box(t, r, corners, (ROW_IDLE, ROW_IDLE_EDGE), colors);
             } else {
                 self.tone_box(t, r, corners, (ROW_ON, EDGE), colors);
@@ -451,22 +496,19 @@ impl Classic {
         self.round(t, r, self.corners(Corner::IconButton), mix(self.ground(colors), self.c(colors, MENU_TEXT), shade));
     }
 
-    /// Our switch: a check box twice as wide with a square knob.
+    /// Our switch: a check box twice as wide with a block that slides in it.
     pub(super) fn switch10(&self, t: &mut dyn Target, r: Rect, position: u16, state: State, colors: &[ColorRef]) {
         let on = position >= 500;
         let corners = self.corners(Corner::Check);
         let (fill, edge) = self.mark10(state.without(State::CHECKED.with(State::MIXED)).when(on, State::CHECKED), colors);
         self.boxed(t, r, corners, fill, edge);
-        let d = 2 * self.stroke(1);
-        let side = r[3] - r[1] - 2 * d;
-        let run = r[2] - r[0] - 2 * d - side;
-        let x = r[0] + d + (i64::from(run) * i64::from(position.min(1000)) / 1000) as i32;
-        self.round(t, [x, r[1] + d, x + side, r[3] - d], corners.inner(d), if on { self.on_accent(colors) } else { edge });
+        let block = switch_block(r, 3 * self.stroke(1), position);
+        self.round(t, block, corners.inner(2 * self.stroke(1)), if on { self.on_accent(colors) } else { edge });
     }
 
     /// A card, which Win32 does not have: a group box with a white face, that
     /// takes the look of a list item when it is used.
-    pub(super) fn card10(&self, t: &mut dyn Target, r: Rect, state: State, colors: &[ColorRef]) {
+    pub(super) fn card10(&self, t: &mut dyn Target, r: Rect, filled: bool, state: State, colors: &[ColorRef]) {
         let corners = self.corners(Corner::Card);
         let edge = self.tint(colors, GROUP);
         if state.has(State::SELECTED) {
@@ -474,6 +516,10 @@ impl Classic {
             self.boxed(t, r, corners, fill, self.tint(colors, EDGE));
         } else if state.has(State::HOT) && !state.has(State::DISABLED) {
             self.tone_box(t, r, corners, (ROW_HOT, TOOL_EDGE), colors);
+        } else if filled {
+            // told by its colour, darker than the windows and the navigation
+            let face = mix(self.c(colors, WINDOW), self.c(colors, WINDOW_TEXT), 36);
+            self.boxed(t, r, corners, face, face);
         } else {
             self.boxed(t, r, corners, self.c(colors, WINDOW), edge);
         }

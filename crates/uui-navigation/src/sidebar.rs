@@ -227,10 +227,10 @@ impl Nav {
         cx.mark(mark, chosen, state);
     }
 
-    fn tint(cx: &Paint<'_>, item: &NavItem, state: State, label: Rgb) -> Rgb {
+    fn tint(cx: &Paint<'_>, part: Common, item: &NavItem, state: State, label: Rgb) -> Rgb {
         match item.tint {
             _ if state.has(State::DISABLED) => label,
-            Tint::Theme => cx.env.style.side_icon(state).unwrap_or(label),
+            Tint::Theme => cx.env.style.side_icon(part, state).unwrap_or(label),
             Tint::Mono => label,
             Tint::Fixed(color) => color,
         }
@@ -256,7 +256,7 @@ impl Nav {
         let y = mid(inner[1], inner[3], Nav::stack(cx.env, part)).max(inner[1]);
         let x = mid(inner[0], inner[2], side);
         let color = cx.label(part, state);
-        let icon = if part == Common::RailItem { Nav::tint(cx, item, state, color) } else { color };
+        let icon = if part == Common::RailItem { Nav::tint(cx, part, item, state, color) } else { color };
         draw_icon(cx.target, item.icon, [x, y, x + side, y + side], side, icon, false);
         let top = y + side + gap;
         cx.text(TextRole::Navigation, &item.label, [inner[0] + gap, top, inner[2] - gap, top + line], Align::Centre, color);
@@ -301,7 +301,7 @@ impl Nav {
         }
         x += fold;
         let side = cx.size(Size::Icon);
-        let tint = Nav::tint(cx, item, state, color);
+        let tint = Nav::tint(cx, part, item, state, color);
         draw_icon(cx.target, item.icon, [x, inner[1], x + side, inner[3]], side, tint, false);
         x += side + gap;
         if let Some(badge) = &item.badge {

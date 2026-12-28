@@ -21,7 +21,7 @@ Eric's directive of 2026-12-22: the dimensions are those of the original system,
 | inactive close button border (`blue-700`) | the mockup |
 | colour table indices (`COLOR_*`) | public `GetSysColor` contract |
 | `Part::Edge`: raised 3DLIGHT/3DDKSHADOW outside, BTNHIGHLIGHT/BTNSHADOW inside; sunken BTNSHADOW/BTNHIGHLIGHT outside, 3DDKSHADOW/3DLIGHT inside; the bottom and right own the corners; only the sides drawn move the next layer and the face in | our `DrawEdge` test on the host (Windows 11, memory DC, 2026-12-21; colours told apart by `GetSysColor`) |
-| switch drawn as a check box | `docs/temas.md` §3.1 and §3.2 (old Windows column) |
+| switch, kinds of button, surface of the navigation | our own design, decided with Eric on a mockup (2026-12-28): `docs/looks.md` |
 
 ## Dimensions of the original
 

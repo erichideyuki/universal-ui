@@ -111,8 +111,9 @@ de barra lateral (em lista ou em rail), painel ou caixa de grupo, separador, bar
 
 Cada tema implementa todos [mockup: `FLAT`, `CLASSIC` e os nove temas em `temas.js`]. Um tema que não tem o
 desenho de um componente o desenha com o equivalente visual mais próximo, sem mudar o comportamento: o Windows
-antigo não tem interruptor (o switch é desenhado como caixa de seleção) nem controle segmentado (botões de
-alternar juntos).
+antigo não tem controle segmentado (botões de alternar juntos). O switch é um componente à parte da caixa de
+seleção em todo tema [D] (2026-12-28). O visual decidido em conjunto para os botões, o switch, a navegação, os
+chips, os cartões e o grid está em `docs\looks.md`, que vale no lugar das linhas abaixo onde diferirem.
 
 ### 3.2 Como cada tema desenha os componentes do Material [P, mockup]
 
@@ -131,7 +132,7 @@ O componente é sempre o mesmo, no mesmo lugar; muda só o desenho.
 | cartão | cartão | superfície | branco com relevo fino | caixa branca com borda fina | vista com borda fina, raio 12 | cartão do Adwaita | vista do Breeze |
 | chip de filtro | botão de alternar | chip | botão afundado | alternar na cor de destaque | botão embutido | pílula | alternar |
 | botão segmentado | segmentado | segmentado | botões juntos | segmentado | segmentado | botões ligados | botões juntos |
-| switch | interruptor | switch | caixa de seleção | interruptor | interruptor | interruptor | interruptor |
+| switch | interruptor | switch | interruptor de cantos retos | interruptor | interruptor | interruptor | interruptor |
 | abas | abas | abas com indicador | abas em relevo | abas com pílula | segmentado | alternador de vistas | abas |
 | campo de texto | campo | rótulo dentro | rótulo acima | rótulo acima | rótulo acima | rótulo acima | rótulo acima |
 
@@ -165,7 +166,7 @@ PureBasic). Onde as fontes discordam, vale a captura.
 | contorno da janela | linha de 1 escura (~20% de preto no claro); no escuro, mais um filete claro por dentro; sombra larga e macia | captura do 27 |
 | botão de barra de ferramentas | vidro: círculo de 36 (ou cápsula, num grupo), quase branco, contorno fino, sombra bem leve | captura do 27 |
 | botão comum ("regular") | 24 de altura, canto de 6, cinza chapado, texto de 13; o padrão na cor de destaque | captura do 26 |
-| botão "large" e "extra large" | 28 e 36, em cápsula (o engenheiro da Apple, no fórum de desenvolvedores, confirma a cápsula) | medições e fórum da Apple |
+| botão "small", "large" e "extra large" | 20 (escolha nossa), 28 e 36, estes dois em cápsula e com o mesmo texto de 13 (o engenheiro da Apple, no fórum de desenvolvedores, confirma a cápsula) | medições e fórum da Apple |
 | campo de busca | cápsula de 28, fundo ~9% mais escuro que o de baixo; na faixa unificada, de vidro, com a altura dos botões (36) | captura do 26 |
 | campo de texto | 24, canto de 6, branco com borda fina; anel de foco de 3,5 na cor de destaque a 50% | de memória [a conferir] |
 | lista suspensa | o botão cinza com as setas duplas; o quadrado azul das versões anteriores saiu | de memória [a conferir] |

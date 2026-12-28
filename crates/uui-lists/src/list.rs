@@ -63,6 +63,12 @@ pub enum RowMark {
 /// Width a list asks for when nothing limits it, in logical pixels (our choice).
 const WIDTH: i32 = 240;
 
+/// Whether the theme has soft rows for the lists with more than one line: one that knows the forms of a row has those.
+fn own_rows(env: &Env) -> bool {
+    let formed = Common::FormedRow(RowForm { place: Place::Middle, segmented: false });
+    env.style.draws(Common::GridRow) && !env.style.draws(formed)
+}
+
 impl List {
     /// A single-selection list.
     pub fn new<T: Into<ListItem>>(items: impl IntoIterator<Item = T>) -> List {
@@ -292,7 +298,7 @@ impl List {
 
     /// Paints what is in a row filled in `q`; returns where its text starts.
     fn paint_item(&self, cx: &mut Paint<'_>, i: usize, q: Rect, st: State) -> i32 {
-        let (item, part, m) = (&self.items[i], self.part(i), cx.env.row_parts());
+        let (item, part, m) = (&self.items[i], self.part(i, own_rows(cx.env)), cx.env.row_parts());
         let pad = cx.size(Size::RowPad);
         let (mut left, mut right) = (q[0] + pad, q[2] - pad);
         let (mark, shown) = self.lead(cx.env, q[3] - q[1]);
@@ -370,8 +376,12 @@ impl List {
     }
 
     /// The part of a row: the first and the last one have the corners of the list, and each one its own surface in a segmented list.
-    fn part(&self, i: usize) -> Common {
+    fn part(&self, i: usize, flat: bool) -> Common {
         let place = Place::of(i, self.items.len());
+        if self.lines > 1 && !self.segmented {
+            // the systems with lists of their own had none of these
+            return if flat { Common::GridRow } else if place == Place::Middle { Common::ListRow } else { Common::FormedRow(RowForm { place, segmented: false }) };
+        }
         if place == Place::Middle && !self.segmented { Common::ListRow } else { Common::FormedRow(RowForm { place, segmented: self.segmented }) }
     }
 
@@ -438,7 +448,7 @@ impl List {
             let q = rows.rect(i);
             let st = row_state(cx, self.selection.set.contains(&i), hot == Some(i), self.active == Some(i) && self.action != Some(i), self.items[i].enabled);
             let fill = self.fill(cx.env, q);
-            cx.common(self.part(i), fill, st);
+            cx.common(self.part(i, own_rows(cx.env)), fill, st);
             let start = self.paint_item(cx, i, fill, st);
             // the fill of a lit row stays clean
             if lined && i + 1 < self.items.len() && !lit(i) && !lit(i + 1) {
@@ -449,7 +459,7 @@ impl List {
         // and so does one that still goes away, which is known once the rows are painted
         let fill = State::HOT.with(State::SELECTED).with(State::EMPHASIZED);
         for (i, line) in lines {
-            if ![i, i + 1].iter().any(|i| cx.is_fading(self.part(*i), self.fill(cx.env, rows.rect(*i)), fill)) {
+            if ![i, i + 1].iter().any(|i| cx.is_fading(self.part(*i, own_rows(cx.env)), self.fill(cx.env, rows.rect(*i)), fill)) {
                 cx.common(Common::RowDivider, line, State::NONE);
             }
         }

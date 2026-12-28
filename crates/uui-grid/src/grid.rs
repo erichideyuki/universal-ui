@@ -195,6 +195,7 @@ pub struct Grid {
     /// The columns in their places; empty while nobody has moved one.
     order_of_columns: Vec<usize>,
     lines: bool,
+    stripes: bool,
     framed: bool,
     visible: usize,
     name: String,
@@ -206,6 +207,8 @@ pub struct Grid {
     by_column: Vec<(usize, Filter)>,
     /// What was chosen among the values of each column, whether they can be, and the list of them that is open.
     by_list: Vec<(usize, Filter)>,
+    /// What the user asked of the columns counts.
+    filtering: bool,
     lists: bool,
     listing: Option<Listing>,
     /// How nothing is written.
@@ -295,6 +298,7 @@ impl Grid {
             movable: true,
             order_of_columns: Vec::new(),
             lines: true,
+            stripes: true,
             framed: true,
             visible: 10,
             name: String::new(),
@@ -303,6 +307,7 @@ impl Grid {
             filter: None,
             by_column: Vec::new(),
             by_list: Vec::new(),
+            filtering: true,
             lists: false,
             listing: None,
             blank: String::new(),
@@ -364,6 +369,12 @@ impl Grid {
     /// Whether the user can change the width of the columns.
     pub fn resizable(mut self, on: bool) -> Grid {
         self.resizable = on;
+        self
+    }
+
+    /// Whether every other row is of another tone, in the themes that have one; they are unless the app says otherwise.
+    pub fn stripes(mut self, on: bool) -> Grid {
+        self.stripes = on;
         self
     }
 
@@ -515,6 +526,41 @@ impl Grid {
             self.summed = false;
             self.arrange_rows(true);
         }
+    }
+
+    /// Whether what the user asked of the columns counts. The filter of the app and what is searched always do.
+    pub fn is_filtering(&self) -> bool {
+        self.filtering
+    }
+
+    /// Leaves out what the user asked of the columns, or takes it again: it is kept meanwhile.
+    pub fn set_filtering(&mut self, on: bool) {
+        if self.filtering != on {
+            self.filtering = on;
+            if !(self.by_column.is_empty() && self.by_list.is_empty()) {
+                self.summed = false;
+                self.arrange_rows(true);
+            }
+        }
+    }
+
+    /// Takes away what the user asked of the columns, in the fields and in the lists; the texts of the fields are of [`crate::FilterRow`].
+    pub fn clear_filters(&mut self) {
+        if !(self.by_column.is_empty() && self.by_list.is_empty()) {
+            self.by_column.clear();
+            self.by_list.clear();
+            self.summed = false;
+            self.arrange_rows(true);
+        }
+    }
+
+    /// What the user asked of the columns, in words, in the order of the columns; empty when nothing.
+    pub fn filter_text(&self, words: &Words) -> String {
+        let mut all: Vec<&(usize, Filter)> = self.by_column.iter().chain(&self.by_list).collect();
+        all.sort_by_key(|f| f.0);
+        let each: Vec<String> = all.iter().map(|f| f.1.told(&self.columns, &self.formats, words)).collect();
+        let between = alloc::format!(" {} ", words.and);
+        each.join(&between)
     }
 
     /// What is searched.
@@ -1312,6 +1358,34 @@ impl Grid {
         }
     }
 
+    /// The colours of the rows, one and the other, when it is the rows that paint the background: every pixel once.
+    fn grounds(&self, cx: &Paint<'_>) -> Option<(Rgb, Rgb)> {
+        let stripe = cx.env.style.stripe().filter(|_| self.stripes && self.framed && !cx.state.has(State::DISABLED))?;
+        Some((cx.color(ColorRole::View), stripe))
+    }
+
+    /// The frame and its background, but where the rows paint it. The answer is what is inside the frame.
+    fn paint_around(&self, cx: &mut Paint<'_>) -> Rect {
+        let (clip, edge) = (cx.target.clip(), border(cx.env, self.framed));
+        if self.grounds(cx).is_none() {
+            return paint_frame(cx, self.framed);
+        }
+        let p = self.places(cx.env, cx.rect);
+        let (view, (from, to)) = (Grid::view(&p), p.fill());
+        // off the round corners, where the rows are cut
+        let round = cx.px(cx.env.style.corner(cx.env.style.list_corner()));
+        let rows = intersect(intersect([from, p.body[1], to, p.body[3]], view), inset(cx.rect, edge.max(round)));
+        if is_empty(rows) {
+            return paint_frame(cx, self.framed);
+        }
+        for side in beside(clip, rows).into_iter().filter(|s| !is_empty(*s)) {
+            cx.target.set_clip(side);
+            paint_frame(cx, self.framed);
+        }
+        cx.target.set_clip(clip);
+        inset(cx.rect, edge)
+    }
+
     /// Paints what the frame holds, inside `inner`.
     fn paint_inside(&self, cx: &mut Paint<'_>, inner: Rect) {
         let p = self.places(cx.env, cx.rect);
@@ -1344,7 +1418,7 @@ impl Grid {
         // the header goes on above the vertical bar
         if p.head[2] < p.body[2] {
             let base = cx.state.only(State::ACTIVE.with(State::DISABLED).with(State::NESTED));
-            cx.common(Common::ColumnHeader(Place::Last), [p.head[2], p.head[1], p.body[2], p.head[3]], base);
+            cx.common(Common::GridHeader(Place::Last), [p.head[2], p.head[1], p.body[2], p.head[3]], base);
         }
         self.down.paint(cx, p.body, content);
         if p.sideways() {
@@ -1434,13 +1508,20 @@ impl Grid {
             row_state(cx, self.is_marked(row), self.hot == Some(row), ring, true)
         }).collect();
         // that of the columns that stay, for the two to be one drawing
-        let (thick, line) = (cx.env.stroke(1), cx.color(ColorRole::Line));
+        let (thick, line) = (cx.env.stroke(1), cx.env.style.row_line());
+        let grounds = self.grounds(cx);
+        // without a frame it stands on whatever is behind
+        let stripe = cx.env.style.stripe().filter(|_| self.stripes);
+        if let Some((view, _)) = grounds {
+            let end = rows.count.checked_sub(1).map_or(p.body[1], |last| rows.rect(last)[3]);
+            cx.target.fill([from, end.max(p.body[1]), to, p.body[3]], view);
+        }
         // over a row whose text has a colour of its own, a ring for the others could not be seen; where it has not, only the
         // ring is wanted, and not the mark of a chosen row again. Asked before any row is painted, while no colour is on its way
         let ring = self.active().filter(|_| cx.state.has(State::FOCUSED) && self.chip.is_none()).and_then(|cell| {
             let st = states.get(cell.row?.checked_sub(painted.start)?)?.without(State::HOT);
             let rest = st.without(State::SELECTED.with(State::EMPHASIZED));
-            let own = cx.label(Common::ListRow, st) != cx.label(Common::ListRow, rest);
+            let own = cx.label(Common::GridRow, st) != cx.label(Common::GridRow, rest);
             Some((cell, if own { st } else { rest }.with(State::FOCUSED)))
         });
         // of a row that is changing the colour is known only right after it is painted
@@ -1453,8 +1534,12 @@ impl Grid {
             // the line of a group goes from side to side whatever is seen of the columns
             let group = groups[row - painted.start];
             let (from, to) = if group.is_some() { (p.head[0], p.head[2]) } else { (from, to) };
-            cx.common(Common::ListRow, highlight(cx.env, [from, q[1], to, q[3]]), *st);
-            inks.push(cx.label(Common::ListRow, *st));
+            let behind = if group.is_some() { Some(cx.color(ColorRole::SideBar)) } else if row % 2 == 1 { stripe } else { grounds.map(|g| g.0) };
+            if let Some(behind) = behind {
+                cx.target.fill([from, q[1], to, q[3]], behind);
+            }
+            cx.common(Common::GridRow, highlight(cx.env, [from, q[1], to, q[3]]), *st);
+            inks.push(cx.label(Common::GridRow, *st));
             if self.lines && row + 1 < rows.count {
                 cx.target.fill([from, q[3] - thick, to, q[3]], line);
             }
@@ -1486,7 +1571,7 @@ impl Grid {
                     let side = cx.size(Size::ListInset);
                     // off the line below it, and not at the place of the row: parts are told apart by where they start
                     let cell = [s.from + if ends[0] { side } else { 0 }, q[1], s.to - if ends[1] { side } else { 0 }, q[3]];
-                    cx.common(Common::ListRow, inset(cell, thick), ring);
+                    cx.common(Common::GridRow, inset(cell, thick), ring);
                 }
                 if !self.areas.is_empty() && order.iter().position(|c| *c == s.column).is_some_and(|c| self.is_cell_marked(row, c)) {
                     self.paint_tint(cx, [s.from, q[1], s.to, q[3]]);
@@ -1530,7 +1615,7 @@ impl Grid {
                 draw_icon(cx.target, Icon::Check, [x, r[1], x + side, r[3]], side, ink, false);
             }
             // only this one may be embossed, and it does not change on its way
-            _ if st.has(State::DISABLED) => cx.label_text(TextRole::Body, Common::ListRow, st, &*c.text(&self.formats, &value), r, c.aligned()),
+            _ if st.has(State::DISABLED) => cx.label_text(TextRole::Body, Common::GridRow, st, &*c.text(&self.formats, &value), r, c.aligned()),
             _ => {
                 let text = c.text(&self.formats, &value);
                 cx.text(TextRole::Body, &*text, r, c.aligned(), ink);
@@ -1588,7 +1673,7 @@ impl Grid {
                 [_, true] if !above_bar => Place::Last,
                 _ => Place::of(1, 3),
             };
-            let (part, column) = (Common::ColumnHeader(place), &self.columns[s.column]);
+            let (part, column) = (Common::GridHeader(place), &self.columns[s.column]);
             let held = self.sorting != Sorting::None && column.sortable && self.pressed.is_some_and(|p| p.0 == s.column);
             let st = base.when(held, State::PUSHED).when(ring == Some(Cell { row: None, column: s.column }), State::FOCUSED);
             cx.common(part, [s.from, p.head[1], s.to, p.head[3]], st);
@@ -1719,7 +1804,7 @@ impl Widget for Grid {
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        let inner = paint_frame(cx, self.framed);
+        let inner = self.paint_around(cx);
         let clips = frame_clips(cx, self.framed, inner);
         cx.in_clips(&clips, |cx| self.paint_inside(cx, inner));
     }

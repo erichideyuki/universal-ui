@@ -7,11 +7,11 @@
 use uui_scene::shape::{Brush, Corners, arc16, inset, intersect, is_empty, mix, ring16, square};
 use uui_scene::{fit, mid};
 use uui_theme::{
-    BorderKind, ButtonKind, CaptionButton, ColorRef, ColorRole, Common, Corner, Drawn, Edge, IconButtonKind, Part, Place, Rect, Rgb, ScrollPart, Sides, Size, State, Target, along, turn,
+    BorderKind, ButtonKind, CaptionButton, ColorRef, ColorRole, Common, Corner, Drawn, Edge, Part, Place, Rect, Rgb, ScrollPart, Sides, Size, State, Target, along, turn,
 };
 
 use super::{XP_MEASURES, XpLike, XpMode, XpPalette, index};
-use crate::pixel::{Pen, Way, way};
+use crate::pixel::{Pen, Way, switch_block, way};
 
 const M: super::XpMeasures = XP_MEASURES;
 
@@ -67,8 +67,8 @@ pub(super) fn caption_glyph_color(p: &XpPalette, button: CaptionButton, s: State
     }
 }
 
-/// Paints a part. The theme casts no shadow of its own, so nothing leaves the
-/// rectangle: clipping to it guarantees that for any size.
+/// Paints a part. But for the shadow, nothing leaves the rectangle: clipping to
+/// it guarantees that for any size.
 pub(super) fn draw(theme: &XpLike, t: &mut dyn Target, part: Part, r: Rect, s: State, colors: &[ColorRef]) -> Drawn {
     let p = theme.palette();
     let tinted;
@@ -168,13 +168,58 @@ fn button(c: &mut Ctx, r: Rect, default: bool, radius: i32) {
 fn flat(c: &mut Ctx, r: Rect, radius: i32) {
     let on = c.has(State::SELECTED) || c.has(State::CHECKED) || c.has(State::OPEN);
     if !c.has(State::DISABLED) && c.has(State::PUSHED) {
-        c.framed(r, Corners::all(radius), c.grad(c.p.cool_200, c.p.cool_50), c.p.blue_400);
+        c.round(r, Corners::all(radius), Brush::Solid(c.p.blue_200));
     } else if on {
         marked(c, r, radius);
     } else if !c.has(State::DISABLED) && c.has(State::HOT) {
-        c.framed(r, Corners::all(radius), c.grad(c.p.white, c.p.cool_100), c.p.blue_400);
+        c.round(r, Corners::all(radius), Brush::Solid(c.p.blue_100));
     }
     c.focus(r, radius);
+}
+
+/// The buttons of the common components. Only the standard one is the button of
+/// the theme; the elevated one has its face and a shadow, and the others are flat.
+fn kind_button(c: &mut Ctx, r: Rect, kind: ButtonKind, radius: i32) {
+    let on = c.has(State::SELECTED) || c.has(State::CHECKED);
+    let (off, pushed, hot) = (c.has(State::DISABLED), c.has(State::PUSHED), c.has(State::HOT));
+    let corners = Corners::all(radius);
+    let solid = |c: &mut Ctx, face| c.round(r, corners, Brush::Solid(face));
+    match kind {
+        ButtonKind::Text => return flat(c, r, radius),
+        ButtonKind::Standard if !on => return button(c, r, c.has(State::DEFAULT), radius),
+        ButtonKind::Standard | ButtonKind::Outlined | ButtonKind::Elevated if on => marked(c, r, radius),
+        ButtonKind::Elevated => {
+            let foot = c.one;
+            if !off && !pushed {
+                let ground = c.system(index::BTN_FACE);
+                c.round([r[0], r[1] + foot, r[2], r[3]], corners, Brush::Solid(mix(ground, 0, 48)));
+            }
+            button_body(c, [r[0], r[1], r[2], r[3] - foot], corners);
+        }
+        _ if off => c.framed(r, corners, Brush::Solid(c.p.cool_50), c.p.cool_300),
+        ButtonKind::Filled => solid(c, if pushed { c.p.blue_700 } else if hot { c.p.blue_500 } else { c.p.blue_600 }),
+        ButtonKind::Tonal => solid(c, if pushed || on { c.p.blue_300 } else if hot { c.p.blue_100 } else { c.p.blue_200 }),
+        ButtonKind::Outlined | ButtonKind::Standard => {
+            let face = if pushed { c.p.blue_200 } else if hot { c.p.cool_50 } else { c.system(index::WINDOW) };
+            c.framed(r, corners, Brush::Solid(face), if hot && !pushed { c.p.blue_400 } else { c.p.cool_500 });
+        }
+    }
+    c.focus(r, radius);
+}
+
+/// Our switch: a box with a block that slides in it.
+fn switch(c: &mut Ctx, r: Rect, position: u16) {
+    let on = position >= 500;
+    let (face, edge, block) = match (c.has(State::DISABLED), on) {
+        (true, true) => (Brush::Solid(c.p.cool_300), c.p.cool_300, c.p.white),
+        (true, false) => (Brush::Solid(c.p.cool_50), c.p.cool_300, c.p.cool_300),
+        (false, true) => (c.grad(c.p.blue_500, c.p.blue_700), c.p.blue_900, c.p.white),
+        (false, false) => (Brush::Solid(c.system(index::WINDOW)), if c.has(State::HOT) { c.p.blue_400 } else { c.p.cool_500 }, c.p.cool_600),
+    };
+    c.framed(r, Corners::all(c.px(M.button_radius)), face, edge);
+    let block_at = switch_block(r, 3 * c.one, position);
+    c.round(block_at, Corners::all(c.px(2)), Brush::Solid(block));
+    c.focus(r, c.px(M.button_radius));
 }
 
 /// Face of a check box or radio button and the colour of its border and mark.
@@ -458,6 +503,16 @@ fn row(c: &mut Ctx, r: Rect, radius: i32) {
     c.focus(r, radius);
 }
 
+/// An item of the navigation: the chosen one is a pale blue, with its icon in the
+/// full one.
+fn side_item(c: &mut Ctx, r: Rect, radius: i32) {
+    if !c.has(State::SELECTED) || c.has(State::DISABLED) || c.theme.app_selection() {
+        return row(c, r, radius);
+    }
+    c.round(r, Corners::all(radius), Brush::Solid(c.p.blue_200));
+    c.focus(r, radius);
+}
+
 /// A band with a line on one of its long sides.
 fn band(c: &mut Ctx, r: Rect, line_on_top: bool) {
     let face = c.system(index::BTN_FACE);
@@ -492,21 +547,14 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
     });
     let button_corners = Corners::all(button_radius);
     match common {
-        Common::Button(ButtonKind::Filled) | Common::Fab | Common::IconButton(IconButtonKind::Filled) => button(c, r, true, button_radius),
-        Common::Button(ButtonKind::Tonal | ButtonKind::Outlined | ButtonKind::Elevated) | Common::IconButton(IconButtonKind::Tonal | IconButtonKind::Outlined) => {
-            if c.has(State::SELECTED) || c.has(State::CHECKED) {
-                marked(c, r, button_radius);
-                c.focus(r, button_radius);
-            } else {
-                button(c, r, c.has(State::DEFAULT), button_radius);
-            }
-        }
-        Common::Button(ButtonKind::Text) | Common::IconButton(IconButtonKind::Standard) => flat(c, r, button_radius),
+        Common::Fab => button(c, r, true, button_radius),
+        Common::Button(kind) => kind_button(c, r, kind, button_radius),
+        Common::IconButton(kind) => kind_button(c, r, kind.button(), button_radius),
         // nothing behind a group of tools, no track behind segments, no band
         // behind the tabs, loose caption buttons, and no dimming (the theme
         // uses no transparency)
         Common::ToolGroup | Common::SegmentTrack | Common::TabStrip | Common::CaptionGroup | Common::Scrim => {}
-        Common::Switch { .. } => return Drawn::NotDrawn,
+        Common::Switch { position } => switch(c, r, position),
         Common::SliderTrack { value } => {
             let h = fit(r[3] - r[1], c.scale.px16(M.slider_groove));
             let y = mid(r[1], r[3], h);
@@ -574,7 +622,7 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
         }
         Common::Card(kind) => card(c, r, kind),
         Common::ListRow => row(c, r, c.corner(Corner::Row)),
-        Common::SideItem | Common::RailItem | Common::NavigationItem => row(c, r, c.corner(Corner::SideItem)),
+        Common::SideItem | Common::RailItem | Common::NavigationItem => side_item(c, r, c.corner(Corner::SideItem)),
         Common::CalendarDay => {
             row(c, r, button_radius);
             // today
@@ -610,7 +658,12 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
         Common::Divider => c.middle_line(r, c.line()),
         Common::ToolBar | Common::CommandBar => band(c, r, false),
         Common::StatusBar | Common::NavigationBar => band(c, r, true),
-        Common::SideBar | Common::TaskPane => {
+        Common::SideBar => {
+            let side = c.role(ColorRole::SideBar, super::SIDE);
+            c.fill(r, side);
+            c.sides(r, Sides::RIGHT, mix(side, 0, 31));
+        }
+        Common::TaskPane => {
             // a colour of the app is used as it is
             let (from, to) = (c.role(ColorRole::SideBar, c.p.blue_200), c.role(ColorRole::SideBar, c.p.blue_300));
             c.round(r, Corners::NONE, c.grad(from, to));
@@ -704,19 +757,20 @@ fn tab(c: &mut Ctx, r: Rect) {
     c.focus(r, n);
 }
 
-/// Card: white with the pale blue border of the list boxes; no shadow.
+/// Card: white with a quiet line, and the pale blue with the full one when it is chosen. The shadow of the raised one is already there.
 fn card(c: &mut Ctx, r: Rect, kind: uui_theme::CardKind) {
     use uui_theme::CardKind;
     let mut border = match kind {
-        CardKind::Filled => c.p.blue_300,
-        CardKind::Elevated => c.p.blue_400,
-        CardKind::Outlined | CardKind::Pane => c.p.cool_300,
+        CardKind::Filled => c.p.cool_200,
+        CardKind::Elevated if !c.lifts_cards() => c.p.cool_500,
+        CardKind::Elevated | CardKind::Outlined => c.p.cool_400,
+        CardKind::Pane => c.p.cool_300,
     };
-    let mut face = c.system(index::WINDOW);
+    let mut face = if kind == CardKind::Filled { c.p.cool_200 } else { c.system(index::WINDOW) };
     if c.has(State::DISABLED) {
         (face, border) = (c.p.cool_50, c.p.cool_300);
     } else if c.has(State::SELECTED) || c.has(State::CHECKED) {
-        border = c.p.blue_600;
+        (face, border) = (c.p.blue_200, c.p.blue_600);
     } else if c.has(State::PUSHED) {
         face = c.p.blue_50;
         border = c.p.blue_500;
@@ -726,8 +780,5 @@ fn card(c: &mut Ctx, r: Rect, kind: uui_theme::CardKind) {
     let radius = c.corner(Corner::Card);
     let corners = Corners::all(radius);
     c.framed(r, corners, Brush::Solid(face), border);
-    if (c.has(State::SELECTED) || c.has(State::CHECKED)) && !c.has(State::DISABLED) {
-        c.stroke(r, corners, c.scale.stroke(2), border);
-    }
     c.focus(r, radius);
 }

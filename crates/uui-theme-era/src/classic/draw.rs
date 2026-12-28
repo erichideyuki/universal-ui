@@ -3,9 +3,11 @@
 //! The parts a personality asks for: the control families of `ubox-ui-era`
 //! written over [`Target`], scroll bars, menus and bevels.
 
-use uui_scene::shape::{Brush, Corners, Smoothing, centred, disc16, fill_round, inset, intersect, is_empty, line16, mix, ring16, shadow, stroke_round};
+use uui_scene::shape::{Brush, Corners, Smoothing, centred, disc16, fill_round, inset, line16, mix, ring16, stroke_round};
 use uui_scene::{Pattern8, fit, mid, upright};
 use uui_theme::{Bevel, ColorRef, ColorRole, Corner, Edge, Effect, Part, Rect, Rgb, ScrollPart, Sides, State, Style, Target};
+
+use crate::pixel::around;
 
 use super::{Classic, ClassicEra, index::*, lit, win32};
 
@@ -230,18 +232,7 @@ impl Classic {
         }
         let blur = self.px(SHADOW_BLUR);
         let dy = self.px(SHADOW_REACH) - blur;
-        // the surface covers the middle, so only the four bands around it are
-        // computed; the corners still show what is under them
-        let (hole, clip) = (inset(r, radius.min((r[2] - r[0]).min(r[3] - r[1]) / 2)), t.clip());
-        let [x0, y0, x1, y1] = inset(r, -(blur + dy));
-        for band in [[x0, y0, x1, hole[1]], [x0, hole[3], x1, y1], [x0, hole[1], hole[0], hole[3]], [hole[2], hole[1], x1, hole[3]]] {
-            let band = intersect(band, clip);
-            if !is_empty(band) {
-                t.set_clip(band);
-                shadow(t, r, radius, blur, dy, 70);
-            }
-        }
-        t.set_clip(clip);
+        around(t, r, radius, blur, dy, 70);
     }
 
     /// The 9x two-layer bevel of `ubox-ui-era`.
@@ -273,7 +264,6 @@ impl Classic {
     /// is behind; `corners` are those of the flat look.
     pub(super) fn push(&self, t: &mut dyn Target, r: Rect, corners: Corners, state: State, colors: &[ColorRef]) {
         let c = |i| self.c(colors, i);
-        let [x0, y0, x1, y1] = r;
         let disabled = state.has(State::DISABLED);
         let pushed = !disabled && state.has(State::PUSHED);
         let focused = !disabled && state.has(State::FOCUSED);
@@ -281,26 +271,7 @@ impl Classic {
         let s = self.stroke(1);
         match self.era {
             ClassicEra::W311 => {
-                let frame = c(WINDOW_FRAME);
-                let border = self.stroke(if default { 2 } else { 1 });
-                t.fill([x0 + s, y0, x1 - s, y0 + border], frame);
-                t.fill([x0 + s, y1 - border, x1 - s, y1], frame);
-                t.fill([x0, y0 + s, x0 + border, y1 - s], frame);
-                t.fill([x1 - border, y0 + s, x1, y1 - s], frame);
-                let inner = inset(r, border);
-                let [a, b, cc, d] = inner;
-                let (shadow, light) = (c(SHADOW), c(LIGHT));
-                t.fill(inner, c(FACE));
-                if pushed {
-                    dent(t, inner, s, shadow);
-                } else {
-                    t.fill([a, b, cc - s, b + s], light);
-                    t.fill([a, b, a + s, d - s], light);
-                    t.fill([a, d - 2 * s, cc, d], shadow);
-                    t.fill([cc - 2 * s, b, cc, d], shadow);
-                    t.fill([a + s, b + s, cc - 2 * s, b + 2 * s], light);
-                    t.fill([a + s, b + s, a + 2 * s, d - 2 * s], light);
-                }
+                self.push311(t, r, self.stroke(if default { 2 } else { 1 }), pushed, (c(FACE), c(SHADOW)), colors);
             }
             ClassicEra::W9x => {
                 t.fill(r, c(FACE));
@@ -316,6 +287,30 @@ impl Classic {
                 }
             }
             ClassicEra::W10 => self.push10(t, r, corners, state, colors),
+        }
+    }
+
+    /// The push button of 3.11, with a face and a shade of any colour.
+    pub(super) fn push311(&self, t: &mut dyn Target, r: Rect, border: i32, pushed: bool, (face, shadow): (Rgb, Rgb), colors: &[ColorRef]) {
+        let [x0, y0, x1, y1] = r;
+        let s = self.stroke(1);
+        let (frame, light) = (self.c(colors, WINDOW_FRAME), self.c(colors, LIGHT));
+        t.fill([x0 + s, y0, x1 - s, y0 + border], frame);
+        t.fill([x0 + s, y1 - border, x1 - s, y1], frame);
+        t.fill([x0, y0 + s, x0 + border, y1 - s], frame);
+        t.fill([x1 - border, y0 + s, x1, y1 - s], frame);
+        let inner = inset(r, border);
+        let [a, b, cc, d] = inner;
+        t.fill(inner, face);
+        if pushed {
+            dent(t, inner, s, shadow);
+        } else {
+            t.fill([a, b, cc - s, b + s], light);
+            t.fill([a, b, a + s, d - s], light);
+            t.fill([a, d - 2 * s, cc, d], shadow);
+            t.fill([cc - 2 * s, b, cc, d], shadow);
+            t.fill([a + s, b + s, cc - 2 * s, b + 2 * s], light);
+            t.fill([a + s, b + s, a + 2 * s, d - 2 * s], light);
         }
     }
 

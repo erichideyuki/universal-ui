@@ -45,10 +45,10 @@ pub const SIDE: (Move, Move) = (Move::bezier(250, OUT), Move::bezier(200, IN_OUT
 
 /// It has a face that the pointer changes, and the focus ring around it.
 fn is_control(part: Part) -> bool {
-    use Common::{Button, Chip, Fab, IconButton, NavButton, SliderThumb, Switch};
+    use Common::{Button, Chip, Fab, IconButton, JoinedButton, NavButton, SliderThumb, Switch};
     matches!(
         part,
-        Part::PushButton | Part::CheckBox | Part::RadioButton | Part::Common(Button(_) | IconButton(_) | Fab | Chip | NavButton | Switch { .. } | SliderThumb)
+        Part::PushButton | Part::CheckBox | Part::RadioButton | Part::Common(Button(_) | JoinedButton { .. } | IconButton(_) | Fab | Chip | NavButton | Switch { .. } | SliderThumb)
     )
 }
 

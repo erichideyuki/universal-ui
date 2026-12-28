@@ -44,3 +44,5 @@ Our choices, to be reviewed:
 - The advances of ASCII in a table of 512 bytes for each font, filled as its glyphs are drawn (2026-12-25, ours).
 
 Prior knowledge: `MS Shell Dlg` as a name every Windows gives to its dialog font.
+- The bold of a font that has none is drawn by us, each pixel again to its right, when GDI made the letters as thin as the regular ones: seen on 2026-12-28 in Windows 95 with the display of 16 colours,
+  whose text came out with the advances of the bold and the strokes of the regular.

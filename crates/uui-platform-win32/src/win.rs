@@ -196,6 +196,9 @@ unsafe extern "system" {
 unsafe extern "system" {
     pub fn SetDIBitsToDevice(dc: Handle, x: i32, y: i32, w: u32, h: u32, sx: i32, sy: i32, start: u32, lines: u32, bits: *const u32, info: *const BitmapInfo, usage: u32) -> i32;
     pub fn GetDeviceCaps(dc: Handle, index: i32) -> i32;
+    pub fn CreatePalette(palette: *const u32) -> Handle;
+    pub fn SelectPalette(dc: Handle, palette: Handle, background: i32) -> Handle;
+    pub fn RealizePalette(dc: Handle) -> u32;
     pub fn CreateCompatibleDC(dc: Handle) -> Handle;
     pub fn DeleteDC(dc: Handle) -> i32;
     pub fn CreateDIBSection(dc: Handle, info: *const BitmapInfo, usage: u32, bits: *mut *mut u32, section: Handle, offset: u32) -> Handle;

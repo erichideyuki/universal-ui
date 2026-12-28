@@ -50,10 +50,10 @@ namespace UniversalUI.WinForms
         None = 0, Quiet = 1, Msaa = 2, Whole = 4, Classic = 8,
     }
 
-    /// <summary>Emphasis of a button.</summary>
+    /// <summary>Emphasis of a button; the first one is the button of the theme.</summary>
     public enum UniversalButtonStyle
     {
-        Outlined = 0, Filled = 1, Tonal = 2, Text = 3, Elevated = 4,
+        Standard = 0, Filled = 1, Tonal = 2, Text = 3, Elevated = 4, Outlined = 5,
     }
 
     /// <summary>Size of a button; the first one is that of the theme.</summary>
@@ -158,7 +158,7 @@ namespace UniversalUI.WinForms
         }
         protected override void OnParentBackColorChanged(EventArgs e) { base.OnParentBackColorChanged(e); if (skin != null) skin.GiveBackground(); }
 
-        [DefaultValue(UniversalButtonStyle.Outlined), Category("Appearance"), Description("Emphasis; a theme without it draws the nearest one.")]
+        [DefaultValue(UniversalButtonStyle.Standard), Category("Appearance"), Description("Emphasis; the standard one is the button of the theme.")]
         public UniversalButtonStyle ButtonStyle { get { return (UniversalButtonStyle)skin.GetInt(Prop.Variant); } set { skin.Set(Prop.Variant, (int)value); } }
         [DefaultValue(UniversalIcon.None), Category("Appearance"), Description("Icon before the text.")]
         public UniversalIcon Icon { get { return (UniversalIcon)skin.GetInt(Prop.Icon); } set { skin.Set(Prop.Icon, (int)value); } }

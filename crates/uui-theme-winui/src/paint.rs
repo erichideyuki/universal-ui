@@ -256,6 +256,11 @@ fn soft_shadow(t: &mut dyn Target, r: Rect, radius: i32, blur: i32, dy: i32, alp
     t.set_clip(old);
 }
 
+/// The accent softened, for the tonal button and a chip that is on.
+fn soft_in(accent: Rgb, s: State) -> Argb {
+    at(accent, [44, 33, 62][look(s)])
+}
+
 impl Pen<'_> {
     fn color(&self, index: usize) -> Rgb {
         rgb(self.colors.get(index).copied().unwrap_or(self.theme.colors[index]))
@@ -500,11 +505,14 @@ impl Pen<'_> {
     fn face(&self) -> Argb {
         let c = self.c;
         let bare = matches!(self.part, Part::Common(Common::IconButton(IconButtonKind::Standard) | Common::NavButton));
+        let (chip, accent) = (self.part == Part::Common(Common::Chip), self.theme.marks.fill[0] & 0xFF_FFFF);
         self.tint(|s| {
             if WinUi::accented(self.part, s) {
                 self.accent_in(s)
             } else if bare {
                 self.subtle_in(s)
+            } else if chip && !s.has(State::DISABLED) && (s.has(State::CHECKED) || s.has(State::SELECTED)) {
+                soft_in(accent, s)
             } else {
                 [c.control, c.control_hot, c.control_pushed, c.control_disabled][if s.has(State::DISABLED) { 3 } else { look(s) }]
             }
@@ -539,8 +547,33 @@ impl Pen<'_> {
         }
     }
 
+    /// The accent softened: a kind WinUI does not have.
+    fn tonal(&mut self, r: Rect, radius: i32) {
+        let accent = self.theme.marks.fill[0] & 0xFF_FFFF;
+        let off = self.c.control_disabled;
+        let face = self.tint(|s| if s.has(State::DISABLED) { off } else { soft_in(accent, s) });
+        self.fill(r, radius, face);
+        self.halo(r, radius);
+    }
+
+    /// A line around, without the darker foot of the button of the system.
+    fn outlined(&mut self, r: Rect, radius: i32) {
+        let c = self.c;
+        let face = self.pick([0, c.subtle_hot, c.subtle_pushed, 0]);
+        self.fill(r, radius, face);
+        let width = self.line(1);
+        self.stroke(r, radius, width, c.stroke_strong_end);
+        self.halo(r, radius);
+    }
+
     fn icon_button(&mut self, r: Rect, kind: IconButtonKind, accent: bool) {
         let radius = self.corner(Corner::IconButton);
+        if !accent && kind == IconButtonKind::Tonal {
+            return self.tonal(r, radius);
+        }
+        if !accent && kind == IconButtonKind::Outlined {
+            return self.outlined(r, radius);
+        }
         if accent || matches!(kind, IconButtonKind::Tonal | IconButtonKind::Outlined) {
             return self.button(r, radius, accent);
         }
@@ -1186,6 +1219,15 @@ impl Pen<'_> {
         self.halo(r, self.page_radius());
     }
 
+    /// A card told by its colour, a step from the window to the ink, and without a line. Ours: the system has none.
+    fn filled_card(&mut self, r: Rect) {
+        let (window, ink, radius) = (self.role(ColorRole::Window) & 0xFF_FFFF, self.role(ColorRole::Text) & 0xFF_FFFF, self.page_radius());
+        let steps = if self.theme.dark() { [36, 46, 28, 20] } else { [18, 26, 34, 10] };
+        let face = self.pick(steps.map(|share| mix(window, ink, share) | 0xFF00_0000));
+        self.fill(r, radius, face);
+        self.halo(r, radius);
+    }
+
     /// The same for what is not pointed at.
     fn panel(&mut self, r: Rect) {
         self.settle(self.state.only(State::DISABLED));
@@ -1224,10 +1266,24 @@ impl Pen<'_> {
                 self.subtle(r, radius);
                 self.halo(r, radius);
             }
-            Common::Button(_) => self.button(r, self.corner(Corner::Button), accent),
+            Common::Button(kind) => {
+                let radius = self.corner(Corner::Button);
+                if kind == ButtonKind::Elevated && !self.disabled() && !self.has(State::PUSHED) && !accent {
+                    // the face lets through what is under it: the shadow is only its foot
+                    let foot = self.line(1);
+                    self.within([r[0], r[3] - radius.min(r[3] - r[1]), r[2], r[3] + foot], |p| p.fill([r[0], r[1] + foot, r[2], r[3] + foot], radius, at(0, 36)));
+                    self.fill(r, radius, solid(self.theme.color(ColorRole::View)));
+                }
+                match kind {
+                    ButtonKind::Tonal if !accent => self.tonal(r, radius),
+                    ButtonKind::Outlined if !accent => self.outlined(r, radius),
+                    _ => self.button(r, radius, accent),
+                }
+            }
             Common::IconButton(kind) => self.icon_button(r, kind, accent),
             Common::Fab => self.button(r, self.corner(Corner::Fab), true),
-            Common::Chip => self.button(r, self.corner(Corner::Chip), accent),
+            // one that is on is soft, as in every theme (docs/looks.md)
+            Common::Chip => self.button(r, self.corner(Corner::Chip), false),
             Common::NavButton => self.icon_button(r, IconButtonKind::Standard, false),
             // these stand on whatever is behind them, with nothing of their own
             Common::ToolGroup | Common::ToolBar | Common::CommandBar | Common::CaptionGroup | Common::SegmentTrack | Common::Breadcrumb => {}
@@ -1285,7 +1341,8 @@ impl Pen<'_> {
                 self.ring(r, self.corner(Corner::Segment));
             }
             Common::Badge => self.fill(r, i32::MAX, self.mark_accent()),
-            Common::Card(CardKind::Filled | CardKind::Outlined) => self.card(r),
+            Common::Card(CardKind::Outlined) => self.card(r),
+            Common::Card(CardKind::Filled) => self.filled_card(r),
             Common::TaskPaneBody => self.panel(r),
             Common::Card(CardKind::Elevated) => {
                 let radius = self.corner(Corner::Card);

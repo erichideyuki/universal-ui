@@ -17,10 +17,10 @@ use crate::{Macos, emphasized, highlighted};
 
 /// Colour of the label of a button of `kind`; `normal` is the button text.
 pub(crate) fn button_label(theme: &Macos, kind: ButtonKind, state: State, normal: ColorRef) -> ColorRef {
-    let accented = kind == ButtonKind::Filled || (kind != ButtonKind::Text && state.has(State::DEFAULT));
+    let accented = kind == ButtonKind::Filled || (kind == ButtonKind::Standard && state.has(State::DEFAULT));
     if accented {
         rgb(theme.color(ColorRole::OnAccent))
-    } else if kind == ButtonKind::Text {
+    } else if matches!(kind, ButtonKind::Text | ButtonKind::Tonal | ButtonKind::Elevated) {
         let link = theme.color(ColorRole::Link);
         rgb(if state.has(State::PUSHED) { mix(link, theme.palette().text, 77) } else { link })
     } else {
@@ -354,7 +354,7 @@ impl Pen<'_> {
         let face = if self.disabled() {
             self.faded(self.p.button)
         } else if accent {
-            self.accent
+            if self.has(State::OPEN) { mix(self.accent, self.p.ink, 38) } else { self.accent }
         } else if toggled {
             mix(self.p.button, self.p.ink, 36)
         } else {
@@ -363,6 +363,69 @@ impl Pen<'_> {
         let face = self.pressed(face);
         self.fill(r, radius, face);
         self.halo(r, radius);
+    }
+
+    /// The accent softened over the contents.
+    fn tonal(&self, on: bool) -> Rgb {
+        mix(self.light_face(), self.accent, if on { 74 } else { 41 })
+    }
+
+    /// The face of a button that is not grey: that of the contents, and in the dark scheme, where those are darker than the window, the glass.
+    fn light_face(&self) -> Rgb {
+        if self.theme.dark { self.p.glass } else { self.p.view }
+    }
+
+    /// The kinds the system does not have: light with a shadow, softly tinted,
+    /// and a line around.
+    fn kind_button(&mut self, r: Rect, kind: ButtonKind) {
+        let radius = self.button_radius(r);
+        let on = self.has(State::CHECKED) || self.has(State::OPEN) || self.has(State::SELECTED);
+        let face = if kind == ButtonKind::Tonal || on { self.tonal(on) } else { self.light_face() };
+        let face = self.pressed(if self.disabled() { self.faded(self.p.button) } else { face });
+        match kind {
+            ButtonKind::Tonal => self.fill(r, radius, face),
+            ButtonKind::Elevated if !self.disabled() => {
+                let (blur, dy, most) = m::BUTTON_SHADOW;
+                let cast = self.alpha(|s| if s.has(State::PUSHED) { 0 } else { most });
+                if self.shadows {
+                    let (blur, dy) = (self.px(blur), self.px(dy));
+                    soft_shadow(self.t, r, radius.min((r[3] - r[1]) / 2), blur, dy, cast);
+                }
+                self.framed(r, radius, face, mix(face, self.p.ink, self.p.glass_line_alpha));
+            }
+            _ => self.framed(r, radius, face, self.p.field_line),
+        }
+        self.halo(r, radius);
+    }
+
+    /// Half of a split button: the whole one, seen only here, and a line where the second begins.
+    fn split_half(&mut self, r: Rect, kind: ButtonKind, second: bool) {
+        let (old, far, h) = (self.t.clip(), self.px(m::FOCUS_RING + m::BUTTON_SHADOW.0 + m::BUTTON_SHADOW.1), r[3] - r[1]);
+        let mut seen = inset(r, -far);
+        let mut whole = r;
+        if second {
+            (seen[0], whole[0]) = (r[0], r[0] - h);
+        } else {
+            (seen[2], whole[2]) = (r[2], r[2] + h);
+        }
+        self.t.set_clip(intersect(old, seen));
+        self.kind(whole, kind);
+        self.t.set_clip(old);
+        if second && kind != ButtonKind::Text {
+            let (d, w) = (h / 5, self.line(1));
+            let accent = kind == ButtonKind::Filled || (kind == ButtonKind::Standard && self.has(State::DEFAULT));
+            let (ink, alpha) = if accent && !self.disabled() { (self.on_accent, 100) } else { (self.p.ink, 40) };
+            blend(self.t, [r[0], r[1] + d, r[0] + w, r[3] - d], ink, alpha);
+        }
+    }
+
+    fn kind(&mut self, r: Rect, kind: ButtonKind) {
+        match kind {
+            ButtonKind::Text => self.text_button(r),
+            ButtonKind::Standard => self.button(r, self.has(State::DEFAULT)),
+            ButtonKind::Elevated | ButtonKind::Tonal | ButtonKind::Outlined => self.kind_button(r, kind),
+            ButtonKind::Filled => self.button(r, true),
+        }
     }
 
     fn text_button(&mut self, r: Rect) {
@@ -386,8 +449,8 @@ impl Pen<'_> {
                 self.fill(r, full, face);
             }
             IconButtonKind::Tonal => {
-                let face = if on { mix(self.p.button, self.p.ink, 36) } else { self.p.button };
-                let face = self.pressed(self.faded(face));
+                let face = if self.disabled() { self.faded(self.p.button) } else { self.tonal(on) };
+                let face = self.pressed(face);
                 self.fill(r, full, face);
             }
             IconButtonKind::Outlined => {
@@ -794,11 +857,8 @@ impl Pen<'_> {
     fn common(&mut self, r: Rect, common: Common) -> Drawn {
         let p = self.p;
         match common {
-            Common::Button(ButtonKind::Text) => self.text_button(r),
-            Common::Button(kind) => {
-                let accent = kind == ButtonKind::Filled || self.has(State::DEFAULT);
-                self.button(r, accent);
-            }
+            Common::Button(kind) => self.kind(r, kind),
+            Common::JoinedButton { kind, place, .. } => self.split_half(r, kind, place.is_last()),
             Common::IconButton(kind) => self.icon_button(r, kind),
             Common::Fab => {
                 let (radius, face) = (self.corner(Corner::Fab), self.pressed(self.faded(self.accent)));
@@ -832,7 +892,12 @@ impl Pen<'_> {
             Common::Chip => {
                 let on = self.has(State::CHECKED) || self.has(State::SELECTED);
                 let radius = self.corner(Corner::Chip);
-                self.layer(r, radius, if on { 36 } else { 15 });
+                if on && !self.disabled() {
+                    let face = self.tonal(false);
+                    self.fill(r, radius, face);
+                } else {
+                    self.layer(r, radius, if on { 36 } else { 15 });
+                }
                 self.feedback(r, radius);
                 self.halo(r, radius);
             }
@@ -844,7 +909,12 @@ impl Pen<'_> {
                 let radius = self.corner(Corner::Card);
                 match kind {
                     CardKind::Elevated => self.elevated(r, Corner::Card, m::CARD_SHADOW, p.view, p.card_line),
-                    CardKind::Filled | CardKind::Outlined | CardKind::Pane => self.framed(r, radius, p.view, p.card_line),
+                    // apart from the window and from the contents: from the one nearer to the ink
+                    CardKind::Filled => {
+                        let under = if self.theme.dark { p.window.max(p.view) } else { p.window.min(p.view) };
+                        self.fill(r, radius, mix(under, p.ink, m::CARD_FILL));
+                    }
+                    CardKind::Outlined | CardKind::Pane => self.framed(r, radius, p.view, p.card_line),
                 }
                 self.feedback(r, radius);
                 self.halo(r, radius);

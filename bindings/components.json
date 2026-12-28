@@ -6,7 +6,7 @@
     "pas": "its name in Pascal, when that of .NET cannot be there"
   },
   "enums": {
-    "ButtonStyle": {"net": "UniversalButtonStyle", "pas": "TUniversalButtonStyle", "prefix": "ubs", "doc": "Emphasis of a button.", "values": ["Outlined", "Filled", "Tonal", "Text", "Elevated"]},
+    "ButtonStyle": {"net": "UniversalButtonStyle", "pas": "TUniversalButtonStyle", "prefix": "ubs", "doc": "Emphasis of a button; the first one is the button of the theme.", "values": ["Standard", "Filled", "Tonal", "Text", "Elevated", "Outlined"]},
     "ButtonSize": {"net": "UniversalButtonSize", "pas": "TUniversalButtonSize", "prefix": "ubz", "doc": "Size of a button; the first one is that of the theme.", "values": ["Default", "ExtraSmall", "Small", "Medium", "Large", "ExtraLarge"]},
     "FieldStyle": {"net": "UniversalFieldStyle", "pas": "TUniversalFieldStyle", "prefix": "ufs", "doc": "Look of the box of a field.", "values": ["Outlined", "Filled"]},
     "Icon": {"net": "UniversalIcon", "pas": "TUniversalIcon", "prefix": "ui", "doc": "An icon of the library.", "values": [
@@ -38,7 +38,7 @@
       "doc": "Button drawn by the theme.",
       "natural_height": false,
       "props": [
-        {"prop": "VARIANT", "name": "ButtonStyle", "type": "ButtonStyle", "category": "Appearance", "doc": "Emphasis; a theme without it draws the nearest one.", "box": true},
+        {"prop": "VARIANT", "name": "ButtonStyle", "type": "ButtonStyle", "category": "Appearance", "doc": "Emphasis; the standard one is the button of the theme.", "box": true},
         {"prop": "ICON", "name": "Icon", "type": "Icon", "category": "Appearance", "doc": "Icon before the text.", "box": true},
         {"prop": "BUTTON_SIZE", "name": "ButtonSize", "type": "ButtonSize", "category": "Appearance", "doc": "Size of the text, the icon and the corners; the rectangle is that of the form.", "box": true},
         {"prop": "SQUARE", "name": "Square", "type": "bool", "category": "Appearance", "doc": "Square with rounded corners, where the theme has round buttons.", "box": true}

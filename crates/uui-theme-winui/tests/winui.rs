@@ -413,7 +413,7 @@ fn a_select_is_a_button() {
         let back = s.color(ColorRole::Window);
         let paint = |part, state| part_shot(&s, part, (120, 32), state, back);
         let select = Part::Common(Common::Select { kind: FieldKind::Outlined, notch: None });
-        let button = Part::Common(Common::Button(ButtonKind::Tonal));
+        let button = Part::Common(Common::Button(ButtonKind::Standard));
         for state in [NONE, HOT, PUSHED, FOCUSED, DISABLED, OPEN] {
             assert_eq!(paint(select, state).pixels, paint(button, state).pixels, "{state:?}");
             assert_eq!(s.label(select, state, s.default_colors()).color, s.label(button, state, s.default_colors()).color, "{state:?}");

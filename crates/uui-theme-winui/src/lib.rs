@@ -210,7 +210,7 @@ impl WinUi {
                 Common::Button(ButtonKind::Filled) | Common::IconButton(IconButtonKind::Filled) | Common::Fab | Common::Badge => true,
                 Common::Button(ButtonKind::Text) => false,
                 Common::Button(_) => on || state.has(State::DEFAULT),
-                Common::IconButton(_) | Common::Chip => on,
+                Common::IconButton(_) => on,
                 Common::CalendarDay => state.has(State::DEFAULT),
                 _ => false,
             },
@@ -264,7 +264,7 @@ impl Theme for WinUi {
                 Part::MenuArrow | Part::DropButton => secondary,
                 Part::MenuItem | Part::MenuCheck | Part::MenuBar | Part::MenuPopup => c(7),
                 Part::Common(common) => match common {
-                    Common::Button(ButtonKind::Text) => rgb(self.marks.text[look(state)]),
+                    Common::Button(ButtonKind::Text | ButtonKind::Elevated) => rgb(self.marks.text[look(state)]),
                     Common::Button(_) | Common::IconButton(_) | Common::Chip | Common::NavButton => if pushed { secondary } else { c(18) },
                     Common::MenuTitle => c(7),
                     Common::SideItem | Common::RailItem | Common::NavigationItem if pushed => secondary,
@@ -415,6 +415,11 @@ impl Style for WinUi {
 
     fn spill(&self) -> i32 {
         if self.effect(Effect::Shadow) == 0 { measures::FOCUS_REACH } else { measures::DIALOG_SHADOW.0 + measures::DIALOG_SHADOW.1 }
+    }
+
+    // [ours]: as the rails of the apps of the system
+    fn side_icon(&self, _: Common, state: State) -> Option<Rgb> {
+        (state.has(State::SELECTED) && !state.has(State::DISABLED)).then(|| self.marks.text[0])
     }
 
     fn reach(&self, part: Part) -> i32 {

@@ -571,7 +571,7 @@ pub struct MenuButton {
 impl MenuButton {
     /// A button with a label and a drop mark.
     pub fn new(label: &str, entries: Vec<MenuEntry>) -> MenuButton {
-        MenuButton { label: label.into(), icon: None, overflow: false, kind: ButtonKind::Outlined, entries, open: false, baseline: false }
+        MenuButton { label: label.into(), icon: None, overflow: false, kind: ButtonKind::default(), entries, open: false, baseline: false }
     }
 
     /// An icon-only "more" button; `name` is told to assistive technology and

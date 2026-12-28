@@ -333,7 +333,8 @@ impl Grid {
     /// All the filters, but for what was chosen in the list of a column.
     pub(super) fn ready(&self, but: Option<usize>) -> Ready {
         let lists = self.by_list.iter().filter(|f| Some(f.0) != but);
-        let all = self.filter.iter().chain(self.by_column.iter().chain(lists).map(|f| &f.1)).map(Ready::new);
+        let of_user = self.by_column.iter().chain(lists).filter(|_| self.filtering).map(|f| &f.1);
+        let all = self.filter.iter().chain(of_user).map(Ready::new);
         all.fold(Ready::search(&self.columns, &self.search), Ready::and)
     }
 

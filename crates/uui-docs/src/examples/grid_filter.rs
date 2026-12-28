@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
-use uui_controls::{Button, CheckBox, Label};
+use uui_controls::{CheckBox, Label};
 use uui_core::{Action, Align, Flex, NodeId, Ui, UiEvent};
-use uui_grid::{AfterSort, CellValue, Date, FilterRow, Fixed, Grid, GridColumn, GridSource};
+use uui_grid::{AfterSort, CellValue, Date, FilterBar, FilterRow, Filter, Fixed, Grid, GridColumn, GridSource, Test};
 use uui_inputs::SearchField;
 
 /// How many orders there are.
@@ -32,7 +32,6 @@ impl GridSource for Orders {
 pub fn build(ui: &mut Ui, at: NodeId) -> impl FnMut(&mut Ui, UiEvent) + use<> {
     let bar = ui.add(at, Flex::row().gap(12).align(Align::Centre));
     let search = ui.add(bar, SearchField::new("Search the orders").width(220));
-    let clear = ui.add(bar, Button::new("Clear the filters"));
     let label = ui.add(bar, Label::new(&format!("{ORDERS} rows")));
     let columns = vec![
         GridColumn::number("Order", 0).width(100).fixed(Fixed::Start),
@@ -42,8 +41,10 @@ pub fn build(ui: &mut Ui, at: NodeId) -> impl FnMut(&mut Ui, UiEvent) + use<> {
         GridColumn::number("Total", 2).width(110),
         GridColumn::check("Paid").width(100),
     ];
-    let grid = ui.add(at, Grid::new(columns, Orders).named("Orders").visible_rows(8).value_lists(true));
+    let both = ui.add(at, Flex::column().gap(0));
+    let grid = ui.add(both, Grid::new(columns, Orders).named("Orders").visible_rows(7).value_lists(true));
     let filters = FilterRow::new(ui, grid);
+    let foot = FilterBar::new(ui, both, grid).with_button(ui, "Paid in Oslo");
     let stays = ui.add(at, CheckBox::new("After a sort, keep the row in view and move the bar to it"));
 
     move |ui, event| {
@@ -54,14 +55,18 @@ pub fn build(ui: &mut Ui, at: NodeId) -> impl FnMut(&mut Ui, UiEvent) + use<> {
         if event.source == search && event.action == Action::Edit {
             let text = ui.get::<SearchField>(search).unwrap().value().to_string();
             ui.get_mut::<Grid>(grid).unwrap().search(&text);
-        } else if event.source == clear && event.action == Action::Click {
-            ui.get_mut::<SearchField>(search).unwrap().set_text("");
-            ui.get_mut::<Grid>(grid).unwrap().search("");
-            filters.clear(ui);
-            let g = ui.get_mut::<Grid>(grid).unwrap();
-            (0..g.columns().len()).for_each(|column| g.set_value_filter(column, None));
-        } else if !filters.event(ui, &event) && !(event.source == grid && matches!(event.action, Action::Value(_))) {
-            return;
+        } else {
+            // what the app has to choose the filters with: here, two at once
+            let asked = foot.button() == Some(event.source) && event.action == Action::Click;
+            if asked {
+                let g = ui.get_mut::<Grid>(grid).unwrap();
+                g.set_value_filter(2, Some(Filter::Column(2, Test::OneOf(vec!["Oslo".into()]))));
+                g.set_value_filter(5, Some(Filter::Column(5, Test::Is(true.into()))));
+            }
+            let typed = filters.event(ui, &event);
+            if !foot.event(ui, &event, Some(&filters)) && !typed && !asked && !(event.source == grid && matches!(event.action, Action::Value(_))) {
+                return;
+            }
         }
         // a million rows take a moment: the grid tells when they are in place
         let g = ui.get::<Grid>(grid).unwrap();

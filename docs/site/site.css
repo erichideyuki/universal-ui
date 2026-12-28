@@ -41,6 +41,9 @@ section > p { max-width: 70ch; margin: 0 0 12px; }
 .skip { position: absolute; left: 8px; top: -9999px; } /* above, because in a page from right to left what is far at the left can be scrolled to */
 .skip:focus { top: 8px; z-index: 6; padding: 6px 12px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .last { min-height: 22px; margin: 4px 0 0; font: 12px/18px ui-monospace, Consolas, monospace; color: var(--dim); }
+#changed { color: var(--text); font-weight: 600; }
+#changed:empty { display: none; }
+#changed-reset { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
 .tokens { margin: 20px 0 0; border: 1px solid var(--line); border-radius: 8px; }
 .tokens .tools { padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .tokens .list { height: 340px; overflow: auto; padding: 4px 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); gap: 0 24px; align-content: start; grid-auto-rows: max-content; }

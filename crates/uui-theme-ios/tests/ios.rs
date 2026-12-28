@@ -229,11 +229,12 @@ fn hairlines_are_one_pixel_at_every_scale() {
 fn corners_are_continuous() {
     let s = light();
     let card = part_shot(&s, Part::Common(Common::Card(CardKind::Filled)), (200, 120), NONE, 0);
-    let corner = |y: i32| (0..100).find(|x| card.at(MARGIN + x, MARGIN + y) == s.palette().view).unwrap();
+    let face = card.at(MARGIN + 100, MARGIN + 60);
+    let corner = |y: i32| (0..100).find(|x| card.at(MARGIN + x, MARGIN + y) == face).unwrap();
     let r = s.corner(Corner::Card);
     assert!(corner(0) > r - 2, "{}", corner(0));
     // on the diagonal, 0.29 of the radius from the corner
-    let on = (0..r).find(|d| card.at(MARGIN + d, MARGIN + d) == s.palette().view).unwrap();
+    let on = (0..r).find(|d| card.at(MARGIN + d, MARGIN + d) == face).unwrap();
     assert!((on * 100 - r * 29).abs() <= 120, "{on}");
     // the four are the same, turned
     for y in 0..60 {
@@ -338,13 +339,18 @@ fn the_line_of_a_segment_is_on_its_left() {
 fn a_group_on_a_group_shows() {
     for (s, nested) in [(light(), 0x00F2_F2F7), (dark(), 0x002C_2C2E)] {
         let view = s.color(ColorRole::View);
-        let cards = [CardKind::Filled, CardKind::Outlined, CardKind::Elevated].map(|k| Part::Common(Common::Card(k)));
+        let cards = [CardKind::Outlined, CardKind::Elevated].map(|k| Part::Common(Common::Card(k)));
         let others = [Common::ListFrame, Common::ExpanderHeader, Common::ExpanderBody, Common::ColumnHeader(Place::First)].map(Part::Common);
         for part in cards.into_iter().chain(others).chain([Part::GroupBox]) {
             let middle = |state| part_shot(&s, part, (120, 60), state, KEY).at(MARGIN + 60, MARGIN + 30);
             assert_eq!((middle(NONE), middle(State::NESTED)), (view, nested), "{part:?}");
         }
         assert_ne!(view, nested);
+        // the filled one has a colour of its own, and another on a card; a group in it shows too
+        let filled = |state| part_shot(&s, Part::Common(Common::Card(CardKind::Filled)), (120, 60), state, KEY).at(MARGIN + 60, MARGIN + 30);
+        let far = |a: Rgb, b: Rgb| (luma(a) - luma(b)).abs() >= 9;
+        let (own, on_card) = (filled(NONE), filled(State::NESTED));
+        assert!([view, nested, s.color(ColorRole::Window), on_card].into_iter().all(|c| far(own, c)), "{own:06X} {on_card:06X}");
     }
 }
 
@@ -680,7 +686,7 @@ fn controls(s: &mut Sheet<'_>, theme: &Ios) {
     for (i, st) in [SELECTED, HOT, NONE, FOCUSED].into_iter().enumerate() {
         let r = [284, y + 8 + i as i32 * 44, 508, y + 52 + i as i32 * 44];
         s.common(Common::SideItem, r, st);
-        let icon = theme.side_icon(st.when(i < 3, ACTIVE)).unwrap();
+        let icon = theme.side_icon(Common::SideItem, st.when(i < 3, ACTIVE)).unwrap();
         s.t.fill([294, r[1] + 11, 316, r[1] + 33], icon);
         s.env.label_text(s.t, theme.side_text(st), Part::Common(Common::SideItem), st, "Side item", [328, r[1], r[2], r[3]], Align::Start);
     }
@@ -780,7 +786,7 @@ fn window(s: &mut Sheet<'_>, theme: &Ios, r: Rect, caption: i32, border: i32, st
     s.env.label_text(s.t, TextRole::Strong, Part::Common(back), state, title, [client[0], top, client[2], client[1]], Align::Centre);
     s.env.label_text(s.t, TextRole::Headline, Part::DialogFace, NONE, "Settings", [client[0] + 20, client[1], client[2], client[1] + 48], Align::Start);
     let group = [client[0] + 20, client[1] + 56, client[2] - 20, client[1] + 56 + 88];
-    s.common(Common::Card(CardKind::Filled), group, NONE);
+    s.part(Part::GroupBox, group, NONE);
     for (i, text) in ["Sound", "Display"].into_iter().enumerate() {
         let y = group[1] + i as i32 * 44;
         s.text(Part::Common(Common::ListRow), [group[0] + 20, y, group[2], y + 44], NONE, text, Align::Start);

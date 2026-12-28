@@ -17,7 +17,7 @@ use crate::motion::{Look, NodeMotion, Phase, Settled, Way, Wish, beside, join, s
 use crate::still::{Cover, Still, area_of, gather};
 use uui_scene::{BLENDED, PATTERNED};
 
-use crate::{Access, AccessAction, AccessItem, AccessNode, AccessText, Action, Align, Animation, Button, Cursor, Direction, Env, Event, Extent, InkStep, Key, Mirror, Mods, Motion, ONE, Part, Rect, Role, Run, Offset, Scale, Scaled, Size, State, Style, Target, TextRole, Token, UiEvent, Value, mid};
+use crate::{Access, AccessAction, AccessItem, AccessNode, AccessText, Action, Align, Animation, Button, Cursor, Direction, Env, Event, Extent, InkStep, Key, Mirror, Mods, Motion, ONE, Part, Rect, Role, Run, Offset, Scale, Scaled, ScreenColors, Size, State, Style, Target, TextRole, Token, UiEvent, Value, mid};
 
 /// Identifies a node; a removed node's id never becomes valid again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -981,6 +981,16 @@ impl Ui {
             self.forget_reach();
             self.relayout();
         }
+    }
+
+    /// Tells the themes how many colours the screen has. The host does it before it paints; true when there is all to paint again.
+    pub fn set_screen(&mut self, colors: ScreenColors) -> bool {
+        let changed = self.env.style.set_screen(colors) | self.env.frame.set_screen(colors);
+        if changed {
+            self.forget_motion();
+            self.relayout();
+        }
+        changed
     }
 
     // ----- direction -----

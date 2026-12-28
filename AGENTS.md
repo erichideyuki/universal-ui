@@ -311,6 +311,14 @@ documentation and code.
 - **In the place of the original controls:** a program changes from `TEdit` to ours with a replace-all in the `.pas` and in the `.dfm`, and it compiles and behaves; the same for Windows Forms. Ours may have more properties. What goes in the property box is judged with care:
   only what is chosen while a screen is designed; the rest is for the code. Details: `docs\packages.md` §7.
 
+## Looks for every theme together [D] (2026-12-28)
+
+- Decided on a mockup with eight systems, in `docs\looks.md`: the kinds of button, the switch, the navigation, the chips, the
+  cards and the data grid. A control that existed in a system keeps its look there; a list too.
+- The default button is `Standard`, the one of the system. Elevated follows Material in every theme; filled, tonal and
+  outlined are flat; icon buttons have no elevated one.
+- A switch is never drawn as a check box.
+
 ## Motion [D] (2026-12-23)
 
 - The macOS, iOS, Material and WinUI themes have the animations of their components. Each kind of animation, and all of them, can

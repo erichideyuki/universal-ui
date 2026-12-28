@@ -44,6 +44,34 @@ pub(crate) fn system(tune: &Tuning, colors: &[ColorRef], own: &[ColorRef], i: us
     TOKENS.iter().find(|t| t.0 == i).map_or(c, |t| tune.color_or(t.1, c))
 }
 
+/// How far the shadow of a raised card spreads, how far down it goes, and its opacity: the one of the Windows themes from XP to 10/11.
+const CARD_BLUR: i32 = 6;
+const CARD_DOWN: i32 = 2;
+const CARD_ALPHA: u8 = 24;
+/// How far, in logical pixels, that shadow is painted outside the card.
+pub(crate) const CARD_REACH: i32 = CARD_BLUR + CARD_DOWN;
+
+/// The shadow of a raised card.
+pub(crate) fn card_shadow(t: &mut dyn Target, r: Rect, radius: i32, scale: Scale) {
+    let down = scale.px(CARD_DOWN);
+    around(t, r, radius, scale.px(CARD_REACH) - down, down, CARD_ALPHA);
+}
+
+/// A soft shadow under a surface that covers its middle: only the four bands around it are computed. The corners still show what is under
+/// them.
+pub(crate) fn around(t: &mut dyn Target, r: Rect, radius: i32, blur: i32, dy: i32, alpha: u8) {
+    let (hole, clip) = (inset(r, radius.min((r[2] - r[0]).min(r[3] - r[1]) / 2)), t.clip());
+    let [x0, y0, x1, y1] = inset(r, -(blur + dy));
+    for band in [[x0, y0, x1, hole[1]], [x0, hole[3], x1, y1], [x0, hole[1], hole[0], hole[3]], [hole[2], hole[1], x1, hole[3]]] {
+        let band = intersect(band, clip);
+        if !is_empty(band) {
+            t.set_clip(band);
+            shadow(t, r, radius, blur, dy, alpha);
+        }
+    }
+    t.set_clip(clip);
+}
+
 /// Where a pointed glyph points.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Way {
@@ -167,12 +195,25 @@ impl<'a, T: Style, P> Pen<'a, T, P> {
         self.round(inset(r, self.one), c.inner(self.one), face);
     }
 
-    /// The shadow of what floats, for an app that turns it on: the period
-    /// themes have none of their own.
+    /// Whether a raised card has its shadow: where the edges are smooth, unless the app turned the shadows on or off.
+    pub fn lifts_cards(&self) -> bool {
+        match self.theme.tuning().get(Token::Effect(Effect::Shadow)) {
+            Some(Value::Number(n)) => n > 0,
+            _ => self.theme.effect(Effect::Smooth) > 0,
+        }
+    }
+
+    /// The shadow of a raised card and, for an app that turns it on, of what floats: the period themes have none of their own there.
     pub fn float_shadow(&mut self, part: Part, r: Rect) {
+        if part == Part::Common(Common::Card(CardKind::Elevated)) {
+            if self.lifts_cards() {
+                let radius = self.corner(Corner::Card);
+                card_shadow(self.t, r, radius, self.scale);
+            }
+            return;
+        }
         let corner = match part {
             Part::MenuPopup | Part::Common(Common::PopupList) => Corner::Menu,
-            Part::Common(Common::Card(CardKind::Elevated)) => Corner::Card,
             Part::Common(Common::Tooltip) => Corner::Tooltip,
             Part::Common(Common::Snackbar) => Corner::Snackbar,
             Part::Common(Common::Dialog { .. }) => Corner::Dialog,
@@ -375,4 +416,13 @@ pub(crate) fn runs<L: PartialEq>(rows: core::ops::Range<i32>, look: impl Fn(i32)
         paint(y, end, l);
         y = end;
     }
+}
+
+/// The block of our switch in its box `r`, `d` from the edges and a little wider
+/// than high.
+pub(crate) fn switch_block(r: Rect, d: i32, position: u16) -> Rect {
+    let (room, height) = (r[2] - r[0] - 2 * d, r[3] - r[1] - 2 * d);
+    let wide = (height * 5 / 4).min(room);
+    let x = r[0] + d + (i64::from(room - wide) * i64::from(position.min(1000)) / 1000) as i32;
+    [x, r[1] + d, x + wide, r[3] - d]
 }

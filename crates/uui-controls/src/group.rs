@@ -147,7 +147,7 @@ impl ButtonGroup {
         let kind = match kind {
             ButtonKind::Filled => IconButtonKind::Filled,
             ButtonKind::Tonal | ButtonKind::Elevated => IconButtonKind::Tonal,
-            ButtonKind::Outlined => IconButtonKind::Outlined,
+            ButtonKind::Outlined | ButtonKind::Standard => IconButtonKind::Outlined,
             ButtonKind::Text => IconButtonKind::Standard,
         };
         Common::FormedIconButton(kind, form)

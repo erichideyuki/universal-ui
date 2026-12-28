@@ -84,6 +84,28 @@ pub struct Words {
     pub cancel: String,
     /// What the header of a column with a filter says.
     pub filtered: String,
+    /// What the bar at the foot of a grid says while nothing is filtered.
+    pub no_filter: String,
+    /// Button that takes all the filters away.
+    pub clear_filters: String,
+    /// Between two filters that are asked together.
+    pub and: String,
+    /// Between two filters of which one is enough.
+    pub or: String,
+    /// Before a filter that is turned over.
+    pub not: String,
+    /// Between a column and a text that has to be in it.
+    pub contains: String,
+    /// The same, at its start.
+    pub starts_with: String,
+    /// The same, at its end.
+    pub ends_with: String,
+    /// Between a column and the values of which it may have any.
+    pub is_one_of: String,
+    /// After a column that has to be empty.
+    pub is_blank: String,
+    /// How many more there are than those that are told; the number goes before it.
+    pub others: String,
 }
 
 impl Default for Words {
@@ -126,6 +148,17 @@ impl Default for Words {
             accept: "OK".into(),
             cancel: "Cancel".into(),
             filtered: "Filtered".into(),
+            no_filter: "No filter".into(),
+            clear_filters: "Clear the filters".into(),
+            and: "and".into(),
+            or: "or".into(),
+            not: "not".into(),
+            contains: "contains".into(),
+            starts_with: "starts with".into(),
+            ends_with: "ends with".into(),
+            is_one_of: "is one of".into(),
+            is_blank: "is blank".into(),
+            others: "more".into(),
         }
     }
 }

@@ -37,10 +37,11 @@ pub fn every_common() -> Vec<Common> {
         C::TaskPane, C::TaskPaneHeader, C::TaskPaneBody, C::NavButton, C::Breadcrumb, C::BreadcrumbSegment, C::CommandBar,
         C::MenuTitle, C::PopupList, C::SpinButton { up: true }, C::SpinButton { up: false },
     ];
-    v.extend([ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Outlined, ButtonKind::Text, ButtonKind::Elevated].map(C::Button));
+    v.extend([ButtonKind::Standard, ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Outlined, ButtonKind::Text, ButtonKind::Elevated].map(C::Button));
     v.extend([IconButtonKind::Standard, IconButtonKind::Filled, IconButtonKind::Tonal, IconButtonKind::Outlined].map(C::IconButton));
     v.extend([(true, false, true), (false, true, false), (false, false, true)].map(|(elevated, person, toggle)| C::FormedChip(ChipForm { elevated, person, toggle })));
-    v.extend([C::Avatar, C::RowDivider]);
+    v.extend([C::Avatar, C::RowDivider, C::GridRow]);
+    v.extend(PLACES.map(C::GridHeader));
     v.extend([(Place::First, false), (Place::Middle, true), (Place::Only, true)].map(|(place, segmented)| C::FormedRow(RowForm { place, segmented })));
     v.extend([C::FabMenuClose(FabKind::Primary), C::FabMenuItem(FabKind::TertiaryContainer)]);
     for (kind, size, square, joint) in [(ButtonKind::Tonal, None, false, Joint::Group), (ButtonKind::Outlined, Some(ButtonSize::Large), true, Joint::Group), (ButtonKind::Filled, Some(ButtonSize::Medium), false, Joint::Split), (ButtonKind::Elevated, None, true, Joint::Split)] {

@@ -3,7 +3,7 @@
 //! XP-like and 7-like at every scale and with tokens changed: marks in the
 //! middle, partial painting equal to the whole, and tokens that show.
 
-use uui_testkit::every::{assert_tiles_equal, every_part};
+use uui_testkit::every::{assert_reach, assert_tiles_equal, every_part};
 use uui_testkit::marks::{MARGIN, SCALES, extent, part_shot, weight_centre};
 use uui_testkit::shot;
 use uui_theme::*;
@@ -242,4 +242,25 @@ fn size_tokens_change_the_marks() {
     assert_eq!(style.preferred(Part::RadioButton), Some((20, 20)));
     let image = part_shot(&style, Part::CheckBox, (20, 20), State::NONE, BACK);
     assert_eq!(extent(&image, |c| c != BACK), Some([MARGIN, MARGIN, MARGIN + 20, MARGIN + 20]));
+}
+
+/// The raised card of the Windows themes from XP on has a soft shadow of its own, and the same line as the outlined one. An app can take the
+/// shadow away, and then the card is still told from the others.
+#[test]
+fn a_raised_card_has_its_shadow() {
+    let card = |s: &dyn Style, kind| shot(160, 120, 0x00FF_FFFF, |t| _ = s.draw(t, Part::Common(Common::Card(kind)), [30, 30, 130, 90], State::NONE, s.default_colors()));
+    let styles: [Box<dyn Style>; 3] = [Box::new(XpLike::modern()), Box::new(SevenLike::new(Glass::Opaque)), Box::new(uui_theme_era::Classic::w10())];
+    for mut style in styles {
+        // no farther than it says, at every scale
+        assert_reach(&mut *style);
+        style.set_scale(Scale::ONE);
+        let (raised, flat) = (card(&*style, CardKind::Elevated), card(&*style, CardKind::Outlined));
+        let below = [90, 92, 94, 96].map(|y| raised.at(80, y) & 0xFF);
+        assert!(below[0] < 240 && below.is_sorted() && below[2] < 255, "{}: {below:?}", style.name());
+        assert!(raised.at(80, 28) > raised.at(80, 91), "{}: more below than above", style.name());
+        assert_eq!((raised.at(80, 30), raised.at(80, 60)), (flat.at(80, 30), flat.at(80, 60)), "{}", style.name());
+        assert_eq!(flat.at(80, 91), 0x00FF_FFFF);
+        style.set_token("uui.effect.shadow", Some(Value::Number(0)));
+        assert_eq!(card(&*style, CardKind::Elevated).at(80, 91), 0x00FF_FFFF, "{}", style.name());
+    }
 }

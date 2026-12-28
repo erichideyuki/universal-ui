@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""The tests of the controls for Delphi, in Lazarus. No window shows.
+"""The tests of the controls for Delphi, in Lazarus. No window shows: they run on a desktop of their own (`desk.py`).
 
   python -I bindings/delphi/test/test.py [--lazarus FOLDER] [--dll FILE] [--out FOLDER] [--pictures]
 
@@ -79,7 +79,14 @@ def main():
     a.add_argument("--dll", type=Path, default=ROOT / "bindings/winforms/native/x86/uui.dll")
     a.add_argument("--out", type=Path)
     a.add_argument("--pictures", action="store_true", help="leaves a picture of the form in each theme in the folder of --out")
+    a.add_argument("--here", action="store_true", help=argparse.SUPPRESS)
     a = a.parse_args()
+    if not a.here:
+        # with -I the folder of the script is not one of those searched
+        sys.path.insert(0, str(HERE))
+        sys.dont_write_bytecode = True
+        import desk
+        sys.exit(desk.run(Path(__file__).resolve(), [*sys.argv[1:], "--here"]))
     out = (a.out or Path(tempfile.mkdtemp(prefix="uui-delphi-"))).resolve()
     bad = check_words()
     made = subprocess.run([sys.executable, "-I", str(ROOT / "tools/bindings.py"), "--check"], capture_output=True, text=True)
@@ -119,8 +126,9 @@ def main():
             if got != want:
                 pairs = [(w, g) for w, g in zip(want, got) if w != g][:5]
                 bad.append(f"{theme}: {len(want)} lines and {len(got)}\n" + "\n".join(f"  original: {w}\n  ours:     {g}" for w, g in pairs))
-        # the objects of Windows are of each program, so these go beside each other too
-        for theme, got in zip(THEMES[:3], pool.map(lambda t: run("ours", t, "leaks"), THEMES[:3])):
+        # one after another: a window that becomes the active one, as another program ends, is given objects by the system, once
+        for theme in THEMES[:3]:
+            got = run("ours", theme, "leaks")
             if got != ["NameEdit entered", "no leaks"]:
                 bad.append(f"{theme}: {got[-3:]}")
     if bad:

@@ -169,7 +169,7 @@ dialog, card and snackbar 4 (ours): uxtheme draws the menu square and the system
 
 ### What Win32 does not have (ours)
 
-Switch: a check box twice as wide with a square knob. Chip and segment: a push button that stays held, neighbours with one line
+Switch: a box with a block that slides in it, with square corners in 3.11 and 9x (`docs/looks.md`). Chip and segment: a push button that stays held, neighbours with one line
 between them. Floating button: a default push button. Text button: a tool button with the colour of a link. Card: the line
 of a group box around the window colour, with the look of a row when hot or chosen. Side bar, rail and navigation bar: the
 rows of a tree. Progress ring: the colours of the bar. Expander: a push button. Dialog and snackbar: the window colour, the
@@ -236,3 +236,10 @@ line of a group box and the shadow of a menu.
 Ticks and the `?` of the Help button are not turned over; all else is, bevels too (`docs/rtl.md` §5). Sources: a measure of `DrawFrameControl` and
 `DrawEdge` on Windows 11, in a memory DC with `LAYOUT_RTL`, and Apple's Human Interface Guidelines, "Right to left". For 9x and 3.11 this stands
 in for a measure not made.
+
+## Decided on a mockup (2026-12-28)
+
+The kinds of button but the standard one, the switch, the surface of the navigation and its chosen item are our own
+design, decided with Eric for every theme together. No source of the original was looked at: these components do not exist
+there. What each one is: `docs/looks.md`. The same goes, in 3.11 and 9x, for the chips, the segments, the cards, the boxes that open, and
+the header and the rows of the data grid. The lists, with their headers and their selection, keep the look of the system.

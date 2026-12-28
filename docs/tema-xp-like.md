@@ -158,8 +158,8 @@ of its box, so it leaves the same space on both sides at any scale; the dot of t
 of its ring. At 100 % a mark may thus be one pixel larger or smaller than its nominal size.
 
 **Tokens.** `uui.color.accent` recolours all the blues of §3, in the same steps; the other colours, the corners and the
-`smooth` effect change what their names say. The theme has no shadow of its own; `uui.effect.shadow` gives one to menus,
-dialogs and tooltips.
+`smooth` effect change what their names say. Only the elevated card has a shadow of its own, soft, 2 down and 6 around;
+`uui.effect.shadow` gives one to menus, dialogs and tooltips, or takes away that of the card.
 
 ## 5. Regras de desenho por controle
 
@@ -216,6 +216,10 @@ Os glifos são nossos, centrados, gerados de parâmetros (`src/pixel.rs`); os ta
 | **marca e seta** | glifos nossos em `frio-900`, ou `cinza-texto` se o item estiver desativado |
 
 ### 5.3 Painel lateral, barra de tarefas e Iniciar
+
+> **2026-12-28 [D]:** the rail and the side bar (`Common::SideBar`) are no longer blue: they are the neutral grey `#F3F3F3`, with a
+> line at the end, and the chosen item is `azul-200` with its icon in `azul-600`. The panel of tasks (`Common::TaskPane`) stays as below.
+> See `looks.md`, also for the kinds of button and the switch.
 
 São partes que o `uui_theme::Part` ainda não tem. Entram numa rodada F, com os nomes:
 `TaskPane`, `TaskPaneHeader`, `TaskPaneBody`, `Taskbar`, `StartButton`, `TaskButton`, `TrayArea`, `ProgressTrack` e

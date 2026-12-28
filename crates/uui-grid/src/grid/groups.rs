@@ -266,7 +266,7 @@ impl Grid {
         let open = self.tree.as_ref().is_some_and(|t| t.is_open(group.0, group.1));
         let room = toggle_room(cx.env, row, group.0 as i32);
         draw_toggle(cx, room, st, open, if open { ONE } else { 0 });
-        let (ink, dimmed, between) = (cx.label(Common::ListRow, st), dim(cx, Common::ListRow, st), cx.px(5));
+        let (ink, dimmed, between) = (cx.label(Common::GridRow, st), dim(cx, Common::GridRow, st), cx.px(5));
         let right = highlight(cx.env, row)[2] - cx.size(Size::RowPad);
         let right = most.map_or(right, |m| right.min(m));
         let [title, value, count] = self.words_of(cx.env, p, group);

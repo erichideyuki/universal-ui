@@ -45,7 +45,7 @@ fn same(a: &dyn Style, b: &dyn Style) -> bool {
     let colors = |s: &dyn Style| ColorRole::ALL.iter().map(|r| s.color(*r)).collect::<Vec<_>>();
     colors(a) == colors(b)
         && STATES.iter().all(|&state| {
-            a.side_icon(state) == b.side_icon(state)
+            a.side_icon(Common::SideItem, state) == b.side_icon(Common::SideItem, state)
                 && every_part().into_iter().all(|part| {
                     let label = |s: &dyn Style| format!("{:?}", s.label(part, state, s.default_colors()));
                     label(a) == label(b) && part_shot(a, part, (48, 40), state, BACK) == part_shot(b, part, (48, 40), state, BACK)

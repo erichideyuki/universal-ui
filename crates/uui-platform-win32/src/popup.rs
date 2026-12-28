@@ -260,6 +260,7 @@ impl Popup {
         let size = (self.at[2] - x, self.at[3] - y);
         let parts: Vec<Rect> = parts.iter().map(|r| [r[0] - x, r[1] - y, r[2] - x, r[3] - y]).collect();
         let back = content.ui().env.style.color(ColorRole::Window);
+        let _palette = crate::colors::Palette::select(dc, content.ui().env.style.palette());
         paint_bands(size, &parts, back, |t| content.ui().paint_popup(self.root, &mut Offset { target: t, x, y }), |r, pixels| blit(dc, r, pixels));
     }
 }

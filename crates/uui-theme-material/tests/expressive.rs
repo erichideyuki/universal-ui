@@ -64,7 +64,7 @@ fn everything_stays_in_its_place() {
     for scale in [Scale::ONE, Scale::ratio(5, 4), Scale::ratio(3, 2), Scale::ratio(3, 1)] {
         let mut theme = expressive(0);
         theme.set_scale(scale);
-        for part in every_part().into_iter().filter(|p| matches!(p, Part::Common(c) if c.is_rare() && !matches!(c, Common::BaselineMenu(_) | Common::FormedButton(..) | Common::FormedIconButton(..) | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { .. } | Common::FormedChip(_) | Common::FormedRow(_)) || matches!(c, Common::ProgressBusy { .. } | Common::ProgressRingBusy { .. }))) {
+        for part in every_part().into_iter().filter(|p| matches!(p, Part::Common(c) if c.is_rare() && !matches!(c, Common::BaselineMenu(_) | Common::FormedButton(..) | Common::FormedIconButton(..) | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { .. } | Common::FormedChip(_) | Common::FormedRow(_) | Common::GridRow) || matches!(c, Common::ProgressBusy { .. } | Common::ProgressRingBusy { .. }))) {
             let Part::Common(common) = part else { continue };
             let bar = matches!(common, Common::ProgressWave { .. } | Common::ProgressBusy { .. });
             let (w, h) = if bar { (900, scale.px(10)) } else { (scale.px(48), scale.px(48)) };
@@ -389,4 +389,22 @@ fn the_ends_of_a_list_are_round() {
     let (small, large) = (start(Place::Middle, false), start(Place::First, false));
     assert!(small < 4 && large > 6, "{small} {large}");
     assert_eq!([Place::First, Place::Middle, Place::Last, Place::Only].map(|p| (start(p, false), start(p, true))), [(large, small), (small, small), (small, large), (large, large)]);
+}
+
+/// The chosen button of a square group is round on both sides wherever it is, as in the page, and the others are square on both.
+#[test]
+fn a_chosen_button_of_a_square_group_is_whole() {
+    let theme = expressive(0);
+    let form = ButtonForm { size: Some(ButtonSize::Medium), square: true, toggle: true };
+    for place in [Place::First, Place::Middle, Place::Last] {
+        for (state, round) in [(State::NONE, false), (State::SELECTED, true), (State::SELECTED.with(State::PUSHED), false)] {
+            let part = Common::JoinedButton { kind: ButtonKind::Tonal, form, place, joint: Joint::Group };
+            let image = draw(&theme, (100, 56), part, [0, 0, 100, 56], state);
+            // on the first line, how far the face is from each side
+            let (from, to) = ((0..100).find(|x| image.at(*x, 0) != BACK).unwrap(), (0..100).rfind(|x| image.at(*x, 0) != BACK).unwrap());
+            for d in [from, 99 - to] {
+                assert_eq!(d > 14, round, "{place:?} {state:?}: {from}..{to}");
+            }
+        }
+    }
 }

@@ -81,8 +81,8 @@ const SIZES: &[(Size, i32, &str)] = &[
     (Size::Radio, 13, "Check: the 12 of H5 is not in the middle of its cell"),
     (Size::CheckRow, 16, "L-99"),
     (Size::LabelGap, 5, "L-99"),
-    (Size::SwitchWidth, 13, "Check"),
-    (Size::SwitchHeight, 13, "Check"),
+    (Size::SwitchWidth, 32, "ours"),
+    (Size::SwitchHeight, 16, "ours"),
     (Size::SliderThumb, 11, "B-tb"),
     (Size::SliderThumbHeight, 22, "B-tb"),
     (Size::SliderTrack, 24, "B-tb"),
@@ -357,7 +357,7 @@ fn controls(x: &XpLike, t: &mut dyn Target) {
         }
     }
     // list rows and tree
-    paint(x, t, c(Common::Card(CardKind::Filled)), [198, y, 334, y + 140], State::NONE);
+    paint(x, t, c(Common::Card(CardKind::Outlined)), [198, y, 334, y + 140], State::NONE);
     for (i, s) in [State::NONE, State::HOT, State::SELECTED, State::FOCUSED, State(State::SELECTED.0 | State::FOCUSED.0), State::DISABLED, State(State::SELECTED.0 | State::DISABLED.0)].into_iter().enumerate() {
         let r = [200, y + 2 + i as i32 * 19, 332, y + 19 + i as i32 * 19];
         paint(x, t, c(Common::ListRow), r, s);
@@ -546,7 +546,9 @@ fn sheet_of_windows() {
 #[test]
 fn every_part_paints_inside_its_rectangle_in_every_state() {
     let bits = [State::NONE, State::HOT, State::PUSHED, State::FOCUSED, State::DISABLED, State::CHECKED, State::SELECTED, State::OPEN, State::DEFAULT, State::MIXED, State::ERROR, State::ACTIVE];
-    let parts = every_part();
+    // but for the shadow of the raised card, in `scaled.rs`
+    let raised = Part::Common(Common::Card(CardKind::Elevated));
+    let parts: Vec<Part> = every_part().into_iter().filter(|p| *p != raised).collect();
     const BACK: Rgb = 0x00AB_CDEF;
     for theme in [XpLike::modern(), XpLike::era()] {
         for &part in &parts {

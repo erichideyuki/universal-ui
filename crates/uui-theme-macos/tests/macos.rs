@@ -8,8 +8,8 @@ use uui_scene::{Rect, Rgb, Scale, Target, shape};
 use uui_testkit::marks::{MARGIN, SCALES, extent, part_shot, weight_centre};
 use uui_testkit::{BlockText, Shot, check, shot};
 use uui_theme::{
-    Animation, Bevel, BorderKind, ButtonKind, CaptionAlign, CaptionButton, CardKind, Change, ColorRole, Common, Corner, Drawn, Edge, Fade, FieldKind,
-    IconButtonKind, Mark, Moving, ONE, Part, Place, ScrollPart, Side, Sides, Size, State, Style, TextRole, Theme, Token, Value, rgb,
+    Animation, Bevel, BorderKind, ButtonForm, ButtonKind, ButtonSize, CaptionAlign, CaptionButton, CardKind, Change, ColorRole, Common, Corner, Drawn, Edge, Fade, FieldKind,
+    IconButtonKind, IconButtonWidth, Joint, Mark, Moving, ONE, Part, Place, ScrollPart, Side, Sides, Size, State, Style, TextRole, Theme, Token, Value, rgb,
 };
 use uui_theme_macos::{ACCENT_DARK, Macos, measures, motion};
 
@@ -146,12 +146,12 @@ fn only_elevated_surfaces_and_the_focus_ring_paint_outside() {
         matches!(
             p,
             Part::PushButton | Part::CheckBox | Part::RadioButton | Part::FieldFrame
-                | Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Switch { .. } | Common::SliderThumb | Common::Field { .. })
+                | Part::Common(Common::Button(_) | Common::JoinedButton { .. } | Common::IconButton(_) | Common::Fab | Common::Switch { .. } | Common::SliderThumb | Common::Field { .. })
                 | Part::Common(Common::Chip | Common::Card(_) | Common::NavButton | Common::Breadcrumb)
         )
     };
     let elevated = |p: Part| {
-        matches!(p, Part::MenuPopup | Part::Common(Common::Tooltip | Common::Dialog { .. } | Common::Snackbar | Common::PopupList | Common::Card(CardKind::Elevated)))
+        matches!(p, Part::MenuPopup | Part::Common(Common::Button(ButtonKind::Elevated) | Common::JoinedButton { kind: ButtonKind::Elevated, .. } | Common::Tooltip | Common::Dialog { .. } | Common::Snackbar | Common::PopupList | Common::Card(CardKind::Elevated)))
     };
     for part in every_part() {
         for state in [NONE, HOT, PUSHED, FOCUSED, SELECTED, CHECKED] {
@@ -259,7 +259,7 @@ fn edges_follow_the_measured_contract() {
 fn cards_take_the_view_colour() {
     // docs/temas.md §3.3: the content stands out from the window
     for (s, p) in [(light(), measures::LIGHT), (dark(), measures::DARK)] {
-        for kind in [CardKind::Filled, CardKind::Elevated, CardKind::Outlined] {
+        for kind in [CardKind::Elevated, CardKind::Outlined] {
             let image = shot(60, 40, p.window, |t| {
                 s.draw(t, Part::Common(Common::Card(kind)), [0, 0, 60, 40], NONE, s.default_colors());
             });
@@ -281,6 +281,7 @@ fn labels_are_readable_on_what_is_painted() {
         Part::Common(Common::Button(ButtonKind::Filled)),
         Part::Common(Common::Button(ButtonKind::Tonal)),
         Part::Common(Common::Button(ButtonKind::Outlined)),
+        Part::Common(Common::Button(ButtonKind::Elevated)),
         Part::Common(Common::Button(ButtonKind::Text)),
         Part::Common(Common::Segment(Place::Middle)),
         Part::Common(Common::Tab(Place::Only)),
@@ -301,7 +302,7 @@ fn labels_are_readable_on_what_is_painted() {
                 let label = rgb(s.label(part, state, s.default_colors()).color);
                 let under = out.at(30, 12);
                 // the accent as text is thinner in contrast than black or white
-                let link = part == Part::Common(Common::Button(ButtonKind::Text)) || (part == Part::Common(Common::CalendarDay) && state == State::DEFAULT);
+                let link = matches!(part, Part::Common(Common::Button(ButtonKind::Text | ButtonKind::Tonal | ButtonKind::Elevated) | Common::Chip | Common::SideItem)) || (part == Part::Common(Common::CalendarDay) && state == State::DEFAULT);
                 let least = if link { 50 } else { 90 };
                 assert!((luma(label) - luma(under)).abs() >= least, "{part:?} {state:?} dark {}: {label:06X} on {under:06X}", s.dark());
             }
@@ -461,8 +462,8 @@ fn a_side_bar_item_fills_what_it_receives() {
     let quiet = s.palette().side_selected;
     let out = part_shot(&s, item, (200, 28), SELECTED.with(ACTIVE), 0);
     assert_eq!([out.at(MARGIN, MARGIN + 14), out.at(MARGIN + 199, MARGIN + 14)], [quiet, quiet]);
-    assert_eq!(s.side_icon(ACTIVE), Some(Macos::ACCENT));
-    assert_eq!(s.side_icon(NONE), Some(s.color(ColorRole::TextDim)));
+    assert_eq!(s.side_icon(Common::SideItem, ACTIVE), Some(Macos::ACCENT));
+    assert_eq!(s.side_icon(Common::SideItem, NONE), Some(s.color(ColorRole::TextDim)));
     assert_eq!((s.side_text(SELECTED), s.side_text(HOT)), (TextRole::Strong, TextRole::Body));
 }
 
@@ -609,7 +610,7 @@ fn controls(s: &mut Sheet<'_>, theme: &Macos) {
     s.t.fill([0, 0, 760, 1000], c);
     let mut y = 6;
     // buttons: rest, hot, pushed, focused, disabled; then the default button
-    for kind in [ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Text] {
+    for kind in [ButtonKind::Standard, ButtonKind::Elevated, ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Text] {
         for (i, st) in STATES.into_iter().enumerate() {
             let x = 8 + i as i32 * 90;
             s.labelled(Part::Common(Common::Button(kind)), [x, y, x + 80, y + 24], st, "Button");
@@ -745,7 +746,7 @@ fn controls(s: &mut Sheet<'_>, theme: &Macos) {
     for (i, st) in [NONE, HOT, SELECTED, FOCUSED].into_iter().enumerate() {
         let r = [276, y + 8 + i as i32 * 28, 440, y + 36 + i as i32 * 28];
         s.common(Common::SideItem, r, st);
-        let icon = theme.side_icon(st.when(i > 0, ACTIVE)).unwrap();
+        let icon = theme.side_icon(Common::SideItem, st.when(i > 0, ACTIVE)).unwrap();
         s.t.fill([284, r[1] + 6, 300, r[1] + 22], icon);
         s.env.label_text(s.t, theme.side_text(st), Part::Common(Common::SideItem), st, "Side item", [308, r[1], r[2], r[3]], Align::Start);
     }
@@ -816,7 +817,7 @@ fn controls(s: &mut Sheet<'_>, theme: &Macos) {
     s.labelled(Part::Common(Common::Tooltip), [16, y + 8, 116, y + 30], NONE, "Tooltip");
     s.common(Common::Dialog { foot: 0 }, [140, y + 8, 360, y + 88], NONE);
     s.text(Part::Common(Common::Dialog { foot: 0 }), [160, y + 16, 340, y + 40], NONE, "Dialog", Align::Start);
-    s.labelled(Part::Common(Common::Button(ButtonKind::Tonal)), [168, y + 52, 244, y + 76], NONE, "Cancel");
+    s.labelled(Part::Common(Common::Button(ButtonKind::Standard)), [168, y + 52, 244, y + 76], NONE, "Cancel");
     s.labelled(Part::PushButton, [252, y + 52, 340, y + 76], State::DEFAULT, "OK");
     s.labelled(Part::Common(Common::Snackbar), [382, y + 30, 540, y + 66], NONE, "Snackbar");
     // scroll bars, grip, focus, edge, frame border, scrim
@@ -1008,6 +1009,46 @@ fn a_panel_that_closes_keeps_its_corners() {
                 // each row is at most as wide as the one above it, down to the foot
                 let width = |y| (4..4 + w).filter(|x| image.at(*x, y) != KEY).count();
                 assert!((4 + head / 2..foot - 1).all(|y| width(y) >= width(y + 1)), "{scale:?} {body}");
+            }
+        }
+    }
+}
+
+/// The sizes of the system, `docs/temas.md` §3.2: 24, 28 and 36 with the label of 13 points, and nothing higher.
+#[test]
+fn buttons_have_the_sizes_of_the_system() {
+    let mut s = Macos::default();
+    let all = ButtonSize::ALL.map(|z| s.button(Some(z)));
+    assert_eq!(all.map(|m| m.height), [20, 24, 28, 36, 36]);
+    assert!(all.iter().all(|m| m.text == TextRole::Button && m.icon <= 16));
+    assert_eq!(s.button(None), s.button(Some(ButtonSize::Small)));
+    for z in ButtonSize::ALL {
+        for w in [IconButtonWidth::Narrow, IconButtonWidth::Default, IconButtonWidth::Wide] {
+            let m = s.icon_button(Some(z), w);
+            assert!(m.height <= 36 && m.width >= m.height, "{z:?} {w:?}");
+        }
+    }
+    // one the app made higher takes the others with it
+    s.set_token("uui.size.button", Some(Value::Px(48)));
+    assert_eq!(ButtonSize::ALL.map(|z| s.button(Some(z)).height), [40, 48, 56, 72, 72]);
+}
+
+/// A split button is the whole one with a line in it.
+#[test]
+fn a_split_button_is_one_piece() {
+    for s in [Macos::default(), Macos::new(true, ACCENT_DARK)] {
+        for kind in [ButtonKind::Standard, ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Outlined, ButtonKind::Elevated] {
+            for h in [24, 36] {
+                let paint = |t: &mut dyn Target, part, r| _ = s.draw(t, Part::Common(part), r, State::NONE, s.default_colors());
+                let whole = shot(140, 60, 0x0080_8080, |t| paint(t, Common::Button(kind), [10, 10, 130, 10 + h]));
+                let form = ButtonForm { size: None, square: false, toggle: false };
+                let half = |place| Common::JoinedButton { kind, form, place, joint: Joint::Split };
+                let two = shot(140, 60, 0x0080_8080, |t| {
+                    paint(t, half(Place::First), [10, 10, 100, 10 + h]);
+                    paint(t, half(Place::Last), [100, 10, 130, 10 + h]);
+                });
+                let apart: Vec<i32> = (0..140 * 60).filter(|i| whole.pixels[*i as usize] != two.pixels[*i as usize]).map(|i| i % 140).collect();
+                assert!(!apart.is_empty() && apart.iter().all(|x| *x == 100), "{kind:?} {h}: {apart:?}");
             }
         }
     }

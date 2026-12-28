@@ -121,6 +121,16 @@ impl CheckBox {
     pub fn set_state(&mut self, state: Checked) {
         self.state = state;
     }
+
+    /// The label.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Replaces the label.
+    pub fn set_text(&mut self, text: &str) {
+        self.text = text.into();
+    }
 }
 
 impl Widget for CheckBox {

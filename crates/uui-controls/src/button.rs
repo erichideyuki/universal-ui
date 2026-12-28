@@ -186,7 +186,8 @@ impl Button {
 
 impl Widget for Button {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let m = cx.env.button(self.form.size);
+        let mut m = cx.env.button(self.form.size);
+        m.text = cx.env.style.button_text(self.kind, m.text);
         let width = content_width(cx.env, self.icon.map(|_| m.icon), (m.pad, m.gap, m.text), &self.text).max(cx.size(Size::ButtonMin));
         (width.min(max.0), m.height.max(cx.env.line(m.text)))
     }
@@ -195,7 +196,8 @@ impl Widget for Button {
         let common = self.part();
         let state = cx.state.when(self.default && !cx.state.has(State::DISABLED), State::DEFAULT).when(self.on, State::CHECKED);
         cx.common(common, cx.rect, state);
-        let m = cx.env.button(self.form.size);
+        let mut m = cx.env.button(self.form.size);
+        m.text = cx.env.style.button_text(self.kind, m.text);
         paint_content(cx, common, state, self.icon.map(|i| (i, m.icon, self.on)), (m.gap, m.text), &self.text);
     }
 

@@ -5,6 +5,7 @@ use uui_core::{ButtonKind, ButtonSize, Flow, NodeId, Ui, UiEvent};
 
 pub fn build(ui: &mut Ui, at: NodeId) -> impl FnMut(&mut Ui, UiEvent) + use<> {
     let row = ui.add(at, Flow { gap: 8 });
+    ui.add(row, Button::new("Standard"));
     ui.add(row, Button::new("Save").kind(ButtonKind::Filled).default_button());
     ui.add(row, Button::new("Tonal").kind(ButtonKind::Tonal));
     ui.add(row, Button::new("Outlined").kind(ButtonKind::Outlined));

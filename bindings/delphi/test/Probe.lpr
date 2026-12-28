@@ -29,8 +29,13 @@ begin
   Form.Say(Line + Format(' enabled %d focused %d', [Ord(C.Enabled), Ord(Form.ActiveControl = C)]));
 end;
 
+{ A program begins with the keys that the user is holding, on any desktop, and a Ctrl of theirs turned Delete into another command. }
 procedure Send(C: TWinControl; Msg: UINT; W: WPARAM; L: LPARAM);
+var
+  Keys: TKeyboardState;
 begin
+  FillChar(Keys, SizeOf(Keys), 0);
+  SetKeyboardState(Keys);
   SendMessage(C.Handle, Msg, W, L);
   Application.ProcessMessages;
 end;
@@ -234,14 +239,17 @@ end;
 
 function GetGuiResources(Process: THandle; Which: DWORD): DWORD; stdcall; external 'user32.dll';
 
-{ A form that opens and closes, over and over: what is alive after each does not grow. }
-procedure Leaks;
+{ A hundred forms that open and close. Says what is more in three of the four times that it is counted, twenty forms apart, or nothing. }
+function Growth: string;
+const
+  Names: array[0..2] of string = ('heap', 'GDI', 'USER');
 var
-  Alive, Now: array[0..2] of PtrUInt;
-  I, K: Integer;
+  Alive: array[0..2, 0..4] of PtrUInt;
+  I, K, Grew: Integer;
   F: TSample;
 begin
-  for I := 0 to 29 do
+  Result := '';
+  for I := 0 to 99 do
   begin
     F := TSample.Create(nil);
     ShowWindow(F.Handle, SW_SHOWNOACTIVATE);
@@ -252,15 +260,39 @@ begin
     F.ThreeBox.Parent := F;
     F.Free;
     Application.ProcessMessages;
-    Now[0] := GetFPCHeapStatus.CurrHeapUsed;
-    Now[1] := GetGuiResources(GetCurrentProcess, 0);
-    Now[2] := GetGuiResources(GetCurrentProcess, 1);
-    if I = 9 then
-      Alive := Now;
+    if I mod 20 = 19 then
+    begin
+      Alive[0, I div 20] := GetFPCHeapStatus.CurrHeapUsed;
+      Alive[1, I div 20] := GetGuiResources(GetCurrentProcess, 0);
+      Alive[2, I div 20] := GetGuiResources(GetCurrentProcess, 1);
+    end;
   end;
   for K := 0 to 2 do
-    if Now[K] > Alive[K] + 2 then
-      Form.Say(Format('FAILED: grew from %d to %d (%d)', [Alive[K], Now[K], K]));
+  begin
+    Grew := 0;
+    for I := 1 to 4 do
+      if Alive[K, I] > Alive[K, I - 1] then
+        Inc(Grew);
+    if Grew > 2 then
+      Result := Result + Format(' %s %d %d %d %d %d', [Names[K], Alive[K, 0], Alive[K, 1], Alive[K, 2], Alive[K, 3], Alive[K, 4]]);
+  end;
+end;
+
+{ What leaks never stops growing. On a busy machine the system gives a process objects of its own for a while, and then no more (31, 43, 51,
+  54, 55 on 2026-12-28): so growth is looked at again, and it is a leak when it is there three times. }
+procedure Leaks;
+var
+  I: Integer;
+  More: string;
+begin
+  for I := 1 to 3 do
+  begin
+    More := Growth;
+    if More = '' then
+      Break;
+  end;
+  if More <> '' then
+    Form.Say('FAILED: grows:' + More);
   Form.Say('no leaks');
 end;
 

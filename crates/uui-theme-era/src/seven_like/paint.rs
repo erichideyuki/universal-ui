@@ -2,14 +2,14 @@
 
 //! Pixels of the 7-like theme.
 
-use uui_scene::shape::{Brush, Corners, arc16, blend, blend_round, inset, intersect, is_empty, ring16, square};
+use uui_scene::shape::{Brush, Corners, arc16, blend, blend_round, inset, intersect, is_empty, mix, ring16, square};
 use uui_scene::{Rect, Rgb, Target, fit, mid};
 use uui_theme::{
-    BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, FieldKind, IconButtonKind, Part, Place, ScrollPart, Sides, Size, State, Style, Token, along, turn,
+    BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, FieldKind, Part, Place, ScrollPart, Sides, Size, State, Style, Token, along, turn,
 };
 
 use super::{Glass, ICON_COLUMN, PALETTE, Palette, SevenLike, TAB_RISE, index, table};
-use crate::pixel::{Pen, Way, runs, way};
+use crate::pixel::{Pen, Way, runs, switch_block, way};
 
 const RADIUS_CAPTION: i32 = 4;
 const RADIUS_GROUP: i32 = 4;
@@ -129,17 +129,50 @@ impl Ctx<'_> {
         self.focus(r, s);
     }
 
+    /// The buttons of the common components. Only the standard one is the button of
+    /// the theme; the elevated one has its face and a shadow, and the others are flat.
+    fn kind_button(&mut self, r: Rect, kind: ButtonKind, radius: i32, s: State) {
+        let p = self.p;
+        let on = s.has(State::SELECTED) || s.has(State::CHECKED);
+        let (off, pushed, hot) = (s.has(State::DISABLED), s.has(State::PUSHED), s.has(State::HOT));
+        let corners = Corners::all(radius);
+        match kind {
+            ButtonKind::Text => return self.tool(r, radius, s),
+            ButtonKind::Standard => return self.button(r, radius, s),
+            ButtonKind::Elevated => {
+                if !off && !pushed {
+                    let ground = self.system(index::BTN_FACE);
+                    self.round([r[0], r[1] + self.one, r[2], r[3]], corners, Brush::Solid(mix(ground, 0, 48)));
+                }
+                return self.button([r[0], r[1], r[2], r[3] - self.one], radius, s);
+            }
+            _ if off => self.soft_box(r, radius, p.mist_300, Brush::Solid(p.mist_50)),
+            ButtonKind::Filled => self.round(r, corners, Brush::Solid(if pushed { p.sky_700 } else if hot { p.sky_500 } else { p.sky_600 })),
+            ButtonKind::Tonal => self.round(r, corners, Brush::Solid(if pushed || on { p.sky_300 } else if hot { p.sky_100 } else { p.sky_200 })),
+            ButtonKind::Outlined => {
+                let (edge, face) = match () {
+                    () if pushed => (p.sky_600, p.sky_200),
+                    () if on => (p.sky_300, p.sky_100),
+                    () if hot => (p.sky_400, p.mist_50),
+                    () => (p.mist_500, self.system(index::WINDOW)),
+                };
+                self.soft_box(r, radius, edge, Brush::Solid(face));
+            }
+        }
+        self.focus(r, s);
+    }
+
     /// Tool and command buttons: nothing at rest.
     fn tool(&mut self, r: Rect, radius: i32, s: State) {
         let p = self.p;
         let on = s.has(State::SELECTED) || s.has(State::CHECKED) || s.has(State::OPEN);
         if !s.has(State::DISABLED) {
             if s.has(State::PUSHED) {
-                self.soft_box(r, radius, p.sky_600, self.ramp(p.sky_200, p.sky_100));
+                self.round(r, Corners::all(radius), Brush::Solid(p.sky_200));
             } else if s.has(State::HOT) && s.has(State::CHECKED) {
-                self.soft_box(r, radius, p.sky_400, self.ramp(p.sky_100, p.sky_200));
+                self.soft_box(r, radius, p.sky_400, Brush::Solid(p.sky_100));
             } else if s.has(State::HOT) {
-                self.soft_box(r, radius, p.sky_300, self.ramp(p.white, p.sky_200));
+                self.round(r, Corners::all(radius), Brush::Solid(p.sky_100));
             } else if on {
                 self.soft_box(r, radius, p.sky_300, Brush::Solid(p.sky_100));
             }
@@ -430,25 +463,20 @@ impl Ctx<'_> {
         }
     }
 
+    /// Our switch: a box with a block that slides in it.
     fn switch(&mut self, r: Rect, position: u16, s: State) {
         let p = self.p;
-        let on = position >= 500;
-        let (disabled, hot) = (s.has(State::DISABLED), s.has(State::HOT));
-        let (edge, a, b) = match () {
-            () if disabled && on => (p.mist_300, p.mist_300, p.mist_300),
-            () if disabled => (p.mist_300, p.mist_50, p.mist_50),
-            () if on && hot => (p.sky_700, p.sky_500, p.sky_600),
-            () if on => (p.sky_800, p.sky_600, p.sky_700),
-            () if hot => (p.sky_500, p.sky_50, p.sky_100),
-            () => (p.mist_500, p.white, p.mist_50),
+        let (disabled, hot, radius) = (s.has(State::DISABLED), s.has(State::HOT), self.corner(Corner::Button));
+        let (edge, face, block) = match (disabled, position >= 500) {
+            (true, true) => (p.mist_300, Brush::Solid(p.mist_300), p.white),
+            (true, false) => (p.mist_300, Brush::Solid(p.mist_50), p.mist_300),
+            (false, true) => (p.sky_800, self.gloss([p.sky_400, p.sky_500, p.sky_600, p.sky_700]), p.white),
+            (false, false) => (if hot { p.sky_500 } else { p.mist_500 }, Brush::Solid(self.system(index::WINDOW)), p.mist_700),
         };
-        self.framed(r, Corners::FULL, self.ramp(a, b), edge);
-        let h = r[3] - r[1];
-        let x = r[0] + (r[2] - r[0] - h).max(0) * i32::from(position.min(1000)) / 1000;
-        let (edge, tones) = if disabled { (p.mist_300, [p.mist_50; 4]) } else { button_look(&p, s.without(State::DEFAULT)) };
-        self.framed([x, r[1], x + h, r[3]], Corners::FULL, self.gloss(tones), edge);
+        self.soft_box(r, radius, edge, face);
+        self.round(switch_block(r, 3 * self.one, position), Corners::all(self.px(RADIUS_INNER)), Brush::Solid(block));
         if s.has(State::FOCUSED) {
-            self.ring_in(r, i32::MAX, p.sky_500);
+            self.ring_in(r, radius, p.sky_500);
         }
     }
 
@@ -473,16 +501,17 @@ impl Ctx<'_> {
         let p = self.p;
         let active = !s.has(State::DISABLED);
         let (edge, face) = match () {
+            () if active && s.has(State::SELECTED) && solid_selection(self.theme).is_none() => (p.sky_600, Brush::Solid(p.sky_200)),
             () if s.has(State::SELECTED) => self.chosen(s),
             () if active && s.has(State::PUSHED) => (p.sky_400, Brush::Solid(p.sky_100)),
             () if active && s.has(State::HOT) => (p.sky_300, Brush::Solid(p.sky_50)),
-            () if kind == CardKind::Filled => (p.mist_200, Brush::Solid(p.mist_50)),
-            () => (p.mist_300, Brush::Solid(self.role(ColorRole::View, p.white))),
+            () if kind == CardKind::Filled => (p.mist_200, Brush::Solid(p.mist_200)),
+            () => (if kind == CardKind::Pane { p.mist_300 } else { p.mist_400 }, Brush::Solid(self.role(ColorRole::View, p.white))),
         };
         let radius = self.corner(Corner::Card);
         self.soft_box(r, radius, edge, face);
-        // no shadows in this theme: a heavier foot marks the raised card
-        if kind == CardKind::Elevated {
+        // without its shadow, a heavier foot marks the raised card
+        if kind == CardKind::Elevated && !self.lifts_cards() {
             let (n, side) = (self.one, radius.min((r[2] - r[0]) / 2));
             self.fill([r[0] + side, r[3] - 2 * n, r[2] - side, r[3] - n], edge);
         }
@@ -595,16 +624,9 @@ impl Ctx<'_> {
             _ => Corner::Button,
         });
         match part {
-            Common::Button(ButtonKind::Text) => self.tool(r, radius, s),
-            Common::Button(ButtonKind::Filled) | Common::Fab => self.button(r, radius, s.with(State::DEFAULT)),
-            Common::Button(_) => self.button(r, radius, s),
-            Common::IconButton(IconButtonKind::Standard) => self.tool(r, radius, s),
-            Common::IconButton(IconButtonKind::Filled) if !disabled => self.nav_face(r, radius, s),
-            Common::IconButton(IconButtonKind::Tonal) if !disabled && !pushed && !hot && !s.has(State::CHECKED) => {
-                self.soft_box(r, radius, p.sky_300, Brush::Solid(p.sky_100));
-                self.focus(r, s);
-            }
-            Common::IconButton(_) => self.button(r, radius, s),
+            Common::Button(kind) => self.kind_button(r, kind, radius, s),
+            Common::Fab => self.button(r, radius, s.with(State::DEFAULT)),
+            Common::IconButton(kind) => self.kind_button(r, kind.button(), radius, s),
             Common::ToolGroup | Common::SegmentTrack => {}
             Common::Switch { position } => self.switch(r, position, s),
             Common::SliderTrack { value } => {
@@ -688,8 +710,9 @@ impl Ctx<'_> {
             Common::ToolBar | Common::CommandBar => self.band(r, Sides::BOTTOM),
             Common::StatusBar | Common::NavigationBar => self.band(r, Sides::TOP),
             Common::SideBar | Common::TaskPane => {
-                self.fill(r, self.role(ColorRole::SideBar, p.white));
-                self.sides(r, Sides::RIGHT, self.line());
+                let side = self.role(ColorRole::SideBar, crate::xp_like::SIDE);
+                self.fill(r, side);
+                self.sides(r, Sides::RIGHT, mix(side, 0, 31));
             }
             Common::SideItem | Common::RailItem | Common::NavigationItem => self.item(r, Corner::SideItem, s),
             Common::PopupList => self.soft_box(r, radius, p.mist_500, Brush::Solid(self.role(ColorRole::View, p.white))),

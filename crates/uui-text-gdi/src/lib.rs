@@ -109,6 +109,8 @@ struct Font {
     marked: Vec<(Box<str>, Glyph)>,
     /// Bytes of all of them.
     held: usize,
+    /// How many pixels to the right each one of a letter is drawn again, for a bold that the system did not draw.
+    thicken: i32,
 }
 
 /// Most bytes of glyphs kept for a font, unless they are fewer than 256: those of a large font are few, and an alphabet of
@@ -281,7 +283,12 @@ impl Font {
                 max_width: tm[6],
                 cap64: 0,
             };
-            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, western, margin, metrics, glyphs: Vec::new(), quick: [0; 128], steps: [-1; 128], near: Vec::new(), others: BTreeMap::new(), marked: Vec::new(), held: 0 };
+            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, western, margin, metrics, glyphs: Vec::new(), quick: [0; 128], steps: [-1; 128], near: Vec::new(), others: BTreeMap::new(), marked: Vec::new(), held: 0, thicken: 0 };
+            // `tmOverhang`: a bold that is made from the regular letters. The driver of some screens of 16 colours leaves the
+            // room for it and draws them as they are in an image of ours: the letter with one stem tells
+            if tm[8] > 0 && tm[7] > 500 && f.rasterize("l").width == 1 {
+                f.thicken = tm[8];
+            }
             f.metrics.cap64 = f.rasterize("H").height * 64;
             // Unicode has no character with this number
             f.none = Some(f.rasterize("\u{FFFF}")).filter(|g| !g.bits.is_empty());
@@ -462,6 +469,9 @@ impl Font {
                 }
             }
         }
+        if self.thicken > 0 {
+            thicken(&mut cover, w as usize, self.thicken as usize);
+        }
         let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
         // six numbers of up to 255: three colours, twice
         for (i, _) in cover.iter().enumerate().filter(|(_, c)| **c >= 6) {
@@ -479,6 +489,15 @@ impl Font {
             rows().flatten().map(|c| (c / 6) as u8).collect()
         };
         Glyph { left: x0 - self.margin, top: y0 - self.metrics.ascent, width: x1 - x0, height: y1 - y0, advance: size[0], bits, depth: if hard { MaskDepth::A1 } else { MaskDepth::A8 } }
+    }
+}
+
+/// Draws again each pixel `by` places to the right: the bold of a letter that has none.
+fn thicken(cover: &mut [u32], width: usize, by: usize) {
+    for row in cover.chunks_mut(width) {
+        for x in (1..row.len()).rev() {
+            row[x] = row[x.saturating_sub(by)..=x].iter().copied().max().unwrap_or(0);
+        }
     }
 }
 
@@ -571,6 +590,13 @@ impl TextEngine for Gdi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bold_that_the_system_did_not_draw_is_made_here() {
+        let mut two = [0, 9, 0, 0, 0, 0, 0, 7];
+        thicken(&mut two, 4, 1);
+        assert_eq!(two, [0, 9, 9, 0, 0, 0, 0, 7]);
+    }
 
     #[test]
     fn the_functions_of_windows_95_make_the_same_font() {

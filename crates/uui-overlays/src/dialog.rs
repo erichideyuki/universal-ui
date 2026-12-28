@@ -87,16 +87,20 @@ impl DialogButton {
         Common::Button(match () {
             () if self.flat => ButtonKind::Text,
             () if self.is_default() => ButtonKind::Filled,
-            () => ButtonKind::Outlined,
+            () => ButtonKind::Standard,
         })
     }
 
-    fn text(&self) -> TextRole {
-        if self.flat && self.is_default() { TextRole::Strong } else { TextRole::Button }
+    fn text(&self, env: &Env) -> TextRole {
+        match self.part() {
+            Common::Button(kind) if !self.flat => env.style.button_text(kind, TextRole::Button),
+            _ if self.is_default() => TextRole::Strong,
+            _ => TextRole::Button,
+        }
     }
 
     fn natural(&self, env: &mut Env) -> i32 {
-        (env.width(self.text(), &self.label) + 2 * env.size(Size::ButtonPad)).max(env.size(Size::ButtonMin))
+        (env.width(self.text(env), &self.label) + 2 * env.size(Size::ButtonPad)).max(env.size(Size::ButtonMin))
     }
 
     fn activate(&self, cx: &mut EventCx<'_>) {
@@ -119,12 +123,13 @@ impl Widget for DialogButton {
         // the marks of the pointer and of the focus stay inside the corners of the dialog
         let r = if self.flat { shape::inset(cx.rect, cx.px(FLAT_INSET)) } else { cx.rect };
         cx.common(self.part(), r, st);
+        let role = self.text(cx.env);
         // the error colour says it loses data even where the theme ignores the state
         if self.role == ButtonRole::Destructive && !st.has(State::DISABLED) {
             let color = cx.color(ColorRole::Error);
-            cx.text(self.text(), &self.label, r, Align::Centre, color);
+            cx.text(role, &self.label, r, Align::Centre, color);
         } else {
-            cx.label_text(self.text(), self.part(), st, &self.label, r, Align::Centre);
+            cx.label_text(role, self.part(), st, &self.label, r, Align::Centre);
         }
     }
 

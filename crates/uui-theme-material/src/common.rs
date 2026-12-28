@@ -31,8 +31,8 @@ pub(crate) fn button_look(kind: ButtonKind, toggle: bool, on: bool) -> Look {
         (ButtonKind::Tonal, true) => (Some(T::TonalOnFace), T::TonalOnInk, T::TonalOff),
         (ButtonKind::Elevated, false) => (Some(T::ElevatedFace), T::ElevatedInk, T::ElevatedOff),
         (ButtonKind::Elevated, true) => (Some(T::ElevatedOnFace), T::ElevatedOnInk, T::ElevatedOff),
-        (ButtonKind::Outlined, false) => (None, T::OutlinedInk, T::OutlinedOff),
-        (ButtonKind::Outlined, true) => (Some(T::OutlinedOnFace), T::OutlinedOnInk, T::OutlinedOff),
+        (ButtonKind::Outlined | ButtonKind::Standard, false) => (None, T::OutlinedInk, T::OutlinedOff),
+        (ButtonKind::Outlined | ButtonKind::Standard, true) => (Some(T::OutlinedOnFace), T::OutlinedOnInk, T::OutlinedOff),
         (ButtonKind::Text, false) => (None, T::TextInk, T::TextOff),
         // Material has no chosen text button: it is a tonal one
         (ButtonKind::Text, true) => (Some(T::TonalFace), T::TonalInk, T::TextOff),
@@ -98,7 +98,7 @@ pub(crate) const fn levels(kind: ButtonKind) -> Option<(T, T)> {
         ButtonKind::Filled => Some((T::FilledLevel, T::FilledHotLevel)),
         ButtonKind::Tonal => Some((T::TonalLevel, T::TonalHotLevel)),
         ButtonKind::Elevated => Some((T::ElevatedLevel, T::ElevatedHotLevel)),
-        ButtonKind::Outlined | ButtonKind::Text => None,
+        ButtonKind::Outlined | ButtonKind::Standard | ButtonKind::Text => None,
     }
 }
 
@@ -157,8 +157,8 @@ impl Material {
                 Common::FabMenuClose(kind) => fab_menu_look(kind, true).1,
                 Common::FabMenuItem(kind) => fab_menu_look(kind, false).1,
                 Common::Segment(_) => pick(T::FilledRestInk, T::FilledOnInk),
-                Common::ListRow | Common::FormedRow(_) if s.has(State::DISABLED) => return self.row_off(on).1,
-                Common::ListRow | Common::FormedRow(_) | Common::Card(_) => pick(T::RowInk, T::RowOnInk),
+                Common::ListRow | Common::FormedRow(_) | Common::GridRow if s.has(State::DISABLED) => return self.row_off(on).1,
+                Common::ListRow | Common::FormedRow(_) | Common::GridRow | Common::Card(_) => pick(T::RowInk, T::RowOnInk),
                 Common::Chip | Common::FormedChip(_) => pick(T::ChipInk, T::ChipOnInk),
                 Common::Avatar => T::AvatarInk,
                 Common::SideItem | Common::RailItem => pick(T::RailInk, T::RailOnInk),
@@ -257,7 +257,7 @@ impl Material {
         if kind == ButtonKind::Elevated && let Some(level) = level {
             self.edge_of(t, r, radius, level);
         }
-        if kind == ButtonKind::Outlined {
+        if matches!(kind, ButtonKind::Outlined | ButtonKind::Standard) {
             // the default button of a dialog, when it is not a filled one
             let default = s.has(State::DEFAULT) && !off;
             let (width, color) = if default { (2 * self.px(set.line), T::SysPrimary) } else { (self.px(set.line), T::OutlinedLine) };
@@ -749,6 +749,8 @@ impl Material {
                 self.focus(t, r, shape, m, false);
             }
             Common::ListRow | Common::FormedRow(_) => self.row_of(t, r, if let Common::FormedRow(form) = part { form } else { RowForm { place: Place::Middle, segmented: false } }, m),
+            // the rows of a grid touch, and go from side to side
+            Common::GridRow => self.row_in(t, r, Corners::NONE, None, m),
             Common::RowDivider => self.line(t, r, T::RowLine, T::RowLineColor),
             Common::ColumnHeader(place) => {
                 plain(t, Corners::NONE, Some(T::UView));

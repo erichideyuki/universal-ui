@@ -51,9 +51,8 @@ pub(super) const fn measures(size: Size) -> [Own; 3] {
         Size::CheckRow =>          [(16, OURS),    (16, L99),   (17, L7)],
         Size::ButtonGap =>         [(4, OURS),     (4, OURS),   (5, OURS)],
         Size::LabelGap =>          [(5, OURS),     (5, L99),    (5, H6)],
-        // 3.11 and 9x draw it as a check box
-        Size::SwitchWidth =>       [(13, OURS),    (13, OURS),  (26, OURS)],
-        Size::SwitchHeight =>      [(13, OURS),    (13, OURS),  (13, OURS)],
+        Size::SwitchWidth =>       [(28, OURS),    (28, OURS),  (32, OURS)],
+        Size::SwitchHeight =>      [(14, OURS),    (14, OURS),  (16, OURS)],
         Size::SliderThumb =>       [(11, OURS),    (11, H5),    (11, H6)],
         Size::SliderThumbHeight => [(21, OURS),    (21, WPF),   (22, H6)],
         // H5: the thumb and 2 more. It measured 22 + 2, and this thumb is 21

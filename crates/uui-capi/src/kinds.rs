@@ -157,7 +157,8 @@ fn icon(p: &Props) -> Option<Icon> {
     items::icon(p.int(ICON).unwrap_or(0))
 }
 
-const BUTTONS: [ButtonKind; 5] = [ButtonKind::Outlined, ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Text, ButtonKind::Elevated];
+const BUTTONS: [ButtonKind; 6] =
+    [ButtonKind::Standard, ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Text, ButtonKind::Elevated, ButtonKind::Outlined];
 
 /// The size a button was given.
 fn button_size(p: &Props) -> Option<ButtonSize> {

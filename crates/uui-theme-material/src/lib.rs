@@ -574,7 +574,7 @@ impl Style for Material {
             Part::Common(part) => match part {
                 // most cards only hold other things
                 Common::Card(_) => state.has(State::PUSHED) || state.has(State::FOCUSED),
-                Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::Fab | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { .. } | Common::Segment(_) | Common::Chip | Common::FormedChip(_) | Common::Tab(_) | Common::ListRow | Common::FormedRow(_) => true,
+                Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::Fab | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { .. } | Common::Segment(_) | Common::Chip | Common::FormedChip(_) | Common::Tab(_) | Common::ListRow | Common::FormedRow(_) | Common::GridRow => true,
                 Common::SideItem | Common::RailItem | Common::NavigationItem | Common::ColumnHeader(_) | Common::CalendarDay | Common::ExpanderHeader => true,
                 Common::BaselineMenu(MenuPart::Item) | Common::TreeToggle | Common::TaskPaneHeader | Common::NavButton | Common::BreadcrumbSegment => true,
                 _ => false,
@@ -613,7 +613,7 @@ impl Style for Material {
     }
 
     fn draws(&self, part: Common) -> bool {
-        (self.waves || !matches!(part, Common::ProgressWave { .. } | Common::ProgressRingWave { .. })) && !matches!(part, Common::MenuTitle | Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame | Common::Mark(Mark::Segment | Mark::Side | Mark::Rail | Mark::Navigation))
+        (self.waves || !matches!(part, Common::ProgressWave { .. } | Common::ProgressRingWave { .. })) && !matches!(part, Common::MenuTitle | Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame | Common::GridHeader(_) | Common::Mark(Mark::Segment | Mark::Side | Mark::Rail | Mark::Navigation))
     }
 
     fn spill(&self) -> i32 {

@@ -9,11 +9,14 @@
 //! `ORIGEM-xp-like.md`. The drawing is in the `paint` submodule.
 
 use uui_theme::{
-    CaptionAlign, CaptionButton, CaptionShape, ColorRef, ColorRole, Common, Drawn, Label, Metric, Part, Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole,
-    TextStyle, Theme, Tuning, Corner, Effect, rgb,
+    ButtonKind, IconButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Drawn, Label, Metric, Part, Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole,
+    TextStyle, Theme, Token, Tuning, Corner, Effect, rgb,
 };
 
-use crate::pixel::{accent, shade, system};
+/// The surface of the navigation: a neutral grey, as in 9x and 10/11 (Eric, 2026-12-28).
+pub(crate) const SIDE: Rgb = 0xF3F3F3;
+
+use crate::pixel::{CARD_REACH, accent, shade, system};
 
 mod paint;
 
@@ -276,6 +279,13 @@ fn sinks(part: Part) -> bool {
     matches!(part, Part::PushButton | Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Chip | Common::Segment(_)))
 }
 
+impl XpLike {
+    /// Whether the app gave the colour of what is chosen.
+    fn app_selection(&self) -> bool {
+        self.tune.get(Token::Color(ColorRole::Selection)).is_some()
+    }
+}
+
 impl Theme for XpLike {
     fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
         paint::draw(self, t, part, r, state, colors)
@@ -316,11 +326,13 @@ impl Theme for XpLike {
             Part::GroupBox => p.blue_700,
             // the arrow of the drop button
             Part::DropButton | Part::Common(Common::SpinButton { .. }) => p.cool_600,
+            Part::Common(Common::SideItem | Common::RailItem | Common::NavigationItem) if !self.app_selection() => sys(index::WINDOW_TEXT),
             Part::Common(Common::ListRow | Common::SideItem | Common::RailItem | Common::NavigationItem | Common::CalendarDay) if selected => {
                 sys(index::HIGHLIGHT_TEXT)
             }
             Part::Common(Common::ListRow) => sys(index::WINDOW_TEXT),
-            Part::Common(Common::Badge) => p.white,
+            Part::Common(Common::Badge | Common::Button(ButtonKind::Filled) | Common::IconButton(IconButtonKind::Filled)) => p.white,
+            Part::Common(Common::Button(ButtonKind::Text | ButtonKind::Elevated)) => p.blue_700,
             Part::Common(Common::ExpanderHeader | Common::TaskPaneHeader) => p.blue_900,
             Part::Common(Common::Tooltip) => sys(index::INFO_TEXT),
             _ => sys(index::BTN_TEXT),
@@ -387,10 +399,21 @@ impl Style for XpLike {
         false
     }
 
-    /// The switch is drawn as a check box in this period
-    /// (`docs/temas.md` §3.1), and a menu title is a menu item.
+    fn side_icon(&self, _: Common, state: State) -> Option<Rgb> {
+        (state.has(State::SELECTED) && !self.app_selection()).then(|| self.color(ColorRole::Accent))
+    }
+
+    fn spill(&self) -> i32 {
+        CARD_REACH
+    }
+
+    fn reach(&self, part: Part) -> i32 {
+        // the others have at most the shadow an app turns on
+        if part == Part::Common(Common::Card(CardKind::Elevated)) { CARD_REACH } else { 4 }
+    }
+
     fn draws(&self, part: Common) -> bool {
-        !part.is_rare() && !matches!(part, Common::Switch { .. } | Common::MenuTitle | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
+        !part.is_rare() && !matches!(part, Common::MenuTitle | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame)
     }
 
     fn name(&self) -> &'static str {
@@ -430,7 +453,9 @@ impl Style for XpLike {
             Size::Select | Size::Chip => 21,
             Size::FieldPad => 3,
             // the switch is a check box here
-            Size::Check | Size::SwitchWidth | Size::SwitchHeight => 13,
+            Size::Check => 13,
+            Size::SwitchWidth => 32,
+            Size::SwitchHeight => 16,
             Size::CheckRow => 16,
             Size::ButtonGap => 4,
             Size::LabelGap => 5,
@@ -476,7 +501,7 @@ impl Style for XpLike {
             ColorRole::InverseLink => self.color(ColorRole::Text),
             ColorRole::Backdrop => self.color(ColorRole::Window),
             ColorRole::Error => p.red_bottom,
-            ColorRole::SideBar => p.blue_200,
+            ColorRole::SideBar => SIDE,
             _ => p.cool_900,
         }
     }

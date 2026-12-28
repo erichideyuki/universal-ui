@@ -23,7 +23,8 @@ pub use measures::{ACCENT_DARK, Palette};
 
 use uui_scene::shape::{inset, mix};
 use uui_theme::{
-    CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldLabel, Label, Mark, Metric, Move, Moving, Part, Passage, Rect, Rgb, Size,
+    ButtonMeasures, ButtonSize, CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, FabMeasures, FabSize, Fade, FieldLabel, IconButtonMeasures,
+    IconButtonWidth, Joint, Label, Mark, Metric, Move, Moving, Part, Passage, Rect, Rgb, Size, SplitMeasures,
     State, Style,
     TabLayout, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
@@ -136,6 +137,14 @@ fn emphasized(state: State) -> bool {
     state.has(State::SELECTED) && state.has(State::EMPHASIZED) && !state.has(State::DISABLED)
 }
 
+/// The half of a split button is painted and labelled as the button it is a piece of.
+fn whole(part: Part) -> Part {
+    match part {
+        Part::Common(Common::JoinedButton { kind, .. }) => Part::Common(Common::Button(kind)),
+        part => part,
+    }
+}
+
 impl Theme for Macos {
     fn draw(&self, t: &mut dyn Target, part: Part, r: Rect, state: State, colors: &[ColorRef]) -> Drawn {
         paint::draw(self, t, part, r, Fade::rest(state), colors)
@@ -154,6 +163,7 @@ impl Theme for Macos {
         let p = self.palette();
         let own = |v: Rgb| rgb(v);
         let on = own(self.color(ColorRole::OnAccent));
+        let part = whole(part);
         let active = state.has(State::ACTIVE);
         let selected = state.has(State::SELECTED);
         let color = if state.has(State::DISABLED) {
@@ -167,12 +177,15 @@ impl Theme for Macos {
                 Part::Common(Common::IconButton(kind)) => match kind {
                     uui_theme::IconButtonKind::Filled => on,
                     uui_theme::IconButtonKind::Standard => own(p.tool_icon),
+                    uui_theme::IconButtonKind::Tonal => own(self.color(ColorRole::Link)),
                     _ => c(18),
                 },
                 Part::MenuItem if highlighted(state) => c(14),
                 Part::MenuItem | Part::Common(Common::MenuTitle) | Part::MenuBar | Part::MenuPopup => c(7),
                 Part::MenuCheck | Part::MenuArrow if highlighted(state) => c(14),
                 Part::Common(Common::ListRow) if emphasized(state) => c(14),
+                Part::Common(Common::Chip) if selected || state.has(State::CHECKED) => own(self.color(ColorRole::Link)),
+                Part::Common(Common::SideItem | Common::RailItem | Common::NavigationItem) if selected => own(self.color(ColorRole::Link)),
                 Part::Common(Common::CalendarDay) if selected => on,
                 Part::Common(Common::CalendarDay) if state.has(State::DEFAULT) => own(self.color(ColorRole::Link)),
                 Part::Common(Common::ColumnHeader(_) | Common::StatusBar) => own(p.text_dim),
@@ -245,6 +258,8 @@ impl Style for Macos {
     fn draws(&self, part: Common) -> bool {
         match part {
             Common::Mark(mark) => self.slides(mark),
+            // one button with a line in it, and not two of them
+            Common::JoinedButton { joint, .. } => joint == Joint::Split,
             _ => !part.is_rare() && !matches!(part, Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame),
         }
     }
@@ -260,6 +275,33 @@ impl Style for Macos {
 
     fn own_size(&self, size: Size) -> Option<i32> {
         measures::size(size)
+    }
+
+    fn button(&self, size: Option<ButtonSize>) -> ButtonMeasures {
+        let own = [Size::Button, Size::ButtonPad, Size::ButtonIcon, Size::ButtonGap].map(|s| self.size(s));
+        let (height, pad, icon) = measures::BUTTONS[size.unwrap_or(ButtonSize::Small) as usize];
+        // what the app changed in the usual one goes to the others in the same proportion
+        let (h, p, i) = measures::BUTTONS[ButtonSize::Small as usize];
+        ButtonMeasures { height: height * own[0] / h, pad: pad * own[1] / p, icon: icon * own[2] / i, gap: own[3], text: TextRole::Button }
+    }
+
+    fn icon_button(&self, size: Option<ButtonSize>, width: IconButtonWidth) -> IconButtonMeasures {
+        let own = [Size::IconButton, Size::IconButtonWidth, Size::IconButtonIcon].map(|s| self.size(s));
+        let ((side, icon), (d, i)) = (measures::ICON_BUTTONS[size.unwrap_or(ButtonSize::Small) as usize], measures::ICON_BUTTONS[ButtonSize::Small as usize]);
+        // a circle, or a capsule on its side; never one that stands
+        let wide = if width as usize == 2 { side * 3 / 2 } else { side };
+        IconButtonMeasures { height: side * own[0] / d, width: wide * own[1] / d, icon: icon * own[2] / i }
+    }
+
+    fn split(&self, size: Option<ButtonSize>) -> SplitMeasures {
+        let (m, (mark, pad)) = (self.button(size), measures::SPLIT);
+        SplitMeasures { lead: [m.pad; 2], gap: 0, pad, mark, off: 0 }
+    }
+
+    fn fab(&self, size: FabSize) -> FabMeasures {
+        let ((side, icon, pad), own) = (measures::FABS[size as usize], self.size(Size::Fab));
+        let to = |v: i32| v * own / measures::FABS[0].0;
+        FabMeasures { side: to(side), icon: to(icon), pad: to(pad), gap: self.size(Size::ButtonGap), text: TextRole::Button }
     }
 
     fn own_color(&self, role: ColorRole) -> Rgb {
@@ -322,10 +364,12 @@ impl Style for Macos {
     }
 
     fn reach(&self, part: Part) -> i32 {
+        let part = whole(part);
         let (blur, down, _) = match part {
             Part::MenuPopup | Part::Common(Common::PopupList) => measures::MENU_SHADOW,
             Part::Common(Common::Dialog { .. }) => measures::DIALOG_SHADOW,
             Part::Common(Common::Card(CardKind::Elevated) | Common::Tooltip | Common::Snackbar) => measures::CARD_SHADOW,
+            Part::Common(Common::Button(uui_theme::ButtonKind::Elevated)) => measures::BUTTON_SHADOW,
             _ => (0, 0, 0),
         };
         let shadow = if self.effect(Effect::Shadow) == 0 { 0 } else { blur + down };
@@ -356,10 +400,13 @@ impl Style for Macos {
         false
     }
 
-    fn side_icon(&self, state: State) -> Option<Rgb> {
+    fn side_icon(&self, part: Common, state: State) -> Option<Rgb> {
         Some(self.color(if state.has(State::DISABLED) {
             ColorRole::TextDisabled
-        } else if state.has(State::ACTIVE) {
+        } else if part == Common::RailItem && !state.has(State::SELECTED) {
+            // in a rail the colour tells the chosen one
+            ColorRole::TextDim
+        } else if state.has(State::ACTIVE) || part == Common::RailItem {
             ColorRole::Accent
         } else {
             ColorRole::TextDim

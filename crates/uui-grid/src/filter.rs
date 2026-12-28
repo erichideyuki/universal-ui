@@ -4,10 +4,13 @@
 
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::cmp::Ordering;
+
+use uui_core::Words;
 
 use crate::arrange::{Lent, compare, in_column};
 use crate::column::{ColumnKind, GridColumn};
@@ -61,6 +64,50 @@ impl Filter {
         Filter::Not(Box::new(self))
     }
 
+    /// How many values of a column are told by name.
+    const TOLD: usize = 3;
+
+    /// It in words, with the titles of the columns: `(City contains "Paulo")`.
+    pub(crate) fn told(&self, columns: &[GridColumn], formats: &Formats, words: &Words) -> String {
+        let join = |all: &[Filter], word: &str| {
+            let each: Vec<String> = all.iter().map(|f| f.told(columns, formats, words)).collect();
+            if each.len() == 1 { each.concat() } else { format!("({})", each.join(&format!(" {word} "))) }
+        };
+        let (c, test) = match self {
+            Filter::Not(f) => {
+                return match &**f {
+                    // as it was typed
+                    Filter::Column(c, Test::Is(v)) if columns.get(*c).is_some() => format!("({} <> {})", columns[*c].title, quoted(&columns[*c], formats, v)),
+                    f => format!("{} {}", words.not, f.told(columns, formats, words)),
+                };
+            }
+            Filter::All(all) => return join(all, &words.and),
+            Filter::Any(all) => return join(all, &words.or),
+            Filter::Column(c, test) => (*c, test),
+        };
+        let Some(column) = columns.get(c) else { return String::new() };
+        let (title, value) = (&column.title, |v: &CellValue<'_>| quoted(column, formats, v));
+        match test {
+            Test::Is(v) => format!("({title} = {})", value(v)),
+            Test::Less(v) => format!("({title} < {})", value(v)),
+            Test::AtMost(v) => format!("({title} <= {})", value(v)),
+            Test::More(v) => format!("({title} > {})", value(v)),
+            Test::AtLeast(v) => format!("({title} >= {})", value(v)),
+            Test::Between(a, b) => format!("({title} {}..{})", value(a), value(b)),
+            Test::OneOf(all) if all.len() == 1 => format!("({title} = {})", value(&all[0])),
+            Test::OneOf(all) => {
+                let told: Vec<String> = all.iter().take(Filter::TOLD).map(value).collect();
+                let more = all.len().saturating_sub(Filter::TOLD);
+                let more = if more > 0 { format!(", {more} {}", words.others) } else { String::new() };
+                format!("({title} {} {}{more})", words.is_one_of, told.join(", "))
+            }
+            Test::Contains(t) => format!("({title} {} \"{t}\")", words.contains),
+            Test::StartsWith(t) => format!("({title} {} \"{t}\")", words.starts_with),
+            Test::EndsWith(t) => format!("({title} {} \"{t}\")", words.ends_with),
+            Test::Blank => format!("({title} {})", words.is_blank),
+        }
+    }
+
     /// What a user typed for a column, as the row of filters takes it; `None` when it says nothing, or not yet
     /// something that can be asked.
     ///
@@ -104,6 +151,12 @@ impl Filter {
         };
         Some(Filter::Column(column, test))
     }
+}
+
+/// A value as the column shows it, a text between quotes.
+fn quoted(column: &GridColumn, formats: &Formats, value: &CellValue<'_>) -> String {
+    let text = column.text(formats, value);
+    if matches!(value, CellValue::Text(_)) { format!("\"{text}\"") } else { text }
 }
 
 /// A number as a user writes it, with the marks of the formats.

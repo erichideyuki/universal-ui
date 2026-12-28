@@ -49,7 +49,7 @@ never the engine (`estrutura-e-fronteira.md` §1).
 
 | package | components | comes from |
 |---|---|---|
-| `uui-controls` | button (filled, tonal, outlined, text; icon button and FAB as variants), icon, badge, checkbox, radio, switch, slider, progress, tooltip, scrollbar, label | universal-material: button, icon, badge, checkbox, radio, switch, slider, progress; new: tooltip, scrollbar, label |
+| `uui-controls` | button (standard, elevated, filled, tonal, outlined, text; icon button and FAB as variants), icon, badge, checkbox, radio, switch, slider, progress, tooltip, scrollbar, label | universal-material: button, icon, badge, checkbox, radio, switch, slider, progress; new: tooltip, scrollbar, label |
 | `uui-inputs` | field (the shared base of the fields), text field, text area, button field, select, chip, chip field, search, typeahead (combobox) | universal-material: field, text-field, text-area, button-field, select, chip, chip-field, search, typeahead |
 | `uui-pickers` | calendar, date picker; later time picker, color picker | universal-material: calendar, datepicker |
 | `uui-lists` | list, the virtualizer (scrolling over many items), tree view | universal-material: list; the virtualizer comes out of data-grid and is shared; tree view is new |
@@ -256,7 +256,7 @@ The other pages are read when their components are compared.
    1. rows and columns that come as they are seen (done on 2026-12-26): the source of the data, kinds and formats, widths, shares and sides, resizing, the keyboard from cell to cell, what is told;
    2. sorting and filtering (done on 2026-12-26): by one or more columns, by the user and by the app, with an order of the app for a column; a filter as an expression, a row of fields that
       filter, and a search that marks what it finds; many rows in pieces, so that the window answers meanwhile, with the rows in view first and a panel that tells how much is done when it takes long; or all of it left to the app. The values of a column to
-      choose from open from its header (2026-12-27). Not there yet: a menu of the operations of a field, and a message that tells the count of the rows by itself; 3. choosing and copying (done on 2026-12-27): one row, several with or without boxes, or rectangles of cells; the rows are known by a key of the source; Ctrl+C takes them as text. Not there yet:
+      choose from open from its header (2026-12-27). A bar at the foot tells the filters in words, turns them off and on and clears them (2026-12-28). Not there yet: a menu of the operations of a field, and a message that tells the count of the rows by itself; 3. choosing and copying (done on 2026-12-27): one row, several with or without boxes, or rectangles of cells; the rows are known by a key of the source; Ctrl+C takes them as text. Not there yet:
       HTML in the clipboard, pasting, which comes with editing, and a sum of the chosen cells;
    4. groups and totals (done on 2026-12-27, before the third one: Eric): by one or more columns, by the app or by the user, who drags the headers to a strip, or uses the keyboard; what is open is kept by the values of the groups; sum, average, smallest, largest and count
       of each group and of all the rows. Not there yet: a total that the app works out, a line of totals after the rows of a group, groups by a range of values such as a decade, and the menu of the strip; 5. editing; 6. export.

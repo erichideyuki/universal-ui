@@ -4,7 +4,7 @@
 //! personality asks for: extra parts, text styles, measures, semantic colours
 //! and the shape of the window caption.
 
-use uui_scene::shape::Corners;
+use uui_scene::shape::{Corners, mix};
 
 use alloc::vec::Vec;
 
@@ -16,20 +16,24 @@ const fn part_in(v: i32, n: i32, d: i32) -> i32 {
     (v * n + d / 2) / d
 }
 
-/// Emphasis of a button. A system theme maps it to its own buttons
-/// (`docs/temas.md` §3.2).
+/// Emphasis of a button (`docs/temas.md` §3.2). Only [`ButtonKind::Standard`] is
+/// the button of the system; the others are of Material, in the colours of each
+/// theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// The main action; the default button in system themes.
-    Filled,
-    /// Secondary, filled with a soft colour.
-    Tonal,
-    /// The ordinary button.
+    /// The ordinary button of the theme: in a system theme, the push button of
+    /// that system. Material has none, and draws the outlined one.
     #[default]
+    Standard,
+    /// The main action, filled with the accent. Flat.
+    Filled,
+    /// Secondary, filled with a soft colour. Flat.
+    Tonal,
+    /// A line around. Flat.
     Outlined,
     /// No container at rest.
     Text,
-    /// Raised by a shadow.
+    /// Light, with the relief or the shadow of the theme and a label in the accent.
     Elevated,
 }
 
@@ -45,6 +49,32 @@ pub enum IconButtonKind {
     Tonal,
     /// With an outline.
     Outlined,
+}
+
+impl IconButtonKind {
+    /// The button with text that looks like it. The standard one is that of
+    /// text, with the same answer to the pointer and to a press.
+    pub const fn button(self) -> ButtonKind {
+        match self {
+            IconButtonKind::Standard => ButtonKind::Text,
+            IconButtonKind::Filled => ButtonKind::Filled,
+            IconButtonKind::Tonal => ButtonKind::Tonal,
+            IconButtonKind::Outlined => ButtonKind::Outlined,
+        }
+    }
+}
+
+/// How many colours the screen can show, as far as a theme asks: one that was made
+/// for few has others there, which the screen has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScreenColors {
+    /// Thousands or more.
+    #[default]
+    Many,
+    /// 256: the twenty of the system, and those of [`Style::palette`].
+    C256,
+    /// The sixteen of the system.
+    C16,
 }
 
 /// Size of a button, by the names Material publishes. A button that was given
@@ -292,7 +322,7 @@ pub enum FieldKind {
 /// Look of a card.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CardKind {
-    /// Filled surface.
+    /// Told by its colour, apart from the window and from the contents. A group of settings on a screen is a group box, and not this.
     #[default]
     Filled,
     /// Surface with a shadow.
@@ -525,6 +555,10 @@ pub enum Common {
     FormedRow(RowForm),
     /// Line between two rows of a list. Without a drawing of its own it is the [`Common::Divider`].
     RowDivider,
+    /// A row of the data grid, or of a list with more than one line of text. Without a drawing of its own it is the [`Common::ListRow`].
+    GridRow,
+    /// The header of a column of the data grid. Without a drawing of its own it is the [`Common::ColumnHeader`].
+    GridHeader(Place),
     /// Column header cell. One with nothing after it ([`Place::is_last`]) has
     /// no divider at its end; a raised one keeps its bevel.
     ColumnHeader(Place),
@@ -592,7 +626,7 @@ pub enum Common {
 impl Common {
     /// Only a few themes have it; the others leave it to the [`nearest`] part.
     pub const fn is_rare(self) -> bool {
-        matches!(self, Common::BaselineMenu(_) | Common::FormedButton(..) | Common::FormedIconButton(..) | Common::FormedFab(..) | Common::JoinedButton { .. } | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::FormedChip(_) | Common::Avatar | Common::FormedRow(_) | Common::RowDivider | Common::ProgressWave { .. } | Common::ProgressRingWave { .. } | Common::Loading { .. } | Common::LoadingBusy { .. })
+        matches!(self, Common::BaselineMenu(_) | Common::FormedButton(..) | Common::FormedIconButton(..) | Common::FormedFab(..) | Common::JoinedButton { .. } | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::FormedChip(_) | Common::Avatar | Common::FormedRow(_) | Common::GridRow | Common::GridHeader(_) | Common::RowDivider | Common::ProgressWave { .. } | Common::ProgressRingWave { .. } | Common::Loading { .. } | Common::LoadingBusy { .. })
     }
 }
 
@@ -1412,6 +1446,34 @@ pub trait Style: Theme {
         true
     }
 
+    /// Tells the theme how many colours the screen has; true when it draws with others from here on.
+    fn set_screen(&mut self, colors: ScreenColors) -> bool {
+        let _ = colors;
+        false
+    }
+
+    /// The colours of its own, beyond the twenty of the system, that the theme uses on a screen of 256: the host asks for them.
+    fn palette(&self) -> &'static [Rgb] {
+        &[]
+    }
+
+    /// The text of a button of a kind, whose text is `usual` in the others.
+    fn button_text(&self, kind: ButtonKind, usual: TextRole) -> TextRole {
+        let _ = kind;
+        usual
+    }
+
+    /// The line between the rows of a data grid.
+    fn row_line(&self) -> Rgb {
+        self.color(ColorRole::Line)
+    }
+
+    /// What every other row of a data grid has behind it; `None` in a theme whose
+    /// rows are all the same.
+    fn stripe(&self) -> Option<Rgb> {
+        Some(mix(self.color(ColorRole::View), self.color(ColorRole::Text), 14))
+    }
+
     /// The line that shows where something that is dragged will go is of dots, and not of the accent colour.
     fn dotted_marks(&self) -> bool {
         false
@@ -1486,10 +1548,10 @@ pub trait Style: Theme {
         None
     }
 
-    /// Colour of the icon of a side-bar item in this state; `None` is the colour
+    /// Colour of the icon of an item of a side bar or a rail in this state; `None` is the colour
     /// of the label.
-    fn side_icon(&self, state: State) -> Option<Rgb> {
-        let _ = state;
+    fn side_icon(&self, part: Common, state: State) -> Option<Rgb> {
+        let _ = (part, state);
         None
     }
 
@@ -1537,7 +1599,8 @@ pub fn nearest(part: Part, state: State) -> Option<(Part, State)> {
             (Part::Common(Common::Button(if off { ButtonKind::Outlined } else { kind })), state)
         }
         Common::FormedChip(_) => (Part::Common(Common::Chip), state),
-        Common::FormedRow(_) => (Part::Common(Common::ListRow), state),
+        Common::FormedRow(_) | Common::GridRow => (Part::Common(Common::ListRow), state),
+        Common::GridHeader(place) => (Part::Common(Common::ColumnHeader(place)), state),
         Common::RowDivider => (Part::Common(Common::Divider), state),
         Common::Avatar => (Part::Common(Common::IconButton(IconButtonKind::Tonal)), state),
         Common::FormedFab(..) | Common::FabMenuClose(_) => (Part::Common(Common::Fab), state),

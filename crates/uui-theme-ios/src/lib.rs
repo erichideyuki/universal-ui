@@ -25,6 +25,7 @@ pub use measures::{ACCENTS, Palette};
 
 use uui_scene::shape::{inset, mix};
 use uui_theme::{
+    ButtonKind, IconButtonKind,
     CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldLabel, GroupTitle, Label, Mark, Metric, Move, Moving,
     Part, Passage, Rect, Rgb, Size, State, Style, TabLayout, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
@@ -162,7 +163,9 @@ impl Theme for Ios {
         } else {
             match part {
                 Part::Caption | Part::Common(Common::WindowBack { .. }) => at(if state.has(State::ACTIVE) { 9 } else { 19 }),
-                Part::PushButton => own(self.held(if state.has(State::DEFAULT) { on } else { accent }, state)),
+                Part::PushButton => own(self.held(if state.has(State::DEFAULT) { on } else { p.text }, state)),
+                Part::Common(Common::Button(ButtonKind::Standard | ButtonKind::Outlined)) if !toggled(state) && !state.has(State::DEFAULT) => own(self.held(p.text, state)),
+                Part::Common(Common::IconButton(IconButtonKind::Outlined)) if !toggled(state) => own(self.held(p.text, state)),
                 Part::Common(Common::Button(kind)) => own(self.held(if paint::is_filled(kind, state) { on } else { accent }, state)),
                 Part::Common(Common::Fab) => own(self.held(on, state)),
                 Part::Common(Common::IconButton(kind)) => own(self.held(if paint::is_filled_icon(kind, state) { on } else { accent }, state)),
@@ -172,6 +175,7 @@ impl Theme for Ios {
                 // a segment that is not the chosen one fades while it is held
                 Part::Common(Common::Segment(_) | Common::Tab(_)) if !current => own(self.held(p.text, state)),
                 Part::Common(Common::NavigationItem) => own(if current { accent } else { p.inactive }),
+                Part::Common(Common::SideItem | Common::RailItem) if current => own(accent),
                 Part::Common(Common::CalendarDay) if current => own(on),
                 Part::Common(Common::CalendarDay) if state.has(State::DEFAULT) => own(accent),
                 Part::Common(Common::ColumnHeader(_)) | Part::GroupBox => own(p.header),
@@ -394,10 +398,18 @@ impl Style for Ios {
 
     /// The icons of a side bar have the accent (Human Interface Guidelines,
     /// Sidebars); those of an inactive window are dim, as on a desktop.
-    fn side_icon(&self, state: State) -> Option<Rgb> {
+    // the rows of a table are told apart by their lines alone
+    fn stripe(&self) -> Option<Rgb> {
+        None
+    }
+
+    fn side_icon(&self, part: Common, state: State) -> Option<Rgb> {
         Some(self.color(if state.has(State::DISABLED) {
             ColorRole::TextDisabled
-        } else if state.has(State::ACTIVE) {
+        } else if part == Common::RailItem && !state.has(State::SELECTED) {
+            // in a rail the colour tells the chosen one
+            ColorRole::TextDim
+        } else if state.has(State::ACTIVE) || part == Common::RailItem {
             ColorRole::Link
         } else {
             ColorRole::TextDim

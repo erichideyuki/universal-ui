@@ -20,6 +20,7 @@
 #![cfg(windows)]
 #![warn(missing_docs)]
 
+mod colors;
 mod pace;
 mod popup;
 mod slide;
@@ -62,6 +63,8 @@ const WM_LBUTTONDBLCLK: u32 = 0x203;
 const WM_RBUTTONDOWN: u32 = 0x204;
 const WM_RBUTTONDBLCLK: u32 = 0x206;
 const WM_MOUSEWHEEL: u32 = 0x20A;
+const WM_QUERYNEWPALETTE: u32 = 0x30F;
+const WM_PALETTECHANGED: u32 = 0x311;
 const WM_PRINTCLIENT: u32 = 0x318;
 const WM_CAPTURECHANGED: u32 = 0x215;
 const WM_MOUSELEAVE: u32 = 0x2A3;
@@ -598,15 +601,20 @@ impl Window {
             // SAFETY: our window.
             unsafe { InvalidateRect(self.handle, r, 0) };
         }
-        let mut paint = PaintStruct::default();
+        let (mut paint, mut recolored) = (PaintStruct::default(), false);
         // SAFETY: the pair of calls around the painting of our window.
         unsafe {
             let dc = BeginPaint(self.handle, &mut paint);
             if let Ok(mut content) = self.content.try_borrow_mut() {
+                // a window inside another is not told when the display changes, and the app may have changed the theme
+                recolored = content.ui().set_screen(colors::colors_of(dc));
                 self.paint(&mut **content, dc, &[paint.rect]);
                 popup::follow(self, &mut **content, &[], &damage);
             }
             EndPaint(self.handle, &paint);
+            if recolored {
+                InvalidateRect(self.handle, null(), 0);
+            }
         }
         // the first picture comes this way, with no input before it
         self.wait();
@@ -616,6 +624,7 @@ impl Window {
     fn paint(&self, content: &mut dyn Content, dc: Handle, parts: &[Rect]) {
         let (size, back) = (self.size(), content.background());
         if size.0 > 0 && size.1 > 0 {
+            let _palette = colors::Palette::select(dc, content.ui().env.style.palette());
             paint_bands(size, parts, back, |t| content.ui().paint_window(t), |r, pixels| blit(dc, r, pixels));
         }
     }
@@ -870,6 +879,15 @@ impl Window {
                 // what changed still has to go to the window
                 let (width, height) = self.size();
                 self.paint(&mut **self.content.try_borrow_mut().ok()?, w as Handle, &[[0, 0, width, height]]);
+            }
+            // another program took colours, or left them to this one
+            WM_QUERYNEWPALETTE | WM_PALETTECHANGED if hwnd == self.handle => {
+                let mut content = self.content.try_borrow_mut().ok()?;
+                if !(message == WM_PALETTECHANGED && w as Handle == hwnd) && !content.ui().env.style.palette().is_empty() {
+                    // SAFETY: our window.
+                    unsafe { InvalidateRect(hwnd, null(), 0) };
+                }
+                return (message == WM_QUERYNEWPALETTE).then_some(1);
             }
             WM_ERASEBKGND => return Some(1),
             WM_SETTINGCHANGE => {

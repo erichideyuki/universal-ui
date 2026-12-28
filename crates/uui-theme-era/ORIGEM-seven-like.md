@@ -108,3 +108,9 @@ Nothing beyond the public `COLOR_*` numbering and the common shape of these cont
 
 Ticks and the `?` of the Help button are not turned over; all else is, bevels too (`docs/rtl.md` §5). Sources: a measure of `DrawFrameControl` and
 `DrawEdge` on Windows 11, in a memory DC with `LAYOUT_RTL`, and Apple's Human Interface Guidelines, "Right to left". That it holds for this theme is ours.
+
+## Decided on a mockup (2026-12-28)
+
+The kinds of button but the standard one, the switch, the surface of the navigation and its chosen item are our own
+design, decided with Eric for every theme together. No source of the original was looked at: these components do not exist
+there. What each one is: `docs/looks.md`.

@@ -85,8 +85,8 @@ const SIZES: &[(Size, i32, &str)] = &[
     (Size::Radio, 13, "Check: the 12 of WPF is not in the middle of its cell"),
     (Size::CheckRow, 17, "L-7"),
     (Size::LabelGap, 5, "L-7"),
-    (Size::SwitchWidth, 26, "ours"),
-    (Size::SwitchHeight, 13, "Check"),
+    (Size::SwitchWidth, 32, "ours"),
+    (Size::SwitchHeight, 16, "ours"),
     (Size::SliderThumb, 11, "WPF"),
     (Size::SliderThumbHeight, 22, "WPF"),
     (Size::SliderTrack, 24, "L-7"),
@@ -263,9 +263,11 @@ const STATES: [State; 10] = [N, State::HOT, State::PUSHED, State::CHECKED, State
 
 #[test]
 fn every_part_is_drawn_inside_its_rectangle() {
+    // but for the shadow of the raised card, in `scaled.rs`
+    let raised = Part::Common(Common::Card(CardKind::Elevated));
     for glass in GLASSES {
         let style = SevenLike::new(glass);
-        for part in every_part() {
+        for part in every_part().into_iter().filter(|p| *p != raised) {
             if let Part::Common(c) = part
                 && !style.draws(c)
             {

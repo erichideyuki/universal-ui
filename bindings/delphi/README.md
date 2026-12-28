@@ -42,7 +42,7 @@ A control of the VCL does what it does by messages to its window. Under the VCL,
 
 ## Test
 
-`python -I bindings/delphi/test/test.py --lazarus D:/Tools/lazarus`, about 10 seconds, no window shows. `--pictures --out FOLDER` leaves the form in each theme. It needs the `uui.dll` of 32 bits, which
+`python -I bindings/delphi/test/test.py --lazarus D:/Tools/lazarus`, about 10 seconds, on a desktop of its own, so no window shows and the keys and the focus of the user stay out. `--pictures --out FOLDER` leaves the form in each theme. It needs the `uui.dll` of 32 bits, which
 `bindings/winforms/build.ps1` makes.
 
 ## What is different or missing

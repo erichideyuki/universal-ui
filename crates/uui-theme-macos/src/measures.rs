@@ -195,6 +195,20 @@ pub const MENU_SHADOW: Shadow = (16, 5, 52);
 pub const DIALOG_SHADOW: Shadow = (28, 9, 66);
 /// Elevated cards and snackbars.
 pub const CARD_SHADOW: Shadow = (8, 2, 40);
+/// Under a raised button. `[our choice]` (mockup)
+pub const BUTTON_SHADOW: Shadow = (4, 1, 40);
+
+/// A button of each size: height, room at the sides and icon. The label is always the one of 13 points. 24, 28 and 36 are the regular, the
+/// large and the extra large of the system (`docs/temas.md` §3.2), and nothing is higher there; the rest is `[our choice]`.
+pub const BUTTONS: [(i32, i32, i32); 5] = [(20, 10, 14), (24, 14, 16), (28, 16, 16), (36, 20, 16), (36, 28, 16)];
+/// An icon button of each size: the side of the circle and the icon. 28 and 36 as `Size::IconButton` says. `[our choice]`
+pub const ICON_BUTTONS: [(i32, i32); 5] = [(24, 14), (28, 16), (32, 16), (36, 16), (36, 16)];
+/// A floating button of each size: side, icon, room at the sides. The system has none: from the highest button on. `[our choice]`
+pub const FABS: [(i32, i32, i32); 3] = [(36, 16, 14), (44, 16, 18), (52, 20, 20)];
+/// The menu half of a split button: the arrow and the room at its sides. `[our choice]`
+pub const SPLIT: (i32, i32) = (12, 7);
+/// A filled card is the colour under it with this much of the ink. `[our choice]`
+pub const CARD_FILL: u8 = 14;
 /// The dimming layer behind a modal dialog, black. `[our choice]`
 pub const SCRIM_ALPHA: u8 = 51;
 
@@ -222,7 +236,7 @@ pub const fn size(size: Size) -> Option<i32> {
         Size::ButtonMin => 68,   // [our choice]
         Size::IconButton => 28,  // [our choice] (mockup); 36 with the room of its group
         Size::Icon => 16,        // [our choice]
-        Size::Fab => 48,         // [our choice]
+        Size::Fab => 36,         // [our choice]
         Size::Field => 24,       // [from memory, to be checked]
         Size::FieldPad => 7,     // [our choice] (mockup)
         Size::Check => 14,       // [our choice] (mockup)

@@ -12,10 +12,11 @@
 use ubox_ui_era::Palette;
 use uui_scene::shape::mix;
 use uui_theme::{
-    ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Label,
-    Metric, Part, Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
+    ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, IconButtonKind, Label,
+    Metric, Part, Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb, ScreenColors,
 };
 
+mod buttons;
 mod common;
 mod draw;
 mod frame;
@@ -99,6 +100,7 @@ pub struct Classic {
     era: ClassicEra,
     /// The colours of the era with those the app changed.
     table: Table,
+    screen: ScreenColors,
 }
 
 const CAPTIONS: [CaptionShape; 3] = [
@@ -145,17 +147,17 @@ const CAPTIONS: [CaptionShape; 3] = [
 impl Classic {
     /// The look of Windows 3.11.
     pub const fn w311() -> Classic {
-        Classic { tune: Tuning::NEW, era: ClassicEra::W311, table: W311_COLORS }
+        Classic { tune: Tuning::NEW, era: ClassicEra::W311, table: W311_COLORS, screen: ScreenColors::Many }
     }
 
     /// The look of Windows 95, 98 and ME.
     pub const fn w9x() -> Classic {
-        Classic { tune: Tuning::NEW, era: ClassicEra::W9x, table: W9X_COLORS }
+        Classic { tune: Tuning::NEW, era: ClassicEra::W9x, table: W9X_COLORS, screen: ScreenColors::Many }
     }
 
     /// The Win32 controls of Windows 10 and 11: the common controls version 6.
     pub const fn w10() -> Classic {
-        Classic { tune: Tuning::NEW, era: ClassicEra::W10, table: W10_COLORS }
+        Classic { tune: Tuning::NEW, era: ClassicEra::W10, table: W10_COLORS, screen: ScreenColors::Many }
     }
 
     /// Which look this is.
@@ -361,15 +363,21 @@ impl Theme for Classic {
             Part::MenuItem | Part::MenuCheck | Part::MenuArrow => on(lit(state), MENU_TEXT),
             Part::Common(
                 Common::ListRow
-                | Common::SideItem
-                | Common::RailItem
-                | Common::NavigationItem
-                | Common::CalendarDay
-                | Common::Card(_),
+                | Common::CalendarDay,
             ) => on(selected, WINDOW_TEXT),
+            // on a soft colour, unless the app gave one
+            Part::Common(Common::SideItem | Common::RailItem | Common::NavigationItem | Common::GridRow | Common::Card(_)) => {
+                on(selected && (self.tuned(ColorRole::Selection).is_some() || self.few() == ScreenColors::C16), WINDOW_TEXT)
+            }
+            // with sixteen colours what is soft in the others is full
+            Part::Common(Common::Button(ButtonKind::Tonal) | Common::IconButton(IconButtonKind::Tonal)) if self.few() == ScreenColors::C16 => plain(HIGHLIGHT_TEXT),
+            Part::Common(Common::Chip | Common::Segment(_)) if self.few() == ScreenColors::C16 => on(selected || state.has(State::CHECKED), BUTTON_TEXT),
             Part::Common(Common::BreadcrumbSegment) => on(lit(state), WINDOW_TEXT),
             Part::Common(Common::Badge) => Label { color: rgb(self.on_accent(colors)), emboss: None },
-            Part::Common(Common::Button(ButtonKind::Text)) if self.flat() => Label { color: rgb(self.link(colors)), emboss: None },
+            Part::Common(Common::Button(ButtonKind::Filled) | Common::IconButton(IconButtonKind::Filled)) => Label { color: rgb(self.on_accent(colors)), emboss: None },
+            Part::Common(Common::Button(ButtonKind::Text | ButtonKind::Elevated)) => {
+                Label { color: rgb(if self.flat() { self.link(colors) } else { self.accent(colors) }), emboss: None }
+            }
             Part::FieldFrame
             | Part::Common(
                 Common::Field { .. }
@@ -484,8 +492,6 @@ impl Style for Classic {
 
     fn draws(&self, part: Common) -> bool {
         match part {
-            // 3.11 and 9x have no switch: it is drawn as a check box
-            Common::Switch { .. } => self.flat(),
             // the bar of 10/11 does not light its titles as the items of a menu
             Common::MenuTitle => self.flat(),
             Common::NavButton
@@ -494,11 +500,47 @@ impl Style for Classic {
             | Common::CommandBar
             | Common::TaskPane
             | Common::PopupList => false,
+            // flat, and not as those of a list
+            Common::GridRow | Common::GridHeader(_) => !self.flat(),
             part if part.is_rare() => false,
             // in 10/11 only the text box has a line of its own at the foot
             Common::Select { .. } | Common::Combo { .. } | Common::ListFrame => self.flat(),
             _ => true,
         }
+    }
+
+    fn side_icon(&self, _: Common, state: State) -> Option<Rgb> {
+        // on a colour of the app the icon keeps the one of the label
+        let soft = self.tuned(ColorRole::Selection).is_none() && self.few() != ScreenColors::C16;
+        (state.has(State::SELECTED) && soft).then(|| self.color(ColorRole::Accent))
+    }
+
+    fn set_screen(&mut self, colors: ScreenColors) -> bool {
+        // 10/11 needs more than 256
+        let colors = if self.flat() { ScreenColors::Many } else { colors };
+        core::mem::replace(&mut self.screen, colors) != colors
+    }
+
+    fn palette(&self) -> &'static [Rgb] {
+        if self.flat() { &[] } else { &buttons::PALETTE }
+    }
+
+    fn button_text(&self, kind: ButtonKind, usual: TextRole) -> TextRole {
+        // 3.11 has them all in bold
+        if self.era == ClassicEra::W9x && kind == ButtonKind::Filled && usual == TextRole::Button { TextRole::Strong } else { usual }
+    }
+
+    fn stripe(&self) -> Option<Rgb> {
+        let usual = mix(self.color(ColorRole::View), self.color(ColorRole::Text), 14);
+        match self.few() {
+            ScreenColors::Many => Some(usual),
+            ScreenColors::C256 => Some(buttons::PALE),
+            ScreenColors::C16 => None,
+        }
+    }
+
+    fn row_line(&self) -> Rgb {
+        if self.flat() { self.color(ColorRole::Line) } else { self.faint(&self.table) }
     }
 
     fn lights_rows(&self) -> bool {
@@ -564,7 +606,8 @@ impl Style for Classic {
         use index::*;
         let w311 = self.era == ClassicEra::W311;
         let i = match role {
-            ColorRole::Window | ColorRole::SideBar => if w311 { WINDOW } else { FACE },
+            ColorRole::SideBar => return self.side(self.base()),
+            ColorRole::Window => if w311 { WINDOW } else { FACE },
             ColorRole::View => WINDOW,
             ColorRole::Text => WINDOW_TEXT,
             ColorRole::TextDim => if self.flat() { GRAY_TEXT } else { WINDOW_TEXT },

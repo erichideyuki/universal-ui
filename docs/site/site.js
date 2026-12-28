@@ -1231,11 +1231,27 @@ function showLook() {
   saveLook();
 }
 
+$('changed-reset').onclick = () => {
+  delete look.tokens[look.theme];
+  saveLook();
+  refit();
+  $('theme').focus(); // the button goes away
+};
+
 function showMotion() {
   $('motion-of-all').value = look.motion['uui.motion'] || '';
 }
 
+// The changes of the Tokens page stay in the browser and reach every page: without a word about it, the theme seems to be like that.
+function showChanged() {
+  const names = Object.keys(look.tokens[look.theme] || {}), n = names.length;
+  $('changed').textContent = n ? n + (n > 1 ? ' tokens' : ' token') + ' of this theme changed by you' : '';
+  $('changed').title = names.join(', ');
+  $('changed-reset').hidden = !n;
+}
+
 function saveLook() {
+  showChanged();
   try { localStorage.setItem('uui-look', JSON.stringify(look)); } catch (e) { /* private mode */ }
 }
 

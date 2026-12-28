@@ -163,7 +163,7 @@ namespace UniversalUI.Demo
         Control Buttons()
         {
             TableLayoutPanel t = Pairs();
-            string[] names = { "&Outlined", "&Filled", "To&nal", "Te&xt", "&Elevated" };
+            string[] names = { "&Standard", "&Filled", "To&nal", "Te&xt", "&Elevated", "&Outlined" };
             for (int i = 0; i < names.Length; i++)
             {
                 var b = new UniversalButton { Text = names[i], ButtonStyle = (UniversalButtonStyle)i, Width = 130 };
