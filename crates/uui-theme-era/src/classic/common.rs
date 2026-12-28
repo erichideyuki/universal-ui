@@ -110,18 +110,16 @@ impl Classic {
         }
     }
 
+    /// The ring of 10/11.
     fn ring(&self, t: &mut dyn Target, r: Rect, from: i32, sweep: i32, state: State, colors: &[ColorRef]) {
         let side = (r[2] - r[0]).min(r[3] - r[1]);
         let w = (side / 8).max(self.px(2));
         let centre = ((r[0] + r[2]) * 8, (r[1] + r[3]) * 8);
         let radius = (side - w) * 8 - 8;
         let smooth = self.smooth();
-        let (ink, rest) = match (self.flat(), state.has(State::DISABLED)) {
-            // the colours of the progress bar
-            (true, off) => (self.tint(colors, if off { win32::MARK_OFF } else { win32::DONE }), self.tint(colors, win32::TO_DO)),
-            (false, true) => (self.c(colors, GRAY_TEXT), self.c(colors, SHADOW)),
-            (false, false) => (self.accent(colors), self.c(colors, SHADOW)),
-        };
+        // the colours of the progress bar
+        let ink = self.tint(colors, if state.has(State::DISABLED) { win32::MARK_OFF } else { win32::DONE });
+        let rest = self.tint(colors, win32::TO_DO);
         ring16(t, centre.0, centre.1, radius, w * 16, rest, smooth);
         arc16(t, centre, radius, w * 16, from, sweep, ink, smooth);
     }
@@ -281,6 +279,8 @@ impl Classic {
                 let at = along(all + len, turn(clock, 2048)) - len;
                 self.progress(t, r, at.max(0), (at + len).min(all), state, colors);
             }
+            Common::ProgressRing { value } if !self.flat() => self.wheel(t, r, None, value, state, colors),
+            Common::ProgressRingBusy { clock } if !self.flat() => self.wheel(t, r, Some(clock), 0, state, colors),
             Common::ProgressRing { value } => self.ring(t, r, 0, part_of(256, value), state, colors),
             Common::ProgressRingBusy { clock } => self.ring(t, r, along(256, turn(clock, 2048)), 64, state, colors),
             Common::Field { .. } | Common::Combo { .. } | Common::ListFrame => self.field(t, part, r, state, colors),

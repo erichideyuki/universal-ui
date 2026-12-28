@@ -9,7 +9,7 @@ use uui_scene::shape::{Corners, mix};
 use alloc::vec::Vec;
 
 use crate::token::listed;
-use crate::{Animation, CaptionButton, Change, ColorRef, Corner, Drawn, Effect, Fade, Label, Moving, Move, Part, Passage, Rect, Rgb, Scale, State, Target, Theme, Token, Tuning, Value, rgb};
+use crate::{Animation, CaptionButton, Change, ColorRef, Corner, Drawn, Effect, Fade, Glass, Label, Moving, Move, Part, Passage, Rect, Rgb, Scale, State, Target, Theme, Token, Tuning, Value, rgb};
 
 /// `n / d` of a measure, rounded.
 const fn part_in(v: i32, n: i32, d: i32) -> i32 {
@@ -181,6 +181,19 @@ pub struct SplitMeasures {
     pub mark: i32,
     /// How far the mark is from the middle, towards the first button, while the menu is closed.
     pub off: i32,
+}
+
+/// The line between the two parts of a split button that is one button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SplitLine {
+    /// Its colour.
+    pub color: Rgb,
+    /// Its opacity.
+    pub alpha: u8,
+    /// How far its ends are from the edges of the button, in logical pixels.
+    pub inset: i32,
+    /// The mark of the menu, when it has not the colour of the label.
+    pub mark: Option<Rgb>,
 }
 
 /// Colours of a floating action button, by the names Material publishes.
@@ -1311,7 +1324,16 @@ pub trait Style: Theme {
     /// Measures of a split button of a size.
     fn split(&self, size: Option<ButtonSize>) -> SplitMeasures {
         let m = self.button(size);
-        SplitMeasures { lead: [m.pad; 2], gap: 1, pad: part_in(m.pad, 1, 2), mark: m.icon, off: 0 }
+        // one button has the line in the first pixel of its second part, and nothing between the two
+        let gap = i32::from(self.split_line(ButtonKind::Standard, State::NONE).is_none());
+        SplitMeasures { lead: [m.pad; 2], gap, pad: part_in(m.pad, 1, 2), mark: m.icon, off: 0 }
+    }
+
+    /// A split button is one button with a line in it, and each part shows its own state: the line. `None` where it is two buttons side by
+    /// side, and in a theme that draws [`Common::JoinedButton`] itself.
+    fn split_line(&self, kind: ButtonKind, state: State) -> Option<SplitLine> {
+        let _ = (kind, state);
+        None
     }
 
     /// The same for a floating action button.
@@ -1533,6 +1555,25 @@ pub trait Style: Theme {
     /// its own. False when the highlight is enough.
     fn list_check(&self) -> bool {
         true
+    }
+
+    /// The surface of a layer (a menu, a tooltip) when what is below it shows through. It is painted with [`Target::glass`]; `None` is a
+    /// solid one.
+    fn glass(&self, part: Part) -> Option<Glass> {
+        let _ = part;
+        None
+    }
+
+    /// A list opens with its current value over the box it drops from, and goes both ways from there. False when it drops below it. A list
+    /// of suggestions is always below what is typed.
+    fn list_opens_over(&self) -> bool {
+        false
+    }
+
+    /// The body of an expansion panel comes from under its header, with the edge that moves. False when it is at its place and only
+    /// uncovered.
+    fn panel_slides(&self) -> bool {
+        false
     }
 
     /// A second look for menus, for an app that asks for it: Material has the vertical menu and the baseline one. `None` in a theme with one look, where such

@@ -9,6 +9,7 @@
 //! `ORIGEM-xp-like.md`. The drawing is in the `paint` submodule.
 
 use uui_theme::{
+    SplitLine,
     ButtonKind, IconButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Drawn, Label, Metric, Part, Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole,
     TextStyle, Theme, Token, Tuning, Corner, Effect, rgb,
 };
@@ -395,6 +396,13 @@ impl Style for XpLike {
     }
 
     /// The list of a combo box marks its value with the selection alone.
+    /// One button with a line in it, as in WinUI 3 (Eric, 2026-12-28).
+    fn split_line(&self, kind: ButtonKind, state: State) -> Option<SplitLine> {
+        let on_accent = kind == ButtonKind::Filled && !state.has(State::DISABLED);
+        let (color, alpha) = if on_accent { (0xFF_FFFF, 110) } else { (self.palette().cool_400, 255) };
+        Some(SplitLine { color, alpha, inset: 1, mark: None })
+    }
+
     fn list_check(&self) -> bool {
         false
     }

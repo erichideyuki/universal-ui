@@ -166,7 +166,7 @@ impl Material {
             _ => {
                 // what goes does not bounce: the spring would still be on its way long after the fade
                 let how = if on { self.fast_spatial() } else { self.fast_effects() };
-                Passage { fade: Some(self.fast_effects()), grow: Some(Grow { how, from: 800, container: true }), ..Passage::NONE }
+                Passage { fade: Some(self.fast_effects()), grow: Some(Grow { how, from: 800, container: true, carries: false, beside: 800 }), ..Passage::NONE }
             }
         }
     }

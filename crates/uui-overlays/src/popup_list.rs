@@ -29,6 +29,8 @@ pub struct PopupList {
     name: String,
     /// The first paint scrolls to the active option without an event.
     scrolled: bool,
+    /// The box it opens over, with its current value there.
+    over: Option<Rect>,
 }
 
 impl PopupList {
@@ -45,6 +47,7 @@ impl PopupList {
             typed: Typed::default(),
             name: String::new(),
             scrolled: false,
+            over: None,
         }
     }
 
@@ -91,11 +94,40 @@ impl PopupList {
         Layer { anchor: Anchor::Below { r, match_width: true }, modal: false, light: true, takes_focus: !passive }
     }
 
+    /// Opens it with its current value over the box at `r`, or its middle one when there is none, and gives the layer for that. It shows at most 9 options,
+    /// and before the current one no more than 3 when there are others after it to fill the rest. Ported from WinUI 3
+    /// (`ComboBox::GetNonPannablePopupLayout` in `src/dxaml/xcp/dxaml/lib/ComboBox_Partial.cpp`, tag winui3/release/2.7.2), Copyright (c)
+    /// Microsoft Corporation, MIT License (the whole text is in `crates/uui-theme-winui/ORIGEM.md`). Call it after the others.
+    pub fn over(mut self, env: &Env, r: Rect) -> (PopupList, Layer) {
+        const MOST: usize = 9;
+        const BEFORE: usize = 3;
+        self.max_rows = MOST;
+        self.over = Some(r);
+        let at = self.middle();
+        let after = (self.items.len().saturating_sub(at + 1)).min(MOST - 1 - at.min(BEFORE));
+        let before = at.min(MOST - 1 - after);
+        let row = env.row(Size::MenuItem, TextRole::Body);
+        let up = env.size(Size::MenuPad) + before as i32 * row - (r[3] - r[1] - row) / 2;
+        (self, Layer { anchor: Anchor::Over { r, up }, modal: false, light: true, takes_focus: true })
+    }
+
+    /// The option that goes over the box.
+    fn middle(&self) -> usize {
+        self.selected.unwrap_or(self.items.len() / 2)
+    }
+
     /// Its rows, as they are scrolled: before the first event, so that the
     /// active option shows.
     fn rows(&self, env: &Env, r: Rect) -> (Rows, ScrollBar) {
         let rows = |bar: &ScrollBar| Rows::new(env, bar, r, env.row(Size::MenuItem, TextRole::Body), self.items.len(), env.size(Size::MenuPad));
         let mut bar = self.bar;
+        if let (false, Some(over)) = (self.scrolled, self.over) {
+            // the option as near the box as it goes, by whole rows
+            let row = env.row(Size::MenuItem, TextRole::Body);
+            let top = r[1] + env.size(Size::MenuPad);
+            let here = ((over[1] + over[3] - row) / 2 - top + row / 2).max(0) / row;
+            bar.scroll_to((self.middle() as i32 - here).max(0) * row);
+        }
         if !self.scrolled && let Some(i) = self.active {
             rows(&bar).reveal(&mut bar, i);
         }

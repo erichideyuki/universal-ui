@@ -156,14 +156,19 @@ fn asked(animation: Animation, part: Part, on: bool) -> Option<Move> {
 /// How layers come and go. Paths are under `../../dxaml/xcp/dxaml/lib`.
 pub(crate) fn passage(part: Part, on: bool) -> Passage {
     let quick = Some(Move::linear(FASTER));
-    let grow = |how, from| Some(Grow { how, from, container: true });
+    let grow = |how, from| Some(Grow { how, from, container: true, carries: false, beside: from });
+    // the items come with the edge, and a menu of a menu starts with a third: MenuFlyoutSubItem_Partial.cpp
+    let menu = |how| Some(Grow { how, from: 500, container: true, carries: true, beside: 330 });
+    // both ways from the current value, and the items stay where they are. There it is only a clip; the border and the shadow come along
+    // with it here, for a shadow cut straight looks broken [ours]
+    let list = |how| Some(Grow { how, from: 500, container: true, carries: false, beside: 500 });
     match part {
         // MenuPopupThemeTransition_Partial.h, LayoutTransition_partial.cpp; half of it is there at the start: MenuFlyout_Partial.cpp
-        Part::MenuPopup if on => Passage { grow: grow(Move::bezier(NORMAL, SPLINE), 500), ..Passage::NONE },
+        Part::MenuPopup if on => Passage { grow: menu(Move::bezier(NORMAL, SPLINE)), ..Passage::NONE },
         Part::MenuPopup => Passage { fade: quick, ..Passage::NONE },
         // SplitOpenThemeAnimation_Partial.h, SplitCloseThemeAnimation_Partial.h, ThemeAnimations.cpp
-        Part::Common(Common::PopupList) if on => Passage { grow: grow(Move::bezier(NORMAL, SPLINE), 500), ..Passage::NONE },
-        Part::Common(Common::PopupList) => Passage { grow: grow(Move::bezier(FAST, SPLINE), 500), fade: Some(Move::linear(FASTER).after(FAST - FASTER)), ..Passage::NONE },
+        Part::Common(Common::PopupList) if on => Passage { grow: list(Move::bezier(NORMAL, SPLINE)), ..Passage::NONE },
+        Part::Common(Common::PopupList) => Passage { grow: list(Move::bezier(FAST, SPLINE)), fade: Some(Move::linear(FASTER).after(FAST - FASTER)), ..Passage::NONE },
         // `PopupThemeTransition`, 50 from its place [theme], FlyoutBase_partial.cpp
         Part::Common(Common::Card(CardKind::Elevated)) if on => {
             Passage { fade: Some(Move::linear(FASTER).after(FASTER)), slide: Some((Move::bezier(REPOSITION, GLIDE), Distance::Px(50))), ..Passage::NONE }

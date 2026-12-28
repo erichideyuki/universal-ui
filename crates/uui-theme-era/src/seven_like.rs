@@ -12,6 +12,7 @@
 use uui_scene::shape::inset;
 use uui_scene::{Rect, Rgb, Target};
 use uui_theme::{
+    SplitLine,
     ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, IconButtonKind, Label, Metric, Part, ScrollPart, Side, Size, State, Style,
     TextRole, TextStyle, Theme, Tuning, rgb,
 };
@@ -301,6 +302,13 @@ impl Style for SevenLike {
     }
 
     // the list of a combo box has no column for marks (`docs/tema-7-like.md` §5)
+    /// One button with a line in it, as in WinUI 3 (Eric, 2026-12-28).
+    fn split_line(&self, kind: ButtonKind, state: State) -> Option<SplitLine> {
+        let on_accent = kind == ButtonKind::Filled && !state.has(State::DISABLED);
+        let (color, alpha) = if on_accent { (0xFF_FFFF, 110) } else { (self.palette().mist_400, 255) };
+        Some(SplitLine { color, alpha, inset: 1, mark: None })
+    }
+
     fn list_check(&self) -> bool {
         false
     }

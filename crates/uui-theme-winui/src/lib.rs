@@ -33,7 +33,8 @@ pub mod resources;
 
 use uui_scene::shape::{inset, mix};
 use uui_theme::{
-    ButtonKind, CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, GroupTitle, IconButtonKind, Label, Mark, Metric, Move, Moving, Part, Passage, Rect, Rgb, Size,
+    ButtonSize, SplitLine, SplitMeasures,
+    ButtonKind, CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, Glass, GroupTitle, IconButtonKind, Label, Mark, Metric, Move, Moving, Part, Passage, Rect, Rgb, Size,
     State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
 };
 
@@ -449,6 +450,39 @@ impl Style for WinUi {
                 )
         );
         shadow.max(if ringed { measures::FOCUS_REACH } else { 0 })
+    }
+
+    /// `AcrylicInAppFillColorDefaultBrush` and its `Background` twin, which have the same numbers. `[Materials/Acrylic]` A dialog is solid.
+    fn glass(&self, part: Part) -> Option<Glass> {
+        let mine = matches!(part, Part::MenuPopup | Part::Common(Common::PopupList | Common::Tooltip | Common::Snackbar | Common::SideBar | Common::Card(CardKind::Elevated)));
+        // a colour of the app is that colour
+        let own = [ColorRole::View, ColorRole::Window, ColorRole::SideBar].iter().all(|r| self.tuned(*r).is_none());
+        (mine && own && self.effect(Effect::Glass) > 0).then_some(if self.dark { resources::ACRYLIC.1 } else { resources::ACRYLIC.0 })
+    }
+
+    /// One button: `SplitButtonBorderBrushDivider`, and on the accent `SplitButtonBorderBrushCheckedDivider`. `[SplitButton]`
+    fn split_line(&self, kind: ButtonKind, _: State) -> Option<SplitLine> {
+        let accent = kind == ButtonKind::Filled;
+        let line = if accent { resources::SPLIT_ON_ACCENT } else { self.resources().stroke };
+        // `SplitButtonForegroundSecondary`
+        let mark = matches!(kind, ButtonKind::Standard | ButtonKind::Outlined).then(|| self.color(ColorRole::TextDim));
+        Some(SplitLine { color: line & 0xFF_FFFF, alpha: (line >> 24) as u8, inset: 0, mark })
+    }
+
+    /// `SplitButtonSecondaryButtonSize` is 35, with a mark of 12 and the line before it. `[SplitButton]`
+    fn split(&self, size: Option<ButtonSize>) -> SplitMeasures {
+        let m = self.button(size);
+        let usual = self.button(None).height.max(1);
+        let to = |v: i32| (v * m.height + usual / 2) / usual;
+        SplitMeasures { lead: [m.pad; 2], gap: 0, pad: to(12), mark: to(12), off: 0 }
+    }
+
+    fn list_opens_over(&self) -> bool {
+        true // [ComboBox_Partial.cpp]
+    }
+
+    fn panel_slides(&self) -> bool {
+        true // `ExpandDown`, `CollapseUp` [Expander]
     }
 
     fn focus_on_label(&self) -> bool {

@@ -39,6 +39,9 @@ In macOS a button has the sizes of the system and never those of Material: 20, 2
 label of 13 points in all of them; `Large` and `XLarge` are both 36, the second one wider. A split button is one button with a line in it.
 A floating button is a capsule of 36, 44 or 52. In the dark scheme the light kinds are lighter than the window.
 
+A split button is one button with a line in it, as in WinUI 3, in every theme of Windows and in macOS: one face and one edge, the part under the
+pointer or a press alone changes, and both look pressed while the menu is open (`Style::split_line`). iOS and Material have their own.
+
 ## Chips, segments, cards and boxes that open, in 3.11 and 9x
 
 White, or the grey of the navigation, with one quiet line. A chip or a card that is chosen has the accent softened and a
@@ -46,6 +49,11 @@ line of the accent; a segment, a grey. A filled card has a colour in every theme
 the window nor that of the contents. An elevated card has a hard shadow. From XP to 10/11 it is soft,
 2 down and 6 around, at the opacity of the mockup, and the line is that of the outlined card. In WinUI and macOS a chip that is on has the accent
 softened too.
+
+## The round progress in 3.11 and 9x
+
+Twelve blocks in a ring, in whole pixels, as those of the progress bar. Busy, a head goes round and its tail fades into the window, in
+a step of a twelfth each 100 ms; with a value, the blocks fill one by one. With 256 colours the tail has two blues, and with 16 a grey.
 
 ## Data grid
 

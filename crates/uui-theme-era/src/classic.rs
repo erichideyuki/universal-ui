@@ -12,6 +12,7 @@
 use ubox_ui_era::Palette;
 use uui_scene::shape::mix;
 use uui_theme::{
+    SplitLine,
     ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, IconButtonKind, Label,
     Metric, Part, Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb, ScreenColors,
 };
@@ -471,6 +472,18 @@ impl Style for Classic {
             Effect::Smooth => self.flat(),
             _ => false,
         })
+    }
+
+    /// One button with a line in it, as in WinUI 3 (Eric, 2026-12-28). The relief of the edges goes round it whole.
+    fn split_line(&self, kind: ButtonKind, state: State) -> Option<SplitLine> {
+        let colors = self.default_colors();
+        let on_accent = kind == ButtonKind::Filled && !state.has(State::DISABLED);
+        if self.flat() {
+            let (color, alpha) = if on_accent { (0xFF_FFFF, 90) } else { (self.c(colors, index::WINDOW_TEXT), 40) };
+            return Some(SplitLine { color, alpha, inset: 1, mark: None });
+        }
+        let relief = matches!(kind, ButtonKind::Standard | ButtonKind::Elevated);
+        Some(SplitLine { color: self.c(colors, if on_accent { index::FACE } else { index::SHADOW }), alpha: 255, inset: if relief { 3 } else { 1 }, mark: None })
     }
 
     fn list_check(&self) -> bool {

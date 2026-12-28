@@ -144,6 +144,8 @@ listed! {
         Ripple = "ripple",
         /// Smooth corners, in place of hard ones.
         Smooth = "smooth",
+        /// Surfaces that show, blurred, what is below them, in place of solid ones.
+        Glass = "glass",
     }
 }
 

@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::cell::{Cell, RefCell};
 
+use crate::cloud::{Averages, Cloud, Clouded, below};
 use crate::corners::{Cut, Thin};
 use crate::shape::{contains, inset, intersect, is_empty, mirrored};
 use crate::env::{INKS, LiveInk, Reach};
@@ -17,7 +18,7 @@ use crate::motion::{Look, NodeMotion, Phase, Settled, Way, Wish, beside, join, s
 use crate::still::{Cover, Still, area_of, gather};
 use uui_scene::{BLENDED, PATTERNED};
 
-use crate::{Access, AccessAction, AccessItem, AccessNode, AccessText, Action, Align, Animation, Button, Cursor, Direction, Env, Event, Extent, InkStep, Key, Mirror, Mods, Motion, ONE, Part, Rect, Role, Run, Offset, Scale, Scaled, ScreenColors, Size, State, Style, Target, TextRole, Token, UiEvent, Value, mid};
+use crate::{Access, AccessAction, AccessItem, AccessNode, AccessText, Action, Align, Animation, Button, ColorRole, Cursor, Direction, Env, Event, Extent, Glass, InkStep, Key, Mirror, Mods, Motion, ONE, Part, Rect, Role, Run, Offset, Scale, Scaled, ScreenColors, Size, State, Style, Target, TextRole, Token, UiEvent, Value, mid};
 
 /// Identifies a node; a removed node's id never becomes valid again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -163,6 +164,12 @@ pub trait Widget: Any {
     /// Children are cut at its rectangle.
     fn clips(&self) -> bool {
         false
+    }
+
+    /// Where the children of one that [`Widget::clips`] show, when it is less than its rectangle.
+    fn inside(&self, env: &Env, r: Rect) -> Rect {
+        let _ = env;
+        r
     }
 
     /// It slides its children, all of them together, and [`Widget::clips`]. What it paints itself where
@@ -455,6 +462,14 @@ pub enum Anchor {
         /// At least as wide as it.
         match_width: bool,
     },
+    /// Over the rectangle and aligned to its left, at least as wide: its top is `up` pixels above that of the rectangle, and it goes as far
+    /// as it has to for all of it to show. It opens both ways from the rectangle.
+    Over {
+        /// The rectangle.
+        r: Rect,
+        /// How far above it.
+        up: i32,
+    },
     /// Over the rectangle, aligned to its right, or to its left when there is no room on that side; below it when there is none over it.
     Above(Rect),
     /// To the right of the rectangle (submenus); to the left without room.
@@ -474,6 +489,7 @@ impl Anchor {
     fn turned(self, width: i32) -> Anchor {
         match self {
             Anchor::Below { r, match_width } => Anchor::Below { r: mirrored(r, width), match_width },
+            Anchor::Over { r, up } => Anchor::Over { r: mirrored(r, width), up },
             Anchor::Above(r) => Anchor::Above(mirrored(r, width)),
             Anchor::Beside(r) => Anchor::Beside(mirrored(r, width)),
             Anchor::At(x, y) => Anchor::At(width - 1 - x, y),
@@ -609,6 +625,8 @@ pub struct Ui {
     root: NodeId,
     layers: Vec<OpenLayer>,
     leaving: Vec<Leaving>,
+    /// What is below the layers that show it, by the first id of their roots, with where they were; that of the tooltips has none.
+    clouds: Vec<(Option<NodeId>, Rect, Cloud)>,
     size: Extent,
     /// Where layers may go, when that is not the window; and as the host said it.
     room: Option<Rect>,
@@ -682,6 +700,7 @@ impl Ui {
             root: NodeId { index: 0, generation: 0 },
             layers: Vec::new(),
             leaving: Vec::new(),
+            clouds: Vec::new(),
             size: (0, 0),
             room: None,
             given_room: None,
@@ -1371,7 +1390,9 @@ impl Ui {
     /// where its picture goes. False when all of the area is to be painted.
     fn shift(&mut self, id: NodeId, area: Rect, by: (i32, i32), child: bool) -> bool {
         let there = |r: Rect| intersect(moved(r, by), area);
-        if is_empty(there(area)) {
+        // what shows through a glass stays where it is
+        let top = self.top_of(id);
+        if is_empty(there(area)) || self.clouds.iter().any(|c| c.0 == Some(top)) {
             return false;
         }
         let Some(still) = self.stands_still(id, area, by, child) else { return false };
@@ -1814,6 +1835,7 @@ impl Ui {
         }
         self.move_ink();
         self.step_motion();
+        self.clear_clouds();
         self.lowest = (usize::MAX, self.lowest.0);
     }
 
@@ -2541,9 +2563,90 @@ impl Ui {
         self.turned(r)
     }
 
+    /// What was below a layer that shows it has changed: all of the layer is painted again, with what is there now.
+    fn clear_clouds(&mut self) {
+        let mut i = 0;
+        while i < self.clouds.len() {
+            let (name, r, cloud) = &self.clouds[i];
+            let (r, at) = (*r, name.map(|n| self.layers.iter().position(|l| l.root == n)));
+            let gone = match (name, at) {
+                (Some(name), Some(None)) => !self.leaving.iter().any(|l| l.name == *name),
+                (None, _) => self.tip_shown.is_none() && self.tip_gone.is_none(),
+                _ => false,
+            };
+            let below = self.lowest.0 <= at.flatten().unwrap_or(self.layers.len());
+            // one that goes away keeps what it had: it is there for a moment
+            let changed = below && at != Some(None) && self.damage.iter().any(|d| !is_empty(intersect(*d, cloud.area())));
+            if changed && !gone {
+                self.damage_rect(r);
+            }
+            if changed || gone { _ = self.clouds.swap_remove(i) } else { i += 1 }
+        }
+    }
+
+    /// Finds out what is below the layer `name`, the first `under` of the layers, when it shows it.
+    fn see_below(&mut self, name: Option<NodeId>, under: usize, r: Rect, part: Part) -> Option<Glass> {
+        // while something is probed no other is
+        let glass = self.env.style.glass(part).filter(|_| !self.env.probing.get())?;
+        if let Some(at) = self.clouds.iter().position(|c| c.0 == name) {
+            if self.clouds[at].1 == r {
+                return Some(glass);
+            }
+            self.clouds.swap_remove(at);
+        }
+        let area = below(r, self.window(), self.env.scale());
+        if is_empty(area) {
+            return None;
+        }
+        let mut t = Averages::new(area, self.env.scale(), self.env.style.color(ColorRole::Window));
+        self.env.probing.set(true);
+        self.env.sampling.set(true);
+        self.sample(self.root, State::NONE, Inherited::default(), &mut t);
+        for i in 0..under.min(self.layers.len()) {
+            let (root, modal) = (self.layers[i].root, self.layers[i].how.modal);
+            if modal {
+                self.env.part(&mut t, Part::Common(crate::Common::Scrim), self.window(), State::NONE);
+            }
+            self.sample(root, State::NONE, Inherited::default(), &mut t);
+        }
+        self.env.probing.set(false);
+        self.env.sampling.set(false);
+        self.clouds.push((name, r, t.blurred()));
+        Some(glass)
+    }
+
+    /// Draws a tree as it is, and notes nothing of it.
+    fn sample(&mut self, id: NodeId, inherited: State, above: Inherited, t: &mut dyn Target) {
+        let Some(n) = self.node(id) else { return };
+        let (rect, outer) = (n.place.rect.get(), t.clip());
+        if !n.visible || is_empty(rect) || is_empty(intersect(inset(n.place.bound.get(), -self.env.spill()), outer)) {
+            return;
+        }
+        let state = self.state_of(id, inherited);
+        self.probe(id, state, above, false, t);
+        let widget = self.node(id).and_then(|n| n.widget.as_ref());
+        if let Some(w) = widget.filter(|w| w.clips()) {
+            t.set_clip(intersect(outer, w.inside(&self.env, rect)));
+        }
+        let below = widget.map_or(above, |w| w.inherit(&self.env, state, above));
+        for i in 0..self.node(id).map_or(0, |n| n.children.len()) {
+            let child = self.nodes[id.index as usize].children[i];
+            let nested = self.nodes[id.index as usize].widget.as_ref().is_some_and(|w| w.card_under(&self.env, rect, child));
+            self.sample(child, state.only(State::DISABLED.with(State::NESTED)).when(nested, State::NESTED), below, t);
+        }
+        t.set_clip(outer);
+        self.probe(id, state, above, true, t);
+    }
+
     /// Paints one layer, on its way when there is a `look`.
     fn paint_layer(&mut self, t: &mut dyn Target, root: NodeId, how: Layer, look: Option<Look>) {
         let whole = t.clip();
+        let part = self.node(root).and_then(|n| n.widget.as_ref()?.surface()).unwrap_or_else(|| surface_of(how.anchor, how.modal));
+        let (name, under) = match self.leaving.iter().find(|l| l.root == root) {
+            Some(l) => (l.name, l.above),
+            None => (root, self.layers.iter().position(|l| l.root == root).unwrap_or(0)),
+        };
+        let glass = if root == self.root { None } else { self.see_below(Some(name), under, self.rect_of(root), part) };
         if how.modal {
             let (part, window) = (Part::Common(crate::Common::Scrim), self.window());
             match look.map_or(255, |l| l.scrim) {
@@ -2554,7 +2657,7 @@ impl Ui {
             t.set_clip(whole);
         }
         let Some(look) = look else {
-            self.paint_node(t, root, State::NONE, Inherited::default());
+            self.paint_over_cloud(t, root, glass.map(|g| (Some(name), g)), (0, 0));
             return t.set_clip(whole);
         };
         let r = self.rect_of(root);
@@ -2581,20 +2684,35 @@ impl Ui {
                         }
                     }
                 }
-                t.set_clip(intersect(around, edge));
+                // what is in it is as far from its place as the edge that moves; the container is drawn where that puts it
+                let by = look.carried;
+                let t = &mut Offset { target: t, x: -by.0, y: -by.1 };
+                let back = |q: Rect| moved(q, (-by.0, -by.1));
+                if container {
+                    self.env.grown.set(Some((r, back(now), back(around))));
+                }
+                t.set_clip(back(intersect(around, edge)));
                 if !is_empty(t.clip()) {
-                    self.paint_node(t, root, State::NONE, Inherited::default());
+                    self.paint_over_cloud(t, root, glass.map(|g| (Some(name), g)), (look.offset.0 + by.0, look.offset.1 + by.1));
                 } else if container {
                     // only its shadow or its border is there
-                    let part = self.node(root).and_then(|n| n.widget.as_ref()?.surface()).unwrap_or_else(|| surface_of(how.anchor, how.modal));
                     self.env.part(t, part, r, self.state_of(root, State::NONE).only(State::ACTIVE));
                 }
                 self.env.grown.set(None);
             } else {
-                self.paint_node(t, root, State::NONE, Inherited::default());
+                self.paint_over_cloud(t, root, glass.map(|g| (Some(name), g)), look.offset);
             }
         });
         t.set_clip([whole[0] - look.offset.0, whole[1] - look.offset.1, whole[2] - look.offset.0, whole[3] - look.offset.1]);
+    }
+
+    /// The tree of a layer, on a target that knows what is below it when it shows that. `by` is how far from its place it is.
+    fn paint_over_cloud(&mut self, t: &mut dyn Target, root: NodeId, below: Option<(Option<NodeId>, Glass)>, by: (i32, i32)) {
+        // taken out while the tree is painted
+        let cloud = below.and_then(|(name, glass)| Some((self.clouds.swap_remove(self.clouds.iter().position(|c| c.0 == name)?), glass)));
+        let Some((cloud, glass)) = cloud else { return self.paint_node(t, root, State::NONE, Inherited::default()) };
+        self.paint_node(&mut Clouded::new(t, &cloud.2, glass, by), root, State::NONE, Inherited::default());
+        self.clouds.push(cloud);
     }
 
     fn paint_node(&mut self, t: &mut dyn Target, id: NodeId, inherited: State, above: Inherited) {
@@ -2656,7 +2774,8 @@ impl Ui {
             self.painted_motion(id);
         }
         if clips {
-            t.set_clip(intersect(outer, rect));
+            let inside = self.nodes[id.index as usize].widget.as_ref().map_or(rect, |w| w.inside(&self.env, rect));
+            t.set_clip(intersect(outer, inside));
         }
         if !is_empty(t.clip()) {
             let before = t.anchored().filter(|_| scrolls).map(core::mem::take);
@@ -2779,8 +2898,12 @@ impl Ui {
         let (offset, opacity) = look.map_or(((0, 0), 255), |l| (l.offset, l.opacity));
         let (part, whole, spill) = (Part::Common(crate::Common::Tooltip), t.clip(), self.env.spill());
         let moved = &mut Offset { target: t, x: -offset.0, y: -offset.1 };
+        let glass = self.see_below(None, self.layers.len(), tip.r, part);
         in_group(moved, inset(tip.r, -spill), opacity, &mut |t| {
-            self.env.part(t, part, tip.r, State::NONE);
+            match (glass, self.clouds.iter().find(|c| c.0.is_none())) {
+                (Some(glass), Some(c)) => self.env.part(&mut Clouded::new(t, &c.2, glass, offset), part, tip.r, State::NONE),
+                _ => self.env.part(t, part, tip.r, State::NONE),
+            }
             let color = self.env.label(part, State::NONE);
             self.env.draw_text(t, TextRole::Small, &tip.text, tip.r, Align::Centre, color);
         });
@@ -3779,6 +3902,10 @@ fn place_layer(anchor: Anchor, (mut w, h): Extent, area: Rect, window: Rect, mar
             }
             (r[0], if r[3] + h > area[3] && r[1] - h >= area[1] { r[1] - h } else { r[3] })
         }
+        Anchor::Over { r, up } => {
+            w = w.max(r[2] - r[0]);
+            (r[0], r[1] - up)
+        }
         Anchor::Above(r) => (if r[2] - w < area[0] { r[0] } else { r[2] - w }, if r[1] - h < area[1] && r[3] + h <= area[3] { r[3] } else { r[1] - h }),
         Anchor::Beside(r) => (if r[2] + w > area[2] && r[0] - w >= area[0] { r[0] - w } else { r[2] }, r[1]),
         Anchor::Centre => (mid(window[0], window[2], w), mid(window[1], window[3], h)),
@@ -4068,7 +4195,7 @@ impl Paint<'_> {
     /// Runs `paint` with a target that paints only inside `clips`, which do not
     /// overlap, as those of [`crate::corner_clips`].
     pub fn in_clips(&mut self, clips: &[Rect], paint: impl FnOnce(&mut Paint<'_>)) {
-        if let Some(whole) = clips.iter().copied().reduce(join).filter(|_| self.env.probing.get()) {
+        if let Some(whole) = clips.iter().copied().reduce(join).filter(|_| self.env.probing.get() && !self.env.sampling.get()) {
             paint(self);
             // what is out of them does not move with what is in them
             for r in clips.iter().flat_map(|c| [[whole[0], c[1], c[0], c[3]], [c[2], c[1], whole[2], c[3]]]).filter(|r| !is_empty(*r)) {
@@ -4084,7 +4211,7 @@ impl Paint<'_> {
     /// call, below or above it, stands still (a header, the scroll bar, a border),
     /// and is painted again where the moved pixels would leave it. See [`ScrollBar::scrolled`].
     pub fn in_scroll(&mut self, paint: impl FnOnce(&mut Paint<'_>)) {
-        if self.env.probing.get() {
+        if self.env.probing.get() && !self.env.sampling.get() {
             return;
         }
         let before = self.target.anchored().map(core::mem::take);

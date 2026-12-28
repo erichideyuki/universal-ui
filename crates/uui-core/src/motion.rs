@@ -601,6 +601,10 @@ impl Env {
             None => self.how(&*self.style, Change { animation: wish.animation, part: wish.part, state: State::NONE, on }),
         };
         let at = motion.as_ref().and_then(|m| m.tweens.iter().position(|t| t.key == wish.key));
+        if self.sampling.get() {
+            // where it goes: what is on its way below something may not be painted, and nobody would tell of it
+            return wish.to;
+        }
         if self.probing.get() {
             // as it was last asked
             let now = at.and_then(|at| Some(motion.as_ref()?.tweens[at].value(self)));
@@ -823,6 +827,8 @@ pub(crate) struct Look {
     /// The part of its rectangle that is there, and whether its container is
     /// only that.
     pub grown: Option<(Rect, bool)>,
+    /// How far from its place what is in it is, when it comes along with the edge that moves.
+    pub carried: (i32, i32),
     pub scrim: u8,
 }
 
@@ -880,6 +886,7 @@ impl Way {
         // some of it, and the side that is near counts
         let side = |a: i32, b: i32, from: i32, to: i32| if a + b >= from + to { -1 } else { 1 };
         let (dx, dy) = match anchor {
+            Anchor::Over { .. } => (0, -1),
             Anchor::Below { r: from, .. } | Anchor::Above(from) => (0, side(r[1], r[3], from[1], from[3])),
             Anchor::At(_, y) => (0, side(r[1], r[3], y, y)),
             Anchor::Beside(from) => (side(r[0], r[2], from[0], from[2]), 0),
@@ -897,7 +904,11 @@ impl Way {
             part_of(whole, ONE - slide)
         });
         let grown = passage.grow.filter(|_| grow != ONE).map(|g| {
-            let share = between(g.from.clamp(0, 1000) * (ONE / 8) / 125, ONE, grow).clamp(0, ONE);
+            let from = if matches!(anchor, Anchor::Beside(_)) { g.beside } else { g.from };
+            let share = between(from.clamp(0, 1000) * (ONE / 8) / 125, ONE, grow).clamp(0, ONE);
+            if let Anchor::Over { r: from, .. } = anchor {
+                return (opened(r, (from[1] + from[3]) / 2, g.from, grow), g.container);
+            }
             let (gw, gh) = (part_of(w, share), part_of(h, share));
             let to = match anchor {
                 Anchor::Centre => {
@@ -910,8 +921,24 @@ impl Way {
             };
             (to, g.container)
         });
-        Look { opacity: alpha(fade), offset: (dx * offset, dy * offset), grown, scrim: alpha(scrim) }
+        let carried = grown.filter(|_| passage.grow.is_some_and(|g| g.carries) && !matches!(anchor, Anchor::Over { .. } | Anchor::Centre));
+        let carried = carried.map_or((0, 0), |(to, _): (Rect, bool)| (0, if to[1] != r[1] { to[1] - r[1] } else { to[3] - r[3] }));
+        Look { opacity: alpha(fade), offset: (dx * offset, dy * offset), grown, carried, scrim: alpha(scrim) }
     }
+}
+
+/// What of a list shows while it opens both ways from `middle`: a strip around it that starts with `from` thousandths of the height, or with
+/// more when a part of it would be out of the list, and ends when the farther side is there. The two sides go at the same pace. Ported
+/// from WinUI 3 (`SplitOpenThemeAnimation::CreateTimelines` in `src/dxaml/xcp/dxaml/lib/ThemeAnimations.cpp`, tag winui3/release/2.7.2),
+/// Copyright (c) Microsoft Corporation, MIT License (the whole text is in `crates/uui-theme-winui/ORIGEM.md`).
+fn opened(r: Rect, middle: i32, from: i32, grow: i32) -> Rect {
+    let height = r[3] - r[1];
+    let off = (middle - (r[1] + r[3]) / 2).abs().min(height / 2);
+    let start = height * from.clamp(0, 1000) / 1000;
+    // half of the strip that would be past the nearer end
+    let past = (start / 2 - (height / 2 - off)).max(0);
+    let now = between(start + 2 * past, height + 2 * off, grow);
+    [r[0], (middle - now / 2).max(r[1]), r[2], (middle + (now + 1) / 2).min(r[3])]
 }
 
 impl Look {

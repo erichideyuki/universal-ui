@@ -188,6 +188,13 @@ pub trait Target {
         false
     }
 
+    /// Paints a surface of a layer that shows, blurred, what is below it, with corners of `radius`. Only the tree knows what is below: any other
+    /// target answers false, as here, and the caller paints an opaque surface.
+    fn glass(&mut self, r: Rect, radius: i32, smoothing: shape::Smoothing) -> bool {
+        _ = (r, radius, smoothing);
+        false
+    }
+
     /// Starts a group: what is drawn from here to [`Target::end_group`], inside
     /// `r` and the clip, is shown as one thing with one opacity. False in a
     /// target that cannot do it, as here: then nothing was started, and the
@@ -237,6 +244,10 @@ impl<'a> Scaled<'a> {
 }
 
 impl Target for Scaled<'_> {
+    fn glass(&mut self, r: Rect, radius: i32, smoothing: shape::Smoothing) -> bool {
+        self.target.glass(r, radius, smoothing)
+    }
+
     fn anchored(&mut self) -> Option<&mut u8> {
         Some(&mut self.anchored)
     }
@@ -341,6 +352,10 @@ impl Offset<'_> {
 }
 
 impl Target for Offset<'_> {
+    fn glass(&mut self, r: Rect, radius: i32, smoothing: shape::Smoothing) -> bool {
+        self.target.glass(self.inside(r), radius, smoothing)
+    }
+
     fn anchored(&mut self) -> Option<&mut u8> {
         self.target.anchored()
     }

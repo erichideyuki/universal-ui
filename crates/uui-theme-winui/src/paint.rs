@@ -962,7 +962,10 @@ impl Pen<'_> {
             let (blur, dy) = (self.px(blur), self.px(dy));
             soft_shadow(self.t, r, radius, blur, dy, alpha[usize::from(self.theme.dark)]);
         }
-        self.fill(r, radius, solid(face));
+        // what is below shows through it where the tree knows it: over the window
+        if !self.t.glass(r, radius, self.smooth) {
+            self.fill(r, radius, solid(face));
+        }
         let width = self.line(1);
         self.stroke(r, radius, width, line);
     }
@@ -1389,6 +1392,8 @@ impl Pen<'_> {
                 self.fill([r[0], r[1], r[2], r[1] + line], 0, color);
             }
             // the colour of the window, with no line: the contents have theirs
+            // `NavigationViewDefaultPaneBackground`, of one over the window [NavigationView]
+            Common::SideBar if self.t.glass(r, 0, self.smooth) => {}
             Common::SideBar => self.fill(r, 0, self.role(ColorRole::SideBar)),
             Common::PopupList => self.elevated(r, Corner::Menu, m::MENU_SHADOW, self.color(4), c.flyout_stroke),
             Common::Tooltip => self.elevated(r, Corner::Tooltip, m::TIP_SHADOW, self.theme.flyout() & 0xFF_FFFF, c.flyout_stroke),

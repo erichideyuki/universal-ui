@@ -143,7 +143,9 @@ impl Select {
         }
         let first = self.items.iter().position(|i| i.enabled);
         let list = PopupList::new(self.items.clone()).selected(self.selected).active(self.selected.or(first)).named(self.frame.name());
-        cx.open(list, PopupList::layer(self.box_rect(cx.env, cx.rect), false));
+        let boxed = self.box_rect(cx.env, cx.rect);
+        let (list, layer) = if cx.env.style.list_opens_over() { list.over(cx.env, boxed) } else { (list, PopupList::layer(boxed, false)) };
+        cx.open(list, layer);
         self.open = true;
         cx.redraw();
     }

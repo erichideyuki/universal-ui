@@ -32,6 +32,8 @@
 //! Most are translucent, as in the original, and are painted so: a button is
 //! right over the window, a pane, a card or a dialog.
 
+use uui_theme::Glass;
+
 /// A colour with its opacity, `0xAARRGGBB`.
 pub type Argb = u32;
 
@@ -149,3 +151,14 @@ resources! {
 /// to without its acrylic, `AcrylicBackgroundFillColorDefaultBrush`
 /// (`Materials/Acrylic/AcrylicBrush_themeresources.xaml`), light and dark.
 pub const FLYOUT: (Argb, Argb) = (0xFFF9_F9F9, 0xFF2C_2C2C);
+
+/// The acrylic of what opens over the window, light and dark. The lightness is that of `TintColor`, held between 0.125 and 0.965 of white by
+/// `GetLuminosityColor` (`Materials/Acrylic/AcrylicBrush.cpp`), at `TintLuminosityOpacity`; the hue is at `TintOpacity`
+/// (`AcrylicBrush_themeresources.xaml`); the grain is `sc_noiseOpacity` (`AcrylicBrush.h`).
+pub const ACRYLIC: (Glass, Glass) = (
+    Glass { light: 0xF6_F6F6, light_share: 217, tint: 0xFC_FCFC, tint_share: 0, grain: 5 },
+    Glass { light: 0x2C_2C2C, light_share: 245, tint: 0x2C_2C2C, tint_share: 38, grain: 5 },
+);
+
+/// `ControlStrokeColorOnAccentTertiary`, the same in both schemes: the line in an accent split button.
+pub const SPLIT_ON_ACCENT: Argb = 0x3700_0000;

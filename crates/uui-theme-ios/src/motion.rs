@@ -150,7 +150,7 @@ pub(crate) fn passage(part: Part, on: bool) -> Passage {
         // scaled here, so its surface unrolls from there
         Part::MenuPopup | Part::Common(Common::PopupList | Common::Card(CardKind::Elevated)) => {
             let (size, opacity) = if on { MENU_OPEN } else { MENU_CLOSE };
-            Passage { fade: Some(opacity), grow: Some(Grow { how: size, from: 0, container: true }), ..Passage::NONE }
+            Passage { fade: Some(opacity), grow: Some(Grow { how: size, from: 0, container: true, carries: false, beside: 0 }), ..Passage::NONE }
         }
         // it also comes down from 1.3 of its size in the original
         Part::Common(Common::Dialog { .. }) => Passage { fade: Some(SHEET), scrim: Some(SHEET), ..Passage::NONE },

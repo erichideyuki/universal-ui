@@ -66,6 +66,7 @@ changes a class at run time has to ask for them to be read again; there is no pu
   `md.ripple.{grow,fade-out}.duration`, with `md.ripple.opacity` and `md.ripple.softness`, the width of its soft edge.
   Each press has a ripple of its own, up to six at a time.
 - **`uui.effect.shadow`** and **`uui.effect.smooth`**: 0 drops the shadows, and cuts the corners hard.
+- **`uui.effect.glass`**: 0 makes solid what shows, blurred, what is below it: in WinUI, menus, lists that drop, tooltips and the like.
 
 - **`uui.motion`** and **`uui.motion.*`**: what moves, all of it or one sort: [`motion.md`](motion.md).
 - **`md.sys.motion.*`** say how fast in Material: `duration.{short,medium,long,extra-long}{1..4}`, in milliseconds, and
@@ -239,6 +240,7 @@ The same texts are on the Tokens page, which also shows the values of each theme
 | `uui.effect.shadow` | Shadows; 0 is off |
 | `uui.effect.ripple` | The ripple of a press; 0 is off |
 | `uui.effect.smooth` | Smooth corners, in place of hard ones; 0 is off |
+| `uui.effect.glass` | Surfaces that show, blurred, what is below them, in place of solid ones; 0 is off |
 | `uui.motion` | Whether anything moves: on, off, or auto, as the system says |
 | `uui.motion.state` | What the pointer, the keyboard focus, an error or being disabled does to the colours of a control: on, off, or auto, as uui.motion says |
 | `uui.motion.toggle` | The mark of a check box, a radio button or a switch: on, off, or auto, as uui.motion says |

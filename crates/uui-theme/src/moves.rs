@@ -322,6 +322,26 @@ pub struct Grow {
     /// The container goes with it, border, corners and shadow; without, the
     /// whole layer is uncovered as it is.
     pub container: bool,
+    /// What is in it comes along with the edge that moves; without, it is at its place and only uncovered.
+    pub carries: bool,
+    /// Its size at the start when it opens beside an item, as a menu of a menu, in thousandths.
+    pub beside: i32,
+}
+
+/// A surface that shows, blurred, what is below it: each colour goes `light_share` of the way to the lightness of `light`, and then
+/// `tint_share` of the way to the hue of `tint`, keeping its own lightness. Shares are of 255.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Glass {
+    /// Whose lightness it has.
+    pub light: Rgb,
+    /// How much of it.
+    pub light_share: u8,
+    /// Whose hue it has.
+    pub tint: Rgb,
+    /// How much of it.
+    pub tint_share: u8,
+    /// How much of a grain, which also hides the steps of a slow change.
+    pub grain: u8,
 }
 
 // ----- parts -----

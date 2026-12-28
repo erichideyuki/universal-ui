@@ -34,6 +34,7 @@
 
 extern crate alloc;
 
+mod cloud;
 mod corners;
 mod env;
 mod event;

@@ -11,7 +11,8 @@ are ours. No font, icon or image of the project is in this repository.
 |---|---|---|
 | colours, table below | `src/resources.rs` | `CommonStyles/Common_themeresources_any.xaml` |
 | which shade is the accent in each scheme and state (Dark1, Light2; 0.9, 0.8; text Dark2, Dark3, Dark1, Light3, Light3, Light2) | `lib.rs`, `measures::ACCENT_*` | the same file, `AccentFillColor*Brush`, `AccentTextFillColor*Brush` |
-| face of menus, lists and tooltips, `F9F9F9` and `2C2C2C` | `resources::FLYOUT` | `Materials/Acrylic/AcrylicBrushRES`, `FallbackColor` |
+| acrylic: tint, lightness and their shares, blur of 30, grain of 0.02 | `resources::ACRYLIC`, `uui-core/src/cloud.rs` | `Materials/Acrylic/AcrylicBrushRES`, `AcrylicBrush.h`, `AcrylicBrush.cpp` (`GetLuminosityColor`) |
+| the same without acrylic, `F9F9F9` and `2C2C2C` | `resources::FLYOUT` | `Materials/Acrylic/AcrylicBrushRES`, `FallbackColor` |
 | elevation borders: 3 high, 0.33 held, turned over in the light scheme; the accent's turned over in both; the circle's, from 0.5 to 0.7 of its height | `measures::ELEVATION`, `paint.rs` | `Common_themeresources_any.xaml`, `*ElevationBorderBrush` |
 | field: faces, strong line at the foot, accent line of 2 in use | `measures::FIELD_*` | `CommonStyles/TextBoxRES`, `Common_themeresources.xaml` |
 | field: least height of 32 | `measures.rs`, `Size::Field` | `src/dxaml/xcp/dxaml/themes/generic.xaml`, `TextControlThemeMinHeight` |
@@ -33,6 +34,7 @@ are ours. No font, icon or image of the project is in this repository.
 | menus, menu bar, tooltip | the same | `CommonStyles/MenuFlyoutRES`, `MenuBar/MenuBarRES`, `CommonStyles/ToolTipRES` |
 | dialog and its strip | `paint::dialog` | `CommonStyles/ContentDialogRES` |
 | progress bar (3 over 1), ring (stroke and round ends) | `paint.rs` | `ProgressBar/ProgressBar.xaml` and RES, `ProgressRing/` |
+| split button: one face and one edge, the line of 1, the second part of 35 with a mark of 12, both pressed with the menu open | `Style::split_line`, `Style::split`, `uui-overlays/src/split.rs` | `SplitButton/SplitButton.xaml` and RES |
 | tabs, segments (selector bar), expander, breadcrumb, badge | `paint.rs` | `TabView/TabViewRES`, `SelectorBar/SelectorBarRES`, `Expander/ExpanderRES`, `Breadcrumb/BreadcrumbBarRES`, `InfoBadge/InfoBadgeRES` |
 | tool bar and its buttons | `measures::size` | `CommonStyles/CommandBarRES`, `AppBarButtonRES`, `AppBarToggleButtonRES` |
 | calendar days, their text and ring by state | `paint::day`, `lib.rs` | `CommonStyles/CalendarViewRES`, `../../dxaml/xcp/core/core/elements/CalendarViewBaseItemChrome.cpp` |
@@ -68,8 +70,9 @@ are ours. No font, icon or image of the project is in this repository.
 | pane over the contents: 350 and 120 | KS .1,.9,.2,1 | `SplitView/SplitViewRES` |
 | progress bar 367; two runs of 40 and 60 %, where they start and end | theme; KS .4,0,.6,1 | `ProgressBar/ProgressBar.xaml`, `ProgressBar.cpp` |
 | busy ring: 900 degrees in 2 s, up to half a turn | line | `ProgressRing/AnimatedVisuals/ProgressRingIndeterminate.cpp` |
-| menu: from half of its height 250, gone 83 | KS 0,0,0,1; line | `xcp/MenuPopupThemeTransition_Partial.h`, `LayoutTransition_partial.cpp`, `MenuFlyout_Partial.cpp` |
-| list that drops: 250; 167 with the last 83 fading | the same | `xcp/SplitOpenThemeAnimation_Partial.h`, `SplitCloseThemeAnimation_Partial.h` |
+| menu: from half of its height (a menu of a menu, from a third) 250, the items along with the edge, gone 83 | KS 0,0,0,1; line | `xcp/MenuPopupThemeTransition_Partial.h`, `LayoutTransition_partial.cpp`, `MenuFlyout_Partial.cpp`, `MenuFlyoutSubItem_Partial.cpp` |
+| list that drops: 250; 167 with the last 83 fading; both ways from the box | the same | `xcp/SplitOpenThemeAnimation_Partial.h`, `SplitCloseThemeAnimation_Partial.h`, `ThemeAnimations.cpp`; ported to `uui-core/src/motion.rs`, `opened` |
+| list that drops: its value over the box, 9 options at most, 3 before the value while there are others after it | | `xcp/ComboBox_Partial.cpp` and `.h`, `GetNonPannablePopupLayout`; ported to `uui-overlays/src/popup_list.rs`, `over` |
 | dialog and what dims the rest: 83 | line | `xcp/ContentDialogOpenCloseThemeTransition_Partial.h` |
 | flyout: 50 from its place, 367, seen from 83 to 166 | theme | `xcp/FlyoutBase_partial.cpp`, `g_entranceThemeOffset` |
 | snackbar: 300 and 200 | KS .1,.9,.2,1; .7,0,1,.5 | `TeachingTip/TeachingTip.h` and `.cpp` |
@@ -141,7 +144,9 @@ one there was.
 - **Shades of an accent other than the default:** the rule of Windows is not in the WinUI repository. Ours mixes the
   accent with white (12, 44, 74 %) or black (13, 44, 71 %), the shares that give the default accent the luma of its real
   shades. An accent set by token is the fill itself, and the text on the window goes one step further.
-- **Mica and acrylic** are the solid colours WinUI falls back to: nothing behind the window shows.
+- **Mica** is the solid colour WinUI falls back to: nothing behind the window shows. **Acrylic** (menus, lists that drop, tooltips, flyouts, snackbar, a pane
+  over the contents) shows what is below it in the window. The blur is worked out over a grid of squares of 8 pixels, not pixel by pixel, the grain is ours and not
+  the texture of WinUI, and beyond the edges of the window the colours at the edge go on: a menu that leaves the window does not show the desktop.
 - **Shadows:** 0.65 of the opacity, half of the offset and that much more blur, because our falloff starts at the border.
   The dialog has one layer in place of two, half as far, because the engine repaints that much around. An elevated card
   has the shadow of a tooltip. With `uui.effect.shadow` 0 the elevation borders are flat too.
@@ -170,9 +175,10 @@ one there was.
 
 ### Of movement
 
-- **What the original has and is not here:** a dialog also goes from 1.05 of its size (the engine does not scale a layer); in a menu that opens the
-  items slide down with its edge, here they are uncovered, and the same in the body of an expander, which comes out from under its header
-  (`ExpandDown`, `CollapseUp`); the mark of a side bar shrinks and grows in its place between items of two depths, here it goes from one to the other, and is there at
+- **The border and the shadow of a list that drops** come along as it opens; in WinUI only a clip does.
+
+- **What the original has and is not here:** a dialog also goes from 1.05 of its size (the engine does not scale a layer); the text of a box fades as its
+  list opens (the list is over it); the mark of a side bar shrinks and grows in its place between items of two depths, here it goes from one to the other, and is there at
   once when a branch closes over it; the mark of a navigation bar slides without stretching, because its items have no width that the
   theme knows; what a component draws with an icon of ours (menu button, search, back) does not move with a press.
 - **The arrow of a list that drops** does the whole of its way as the list opens. In the original it stays down while the button is held; here what is held

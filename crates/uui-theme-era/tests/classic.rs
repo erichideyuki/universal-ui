@@ -1487,3 +1487,27 @@ fn w10_text_box_has_its_line_at_the_foot() {
         }
     }
 }
+
+/// The ring of 3.11 and 9x is twelve blocks: the same on both sides, one more for each twelfth, and a turn that ends where it began.
+#[test]
+fn a_ring_is_twelve_blocks() {
+    for theme in [Classic::w311(), Classic::w9x()] {
+        for side in [22, 23, 24, 33, 48, 96] {
+            let ring = |part| mine(&theme, side, side, Part::Common(part), [0, 0, side, side], State::NONE);
+            let accent = theme.color(ColorRole::Accent);
+            let lit = |s: &Shot| s.pixels.iter().filter(|p| **p == accent).count();
+            let full = ring(Common::ProgressRing { value: 1000 });
+            for (x, y) in (0..side).flat_map(|y| (0..side).map(move |x| (x, y))) {
+                let p = full.at(x, y);
+                assert!(p == BACK || p == accent);
+                assert_eq!([full.at(side - 1 - x, y), full.at(x, side - 1 - y), full.at(y, x)], [p; 3], "{side}: {x},{y}");
+            }
+            let steps: Vec<usize> = (0..=12).map(|n| lit(&ring(Common::ProgressRing { value: (n * 1000 / 12) as u16 }))).collect();
+            assert!(steps[0] == 0 && steps.windows(2).all(|w| w[0] < w[1]) && steps[12] == lit(&full), "{side}: {steps:?}");
+            // begun and not yet done are seen
+            assert!(lit(&ring(Common::ProgressRing { value: 1 })) > 0 && lit(&ring(Common::ProgressRing { value: 999 })) < steps[12]);
+            let busy = |clock| ring(Common::ProgressRingBusy { clock }).pixels;
+            assert!(busy(50) == busy(1250) && busy(50) != busy(150));
+        }
+    }
+}

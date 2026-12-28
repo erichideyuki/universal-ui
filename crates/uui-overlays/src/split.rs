@@ -122,17 +122,36 @@ impl Widget for SplitButton {
     fn paint(&self, cx: &mut Paint<'_>) {
         let (m, s) = (cx.env.button(self.form.size), cx.env.split(self.form.size));
         let (rects, base) = (self.rects(cx.env, cx.rect), cx.state.at_rest());
+        let line = cx.env.style.split_line(self.kind, base).filter(|_| !cx.env.style.draws(self.part(false)));
         for (i, r) in rects.into_iter().enumerate() {
             let second = i == 1;
             let st = base.when(cx.state.has(State::FOCUSED) && self.second == second, State::FOCUSED).when(second && self.open, State::OPEN);
             let st = self.track.state(cx.state, st, i);
-            let part = self.part(second);
-            cx.common(part, r, st);
+            let (mut part, mut st) = (self.part(second), st);
+            if let Some(line) = line {
+                // both look pressed while the menu is there
+                st = if self.open { st.without(State::HOT.with(State::OPEN)).with(State::PUSHED) } else { st };
+                part = Common::Button(self.kind);
+                // the whole button for each part, and only that part of it is seen
+                let (clip, far) = (cx.target.clip(), cx.env.spill());
+                let mut seen = shape::inset(cx.rect, -far);
+                if second { seen[0] = r[0] } else { seen[2] = r[2] }
+                cx.target.set_clip(shape::intersect(clip, seen));
+                cx.part_in(Part::Common(part), r, cx.rect, st);
+                cx.target.set_clip(clip);
+                if second {
+                    let d = cx.px(line.inset);
+                    cx.target.veil([r[0], r[1] + d, r[0] + cx.env.stroke(1), r[3] - d], line.color, line.alpha);
+                }
+            } else {
+                cx.common(part, r, st);
+            }
             let (dx, dy) = cx.env.label_shift(Part::Common(part), r, st);
             let color = cx.label(part, st);
             if second {
                 // in a shape that is not even, the middle is not where it seems to be
                 let off = cx.value(0, Animation::Shape, Part::Common(part), if self.open { 0 } else { -s.off }, r);
+                let color = line.and_then(|l| l.mark).filter(|_| !st.has(State::DISABLED)).unwrap_or(color);
                 draw_icon(cx.target, Icon::Chevron, [r[0] + dx + off, r[1] + dy, r[2] + dx + off, r[3] + dy], s.mark, color, false);
                 continue;
             }

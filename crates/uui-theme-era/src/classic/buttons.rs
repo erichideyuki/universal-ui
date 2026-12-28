@@ -8,8 +8,8 @@
 //! the one of text has nothing at rest. In 3.11 and 9x a press changes the relief
 //! and never the colour, and nothing answers to the pointer but what has no face.
 
-use uui_scene::shape::{Corners, inset, mix};
-use uui_theme::{ButtonKind, CardKind, ColorRef, ColorRole, Rect, Rgb, ScreenColors, State, Target};
+use uui_scene::shape::{Corners, centred, inset, intersect, mix};
+use uui_theme::{ButtonKind, CardKind, ColorRef, ColorRole, Rect, Rgb, ScreenColors, State, Target, along, turn};
 
 use crate::pixel::switch_block;
 
@@ -29,6 +29,9 @@ pub(super) const PALETTE: [Rgb; 4] = [PALE, PALE_HOT, DEEP, DUSK];
 const SKY: Rgb = 0xA6CAF0;
 const MIDDLE: Rgb = 0xA0A0A4;
 const TEAL: Rgb = 0x008080;
+
+/// How many blocks the ring has.
+const BLOCKS: usize = 12;
 
 impl Classic {
     /// How many colours there are to choose from. With one of the app the others
@@ -241,6 +244,84 @@ impl Classic {
         let face = if chosen { own.unwrap_or_else(|| self.soft(colors)) } else if kind == CardKind::Filled { self.by(self.pale(colors, 142), PALE_HOT, self.c(colors, FACE)) } else { self.c(colors, WINDOW) };
         t.fill(r, face);
         outline(t, r, self.stroke(1), if chosen { self.accent(colors) } else { self.quiet(colors) });
+    }
+
+    /// The ring of 3.11 and 9x (Eric, 2026-12-28): twelve blocks in whole pixels, as those of the progress bar. Busy, it has a head that goes
+    /// round and a tail that fades away; with a value, the blocks fill one by one.
+    pub(super) fn wheel(&self, t: &mut dyn Target, r: Rect, clock: Option<u32>, value: u16, state: State, colors: &[ColorRef]) {
+        let ink = if state.has(State::DISABLED) { self.c(colors, SHADOW) } else { self.accent(colors) };
+        let ground = self.ground(colors);
+        let mut blocks = [None; BLOCKS];
+        if let Some(clock) = clock {
+            let head = along(BLOCKS as i32, turn(clock, 1200)) as usize % BLOCKS;
+            for (i, block) in blocks.iter_mut().enumerate() {
+                let age = (head + BLOCKS - i) % BLOCKS;
+                *block = match age {
+                    0..=4 => Some(ink),
+                    // the last one is left out: it tells the head from the tail
+                    11 => None,
+                    _ => Some(self.by(mix(ink, ground, ((age - 4) * 36) as u8), if age < 8 { DUSK } else { SKY }, if age < 7 { ink } else { self.c(colors, SHADOW) })),
+                };
+            }
+        } else {
+            // the first and the last one only when it has begun and when it is done
+            let done = match value {
+                0 => 0,
+                1000.. => BLOCKS,
+                v => ((usize::from(v) * BLOCKS + 500) / 1000).clamp(1, BLOCKS - 1),
+            };
+            let line = self.c(colors, SHADOW);
+            let rest = self.by(mix(ground, line, 90), MIDDLE, line);
+            for (i, block) in blocks.iter_mut().enumerate() {
+                *block = Some(if i < done { ink } else { rest });
+            }
+        }
+        self.blocks(t, r, &blocks);
+    }
+
+    /// Twelve blocks in a ring, the first one at the top. No spoke is on an axis, so the four quarters are the same at any size.
+    fn blocks(&self, t: &mut dyn Target, r: Rect, blocks: &[Option<Rgb>; BLOCKS]) {
+        let side = (r[2] - r[0]).min(r[3] - r[1]);
+        let r = centred(r, side, side);
+        // from the middle, in halves of a pixel
+        let (outer, inner) = (side, side - 2 * ((side + 2) / 5).max(1));
+        // half of the space between two blocks, in 1/1024 of the half of a pixel
+        let gap = (side * 32).max(1000);
+        let at = |x: i32, y: i32| -> Option<usize> {
+            let (dx, dy) = (2 * x + 1 - side, 2 * y + 1 - side);
+            let far = dx * dx + dy * dy;
+            // a little less than the circle: no line of a few pixels stands out at the four ends
+            if far < inner * inner || far > outer * outer - outer {
+                return None;
+            }
+            let (across, up) = (dx.abs(), dy.abs());
+            // how far it is from the spokes at 15, 45 and 75 degrees
+            let past = [(989, 265), (724, 724), (265, 989)].map(|(c, s)| across * c - up * s);
+            if past.iter().any(|d| d.abs() < gap) {
+                return None;
+            }
+            let step = past.iter().filter(|d| **d > 0).count();
+            Some(match (dx >= 0, dy < 0) {
+                (true, true) => step,
+                (true, false) => 6 - step,
+                (false, false) => 6 + step,
+                (false, true) => (12 - step) % 12,
+            })
+        };
+        let clip = intersect(t.clip(), r);
+        for y in clip[1]..clip[3] {
+            let mut x = clip[0];
+            while x < clip[2] {
+                let here = at(x - r[0], y - r[1]);
+                let from = x;
+                while x < clip[2] && at(x - r[0], y - r[1]) == here {
+                    x += 1;
+                }
+                if let Some(color) = here.and_then(|i| blocks[i]) {
+                    t.fill([from, y, x, y + 1], color);
+                }
+            }
+        }
     }
 
     /// The header of a column of the data grid, or of a box that opens: flat, with

@@ -102,7 +102,7 @@ impl Style for Lively {
             }
             Part::MenuPopup => {
                 let how = Move::bezier(both(Lively::MENU), EASE);
-                Passage { fade: Some(how), grow: on.then_some(Grow { how, from: 350, container: true }), ..Passage::NONE }
+                Passage { fade: Some(how), grow: on.then_some(Grow { how, from: 350, container: true, carries: false, beside: 350 }), ..Passage::NONE }
             }
             Part::Common(Common::SideBar) => {
                 let how = Move::bezier(both((260, 200)), EASE);

@@ -96,7 +96,9 @@ impl Widget for Expander {
             // it is all there, and the panel shows a part of it
             let body = Expander::body(cx.env);
             let whole = body.measure(cx, (r[2] - r[0], UNBOUNDED)).1;
-            body.arrange(cx, [r[0], r[1] + head, r[2], (r[1] + head + whole).max(r[3])]);
+            // or it comes from under the header, with its foot at that of the panel
+            let up = if cx.env.style.panel_slides() { (r[1] + head + whole - r[3]).max(0) } else { 0 };
+            body.arrange(cx, [r[0], r[1] + head - up, r[2], (r[1] + head + whole).max(r[3]) - up]);
             if !self.open {
                 cx.kids().for_each(|k| cx.leaves(k));
             }
@@ -167,6 +169,11 @@ impl Widget for Expander {
 
     fn clips(&self) -> bool {
         true
+    }
+
+    /// The body stays off the header, which it comes from under.
+    fn inside(&self, env: &Env, r: Rect) -> Rect {
+        [r[0], (r[1] + Expander::header_height(env)).min(r[3]), r[2], r[3]]
     }
 
     /// Some themes draw the body as a card.

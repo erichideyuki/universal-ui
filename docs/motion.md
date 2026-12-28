@@ -151,7 +151,7 @@ of `draw_moving` paints the final state, and that of `label_moving` mixes the tw
 |---|---|
 | `fade` | opacity of all of it, as one thing |
 | `slide` | it comes from some pixels, or a share of its size, away: on the side of what it opens from |
-| `grow` | it grows from that side, with its container (border, corners, shadow) or only uncovered |
+| `grow` | it grows from that side, with its container (border, corners, shadow) or only uncovered; what is in it is at its place, or comes along with the edge (`carries`). One that opens over a box (`Anchor::Over`) grows both ways from it |
 | `scrim` | what dims the rest |
 
 Each with a movement of its own. A layer that goes takes the same backwards. One that closes while it opens goes from where it is.
