@@ -195,7 +195,7 @@ measured on the original (medium or low confidence); **WPF** = sizes in the MIT 
 | section header of the contents | 24, with a 1 px line centred in the height, 8 px after the text | ours |
 | calendar day | 24 | ours |
 | radius | 3; check box and row 2; group box and card 4; progress bar 3 outside, 2 in the filled part | ours |
-| focus outline | 2 thick, 1 px inside the border, radius 2 | ours |
+| focus outline | 2 thick, 1 px inside the border, radius 2; around a button and 1 px away from it (`looks.md`) | ours |
 
 **Fonts** (vendor): Segoe UI 12 regular, line 15, for controls and for the window caption; 16 for a title (the vendor's
 main instruction). Tahoma, then the sans serif of the host, are our fallbacks.

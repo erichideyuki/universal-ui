@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use uui_controls::items::Rows;
-use uui_controls::{Icon, draw_icon};
+use uui_controls::{Icon, draw_icon, draw_mark_button};
 use uui_core::shape::{Brush, Corners, Smoothing, contains, fill_round, inset, intersect, is_empty};
 use uui_core::*;
 use uui_lists::rows::{border, dim, draw_toggle, frame_clips, highlight, hover, paint_frame, redraw_row, row_pad, row_state, scrolled, toggle_room};
@@ -241,7 +241,9 @@ pub struct Grid {
     summed: bool,
     /// The column that the keyboard is on in the panel, by its level, and the one under the pointer.
     chip: Option<usize>,
-    hot_chip: Option<usize>,
+    /// On its mark, and not on the column.
+    chip_mark: bool,
+    hot_chip: Option<(usize, bool)>,
     /// A header or a column of the panel that is held, and may be dragged.
     grip: Option<Grip>,
     piece: Pace,
@@ -330,6 +332,7 @@ impl Grid {
             sums: Vec::new(),
             summed: false,
             chip: None,
+            chip_mark: false,
             hot_chip: None,
             grip: None,
             piece: Pace::default(),
@@ -1713,11 +1716,6 @@ impl Grid {
         (1..=self.lines_count() + 1).contains(&line).then(|| (line.checked_sub(2), column.checked_sub(1)))
     }
 
-    /// The level of a column of the panel, by its item.
-    fn chip_by(&self, index: usize) -> Option<usize> {
-        self.groups.iter().position(|g| g.column + 1 == index)
-    }
-
     fn told(&self, env: &Env, row: usize, column: usize) -> String {
         match self.value(row, column) {
             CellValue::Pending => env.words.loading.clone(),
@@ -1902,9 +1900,9 @@ impl Widget for Grid {
                 true
             }
             Event::Item(i) => {
-                if let Some(level) = self.chip_by(i) {
+                if let Some((level, mark)) = self.chip_by(i) {
                     self.go_to_chip(cx, Some(level));
-                    self.turn_group(cx, level);
+                    if mark { self.take_out(cx, level) } else { self.turn_group(cx, level) }
                     return true;
                 }
                 if let Some(column) = self.mark_by(i) {
@@ -1967,9 +1965,9 @@ impl Widget for Grid {
                 true
             }
             Event::Access(Some(i), what @ (AccessAction::Focus | AccessAction::Reveal)) => {
-                if let Some(level) = self.chip_by(i) {
+                if let Some((level, mark)) = self.chip_by(i) {
                     if what == AccessAction::Focus {
-                        self.go_to_chip(cx, Some(level));
+                        if mark { self.go_to_mark(cx, level) } else { self.go_to_chip(cx, Some(level)) }
                     }
                     return true;
                 }
@@ -1995,8 +1993,8 @@ impl Widget for Grid {
 
     fn access(&self) -> Access {
         let mut a = Access::new(Role::Grid, &self.name);
-        a.active_item = match self.chip.and_then(|level| self.groups.get(level)) {
-            Some(group) => Some(group.column + 1),
+        a.active_item = match self.chip_item() {
+            Some(item) => Some(item),
             // the line of a group is one thing
             None => self.active().map(|c| {
                 let group = c.row.is_some_and(|line| self.group_at(line).is_some());

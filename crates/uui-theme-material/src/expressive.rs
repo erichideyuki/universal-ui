@@ -472,7 +472,7 @@ impl Material {
             let (face, ink) = (m.fade.mix(|s| self.rgb(look(s).0)), readable(&m.fade, |s| self.rgb(look(s).1), |s| self.rgb(look(s).0)));
             self.layer(t, Layer { r, shape, face: Some((face, 255)), ink, sees: Layer::ALL }, m);
         }
-        self.focus(t, r, shape, m, true);
+        self.focus(t, r, shape, m, false);
     }
 }
 

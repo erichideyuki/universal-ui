@@ -1341,7 +1341,7 @@ impl Pen<'_> {
                 if let Some(there) = there.filter(|there| *there > 0) {
                     self.pill_below(r, there);
                 }
-                self.ring(r, self.corner(Corner::Segment));
+                self.halo(r, self.corner(Corner::Segment));
             }
             Common::Badge => self.fill(r, i32::MAX, self.mark_accent()),
             Common::Card(CardKind::Outlined) => self.card(r),

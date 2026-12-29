@@ -54,7 +54,9 @@ pub(super) fn draw(theme: &SevenLike, t: &mut dyn Target, part: Part, r: Rect, s
     };
     let mut c = Ctx::new(t, theme, p, s, colors);
     c.float_shadow(part, r);
-    if is_empty(intersect(r, c.t.clip())) {
+    // with the outline of the focus around it
+    let around = if s.has(State::FOCUSED) { -(c.one + c.scale.stroke(2)) } else { 0 };
+    if is_empty(intersect(inset(r, around), c.t.clip())) {
         return Drawn::Done;
     }
     c.part(part, r, s)
@@ -107,6 +109,14 @@ impl Ctx<'_> {
         }
     }
 
+    /// The same around a button, clear of it by 1 px: from 7 on it is outside (Eric, 2026-12-28).
+    fn focus_out(&mut self, r: Rect, radius: i32, s: State) {
+        if s.has(State::FOCUSED) && !s.has(State::DISABLED) {
+            let d = self.one + self.scale.stroke(2);
+            self.ring_in(inset(r, -d), radius.saturating_add(d), self.p.sky_500);
+        }
+    }
+
     fn ring_in(&mut self, r: Rect, radius: i32, color: Rgb) {
         self.stroke(r, Corners::all(radius), self.scale.stroke(2), color);
     }
@@ -126,7 +136,6 @@ impl Ctx<'_> {
         }
         let (edge, tones) = button_look(&self.p, s);
         self.soft_box(r, radius, edge, self.gloss(tones));
-        self.focus(r, s);
     }
 
     /// The buttons of the common components. Only the standard one is the button of
@@ -137,14 +146,14 @@ impl Ctx<'_> {
         let (off, pushed, hot) = (s.has(State::DISABLED), s.has(State::PUSHED), s.has(State::HOT));
         let corners = Corners::all(radius);
         match kind {
-            ButtonKind::Text => return self.tool(r, radius, s),
-            ButtonKind::Standard => return self.button(r, radius, s),
+            ButtonKind::Text => self.tool(r, radius, s),
+            ButtonKind::Standard => self.button(r, radius, s),
             ButtonKind::Elevated => {
                 if !off && !pushed {
                     let ground = self.system(index::BTN_FACE);
                     self.round([r[0], r[1] + self.one, r[2], r[3]], corners, Brush::Solid(mix(ground, 0, 48)));
                 }
-                return self.button([r[0], r[1], r[2], r[3] - self.one], radius, s);
+                self.button([r[0], r[1], r[2], r[3] - self.one], radius, s);
             }
             _ if off => self.soft_box(r, radius, p.mist_300, Brush::Solid(p.mist_50)),
             ButtonKind::Filled => self.round(r, corners, Brush::Solid(if pushed { p.sky_700 } else if hot { p.sky_500 } else { p.sky_600 })),
@@ -159,7 +168,7 @@ impl Ctx<'_> {
                 self.soft_box(r, radius, edge, Brush::Solid(face));
             }
         }
-        self.focus(r, s);
+        self.focus_out(r, radius, s);
     }
 
     /// Tool and command buttons: nothing at rest.
@@ -177,7 +186,6 @@ impl Ctx<'_> {
                 self.soft_box(r, radius, p.sky_300, Brush::Solid(p.sky_100));
             }
         }
-        self.focus(r, s);
     }
 
     /// Check box and radio button.
@@ -458,9 +466,7 @@ impl Ctx<'_> {
             })
         };
         self.soft_box(r, radius, p.sky_800, brush);
-        if s.has(State::FOCUSED) {
-            self.ring_in(inset(r, 2 * self.one), radius, p.sky_100);
-        }
+        self.focus_out(r, radius, s);
     }
 
     /// Our switch: a box with a block that slides in it.
@@ -540,7 +546,11 @@ impl Ctx<'_> {
         let ink = |own: Rgb| if disabled { p.grey_text } else { own };
         match part {
             Part::DialogFace => self.fill(r, self.system(index::BTN_FACE)),
-            Part::PushButton => self.button(r, self.corner(Corner::Button), s),
+            // the button of a program, whose window ends where it does: the outline is inside
+            Part::PushButton => {
+                self.button(r, self.corner(Corner::Button), s);
+                self.focus(r, s.without(if disabled { State::FOCUSED } else { State::NONE }));
+            }
             Part::CheckBox => self.check(r, false, s),
             Part::RadioButton => self.check(r, true, s),
             Part::GroupBox => self.stroke(r, Corners::all(self.px(RADIUS_GROUP)), self.one, p.mist_300),
@@ -625,7 +635,10 @@ impl Ctx<'_> {
         });
         match part {
             Common::Button(kind) => self.kind_button(r, kind, radius, s),
-            Common::Fab => self.button(r, radius, s.with(State::DEFAULT)),
+            Common::Fab => {
+                self.button(r, radius, s.with(State::DEFAULT));
+                self.focus_out(r, radius, s);
+            }
             Common::IconButton(kind) => self.kind_button(r, kind.button(), radius, s),
             Common::ToolGroup | Common::SegmentTrack => {}
             Common::Switch { position } => self.switch(r, position, s),
@@ -638,7 +651,10 @@ impl Ctx<'_> {
                 let x = r[0] + (r[2] - r[0]) * i32::from(value.min(1000)) / 1000;
                 self.round([r[0], y, x, y + h], Corners::all(inner), brush);
             }
-            Common::SliderThumb => self.button(r, radius, s),
+            Common::SliderThumb => {
+                self.button(r, radius, s);
+                self.focus(r, s.without(if disabled { State::FOCUSED } else { State::NONE }));
+            }
             Common::Progress { value } => self.progress(r, 0, i32::from(value)),
             Common::ProgressBusy { clock } => {
                 // a quarter of the trough, from outside to outside
@@ -669,16 +685,16 @@ impl Ctx<'_> {
                     button_look(&p, s.without(State::DEFAULT).when(chosen, State::PUSHED))
                 };
                 self.joined(r, place, radius, edge, self.gloss(tones));
-                self.focus(r, s);
+                self.focus_out(r, radius, s);
             }
             Common::Chip => {
                 if (s.has(State::CHECKED) || s.has(State::SELECTED)) && !pushed && !hot {
                     let (edge, face) = if disabled { (p.mist_300, p.mist_100) } else { (p.sky_300, p.sky_100) };
                     self.soft_box(r, radius, edge, Brush::Solid(face));
-                    self.focus(r, s);
                 } else {
                     self.button(r, radius, s);
                 }
+                self.focus_out(r, radius, s);
             }
             Common::Badge => self.round(r, Corners::FULL, Brush::Solid(if disabled { p.mist_400 } else { self.error() })),
             Common::Card(kind) => self.card(r, kind, s),

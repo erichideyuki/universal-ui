@@ -188,7 +188,10 @@ impl Widget for SegmentedButton {
             let state = self.chosen().map_or(base, |i| self.track.state(cx.state, base, i).when(cx.state.has(State::FOCUSED), State::FOCUSED));
             on_way = cx.mark(Mark::Segment, self.chosen().map(|i| (i, rects[i])), state);
         }
-        for (i, q) in self.rects(r).into_iter().enumerate() {
+        // the one with the focus is the last: its outline goes over those beside it
+        let last = if cx.state.has(State::FOCUSED) { self.cursor } else { usize::MAX };
+        let rects = self.rects(r);
+        for (i, q) in (0..rects.len()).filter(|i| *i != last).chain((last < rects.len()).then_some(last)).map(|i| (i, rects[i])) {
             let st = base
                 .when(self.on[i], State::SELECTED)
                 .when(i > 0 && self.on[i - 1], State::AFTER_SELECTED)

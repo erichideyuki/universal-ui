@@ -144,7 +144,7 @@ impl Widget for ChipSet {
             // what is in it goes to the middle of the room it has
             let spare = (q[2] - q[0] - make.width(cx.env, &self.labels[i])).max(0) / 2;
             cx.common(part, q, st);
-            make.paint_inside(cx, part, [q[0] + spare, q[1], q[2] - spare, q[3]], st, &self.labels[i]);
+            make.paint_inside(cx, part, [q[0] + spare, q[1], q[2] - spare, q[3]], (st, State::NONE), &self.labels[i]);
         }
     }
 

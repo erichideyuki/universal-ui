@@ -123,11 +123,17 @@ impl Widget for SplitButton {
         let (m, s) = (cx.env.button(self.form.size), cx.env.split(self.form.size));
         let (rects, base) = (self.rects(cx.env, cx.rect), cx.state.at_rest());
         let line = cx.env.style.split_line(self.kind, base).filter(|_| !cx.env.style.draws(self.part(false)));
+        let mut focused = None;
         for (i, r) in rects.into_iter().enumerate() {
             let second = i == 1;
             let st = base.when(cx.state.has(State::FOCUSED) && self.second == second, State::FOCUSED).when(second && self.open, State::OPEN);
             let st = self.track.state(cx.state, st, i);
             let (mut part, mut st) = (self.part(second), st);
+            // around the part, whole, when all of them are there
+            let ring = line.is_some() && cx.env.style.reach(Part::Common(Common::Button(self.kind))) > 0;
+            if ring && st.has(State::FOCUSED) {
+                (focused, st) = (Some(r), st.without(State::FOCUSED));
+            }
             if let Some(line) = line {
                 // both look pressed while the menu is there
                 st = if self.open { st.without(State::HOT.with(State::OPEN)).with(State::PUSHED) } else { st };
@@ -162,6 +168,10 @@ impl Widget for SplitButton {
                 x += m.icon + m.gap;
             }
             cx.label_text(m.text, part, st, &self.label, [x, r[1], inner[2].max(x), r[3]], Align::Start);
+        }
+        if let Some(r) = focused {
+            // that of the button with nothing at rest
+            cx.part_at_rest(Part::Common(Common::Button(ButtonKind::Text)), r, base.with(State::FOCUSED));
         }
     }
 

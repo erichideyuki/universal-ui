@@ -445,6 +445,7 @@ fn arrows_and_the_chips_before_a_text() {
             // Backspace goes by the text
             put(&mut ui, id, 0);
             press(&mut ui, Key::Backspace);
+            press(&mut ui, Key::Backspace);
             assert_eq!(ui.get::<ChipField>(id).unwrap().values(), ["one"]);
         }
     }

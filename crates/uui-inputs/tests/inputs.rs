@@ -445,6 +445,9 @@ fn chip_field_adds_and_removes() {
     assert!(!press(&mut ui, Key::Enter));
     assert_eq!(chips(&ui), "ann,bob");
     assert_eq!(events(&mut ui), [Action::Edit; 2]);
+    // the first one only goes to the chip
+    press(&mut ui, Key::Backspace);
+    assert_eq!(chips(&ui), "ann,bob");
     press(&mut ui, Key::Backspace);
     assert_eq!(chips(&ui), "ann");
     typed(&mut ui, "cat");
@@ -458,6 +461,143 @@ fn chip_field_adds_and_removes() {
     // after the chips come the marks that remove them
     ui.activate_item(id, 1);
     assert_eq!(chips(&ui), "");
+}
+
+/// The item of a chip field where the keyboard is: a chip, or after all of them the mark of one.
+fn chip_at(ui: &mut Ui, id: NodeId) -> Option<usize> {
+    ui.access().into_iter().find(|n| n.id == id && n.item.is_none()).unwrap().access.active_item
+}
+
+#[test]
+fn backspace_takes_a_chip_after_it_was_on_it_and_goes_on() {
+    let (mut ui, id) = focused(ChipField::new("To").chips(["a", "b", "c", "d"]).width(300));
+    let count = |ui: &Ui| ui.get::<ChipField>(id).unwrap().values().len();
+    typed(&mut ui, "x");
+    // the text, then to the last chip, and then one at each repeat of the key
+    for (chips, at) in [(4, None), (4, Some(3)), (3, Some(2)), (2, Some(1)), (1, Some(0)), (0, None), (0, None)] {
+        press(&mut ui, Key::Backspace);
+        assert_eq!((count(&ui), chip_at(&mut ui, id)), (chips, at));
+    }
+    assert_eq!(events(&mut ui).len(), 4);
+    ui.get_mut::<ChipField>(id).unwrap().set_chips(["a", "b", "c"]);
+    // Backspace goes to the one before, and Delete stays in the place
+    for key in [Key::Backspace, Key::Left, Key::Backspace] {
+        press(&mut ui, key);
+    }
+    assert_eq!((ui.get::<ChipField>(id).unwrap().values().join(","), chip_at(&mut ui, id)), ("a,c".into(), Some(0)));
+    press(&mut ui, Key::Delete);
+    assert_eq!((ui.get::<ChipField>(id).unwrap().values().join(","), chip_at(&mut ui, id)), ("c".into(), Some(0)));
+    // back to the text
+    press(&mut ui, Key::Right);
+    assert_eq!(chip_at(&mut ui, id), None);
+}
+
+#[test]
+fn the_keyboard_reaches_the_mark_of_a_chip() {
+    let (mut ui, id) = focused(ChipField::new("To").chips(["a", "b", "c"]).width(300));
+    let shift = Mods { shift: true, ..Mods::default() };
+    press(&mut ui, Key::Left);
+    press(&mut ui, Key::Left);
+    assert_eq!(chip_at(&mut ui, id), Some(1));
+    press(&mut ui, Key::Tab);
+    assert_eq!(chip_at(&mut ui, id), Some(4));
+    ui.key(Key::Tab, shift);
+    assert_eq!(chip_at(&mut ui, id), Some(1));
+    // the arrows go by chips
+    for (key, at) in [(Key::Tab, 4), (Key::Left, 1), (Key::Tab, 4), (Key::Right, 2)] {
+        press(&mut ui, key);
+        assert_eq!(chip_at(&mut ui, id), Some(at));
+    }
+    press(&mut ui, Key::Tab);
+    // the character of the space is not typed
+    press(&mut ui, Key::Space);
+    typed(&mut ui, " ");
+    assert_eq!((chip_at(&mut ui, id), ui.get::<ChipField>(id).unwrap().values().len()), (Some(1), 2));
+    for _ in 0..2 {
+        press(&mut ui, Key::Tab);
+        press(&mut ui, Key::Space);
+        typed(&mut ui, " ");
+    }
+    assert_eq!((ui.get::<ChipField>(id).unwrap().values().len(), ui.get::<ChipField>(id).unwrap().typed()), (0, ""));
+    // from the mark Tab leaves
+    ui.get_mut::<ChipField>(id).unwrap().set_chips(["a"]);
+    press(&mut ui, Key::Left);
+    press(&mut ui, Key::Tab);
+    let next = ui.add(ui.root(), uui_controls::Button::new("Next"));
+    press(&mut ui, Key::Tab);
+    assert_eq!(ui.focus(), Some(next));
+}
+
+/// Tab goes from a chip to its mark, and Shift+Tab the same way back.
+#[test]
+fn tab_stops_at_the_mark_of_a_chip_alone() {
+    let (mut ui, id) = focused(Chip::new("Ann").removable());
+    let next = ui.add(ui.root(), uui_controls::Button::new("Next"));
+    press(&mut ui, Key::Tab);
+    assert_eq!((ui.focus(), chip_at(&mut ui, id)), (Some(id), Some(1)));
+    press(&mut ui, Key::Tab);
+    assert_eq!(ui.focus(), Some(next));
+    for at in [1, 0] {
+        ui.key(Key::Tab, SHIFT);
+        assert_eq!((ui.focus(), chip_at(&mut ui, id)), (Some(id), Some(at)));
+    }
+    // forward again it starts at the chip
+    press(&mut ui, Key::Tab);
+    press(&mut ui, Key::Space);
+    assert_eq!(events(&mut ui), [Action::Dismiss]);
+    // one with nothing at its end is one stop
+    let (mut ui, id) = focused(Chip::new("Ann"));
+    let next = ui.add(ui.root(), uui_controls::Button::new("Next"));
+    press(&mut ui, Key::Tab);
+    assert_eq!(ui.focus(), Some(next));
+    ui.key(Key::Tab, SHIFT);
+    assert_eq!(ui.focus(), Some(id));
+}
+
+/// What of a picture is not the same in another, in a rectangle.
+fn differs_in(a: &Shot, b: &Shot, r: Rect) -> bool {
+    (r[1]..r[3]).any(|y| (r[0]..r[2]).any(|x| a.at(x, y) != b.at(x, y)))
+}
+
+#[test]
+fn a_chip_and_its_mark_have_their_own_states() {
+    for field in [false, true] {
+        let (mut ui, id) = if field { focused(ChipField::new("").chips(["Someone"]).width(300)) } else { focused(Chip::new("Someone").removable()) };
+        ui.focus_on(None);
+        let size = (400, 200);
+        ui.resize(size.0, size.1);
+        let rest = shot_ui(&mut ui, size);
+        let mark = ui.access().into_iter().find(|n| n.id == id && n.access.name == "Remove").unwrap().rect;
+        let (y, on, body) = ((mark[1] + mark[3]) / 2, mark[2] - 13, mark[0] - 20);
+        // inside of the chip, clear of its edge and of the mark
+        let left = [body - 12, mark[1] + 4, body + 8, mark[3] - 4];
+        let around = [mark[0] + 1, mark[1] + 4, mark[2] - 5, mark[3] - 4];
+        ui.pointer_move(on, y);
+        let hot = shot_ui(&mut ui, size);
+        assert!(differs_in(&rest, &hot, around) && !differs_in(&rest, &hot, left), "{field}: the pointer on the mark");
+        ui.pointer_down(on, y, 1, Pointer::Main, Mods::default());
+        let held = shot_ui(&mut ui, size);
+        assert!(differs_in(&hot, &held, around) && !differs_in(&rest, &held, left), "{field}: a press on the mark");
+        // let go outside, nothing is removed
+        ui.pointer_move(390, 190);
+        ui.pointer_up(390, 190);
+        assert!(!events(&mut ui).contains(&Action::Dismiss) && ui.access().iter().any(|n| n.access.name == "Remove"));
+        // and no ring until a key is used
+        let focused = shot_ui(&mut ui, size);
+        ui.pointer_down(body, y, 1, Pointer::Main, Mods::default());
+        ui.pointer_up(body, y);
+        ui.pointer_move(390, 190);
+        let clicked = shot_ui(&mut ui, size);
+        let chip = [mark[0] - 60, mark[1] - 3, mark[2] + 3, mark[3] + 3];
+        assert!(!differs_in(&focused, &clicked, chip), "{field}: a click shows no ring");
+        // a key shows it; in the field the first Backspace does no more than that
+        press(&mut ui, if field { Key::Backspace } else { Key::Left });
+        let ring = shot_ui(&mut ui, size);
+        assert!(differs_in(&clicked, &ring, chip) && ui.access().iter().any(|n| n.access.name == "Remove"), "{field}: a key shows it");
+        press(&mut ui, if field { Key::Tab } else { Key::Right });
+        assert!(differs_in(&ring, &shot_ui(&mut ui, size), chip), "{field}: the ring of the mark is another");
+        assert_partial_repaint(&mut ui, size);
+    }
 }
 
 #[test]

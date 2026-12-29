@@ -3595,7 +3595,9 @@ impl Ui {
             (Some(i), false) => (i + 1) % order.len(),
             (Some(i), true) => (i + order.len() - 1) % order.len(),
         };
+        self.env.back.set(back);
         self.focus_on(Some(order[next]));
+        self.env.back.set(false);
         let r = self.rect_of(order[next]);
         self.reveal(order[next], r);
         true
@@ -4315,6 +4317,13 @@ impl Paint<'_> {
             self.part(Part::Common(crate::Common::Mark(mark)), r, state);
             self.env.stands.set(false);
         }
+    }
+
+    /// Paints a part that has another one in it, painted after it, which takes the presses in `other`: they do not show on this one.
+    pub fn common_around(&mut self, part: crate::Common, r: Rect, state: State, other: Option<Rect>) {
+        self.env.aside.set(other);
+        self.common(part, r, state);
+        self.env.aside.set(None);
     }
 
     /// Draws one line of text, its capitals centred vertically in `r`.

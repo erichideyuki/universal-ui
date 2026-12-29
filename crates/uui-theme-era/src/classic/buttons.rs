@@ -137,7 +137,9 @@ impl Classic {
         } else {
             self.kind9x(t, r, kind, state.when(on, State::CHECKED), colors);
         }
-        if state.has(State::FOCUSED) && !state.has(State::DISABLED) {
+        if self.flat() {
+            self.focus_out(t, r, corners, state, colors);
+        } else if state.has(State::FOCUSED) && !state.has(State::DISABLED) {
             let full = kind == ButtonKind::Filled || kind == ButtonKind::Tonal && self.few() == ScreenColors::C16;
             let ink = if full { self.on_accent(colors) } else { self.c(colors, WINDOW_TEXT) };
             self.dots(t, inset(r, self.px(4)), ink);

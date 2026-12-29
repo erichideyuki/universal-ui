@@ -148,7 +148,7 @@ measured on XP; **ours** = no allowed source, our choice.
 | radius: button and most controls; check box, field, tooltip; group box | 3; 2; 4 | ours |
 | progress bar radius | 3 outside, 2 in the filled part | ours |
 | task pane header | radius 5, on top only | ours |
-| focus outline | 2 thick, 1 inside the border, radius of the control less 1 | ours |
+| focus outline | 2 thick, 1 inside the border, radius of the control less 1; around a button and 1 away from it (`looks.md`) | ours |
 
 **Fonts** (`temas.md` §7), measured by the bridge: controls in Tahoma 11, regular, line 13; window caption in Trebuchet
 MS 13 bold, line 18. Segoe UI, then the sans serif of the host, are our fallbacks. No font enters the repository.

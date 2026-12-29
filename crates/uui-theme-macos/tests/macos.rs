@@ -147,7 +147,7 @@ fn only_elevated_surfaces_and_the_focus_ring_paint_outside() {
             p,
             Part::PushButton | Part::CheckBox | Part::RadioButton | Part::FieldFrame
                 | Part::Common(Common::Button(_) | Common::JoinedButton { .. } | Common::IconButton(_) | Common::Fab | Common::Switch { .. } | Common::SliderThumb | Common::Field { .. })
-                | Part::Common(Common::Chip | Common::Card(_) | Common::NavButton | Common::Breadcrumb)
+                | Part::Common(Common::Chip | Common::Segment(_) | Common::Tab(_) | Common::Card(_) | Common::NavButton | Common::Breadcrumb)
         )
     };
     let elevated = |p: Part| {

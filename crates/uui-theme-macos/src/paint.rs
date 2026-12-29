@@ -294,7 +294,7 @@ impl Pen<'_> {
         }
     }
 
-    /// The focus ring of a row, a tab or a segment, inside `r`, over a face of
+    /// The focus ring of a row, inside `r`, over a face of
     /// colour `under`.
     fn ring(&mut self, r: Rect, radius: i32, under: Rgb) {
         if !self.has(State::FOCUSED) || self.disabled() {
@@ -845,7 +845,8 @@ impl Pen<'_> {
             blend(self.t, [r[0], r[1] + d, r[0] + width, r[3] - d], mix(self.p.window, self.p.ink, 45), line);
         }
         self.feedback_but(pill, radius, chosen);
-        self.ring(pill, radius, if chosen(self.state) { self.pill_face() } else { self.p.window });
+        // around the pill, as around every button
+        self.halo(pill, radius);
     }
 
     /// A panel a little apart from the window.

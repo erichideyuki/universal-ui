@@ -7,7 +7,7 @@
 //! Coordinates are in half units of the box, from -18 to 18.
 
 use uui_core::shape::{Smoothing, disc16, intersect, is_empty, line16, polygon16, ring16};
-use uui_core::{ONE, Rect, Rgb, Scale, Target, between, upright};
+use uui_core::{Common, IconButtonKind, ONE, Paint, Part, Rect, Rgb, Scale, State, Target, between, mid, upright};
 
 /// An icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,6 +259,25 @@ pub fn draw_icon(t: &mut dyn Target, icon: Icon, r: Rect, size: i32, color: Rgb,
     } else {
         upright(t, r, |t| draw(t, icon, r, size, color, filled));
     }
+}
+
+/// The mark at the end of a chip, in the middle of `q`, as a button of its own: with a place around it that shows its state. `ink` is
+/// the colour of the chip, for the mark at rest.
+pub fn draw_mark_button(cx: &mut Paint<'_>, icon: Icon, q: Rect, state: State, ink: Rgb) {
+    let part = Common::IconButton(IconButtonKind::Standard);
+    let (icon_side, high, ring) = (q[2] - q[0], q[3] - q[1], cx.env.scale().px(cx.env.style.reach(Part::Common(part))));
+    let side = match ring {
+        // the ring is inside, clear of the mark
+        0 => (icon_side + cx.px(10)).min(high - 2 * cx.px(1)),
+        // around it, and it stays in the chip, off the text
+        _ if state.has(State::FOCUSED) => (icon_side + 2 * (cx.env.chip().gap - ring)).min(high - 2 * ring).max(icon_side - cx.px(2)),
+        _ => (icon_side + cx.px(10)).min(high - 2 * cx.px(2)),
+    };
+    let (x, y) = (mid(q[0], q[2], side), mid(q[1], q[3], side));
+    cx.common(part, [x, y, x + side, y + side], state);
+    let color = if state.has(State::HOT) || state.has(State::PUSHED) { cx.label(part, state) } else { ink };
+    let size = icon_side - cx.px(2);
+    draw_icon(cx.target, icon, q, size, color, false);
 }
 
 fn draw(t: &mut dyn Target, icon: Icon, r: Rect, size: i32, color: Rgb, filled: bool) {

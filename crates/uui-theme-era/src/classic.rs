@@ -496,8 +496,9 @@ impl Style for Classic {
     }
 
     fn reach(&self, part: Part) -> i32 {
-        // only what floats has a shadow; a focus mark is inside its part
+        // only what floats has a shadow; a focus mark is inside its part, but around the buttons of 10/11
         match part {
+            Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Chip | Common::Segment(_)) if self.flat() => 4,
             Part::MenuPopup | Part::Common(Common::Dialog { .. } | Common::Snackbar | Common::Tooltip | Common::Card(CardKind::Elevated)) => self.spill(),
             _ => 0,
         }

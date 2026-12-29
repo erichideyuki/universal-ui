@@ -959,12 +959,12 @@ fn clipped_tiles_equal_the_whole() {
                 let whole = assert_tiles_equal((w, h), (11, 13), &format!("{name} {part:?} {s:?}"), |t| {
                     draw(&theme, t, part, r, s);
                 });
-                // only floating surfaces paint outside their rectangle
+                // only floating surfaces paint outside their rectangle, and the focus of the buttons of 10/11
                 let floating = matches!(
                     part,
                     Part::MenuPopup | Part::Common(Common::Dialog { .. } | Common::Tooltip | Common::Snackbar | Common::Card(_))
                 );
-                if !floating {
+                if !floating && (theme.reach(part) == 0 || !s.has(State::FOCUSED)) {
                     let outside = (0..w * h).any(|i| {
                         let (x, y) = (i % w, i / w);
                         !(x >= r[0] && x < r[2] && y >= r[1] && y < r[3]) && whole.at(x, y) != uui_testkit::every::BACK

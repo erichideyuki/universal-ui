@@ -264,9 +264,17 @@ fn chips() {
     assert_eq!(ui.get::<ChipField>(id).unwrap().values(), ["Bob"]);
     let (mut ui, id) = focused(Chip::new("Unread").filter(true).removable());
     let a = told(&mut ui, id);
-    assert_eq!((a.role, a.checked, a.description.as_str()), (Role::Button, Some(Checked::On), "Delete removes it"));
-    assert!(ui.access_do(id, None, AccessAction::Activate));
-    assert_eq!(told(&mut ui, id).checked, Some(Checked::Off));
+    assert_eq!((a.role, a.active_item), (Role::Group, Some(0)));
+    let two = |ui: &mut Ui| ui.access().into_iter().filter(|n| n.id == id && n.item.is_some()).map(|n| (n.access.name, n.access.checked, n.access.description)).collect::<Vec<_>>();
+    assert_eq!(two(&mut ui), [("Unread".into(), Some(Checked::On), "Delete removes it".into()), ("Remove".into(), None, "Unread".into())]);
+    assert!(ui.access_do(id, Some(0), AccessAction::Activate));
+    assert_eq!(two(&mut ui)[0].1, Some(Checked::Off));
+    // the keyboard goes to the mark, and assistive technology too
+    press(&mut ui, Key::Right);
+    assert_eq!(told(&mut ui, id).active_item, Some(1));
+    press(&mut ui, Key::Left);
+    assert!(ui.access_do(id, Some(1), AccessAction::Focus));
+    assert_eq!(told(&mut ui, id).active_item, Some(1));
 }
 
 #[test]

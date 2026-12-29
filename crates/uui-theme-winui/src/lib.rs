@@ -444,6 +444,7 @@ impl Style for WinUi {
                         | Common::Switch { .. }
                         | Common::SliderThumb
                         | Common::Chip
+                        | Common::Segment(_)
                         | Common::Card(_)
                         | Common::Select { .. }
                         | Common::NavButton

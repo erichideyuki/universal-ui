@@ -338,7 +338,7 @@ impl Material {
                 Common::Card(CardKind::Elevated) => (shadow(T::ElevatedCardLevel).max(shadow(T::ElevatedCardHotLevel)), true),
                 Common::Button(kind) | Common::FormedButton(kind, _) | Common::JoinedButton { kind, .. } => (common::levels(kind).map_or(0, |(rest, hot)| shadow(rest).max(shadow(hot))), true),
                 Common::Switch { .. } => (circle(T::SwitchLayer, T::SwitchHeight), true),
-                Common::IconButton(_) | Common::FormedIconButton(..) | Common::SliderThumb | Common::Card(_) | Common::Breadcrumb => (0, true),
+                Common::Segment(_) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::SliderThumb | Common::Card(_) | Common::Breadcrumb => (0, true),
                 Common::Field { kind: FieldKind::Search, .. } => (0, true),
                 _ => (0, false),
             },

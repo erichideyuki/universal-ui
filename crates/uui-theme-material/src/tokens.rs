@@ -919,6 +919,8 @@ tokens! {
     UShadow = "uui.effect.shadow": Num(1),
     URipple = "uui.effect.ripple": Num(1),
     USmooth = "uui.effect.smooth": Built,
+    // its menus are solid
+    UGlass = "uui.effect.glass": Num(0),
 }
 
 /// The tokens a common one stands for; the first is the one read back. Each token of [`Token::all`] has at least one, but for those of movement.
@@ -1102,6 +1104,7 @@ pub(crate) const fn same(token: Token) -> &'static [T] {
             Effect::Shadow => &[UShadow],
             Effect::Ripple => &[URipple],
             Effect::Smooth => &[USmooth],
+            Effect::Glass => &[UGlass],
             _ => &[],
         },
         // of the user and not of the look: they are not in the table

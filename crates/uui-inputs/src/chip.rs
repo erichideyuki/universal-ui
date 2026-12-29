@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use uui_controls::items::{Pointer as Tracked, Track};
-use uui_controls::{Icon, draw_avatar, draw_icon};
+use uui_controls::{Icon, draw_avatar, draw_icon, draw_mark_button};
 use uui_core::shape::{contains, intersect};
 use uui_core::{Button as Pointer, *};
 use uui_overlays::{MenuEntry, MenuPopup};
@@ -82,27 +82,33 @@ impl Make {
         }
     }
 
-    fn paint_tail(self, cx: &mut Paint<'_>, part: Common, state: State, q: Rect) {
+    /// `tail` is the state of the mark, which is not that of the chip.
+    fn paint_tail(self, cx: &mut Paint<'_>, part: Common, (state, tail): (State, State), q: Rect) {
         if let Some(icon) = self.tail {
-            let (size, color) = (q[2] - q[0] - cx.px(2), cx.label(part, state));
-            draw_icon(cx.target, icon, q, size, color, false);
+            let ink = cx.label(part, state);
+            draw_mark_button(cx, icon, q, tail, ink);
         }
     }
 
-    pub fn paint(self, cx: &mut Paint<'_>, part: Common, r: Rect, state: State, text: &str) {
-        cx.common(part, r, state);
-        self.paint_inside(cx, part, r, state, text);
+    /// What of a chip belongs to its mark: all that is after the text.
+    pub fn tail_area(self, env: &Env, r: Rect) -> Option<Rect> {
+        self.pieces(env, r).tail.map(|q| [q[0] - env.chip().gap, r[1], r[2], r[3]])
+    }
+
+    pub fn paint(self, cx: &mut Paint<'_>, part: Common, r: Rect, (state, tail): (State, State), text: &str) {
+        cx.common_around(part, r, state, self.tail_area(cx.env, r));
+        self.paint_inside(cx, part, r, (state, tail), text);
     }
 
     /// What is in it, right after its container.
-    pub fn paint_inside(self, cx: &mut Paint<'_>, part: Common, r: Rect, state: State, text: &str) {
+    pub fn paint_inside(self, cx: &mut Paint<'_>, part: Common, r: Rect, (state, tail): (State, State), text: &str) {
         let p = self.pieces(cx.env, r);
         if let Some(q) = p.lead {
             self.paint_lead(cx, part, state, text, q);
         }
         cx.label_text(TextRole::Chip, part, state, text, p.text, Align::Start);
         if let Some(q) = p.tail {
-            self.paint_tail(cx, part, state, q);
+            self.paint_tail(cx, part, (state, tail), q);
         }
     }
 }
@@ -125,7 +131,8 @@ const VALUE: Make = Make { lead: Lead::Nothing, tail: Some(Icon::Close), input: 
 /// A filter chip emits [`Action::Toggle`]; the others [`Action::Click`]. The
 /// remove mark, Delete and Backspace emit [`Action::Dismiss`]: the app removes
 /// the chip. One with a menu emits `Command(n)` for the chosen entry; the mark at
-/// its end opens it, and so does Down.
+/// its end opens it, and so does Down. The mark is a button of its own, with its own
+/// states: Tab or Right goes to it, and Shift+Tab or Left comes back.
 #[derive(Clone, Debug)]
 pub struct Chip {
     text: String,
@@ -240,9 +247,9 @@ impl Chip {
     }
 
     /// The mark is uncovered from the start, and the text goes to its side.
-    fn paint_moving(&self, cx: &mut Paint<'_>, state: State, share: i32) {
+    fn paint_moving(&self, cx: &mut Paint<'_>, (state, tail): (State, State), share: i32) {
         let (r, part, [bare, whole]) = (cx.rect, self.part(), self.ways());
-        cx.common(part, r, state);
+        cx.common_around(part, r, state, whole.tail_area(cx.env, r));
         let (with, without) = (whole.pieces(cx.env, r), bare.pieces(cx.env, r));
         let left = between(without.text[0], with.text[0], share);
         let clip = cx.target.clip();
@@ -253,7 +260,32 @@ impl Chip {
         }
         cx.label_text(TextRole::Chip, part, state, &self.text, [left, r[1], with.text[2], r[3]], Align::Start);
         if let Some(q) = with.tail {
-            whole.paint_tail(cx, part, state, q);
+            whole.paint_tail(cx, part, (state, tail), q);
+        }
+    }
+
+    /// The mark at the end is there: the chip is two buttons.
+    fn has_tail(&self) -> bool {
+        self.removable || !self.menu.is_empty()
+    }
+
+    /// The state of the chip, and that of its mark.
+    fn states(&self, whole: State) -> (State, State) {
+        let on = |s: State| s.when(self.is_checked(), State::CHECKED);
+        if !self.has_tail() {
+            return (on(whole), State::NONE);
+        }
+        let of = |piece, ring| self.track.state(whole, whole.at_rest(), piece).when(ring && whole.has(State::FOCUSED), State::FOCUSED);
+        (on(of(Piece::Body, !self.second)), of(Piece::Tail, self.second))
+    }
+
+    fn activate_tail(&mut self, cx: &mut EventCx<'_>) {
+        if self.menu.is_empty() {
+            cx.emit(Action::Dismiss);
+        } else if self.open {
+            self.hide(cx);
+        } else {
+            self.show(cx, Some(true));
         }
     }
 
@@ -293,7 +325,7 @@ impl Widget for Chip {
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
-        let state = cx.state.when(self.is_checked(), State::CHECKED);
+        let state = self.states(cx.state);
         let share = cx.share(LEAD, Animation::Expand, Part::Common(self.part()), self.is_checked(), cx.rect).clamp(0, ONE);
         if self.grows() && share != if self.is_checked() { ONE } else { 0 } {
             return self.paint_moving(cx, state, share);
@@ -302,11 +334,14 @@ impl Widget for Chip {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        let (r, gap) = (cx.rect, cx.env.chip().gap);
-        // all that is after the text belongs to the mark
-        let tail = self.make().pieces(cx.env, r).tail.map(|q| [q[0] - gap, r[1], r[2], r[3]]);
+        let r = cx.rect;
+        let tail = self.make().tail_area(cx.env, r);
         let at = |x, y| contains(r, x, y).then(|| if tail.is_some_and(|q| contains(q, x, y)) { Piece::Tail } else { Piece::Body });
         if let Some(pointer) = self.track.pointer(cx, event, at) {
+            if let Tracked::Down(piece) = pointer {
+                // from here on the keyboard is where the press was
+                self.second = piece == Piece::Tail;
+            }
             match pointer {
                 Tracked::Down(Piece::Tail) if self.open => self.hide(cx),
                 Tracked::Down(Piece::Tail) if !self.menu.is_empty() => self.show(cx, None),
@@ -318,16 +353,23 @@ impl Widget for Chip {
         }
         match event {
             Event::Key(Key::Enter | Key::Space, m) if !(m.ctrl || m.alt || m.meta) => {
-                if self.second { self.show(cx, Some(true)) } else { self.activate(cx) }
+                if self.second && self.has_tail() { self.activate_tail(cx) } else { self.activate(cx) }
             }
-            Event::Key(key @ (Key::Left | Key::Right), m) if !self.menu.is_empty() && !(m.ctrl || m.alt || m.meta) => {
+            Event::Key(key @ (Key::Left | Key::Right), m) if self.has_tail() && !(m.ctrl || m.alt || m.meta) => {
                 self.second = key == Key::Right;
                 cx.redraw();
             }
-            Event::Item(1) if !self.menu.is_empty() => {
-                if self.open { self.hide(cx) } else { self.show(cx, Some(true)) }
+            Event::Key(Key::Tab, m) if self.has_tail() && self.second == m.shift => {
+                self.second = !m.shift;
+                cx.redraw();
             }
-            Event::Access(Some(i), AccessAction::Focus) if !self.menu.is_empty() => {
+            // Shift+Tab comes to the mark first
+            Event::Focus(on) => {
+                self.second = on && self.has_tail() && cx.env.comes_back();
+                return false;
+            }
+            Event::Item(1) if self.has_tail() => self.activate_tail(cx),
+            Event::Access(Some(i), AccessAction::Focus) if self.has_tail() => {
                 self.second = i == 1;
                 cx.redraw();
             }
@@ -352,24 +394,22 @@ impl Widget for Chip {
     }
 
     fn access(&self) -> Access {
-        if !self.menu.is_empty() {
+        if self.has_tail() {
             return Access { active_item: Some(usize::from(self.second)), vertical: Some(false), ..Access::new(Role::Group, &self.text) };
         }
         Access { checked: self.checked.map(Checked::from), ..Access::new(Role::Button, &self.text) }
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
-        let Some(tail) = self.make().pieces(env, r).tail.filter(|_| !self.menu.is_empty()) else { return Vec::new() };
-        let chip = Access { checked: self.checked.map(Checked::from), ..Access::new(Role::Button, &self.text) };
-        let more = Access { popup: Some(Popup::Menu), expanded: Some(self.open), ..Access::new(Role::Button, &self.more) };
-        let at = tail[0] - env.chip().gap;
-        [(chip, [r[0], r[1], at, r[3]]), (more, [at, r[1], r[2], r[3]])].into_iter().enumerate().map(|(index, (access, rect))| AccessItem { index, rect, depth: 0, access }).collect()
-    }
-
-    fn access_in(&self, env: &Env) -> Access {
-        // a button is read as a single thing: the mark cannot be one more
-        let description = if self.removable && self.menu.is_empty() { env.words.delete_removes.clone() } else { String::new() };
-        Access { description, ..self.access() }
+        let Some(tail) = self.make().tail_area(env, r) else { return Vec::new() };
+        let mut chip = Access { checked: self.checked.map(Checked::from), ..Access::new(Role::Button, &self.text) };
+        let mark = if self.menu.is_empty() {
+            chip.description.clone_from(&env.words.delete_removes);
+            Access { description: self.text.clone(), ..Access::new(Role::Button, &env.words.remove) }
+        } else {
+            Access { popup: Some(Popup::Menu), expanded: Some(self.open), ..Access::new(Role::Button, &self.more) }
+        };
+        [(chip, [r[0], r[1], tail[0], r[3]]), (mark, tail)].into_iter().enumerate().map(|(index, (access, rect))| AccessItem { index, rect, depth: 0, access }).collect()
     }
 }
 
@@ -378,9 +418,10 @@ const INPUT_MIN: i32 = 60;
 
 /// A field whose value is a list of chips, typed one at a time.
 ///
-/// Enter adds what is typed; Backspace at the start removes the last chip;
-/// the arrow to the start goes into the chips, where Delete or Backspace removes one. Emits
-/// [`Action::Edit`] when the list changes.
+/// Enter adds what is typed. Backspace at the start goes to the last chip, and there it removes it and
+/// goes to the one before: held, it takes one after the other. The arrows go from chip to chip and back to
+/// the text, and Tab from a chip to the mark that removes it. Delete removes too, and stays in the place.
+/// Emits [`Action::Edit`] when the list changes.
 #[derive(Clone, Debug)]
 pub struct ChipField {
     frame: Frame,
@@ -388,6 +429,13 @@ pub struct ChipField {
     editor: Editor,
     /// The chip the keyboard is on; `None` in the text.
     at: Option<usize>,
+    /// On its mark, and not on the chip.
+    second: bool,
+    /// A press put it there, and no ring shows it yet.
+    quiet: bool,
+    /// Space removed a chip, and its character is still to come.
+    spaced: bool,
+    track: Track<(usize, Piece)>,
     /// While it is written in.
     scroll: Option<i32>,
     dragging: bool,
@@ -397,7 +445,7 @@ pub struct ChipField {
 impl ChipField {
     /// Without chips.
     pub fn new(label: &str) -> ChipField {
-        ChipField { frame: Frame::new(label), chips: Vec::new(), editor: Editor::default(), at: None, scroll: None, dragging: false, blink: Blink::default() }
+        ChipField { frame: Frame::new(label), chips: Vec::new(), editor: Editor::default(), at: None, second: false, quiet: false, spaced: false, track: Track::default(), scroll: None, dragging: false, blink: Blink::default() }
     }
 
     /// Starting chips.
@@ -445,7 +493,13 @@ impl ChipField {
     /// Replaces the chips.
     pub fn set_chips<S: AsRef<str>>(&mut self, chips: impl IntoIterator<Item = S>) {
         self.chips = chips.into_iter().map(|s| s.as_ref().into()).collect();
-        self.at = None;
+        self.go(None);
+        self.track = Track::default();
+    }
+
+    /// The keyboard goes to a chip, or to the text.
+    fn go(&mut self, at: Option<usize>) {
+        (self.at, self.second, self.quiet) = (at, false, false);
     }
 
     /// Chip rectangles, the input rectangle and the height of the content, for
@@ -517,24 +571,38 @@ impl ChipField {
         true
     }
 
-    fn remove(&mut self, cx: &mut EventCx<'_>, i: usize) {
+    /// The keyboard, when it is on a chip, goes to the one before (`back`) or to that which takes the place.
+    fn remove(&mut self, cx: &mut EventCx<'_>, i: usize, back: bool) {
         if i < self.chips.len() {
             self.chips.remove(i);
-            self.at = self.at.and_then(|_| (!self.chips.is_empty()).then(|| i.min(self.chips.len() - 1)));
+            let next = if back { i.saturating_sub(1) } else { i };
+            self.go(self.at.and_then(|_| Some(next.min(self.chips.len().checked_sub(1)?))));
+            // another one is under the pointer
+            self.track = Track::default();
             cx.emit(Action::Edit);
             cx.relayout();
         }
     }
 
     fn key(&mut self, cx: &mut EventCx<'_>, key: Key, mods: Mods) -> bool {
+        self.spaced = false;
         if let Some(i) = self.at {
             match key {
-                Key::Left => self.at = Some(i.saturating_sub(1)),
-                Key::Right => self.at = (i + 1 < self.chips.len()).then_some(i + 1),
-                Key::Home => self.at = Some(0),
-                Key::End | Key::Escape => self.at = None,
-                Key::Delete | Key::Backspace => self.remove(cx, i),
+                // the first one only shows where the press had put it
+                Key::Delete | Key::Backspace if self.quiet => self.quiet = false,
+                Key::Delete | Key::Backspace => self.remove(cx, i, key == Key::Backspace),
+                Key::Enter | Key::Space if self.second => {
+                    self.remove(cx, i, false);
+                    self.spaced = key == Key::Space;
+                }
                 Key::Enter | Key::Space => {}
+                // from the mark to its chip
+                Key::Left if self.second => self.go(Some(i)),
+                Key::Left => self.go(Some(i.saturating_sub(1))),
+                Key::Right => self.go((i + 1 < self.chips.len()).then_some(i + 1)),
+                Key::Home => self.go(Some(0)),
+                Key::End | Key::Escape => self.go(None),
+                Key::Tab if self.second == mods.shift => (self.second, self.quiet) = (!mods.shift, false),
                 _ => return false,
             }
             self.blink.restart(cx);
@@ -543,8 +611,8 @@ impl ChipField {
         let at_start = self.editor.selection() == (0, 0);
         match key {
             Key::Enter => return self.add(cx),
-            Key::Backspace if at_start && !self.chips.is_empty() => self.remove(cx, self.chips.len() - 1),
-            Key::Left if !mods.shift && !self.chips.is_empty() && self.editor.at_start(cx.env) => self.at = Some(self.chips.len() - 1),
+            Key::Backspace if at_start && !self.chips.is_empty() => self.go(Some(self.chips.len() - 1)),
+            Key::Left if !mods.shift && !self.chips.is_empty() && self.editor.at_start(cx.env) => self.go(Some(self.chips.len() - 1)),
             _ => {
                 if self.editor.key(cx, key, mods, false, false).is_none() {
                     return false;
@@ -569,7 +637,7 @@ impl Widget for ChipField {
     }
 
     fn cursor(&self, _: Rect, _: i32, _: i32) -> Cursor {
-        Cursor::Text
+        if self.track.hot.is_some() { Cursor::Arrow } else { Cursor::Text }
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
@@ -587,10 +655,11 @@ impl Widget for ChipField {
         let old = cx.target.clip();
         cx.target.set_clip(intersect(old, b.boxed));
         for (i, (text, q)) in self.chips.iter().zip(chips).enumerate() {
-            let st = state
-                .only(State::ACTIVE.with(State::DISABLED))
-                .when(cx.focused && self.at == Some(i), State::FOCUSED);
-            VALUE.paint(cx, Common::Chip, q, st, text);
+            let rest = state.only(State::ACTIVE.with(State::DISABLED));
+            // only after a key: the field itself shows that it has the keyboard
+            let ring = cx.state.has(State::FOCUSED) && self.at == Some(i);
+            let of = |piece, on| self.track.state(cx.state, rest, (i, piece)).when(ring && on, State::FOCUSED);
+            VALUE.paint(cx, Common::Chip, q, (of(Piece::Body, !self.second), of(Piece::Tail, self.second)), text);
         }
         let color = cx.label(Common::Field { kind: self.frame.kind, notch: None }, state);
         let writing = cx.focused && self.at.is_none();
@@ -601,21 +670,33 @@ impl Widget for ChipField {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
-        match event {
-            Event::Down { x, y, count, mods, button: Pointer::Main, .. } => {
-                let chips = self.places(cx.env, cx.rect).0;
-                if let Some(i) = chips.iter().position(|q| contains(*q, x, y)) {
-                    if VALUE.pieces(cx.env, chips[i]).tail.is_some_and(|q| contains(q, x, y)) {
-                        self.at = None;
-                        self.remove(cx, i);
-                    } else {
-                        self.at = Some(i);
-                    }
-                } else {
-                    self.at = None;
-                    let at = self.line(cx.env, cx.rect).place_at(cx.env, x);
-                    self.dragging = self.editor.press(at, count, mods.shift, false);
+        if !self.dragging && matches!(event, Event::Down { .. } | Event::Move { .. } | Event::Up { .. } | Event::Leave) {
+            let marks: Vec<(Rect, Option<Rect>)> = self.places(cx.env, cx.rect).0.into_iter().map(|q| (q, VALUE.tail_area(cx.env, q))).collect();
+            let at = |x, y| {
+                let i = marks.iter().position(|m| contains(m.0, x, y))?;
+                Some((i, if marks[i].1.is_some_and(|q| contains(q, x, y)) { Piece::Tail } else { Piece::Body }))
+            };
+            match self.track.pointer(cx, event, at) {
+                Some(Tracked::Down((i, piece))) => {
+                    self.go((piece == Piece::Body).then_some(i));
+                    self.quiet = self.at.is_some();
+                    self.blink.restart(cx);
+                    return true;
                 }
+                Some(Tracked::Activate((i, Piece::Tail))) => {
+                    self.remove(cx, i, false);
+                    self.blink.restart(cx);
+                    return true;
+                }
+                Some(Tracked::Activate(_) | Tracked::Used) => return true,
+                Some(Tracked::Pass) | None => {}
+            }
+        }
+        match event {
+            Event::Down { x, count, mods, button: Pointer::Main, .. } => {
+                self.go(None);
+                let at = self.line(cx.env, cx.rect).place_at(cx.env, x);
+                self.dragging = self.editor.press(at, count, mods.shift, false);
                 self.blink.restart(cx);
                 true
             }
@@ -632,9 +713,9 @@ impl Widget for ChipField {
             }
             Event::Key(key, mods) => self.key(cx, key, mods),
             // Space does nothing on a chip, nor does it go to the text
-            Event::Text(' ') if self.at.is_some() => true,
+            Event::Text(' ') if core::mem::take(&mut self.spaced) || self.at.is_some() => true,
             Event::Text(c) => {
-                self.at = None;
+                self.go(None);
                 self.editor.insert(c.encode_utf8(&mut [0; 4]));
                 self.follow(cx.env, cx.rect);
                 self.blink.restart(cx);
@@ -642,16 +723,22 @@ impl Widget for ChipField {
             }
             // a chip, or the mark that removes it
             Event::Item(i) if i >= self.chips.len() => {
-                self.remove(cx, i - self.chips.len());
+                self.remove(cx, i - self.chips.len(), false);
                 true
             }
             Event::Item(i) | Event::Access(Some(i), AccessAction::Focus) if i < self.chips.len() => {
-                self.at = Some(i);
+                self.go(Some(i));
+                self.blink.restart(cx);
+                true
+            }
+            Event::Access(Some(i), AccessAction::Focus) if i < 2 * self.chips.len() => {
+                self.go(Some(i - self.chips.len()));
+                self.second = true;
                 self.blink.restart(cx);
                 true
             }
             Event::Access(None, AccessAction::Select(anchor, caret)) => {
-                self.at = None;
+                self.go(None);
                 self.editor.select(anchor, caret);
                 self.follow(cx.env, cx.rect);
                 self.blink.restart(cx);
@@ -663,7 +750,7 @@ impl Widget for ChipField {
                     self.follow(cx.env, cx.rect);
                 } else {
                     self.scroll = None;
-                    self.at = None;
+                    self.go(None);
                     self.dragging = false;
                     self.blink.stop();
                     cx.redraw();
@@ -680,14 +767,14 @@ impl Widget for ChipField {
     }
 
     fn paste(&mut self, cx: &mut EventCx<'_>, text: &str) {
-        self.at = None;
+        self.go(None);
         self.editor.insert(text);
         self.follow(cx.env, cx.rect);
         self.blink.restart(cx);
     }
 
     fn access(&self) -> Access {
-        Access { active_item: self.at, ..self.frame.text_access(Role::TextField, self.editor.text(), "") }
+        Access { active_item: self.at.map(|i| if self.second { self.chips.len() + i } else { i }), ..self.frame.text_access(Role::TextField, self.editor.text(), "") }
     }
 
     fn access_text(&self, env: &mut Env, r: Rect) -> Option<AccessText> {

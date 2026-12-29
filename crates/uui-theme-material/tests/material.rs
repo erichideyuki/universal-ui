@@ -308,7 +308,7 @@ fn a_part_is_painted_inside_its_rectangle_or_within_the_spill() {
             | Common::Chip | Common::FormedChip(_) | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { kind: ButtonKind::Tonal | ButtonKind::Filled | ButtonKind::Elevated, .. }))
     };
     let ringed = |p: Part| {
-        matches!(p, Part::PushButton | Part::Common(Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::JoinedButton { .. } | Common::SliderThumb | Common::Chip | Common::Card(_) | Common::Breadcrumb | Common::Field { kind: FieldKind::Search, .. }))
+        matches!(p, Part::PushButton | Part::Common(Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::JoinedButton { .. } | Common::SliderThumb | Common::Chip | Common::Segment(_) | Common::Card(_) | Common::Breadcrumb | Common::Field { kind: FieldKind::Search, .. }))
     };
     for theme in flavours() {
         for part in every_part() {

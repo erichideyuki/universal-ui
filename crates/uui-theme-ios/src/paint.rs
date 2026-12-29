@@ -351,7 +351,7 @@ impl Pen<'_> {
         argb(c::focus_color(self.accent), c::FOCUS_OPACITY)
     }
 
-    /// The focus ring inside `r`: of a row, a tab or a segment.
+    /// The focus ring inside `r`, of a row.
     fn ring(&mut self, r: Rect, radius: i32) {
         if self.has(State::FOCUSED) && !self.disabled() {
             let width = self.line(c::FOCUS_RING);
@@ -946,7 +946,8 @@ impl Pen<'_> {
         // a press only dims the label: what the pointer shows does not take its time to go
         let over = if self.has(State::PUSHED) { argb(0, 0) } else { self.veil(|s| if chosen(s) || s.has(State::PUSHED) { argb(0, 0) } else { self.answer(s) }) };
         self.tint(pill, radius, over);
-        self.ring(pill, radius);
+        // around the pill, as around every button
+        self.halo(pill, radius);
     }
 
     /// The body `r` of a panel as the foot of a taller shape, so that its corners are

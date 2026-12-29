@@ -166,3 +166,25 @@ fn what_slides_under_the_pointer_lights_up() {
         }
     }
 }
+
+/// The focus of a button changes nothing of the button from XP on: it is around it. In 3.11 and 9x it is inside.
+#[test]
+fn the_focus_of_a_button_is_around_it() {
+    let r = [20, 20, 90, 48];
+    for (index, info) in THEMES.iter().enumerate() {
+        let (style, _) = make(&Choice { style: index, frame: index, ..Choice::default() });
+        for part in [Common::Button(ButtonKind::Standard), Common::Button(ButtonKind::Filled), Common::Button(ButtonKind::Tonal), Common::Button(ButtonKind::Outlined), Common::Button(ButtonKind::Text), Common::IconButton(IconButtonKind::Standard), Common::Segment(Place::Middle), Common::Chip] {
+            let look = |state: State| {
+                shot(110, 68, 0x00F0_F0F0, |t| {
+                    let (part, state) = if style.draws(part) { (Part::Common(part), state) } else { nearest(Part::Common(part), state).unwrap() };
+                    style.draw(t, part, r, state.with(State::ACTIVE), style.default_colors());
+                })
+            };
+            let (rest, on) = (look(State::NONE), look(State::FOCUSED));
+            let all: Vec<(i32, i32)> = (0..68).flat_map(|y| (0..110).map(move |x| (x, y))).filter(|(x, y)| rest.at(*x, *y) != on.at(*x, *y)).collect();
+            let out = all.iter().filter(|(x, y)| *x < r[0] || *x >= r[2] || *y < r[1] || *y >= r[3]).count();
+            let old = ["w9x", "w311"].contains(&info.id);
+            assert!(!all.is_empty() && (out == 0) == old, "{} {part:?}: {out} of {} outside", info.id, all.len());
+        }
+    }
+}

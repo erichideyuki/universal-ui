@@ -543,6 +543,18 @@ fn sheet_of_windows() {
     check(dir, "xp_like_window_era", &sheet(XpLike::era(), windows, 600));
 }
 
+/// The parts whose focus is an outline around them, which goes 3 pixels out.
+fn is_ringed(style: &dyn Style, mut part: Part) -> bool {
+    // one that the theme does not draw is another one
+    while let Part::Common(c) = part
+        && !style.draws(c)
+        && let Some((other, _)) = uui_theme::nearest(part, State::NONE)
+    {
+        part = other;
+    }
+    matches!(part, Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Chip | Common::Segment(_) | Common::NavButton))
+}
+
 #[test]
 fn every_part_paints_inside_its_rectangle_in_every_state() {
     let bits = [State::NONE, State::HOT, State::PUSHED, State::FOCUSED, State::DISABLED, State::CHECKED, State::SELECTED, State::OPEN, State::DEFAULT, State::MIXED, State::ERROR, State::ACTIVE];
@@ -562,9 +574,10 @@ fn every_part_paints_inside_its_rectangle_in_every_state() {
                         }
                         paint(&theme, t, part, r, s);
                     });
+                    let d = if is_ringed(&theme, part) && s.has(State::FOCUSED) { 3 } else { 0 };
                     for y in 0..80 {
                         for px in 0..100 {
-                            let inside = px >= r[0] && px < r[2] && y >= r[1] && y < r[3];
+                            let inside = px >= r[0] - d && px < r[2] + d && y >= r[1] - d && y < r[3] + d;
                             assert!(inside || image.at(px, y) == BACK, "{part:?} {s:?} painted ({px}, {y}) outside {r:?}");
                         }
                     }

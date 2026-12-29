@@ -261,6 +261,18 @@ fn gloss_has_two_halves_only_with_effect() {
 
 const STATES: [State; 10] = [N, State::HOT, State::PUSHED, State::CHECKED, State::MIXED, State::SELECTED, State::FOCUSED, State::DEFAULT, State::DISABLED, State::OPEN];
 
+/// The parts whose focus is an outline around them, which goes 3 pixels out.
+fn is_ringed(style: &dyn Style, mut part: Part) -> bool {
+    // one that the theme does not draw is another one
+    while let Part::Common(c) = part
+        && !style.draws(c)
+        && let Some((other, _)) = uui_theme::nearest(part, State::NONE)
+    {
+        part = other;
+    }
+    matches!(part, Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Chip | Common::Segment(_) | Common::NavButton))
+}
+
 #[test]
 fn every_part_is_drawn_inside_its_rectangle() {
     // but for the shadow of the raised card, in `scaled.rs`
@@ -279,9 +291,10 @@ fn every_part_is_drawn_inside_its_rectangle() {
                     let painted = shot(72, 56, 0xFF00FF, |t| {
                         assert_eq!(style.draw(t, part, [8, 8, 64, 48], s, style.default_colors()), Drawn::Done, "{part:?}");
                     });
+                    let d = if is_ringed(&style, part) && s.has(State::FOCUSED) { 3 } else { 0 };
                     for y in 0..56 {
                         for x in 0..72 {
-                            assert!((8..64).contains(&x) && (8..48).contains(&y) || painted.at(x, y) == 0xFF00FF, "{part:?} {s:?} painted outside at {x},{y}");
+                            assert!((8 - d..64 + d).contains(&x) && (8 - d..48 + d).contains(&y) || painted.at(x, y) == 0xFF00FF, "{part:?} {s:?} painted outside at {x},{y}");
                         }
                     }
                 }

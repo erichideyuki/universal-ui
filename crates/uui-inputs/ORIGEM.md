@@ -12,7 +12,9 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | NumberField: arrows, Page keys, Home, End | WAI-ARIA APG, "Spinbutton" pattern |
 | name, description, invalid, required, read only, placeholder told apart | WAI-ARIA 1.2, `aria-describedby`, `aria-invalid`, `aria-required`, `aria-readonly`, `aria-placeholder` (https://www.w3.org/TR/wai-aria-1.2/#state_prop_def) |
 | ComboBox: the focus stays in the field, the active option is in its list | WAI-ARIA APG, "Combobox" pattern (https://www.w3.org/WAI/ARIA/apg/patterns/combobox/) |
-| ChipField: Enter adds, Backspace at the start removes the last | behaviour of `universal-material` `chip-field` (read, not copied) |
+| ChipField: Enter adds | behaviour of `universal-material` `chip-field` (read, not copied) |
+| ChipField: Backspace goes to the last chip, and only there it removes; held, it goes on; the arrows go from chip to chip and back to the text; the ring only after a key | Eric, 2026-12-28 |
+| The mark of a chip is a target of its own, with its focus, its states and its name | page of Material, `components/chips/{specs,accessibility}` ("Multi-action component", "Input chip remove action"), read on 2026-12-28; Tab and Shift+Tab between a chip and its mark: Eric, 2026-12-28; the arrows between the two in a chip alone are our choice |
 | type-ahead with a 1000 ms pause, one letter moves on | behaviour of `universal-material` `select` (read, not copied) |
 | editing keys (word jumps with Ctrl, Shift extends, Ctrl+A/C/X/V), double and triple click | common desktop editing; no source document |
 | the direction of a text, its order, what an arrow crosses and what a word is | `uui-bidi` and `docs/rtl.md` §3 and §4 |
@@ -50,7 +52,7 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | NumberField: an empty text put in place of the selection deletes it, as a browser does; other text that is not a number is refused | |
 | a button at the end of a TextField answers Alt+Down too, the key that opens the calendar of a DateField | |
 | ChipField: a chip activated by assistive technology becomes the current one; the button after it removes it | |
-| Chip that can be removed: a button has nothing inside, so its description tells the key | |
+| Chip that can be removed: two buttons, as one with a menu; the description of the first tells the key | |
 | a required field is told, not drawn: the mark in the label is the app's | |
 | activating a Select or a ComboBox opens it; a DateField only takes the focus | |
 | Chip: a chosen filter shows a check mark in the place of its icon; padding `Size::Gap`, inner gap half of it | |

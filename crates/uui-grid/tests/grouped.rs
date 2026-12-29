@@ -476,3 +476,39 @@ fn how_long_a_million_takes() {
         change(&mut ui, id, |g| g.collapse_all());
     }
 }
+
+/// The mark that takes a column out of the panel is a button of its own, for the keyboard and for assistive technology.
+#[test]
+fn the_mark_of_a_group_is_a_button() {
+    let (mut ui, id) = screen(Grid::new(columns(), People(8)).group_panel(true).grouped(1, true).grouped(2, true));
+    let marks = |ui: &mut Ui| ui.access().into_iter().filter(|n| n.access.name == "Remove").map(|n| (n.item.unwrap(), n.access.description, n.rect)).collect::<Vec<_>>();
+    let at = |ui: &mut Ui| ui.access().into_iter().find(|n| n.id == id && n.item.is_none()).unwrap().access.active_item;
+    let two = marks(&mut ui);
+    assert_eq!(two.iter().map(|m| m.1.as_str()).collect::<Vec<_>>(), ["City", "Year"]);
+    ui.focus_on(Some(id));
+    assert!(ui.access_do(id, Some(two[1].0), AccessAction::Focus));
+    assert_eq!(at(&mut ui), Some(two[1].0));
+    // back to the column, and to the mark again
+    press(&mut ui, Key::Left);
+    assert_eq!(at(&mut ui), Some(3));
+    press(&mut ui, Key::Tab);
+    assert_eq!(at(&mut ui), Some(two[1].0));
+    assert_partial_repaint(&mut ui, SIZE);
+    press(&mut ui, Key::Space);
+    assert_eq!(columns_of(&ui, id), [(1, true)]);
+    let one = marks(&mut ui);
+    assert!(ui.access_do(id, Some(one[0].0), AccessAction::Activate));
+    assert!(grid(&ui, id).groups().is_empty());
+}
+
+/// The pointer on the mark lights the mark, and not the column.
+#[test]
+fn the_mark_of_a_group_has_its_own_states() {
+    let (mut ui, _) = screen(Grid::new(columns(), People(8)).group_panel(true).grouped(1, true));
+    let r = ui.access().into_iter().find(|n| n.access.name == "Remove").unwrap().rect;
+    let rest = shot_ui(&mut ui, SIZE);
+    ui.pointer_move(r[2] - 12, (r[1] + r[3]) / 2);
+    let hot = shot_ui(&mut ui, SIZE);
+    let differs = |from: i32, to: i32| (r[1] + 4..r[3] - 4).any(|y| (from..to).any(|x| rest.at(x, y) != hot.at(x, y)));
+    assert!(differs(r[0] + 1, r[2] - 5) && !differs(r[0] - 30, r[0] - 8));
+}

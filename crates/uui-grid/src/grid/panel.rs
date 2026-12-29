@@ -44,6 +44,11 @@ fn pieces(env: &Env, r: Rect) -> [Rect; 3] {
     [[r[0] + m.pad, r[1], order[0] - m.gap, r[3]], order, close]
 }
 
+/// What of it belongs to that mark: all that is after the order.
+fn mark_area(env: &Env, r: Rect) -> Rect {
+    [pieces(env, r)[2][0] - env.chip().gap, r[1], r[2], r[3]]
+}
+
 fn chip_height(env: &Env) -> i32 {
     env.chip().height.max(env.line(TextRole::Chip))
 }
@@ -166,9 +171,32 @@ impl Grid {
     /// The keyboard goes to a column of the strip.
     pub(super) fn go_to_chip(&mut self, cx: &mut EventCx<'_>, level: Option<usize>) {
         let cell = self.active();
-        self.chip = level;
+        (self.chip, self.chip_mark) = (level, false);
         cx.redraw_in(self.places(cx.env, cx.rect).panel);
         cell.into_iter().for_each(|c| self.touch(cx, c));
+    }
+
+    /// The item of the mark that takes a column out: after all the others.
+    fn close_index(&self, column: usize) -> usize {
+        self.index_of(Some(self.lines_count() + 2), Some(column))
+    }
+
+    /// The level of a column of the panel, by its item, and whether it is that of its mark.
+    pub(super) fn chip_by(&self, index: usize) -> Option<(usize, bool)> {
+        let of = |mark| self.groups.iter().position(|g| index == if mark { self.close_index(g.column) } else { g.column + 1 });
+        of(false).map(|level| (level, false)).or_else(|| of(true).map(|level| (level, true)))
+    }
+
+    /// The item where the keyboard is in the panel.
+    pub(super) fn chip_item(&self) -> Option<usize> {
+        let column = self.groups.get(self.chip?)?.column;
+        Some(if self.chip_mark { self.close_index(column) } else { column + 1 })
+    }
+
+    /// The keyboard goes to the mark of a column of the panel.
+    pub(super) fn go_to_mark(&mut self, cx: &mut EventCx<'_>, level: usize) {
+        self.go_to_chip(cx, Some(level));
+        self.chip_mark = true;
     }
 
     pub(super) fn chip_key(&mut self, cx: &mut EventCx<'_>, key: Key, mods: Mods) -> bool {
@@ -183,10 +211,14 @@ impl Grid {
                     self.put_in_groups(cx, column, Some(level), to);
                 }
             }
+            // to the mark of the column and back, and out of the grid from there
+            Key::Tab if self.chip_mark == mods.shift => if mods.shift { self.go_to_chip(cx, Some(level)) } else { self.go_to_mark(cx, level) },
+            Key::Left if self.chip_mark => self.go_to_chip(cx, Some(level)),
             Key::Left => self.go_to_chip(cx, Some(level.saturating_sub(1))),
             Key::Right => self.go_to_chip(cx, Some((level + 1).min(last))),
             Key::Home => self.go_to_chip(cx, Some(0)),
             Key::End => self.go_to_chip(cx, Some(last)),
+            Key::Enter | Key::Space if self.chip_mark => self.take_out(cx, level),
             Key::Enter | Key::Space => self.turn_group(cx, level),
             Key::Delete | Key::Backspace => self.take_out(cx, level),
             Key::Letter('g') if ctrl => self.take_out(cx, level),
@@ -202,8 +234,9 @@ impl Grid {
     }
 
     /// The keyboard goes to the column before the one that is taken out, or to the headers.
-    fn take_out(&mut self, cx: &mut EventCx<'_>, level: usize) {
+    pub(super) fn take_out(&mut self, cx: &mut EventCx<'_>, level: usize) {
         let column = self.groups[level].column;
+        (self.chip_mark, self.hot_chip) = (false, None);
         self.chip = (self.groups.len() > 1).then(|| level.saturating_sub(1));
         if self.chip.is_none() {
             self.active = Some(Cell { row: None, column });
@@ -218,8 +251,7 @@ impl Grid {
                 cx.no_ink();
                 let chips = self.chips(cx.env, p.panel);
                 if let Some(level) = chips.iter().position(|r| contains(*r, x, y)) {
-                    // all that is after the text belongs to the mark
-                    let closes = x >= pieces(cx.env, chips[level])[2][0] - cx.env.chip().gap;
+                    let closes = contains(mark_area(cx.env, chips[level]), x, y);
                     self.grip = Some(Grip { closes, ..Grip::new(p, self.groups[level].column, Some(level), (x, y)) });
                     self.go_to_chip(cx, Some(level));
                 }
@@ -227,7 +259,8 @@ impl Grid {
             }
             Event::Move { x, y } => {
                 let Some(mut grip) = self.grip else {
-                    let hot = self.chips(cx.env, p.panel).iter().position(|r| contains(*r, x, y));
+                    let chips = self.chips(cx.env, p.panel);
+                    let hot = chips.iter().position(|r| contains(*r, x, y)).map(|i| (i, contains(mark_area(cx.env, chips[i]), x, y)));
                     if self.hot_chip != hot {
                         self.hot_chip = hot;
                         cx.redraw_in(p.panel);
@@ -303,13 +336,14 @@ impl Grid {
         }
     }
 
-    fn paint_chip(&self, cx: &mut Paint<'_>, part: Common, r: Rect, group: Sort, st: State) {
+    /// `mark` is the state of the mark that takes it out.
+    fn paint_chip(&self, cx: &mut Paint<'_>, part: Common, r: Rect, group: Sort, (st, mark): (State, State)) {
         cx.common(part, r, st);
         let ([text, order, close], ink) = (pieces(cx.env, r), cx.label(part, st));
-        let (side, thin) = (order[2] - order[0], cx.px(2));
+        let side = order[2] - order[0];
         cx.label_text(TextRole::Chip, part, st, self.title(group.column), text, Align::Start);
         draw_icon(cx.target, if group.ascending { Icon::Up } else { Icon::Chevron }, order, side, ink, false);
-        draw_icon(cx.target, Icon::Close, close, side - thin, ink, false);
+        draw_mark_button(cx, Icon::Close, close, mark, ink);
     }
 
     pub(super) fn paint_group_panel(&self, cx: &mut Paint<'_>, p: &Places) {
@@ -331,10 +365,14 @@ impl Grid {
             cx.text(TextRole::Body, &*text, [p.panel[0] + pad, p.panel[1], p.panel[2] - pad, p.panel[3]], Align::Start, ink);
         }
         for (i, (r, group)) in chips.into_iter().zip(&self.groups).enumerate() {
-            let held = self.grip.is_some_and(|g| g.from == Some(i) && !g.lifted);
-            let ring = self.chip == Some(i) && cx.state.has(State::FOCUSED);
-            let hot = self.hot_chip == Some(i) && self.grip.is_none() && !cx.state.has(State::DISABLED);
-            self.paint_chip(cx, Common::Chip, r, *group, base.when(hot, State::HOT).when(held, State::PUSHED).when(ring, State::FOCUSED));
+            let can = !cx.state.has(State::DISABLED);
+            let of = |mark: bool| {
+                let held = self.grip.is_some_and(|g| g.from == Some(i) && !g.lifted && g.closes == mark);
+                let ring = self.chip == Some(i) && self.chip_mark == mark && cx.state.has(State::FOCUSED);
+                let hot = self.hot_chip == Some((i, mark)) && self.grip.is_none() && can;
+                base.when(hot, State::HOT).when(held, State::PUSHED).when(ring, State::FOCUSED)
+            };
+            self.paint_chip(cx, Common::Chip, r, *group, (of(false), of(true)));
         }
         if let Some((_, x)) = self.target(cx.env, p) {
             let (thick, pad) = (cx.px(2), cx.px(PAD) / 2);
@@ -351,7 +389,7 @@ impl Grid {
         let base = cx.state.only(State::ACTIVE.with(State::NESTED));
         let part = Common::FormedChip(ChipForm { elevated: true, ..ChipForm::default() });
         if grip.from.is_some() {
-            return self.paint_chip(cx, part, r, group, base);
+            return self.paint_chip(cx, part, r, group, (base, base));
         }
         // a header has none of the marks of the strip
         cx.common(part, r, base);
@@ -373,6 +411,8 @@ impl Grid {
             let order = if group.ascending { &words.ascending } else { &words.descending };
             let access = Access { value: Some(order.clone()), description: words.delete_removes.clone(), ..Access::new(Role::Button, self.title(group.column)) };
             out.push(AccessItem { index: group.column + 1, rect, depth: 1, access });
+            let mark = Access { description: self.title(group.column).into(), ..Access::new(Role::Button, &env.words.remove) };
+            out.push(AccessItem { index: self.close_index(group.column), rect: mark_area(env, rect), depth: 1, access: mark });
         }
         out
     }

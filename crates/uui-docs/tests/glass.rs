@@ -3,10 +3,11 @@
 //! What opens over the window in WinUI: its surface shows what is below it, a list opens with its value over the box, and what is in a menu
 //! comes along with its edge.
 
-use uui_core::{Anchor, Env, Extent, Flex, Layer, Measure, Paint, Rect, Rgb, Target, Ui, Value, Widget};
+use uui_core::{Anchor, Common, Direction, Env, Extent, Flex, Layer, Measure, Paint, Part, Rect, Rgb, State, Target, Ui, Value, Widget, upright};
 use uui_docs::{Choice, THEMES, make};
 use uui_overlays::PopupList;
 use uui_render_soft::Pixels;
+use uui_scene::{Mask, MaskDepth};
 use uui_testkit::{Shot, shot_ui};
 use uui_text_web::WebText;
 
@@ -138,4 +139,44 @@ fn a_list_grows_from_the_box() {
     }
     let r = ui.rect(id);
     assert!(last >= r[3] - r[1] - 2, "{last} of {r:?}");
+}
+
+/// A letter with no symmetry, of a colour that nothing else has.
+struct Letter;
+
+impl Widget for Letter {
+    fn measure(&self, _: &mut Measure<'_>, _: Extent) -> Extent {
+        (60, 40)
+    }
+
+    fn surface(&self) -> Option<Part> {
+        Some(Part::Common(Common::PopupList))
+    }
+
+    fn paint(&self, cx: &mut Paint<'_>) {
+        cx.common(Common::PopupList, cx.rect, State::NONE);
+        let bits = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
+        let at = (cx.rect[0] + 20, cx.rect[1] + 12);
+        upright(cx.target, cx.rect, |t| t.mask(at.0, at.1, &Mask { width: 4, height: 3, stride: 4, depth: MaskDepth::A8, bits: &bits }, 0xFF_00FF));
+    }
+}
+
+/// In a window from right to left the letters of a layer that shows what is below it are not turned over.
+#[test]
+fn a_letter_over_glass_is_not_turned_over() {
+    let ink = |direction| {
+        let (mut ui, _) = window(false, &[0x30_60E0]);
+        ui.set_direction(direction);
+        let how = list(3, None, &ui).1;
+        ui.open_layer(Box::new(Letter), how, None);
+        let s = shot_ui(&mut ui, SIZE);
+        let all: Vec<(i32, i32)> = (0..SIZE.1).flat_map(|y| (0..SIZE.0).map(move |x| (x, y))).filter(|(x, y)| s.at(*x, *y) == 0xFF_00FF).collect();
+        let corner = (all.iter().map(|p| p.0).min().unwrap(), all.iter().map(|p| p.1).min().unwrap());
+        // it did show what is below
+        assert!((0..SIZE.0).any(|x| warm(s.at(x, corner.1 - 4)) < -12 && s.at(x, corner.1 - 4) != 0x30_60E0));
+        all.into_iter().map(|(x, y)| (x - corner.0, y - corner.1)).collect::<Vec<_>>()
+    };
+    let left = ink(Direction::Ltr);
+    assert_eq!(left, [(0, 0), (0, 1), (0, 2), (1, 2), (2, 2), (3, 2)]);
+    assert_eq!(left, ink(Direction::Rtl));
 }

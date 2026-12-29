@@ -48,6 +48,14 @@ impl Ctx<'_> {
         }
     }
 
+    /// The same around a button, clear of it by 1 pixel: from XP on it is outside (Eric, 2026-12-28).
+    fn focus_out(&mut self, r: Rect, radius: i32) {
+        if self.has(State::FOCUSED) && !self.has(State::DISABLED) {
+            let d = self.one + self.scale.stroke(M.focus_width);
+            self.focus_ring(inset(r, -d), Corners::all(radius.saturating_add(d)));
+        }
+    }
+
     fn focus_ring(&mut self, r: Rect, corners: Corners) {
         self.stroke(r, corners, self.scale.stroke(M.focus_width), self.p.focus_orange);
     }
@@ -84,6 +92,16 @@ pub(super) fn draw(theme: &XpLike, t: &mut dyn Target, part: Part, r: Rect, s: S
     c.t.set_clip(intersect(clip, r));
     let drawn = draw_part(&mut c, part, r);
     c.t.set_clip(clip);
+    // the outline of a button is around it
+    match part {
+        Part::Common(Common::Button(_)) => c.focus_out(r, c.corner(Corner::Button)),
+        Part::Common(Common::IconButton(_)) => c.focus_out(r, c.corner(Corner::IconButton)),
+        Part::Common(Common::Fab) => c.focus_out(r, c.corner(Corner::Fab)),
+        Part::Common(Common::Chip) => c.focus_out(r, c.corner(Corner::Chip)),
+        Part::Common(Common::Segment(_)) => c.focus_out(r, c.corner(Corner::Segment)),
+        Part::Common(Common::NavButton) => c.focus_out(square(r, i32::MAX), i32::MAX),
+        _ => {}
+    }
     drawn
 }
 
@@ -93,7 +111,12 @@ fn draw_part(c: &mut Ctx, part: Part, r: Rect) -> Drawn {
             let face = c.system(index::BTN_FACE);
             c.fill(r, face);
         }
-        Part::PushButton => button(c, r, c.has(State::DEFAULT), c.corner(Corner::Button)),
+        // the button of a program, whose window ends where it does: the outline is inside
+        Part::PushButton => {
+            let radius = c.corner(Corner::Button);
+            button(c, r, c.has(State::DEFAULT), radius);
+            c.focus(r, radius);
+        }
         Part::CheckBox => check_box(c, r),
         Part::RadioButton => radio(c, r),
         Part::GroupBox => c.stroke(r, Corners::all(c.px(M.group_radius)), c.one, c.p.cool_300),
@@ -161,7 +184,6 @@ fn button(c: &mut Ctx, r: Rect, default: bool, radius: i32) {
     if default && !c.has(State::DISABLED) {
         c.stroke(inset(r, c.one), corners.inner(c.one), c.one, c.p.blue_500);
     }
-    c.focus(r, radius);
 }
 
 /// A button with no container at rest (tool bar, text button).
@@ -174,7 +196,6 @@ fn flat(c: &mut Ctx, r: Rect, radius: i32) {
     } else if !c.has(State::DISABLED) && c.has(State::HOT) {
         c.round(r, Corners::all(radius), Brush::Solid(c.p.blue_100));
     }
-    c.focus(r, radius);
 }
 
 /// The buttons of the common components. Only the standard one is the button of
@@ -185,8 +206,8 @@ fn kind_button(c: &mut Ctx, r: Rect, kind: ButtonKind, radius: i32) {
     let corners = Corners::all(radius);
     let solid = |c: &mut Ctx, face| c.round(r, corners, Brush::Solid(face));
     match kind {
-        ButtonKind::Text => return flat(c, r, radius),
-        ButtonKind::Standard if !on => return button(c, r, c.has(State::DEFAULT), radius),
+        ButtonKind::Text => flat(c, r, radius),
+        ButtonKind::Standard if !on => button(c, r, c.has(State::DEFAULT), radius),
         ButtonKind::Standard | ButtonKind::Outlined | ButtonKind::Elevated if on => marked(c, r, radius),
         ButtonKind::Elevated => {
             let foot = c.one;
@@ -204,7 +225,6 @@ fn kind_button(c: &mut Ctx, r: Rect, kind: ButtonKind, radius: i32) {
             c.framed(r, corners, Brush::Solid(face), if hot && !pushed { c.p.blue_400 } else { c.p.cool_500 });
         }
     }
-    c.focus(r, radius);
 }
 
 /// Our switch: a box with a block that slides in it.
@@ -604,7 +624,6 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
             } else {
                 button_body(c, body, corners);
             }
-            c.focus(r, radius);
         }
         Common::Chip => {
             let radius = c.corner(Corner::Chip);
@@ -613,7 +632,6 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
             } else {
                 button_body(c, r, Corners::all(radius));
             }
-            c.focus(r, radius);
         }
         Common::Badge => {
             let face = if c.has(State::DISABLED) { c.p.cool_400 } else { c.p.blue_600 };
@@ -716,13 +734,11 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
             };
             c.arrow(r, if c.has(State::OPEN) { Way::Down } else { Way::Right }, M.arrow, None, ink);
         }
-        Common::NavButton => {
-            button_body(c, square(r, i32::MAX), Corners::FULL);
-            if c.has(State::FOCUSED) {
-                c.focus_ring(inset(square(r, i32::MAX), c.one), Corners::FULL);
-            }
+        Common::NavButton => button_body(c, square(r, i32::MAX), Corners::FULL),
+        Common::BreadcrumbSegment => {
+            flat(c, r, button_radius);
+            c.focus(r, button_radius);
         }
-        Common::BreadcrumbSegment => flat(c, r, button_radius),
         // a part added to the contract later falls back to the nearest one
         _ => return Drawn::NotDrawn,
     }

@@ -23,6 +23,11 @@ and the dimensions it had there; what is here is for the components that did not
 - The text of the filled button is bold in 9x; in 3.11 all of them are.
 - In iOS the text of the standard and of the outlined one is black, and not in the accent as in Cupertino.
 
+- The outline of the focus is **around** a button, clear of it, in every theme from XP on; in 3.11 and 9x it is the dotted one,
+  inside (Eric, 2026-12-28). That goes for every kind of button, the icon ones, the floating ones, chips, segments and each half of a
+  split button. In 10/11 it is a black line of 2, for the dots do not go around a round corner. `Part::PushButton`, the button of a
+  program that has a window of its own, keeps it inside: the window would cut it.
+
 ## Switch
 
 Never a check box. In the Windows themes it is a box with a block that slides in it: square corners in 3.11 and 9x, those

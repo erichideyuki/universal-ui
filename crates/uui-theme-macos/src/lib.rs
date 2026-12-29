@@ -388,6 +388,8 @@ impl Style for Macos {
                         | Common::SliderThumb
                         | Common::Field { .. }
                         | Common::Chip
+                        | Common::Segment(_)
+                        | Common::Tab(_)
                         | Common::Card(_)
                         | Common::NavButton
                         | Common::Breadcrumb

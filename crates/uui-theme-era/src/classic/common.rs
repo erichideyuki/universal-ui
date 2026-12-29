@@ -3,7 +3,7 @@
 //! The parts of the common components, built from the eras' own pieces
 //! (`ORIGEM-classic.md` names the source of each drawing).
 
-use uui_scene::shape::{Corners, arc16, centred, inset, mix, ring16};
+use uui_scene::shape::{Corners, arc16, centred, inset, mix, ring16, stroke_round};
 use uui_scene::{fit, mid};
 use uui_theme::{CardKind, ColorRef, ColorRole, Common, Corner, Effect, Place, Rect, State, Style, Target, along, turn};
 
@@ -27,6 +27,17 @@ impl Classic {
         self.dots(t, inset(r, self.px(d)), self.c(colors, WINDOW_TEXT));
     }
 
+    /// Around a button of 10/11, clear of it by one line: solid, and not the dots that
+    /// 3.11 and 9x have inside (Eric, 2026-12-28).
+    pub(super) fn focus_out(&self, t: &mut dyn Target, r: Rect, corners: Corners, state: State, colors: &[ColorRef]) {
+        if state.has(State::FOCUSED) && !state.has(State::DISABLED) {
+            let (s, d) = (self.stroke(1), 3 * self.stroke(1));
+            let more = |n: i32| n.saturating_add(d);
+            let around = Corners { tl: more(corners.tl), tr: more(corners.tr), bl: more(corners.bl), br: more(corners.br) };
+            stroke_round(t, inset(r, -d), around, 2 * s, self.c(colors, WINDOW_TEXT), self.smooth());
+        }
+    }
+
     /// A day of the calendar, with a line of the accent around today.
     fn day(&self, t: &mut dyn Target, r: Rect, state: State, colors: &[ColorRef]) {
         self.row(t, r, Corner::Row, Common::CalendarDay, state, colors);
@@ -46,12 +57,6 @@ impl Classic {
         } else {
             layer(t, inset(r, s), s, c(LIGHT), c(SHADOW));
         }
-    }
-
-    /// A button of 10/11 that stays in: segments, `joined` to the one before, and chips.
-    fn latch(&self, t: &mut dyn Target, r: Rect, corners: Corners, joined: bool, state: State, colors: &[ColorRef]) {
-        self.latch10(t, r, corners, joined, state, colors);
-        self.focus(t, r, 3, state, colors);
     }
 
     /// Rows of lists and side bars.
@@ -240,7 +245,7 @@ impl Classic {
             Common::Fab => {
                 let corners = self.corners(Corner::Fab);
                 self.push(t, self.button_box(r), corners, state.with(State::DEFAULT), colors);
-                self.focus(t, r, 5, state, colors);
+                if self.flat() { self.focus_out(t, self.button_box(r), corners, state, colors) } else { self.focus(t, r, 5, state, colors) }
             }
             // the same buttons; the standard one is the one of text
             Common::IconButton(kind) => self.button(t, r, kind.button(), self.corners(Corner::IconButton), state, colors),
@@ -322,9 +327,14 @@ impl Classic {
             }
             Common::Segment(place) => {
                 let corners = place.corners(self.px(self.corner(Corner::Segment)));
-                self.latch(t, r, corners, matches!(place, Place::Middle | Place::Last), state, colors);
+                self.latch10(t, r, corners, matches!(place, Place::Middle | Place::Last), state, colors);
+                self.focus_out(t, r, self.corners(Corner::Segment), state, colors);
             }
-            Common::Chip => self.latch(t, r, self.corners(Corner::Chip), false, state, colors),
+            Common::Chip => {
+                let corners = self.corners(Corner::Chip);
+                self.latch10(t, r, corners, false, state, colors);
+                self.focus_out(t, r, corners, state, colors);
+            }
             Common::Badge if self.flat() => self.round(t, r, Corners::FULL, self.accent(colors)),
             Common::Badge => {
                 // the light line keeps it apart from a chosen item, which has the same colour
