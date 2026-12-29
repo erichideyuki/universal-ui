@@ -3,6 +3,7 @@
 //! The places of the columns: a header is dragged beside another, or goes there with the keyboard.
 
 use super::*;
+use uui_controls::paint_mark_line;
 
 /// Milliseconds between two steps while a header is held at the edge of the columns that scroll, how near the edge that is, and how far each
 /// step goes, in logical pixels (our choices).
@@ -148,16 +149,5 @@ impl Grid {
         if let Some(r) = self.mark_beside(cx.env, p) {
             paint_mark_line(cx, r);
         }
-    }
-}
-
-/// The line of a place where something goes, as the theme has it.
-pub(super) fn paint_mark_line(cx: &mut Paint<'_>, r: Rect) {
-    if cx.env.style.dotted_marks() {
-        let color = cx.color(ColorRole::Text);
-        cx.target.pattern(r, &checker(cx.env.scale().whole()), (r[0], r[1]), color, None);
-    } else {
-        let color = cx.color(ColorRole::Accent);
-        cx.target.fill(r, color);
     }
 }

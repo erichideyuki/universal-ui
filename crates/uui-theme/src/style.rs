@@ -9,7 +9,7 @@ use uui_scene::shape::{Corners, mix};
 use alloc::vec::Vec;
 
 use crate::token::listed;
-use crate::{Animation, CaptionButton, Change, ColorRef, Corner, Drawn, Effect, Fade, Glass, Label, Moving, Move, Part, Passage, Rect, Rgb, Scale, State, Target, Theme, Token, Tuning, Value, rgb};
+use crate::{Animation, CaptionButton, Change, ColorRef, Corner, Distance, Drawn, Effect, Fade, Glass, Label, Moving, Move, Part, Passage, Rect, Rgb, Scale, State, Target, Theme, Token, Tuning, Value, rgb};
 
 /// `n / d` of a measure, rounded.
 const fn part_in(v: i32, n: i32, d: i32) -> i32 {
@@ -377,6 +377,15 @@ impl Place {
         matches!(self, Place::Only | Place::Last)
     }
 
+    /// The same for a member of a joined column when `column`: a half of a split tool may be over the other.
+    pub const fn joined(self, radius: i32, column: bool) -> Corners {
+        match (self, column) {
+            (Place::First, true) => Corners::top(radius),
+            (Place::Last, true) => Corners::bottom(radius),
+            _ => self.corners(radius),
+        }
+    }
+
     /// Rounds only the outer corners of a member of a joined row.
     pub const fn corners(self, radius: i32) -> Corners {
         match self {
@@ -631,6 +640,49 @@ pub enum Common {
     MenuTitle,
     /// The list that drops from a select or a combo box.
     PopupList,
+    /// The surface of the groups of a ribbon. The chosen [`Common::Tab`] stands on its first line, in the same colour.
+    Ribbon {
+        /// It is over the document, and casts a shadow.
+        over: bool,
+    },
+    /// A tool of a ribbon or of a movable toolbar, or a half of a split one: only the outer corners are round.
+    /// [`State::HOT`], [`State::PUSHED`], [`State::OPEN`] and [`State::CHECKED`].
+    Tool {
+        /// Which half it is.
+        place: Place,
+        /// The halves are one over the other.
+        column: bool,
+    },
+    /// The closed box of a list in a toolbar, with its arrow. The text goes in [`Style::content`].
+    ToolBox,
+    /// Between tools, across its longer side.
+    ToolSeparator,
+    /// What a toolbar is moved by, along its longer side.
+    ToolHandle,
+    /// Behind the toolbars of a side of the window.
+    ToolDock {
+        /// The side.
+        side: DockSide,
+    },
+    /// A toolbar in its row.
+    MovableBar {
+        /// A locked row, which is one bar, or the bar of menus over the toolbars.
+        whole: bool,
+    },
+    /// The window of a loose toolbar.
+    LooseBar {
+        /// Height of its title, in display pixels.
+        title: i32,
+    },
+    /// The button that hides a loose toolbar, with its cross.
+    LooseClose,
+    /// The frame of the tiles of a gallery.
+    Gallery {
+        /// Opened over itself.
+        open: bool,
+    },
+    /// A tile. What the app draws in it is on a light page in every scheme. [`State::HOT`] and [`State::SELECTED`].
+    GalleryTile,
     /// The mark of the chosen item as a thing of its own; the rectangle is that of
     /// the item. It is asked only of a theme that says so in [`Style::slides`].
     Mark(Mark),
@@ -641,6 +693,177 @@ impl Common {
     pub const fn is_rare(self) -> bool {
         matches!(self, Common::BaselineMenu(_) | Common::FormedButton(..) | Common::FormedIconButton(..) | Common::FormedFab(..) | Common::JoinedButton { .. } | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::FormedChip(_) | Common::Avatar | Common::FormedRow(_) | Common::GridRow | Common::GridHeader(_) | Common::RowDivider | Common::ProgressWave { .. } | Common::ProgressRingWave { .. } | Common::Loading { .. } | Common::LoadingBusy { .. })
     }
+}
+
+/// A side of a window that has toolbars. `Start` is where the window reads from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum DockSide {
+    Top,
+    Bottom,
+    Start,
+    End,
+}
+
+impl DockSide {
+    /// Every one of them.
+    pub const ALL: [DockSide; 4] = [DockSide::Top, DockSide::Bottom, DockSide::Start, DockSide::End];
+
+    /// Its toolbars go from top to bottom.
+    pub const fn is_vertical(self) -> bool {
+        matches!(self, DockSide::Start | DockSide::End)
+    }
+}
+
+/// How the tabs of a ribbon stand over the surface of its groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RibbonTabs {
+    /// The tabs of the theme over a line, which the chosen one covers: it is one surface with the groups.
+    Joined,
+    /// The tabs of the theme alone over the window, without a line.
+    Alone,
+    /// Segments as wide as their texts, alone over the window: the chosen one has the font of [`TextRole::Strong`] and a
+    /// mark, [`Mark::RibbonTab`] where the theme slides it, or else that of a segment.
+    Marked,
+}
+
+/// How the groups of a tab take the place of those of another in a ribbon, where the theme moves them: [`Animation::Selection`]
+/// of [`Common::Ribbon`], on for those that come and off for those that go. The groups that come begin on the side of the new tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabTurn {
+    /// How far those that go move.
+    pub go: Distance,
+    /// How far from their place those that come begin. They are not seen before they move.
+    pub come: Distance,
+    /// The ones fade out and the others in.
+    pub fades: bool,
+    /// Those of the tab that is further on are in front, and hide the others: they come over them, and uncover them as they
+    /// go. Then `come` and the movement that is on are of those in front, and `go` and the other of those behind, both ways.
+    pub covers: bool,
+}
+
+impl TabTurn {
+    /// They are where they are.
+    pub const NONE: TabTurn = TabTurn { go: Distance::Px(0), come: Distance::Px(0), fades: false, covers: false };
+}
+
+/// Measures of the ribbon and of the movable toolbars that no token has (`docs/ribbon.md` §3), in logical pixels. Four
+/// sides are start, top, end and bottom; those of a toolbar at a side are turned: its start is its top.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToolShape {
+    /// How the tabs stand over the surface of the groups.
+    pub tabs: RibbonTabs,
+    /// Height of the row of the tabs, and of the menus over the toolbars; with 0 it is that of the tabs, and that of a
+    /// menu bar, of the theme.
+    pub tabs_height: i32,
+    /// Space inside a toolbar, border included.
+    pub bar_pad: [i32; 4],
+    /// Space around the toolbars of a side.
+    pub dock_pad: [i32; 4],
+    /// Space between two toolbars of a row, and between two rows.
+    pub bar_gap: i32,
+    /// Space between two tools.
+    pub gap: i32,
+    /// Thickness and length of the handle, and the space after it.
+    pub handle: [i32; 3],
+    /// Width of what a separator takes, and its length.
+    pub separator: [i32; 2],
+    /// Width of the half of a split tool that has the arrow; its height, when the halves are one over the other.
+    pub arrow: i32,
+    /// Space after a box with a list, inside what it takes.
+    pub box_end: i32,
+    /// Space around the surface of a ribbon.
+    pub panel_margin: [i32; 4],
+    /// How the groups change when another tab is chosen.
+    pub turn: TabTurn,
+    /// Space inside it.
+    pub panel_pad: [i32; 4],
+    /// Space on each side of a group.
+    pub group_pad: i32,
+    /// Border of a loose toolbar.
+    pub loose_border: i32,
+    /// Space around the tools of a loose toolbar, inside its border and below its title.
+    pub loose_pad: [i32; 4],
+    /// Width and height of the button of its title.
+    pub loose_close: [i32; 2],
+    /// Space around the tiles of a gallery, and between them.
+    pub gallery_pad: i32,
+    /// A locked row goes from side to side.
+    pub locked_fills: bool,
+    /// The bar of menus over the toolbars is painted as a locked row.
+    pub menus_in_bar: bool,
+    /// The arrow of a tool that opens something is a small solid triangle, as in the boxes of the old systems.
+    pub solid_arrow: bool,
+}
+
+impl ToolShape {
+    /// Starting point for a theme.
+    pub const BASE: ToolShape = ToolShape {
+        tabs: RibbonTabs::Joined,
+        tabs_height: 0,
+        bar_pad: [2; 4],
+        dock_pad: [4, 2, 4, 2],
+        bar_gap: 3,
+        gap: 2,
+        handle: [7, 16, 4],
+        separator: [7, 18],
+        arrow: 13,
+        box_end: 0,
+        panel_margin: [0; 4],
+        turn: TabTurn::NONE,
+        panel_pad: [4, 4, 4, 2],
+        group_pad: 6,
+        loose_border: 1,
+        loose_pad: [3; 4],
+        loose_close: [15, 14],
+        gallery_pad: 2,
+        locked_fills: true,
+        menus_in_bar: false,
+        solid_arrow: false,
+    };
+
+    /// The same with its measures in display pixels.
+    pub fn scaled(self, s: Scale) -> ToolShape {
+        let of = |v: i32| s.px(v);
+        ToolShape {
+            tabs: self.tabs,
+            tabs_height: of(self.tabs_height),
+            bar_pad: self.bar_pad.map(of),
+            dock_pad: self.dock_pad.map(of),
+            bar_gap: of(self.bar_gap),
+            gap: of(self.gap),
+            handle: self.handle.map(of),
+            separator: self.separator.map(of),
+            arrow: of(self.arrow),
+            box_end: of(self.box_end),
+            panel_margin: self.panel_margin.map(of),
+            turn: TabTurn { go: self.turn.go.scaled(s), come: self.turn.come.scaled(s), ..self.turn },
+            panel_pad: self.panel_pad.map(of),
+            group_pad: of(self.group_pad),
+            loose_border: of(self.loose_border),
+            loose_pad: self.loose_pad.map(of),
+            loose_close: self.loose_close.map(of),
+            gallery_pad: of(self.gallery_pad),
+            locked_fills: self.locked_fills,
+            menus_in_bar: self.menus_in_bar,
+            solid_arrow: self.solid_arrow,
+        }
+    }
+}
+
+/// The inks of a drawing of the app in a tool. What is `None` is not drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DrawingInks {
+    /// Its lines.
+    pub line: Rgb,
+    /// The lines that stand out.
+    pub accent: Rgb,
+    /// Surfaces that stand out.
+    pub fill: Option<Rgb>,
+    /// Paper: white, in the old systems.
+    pub paper: Option<Rgb>,
+    /// Something bright: yellow, in the old systems.
+    pub bright: Option<Rgb>,
 }
 
 /// The parts of a menu.
@@ -694,11 +917,14 @@ pub enum Mark {
     Rail,
     /// An item of a navigation bar. It is painted after the items.
     Navigation,
+    /// A tab of a ribbon whose tabs are [`RibbonTabs::Marked`]. It is painted after them, and its rectangle is the mark
+    /// itself, of the size that [`Theme::preferred`] gives, and not the tab.
+    RibbonTab,
 }
 
 impl Mark {
     /// Every one of them.
-    pub const ALL: [Mark; 5] = [Mark::Tab, Mark::Segment, Mark::Side, Mark::Rail, Mark::Navigation];
+    pub const ALL: [Mark; 6] = [Mark::Tab, Mark::Segment, Mark::Side, Mark::Rail, Mark::Navigation, Mark::RibbonTab];
 }
 
 listed! {
@@ -927,6 +1153,18 @@ listed! {
         CalendarDay = "calendar-day",
         /// Width of a calendar day, when it is not square.
         CalendarDayWidth = "calendar-day-width",
+        /// Height of a tool of a ribbon or of a movable toolbar.
+        Tool = "tool",
+        /// Width of a tool with an icon alone, when it is not square.
+        ToolWidth = "tool-width",
+        /// Side of the icon of a tool.
+        ToolIcon = "tool-icon",
+        /// Side of the icon of a large tool.
+        ToolIconLarge = "tool-icon-large",
+        /// Height of the names of the groups of a ribbon.
+        RibbonTitle = "ribbon-title",
+        /// Height of the title of a loose toolbar.
+        LooseTitle = "loose-title",
     }
 }
 
@@ -950,6 +1188,11 @@ impl Size {
             Size::SideIndent => Size::Icon,
             Size::DialogPad => Size::CardPad,
             Size::CalendarDayWidth => Size::CalendarDay,
+            Size::Tool => Size::IconButton,
+            Size::ToolWidth => Size::Tool,
+            Size::ToolIcon => Size::IconButtonIcon,
+            Size::ToolIconLarge => Size::ToolIcon,
+            Size::RibbonTitle | Size::LooseTitle => Size::SideItem,
             _ => return None,
         })
     }
@@ -1576,6 +1819,20 @@ pub trait Style: Theme {
         false
     }
 
+    /// Measures of the ribbon and of the movable toolbars.
+    fn tools(&self) -> ToolShape {
+        ToolShape::BASE
+    }
+
+    /// The inks of a drawing of the app in this tool. By default its lines have the colour of the label, and what
+    /// stands out has the accent.
+    fn drawing(&self, part: Common, state: State) -> DrawingInks {
+        // a label has its colour as the system does, with red and blue the other way round
+        let line = rgb(self.label(Part::Common(part), state, &[]).color);
+        let accent = if state.has(State::DISABLED) { line } else { self.color(ColorRole::Accent) };
+        DrawingInks { line, accent, fill: Some(mix(self.color(ColorRole::View), accent, 97)), paper: None, bright: None }
+    }
+
     /// A second look for menus, for an app that asks for it: Material has the vertical menu and the baseline one. `None` in a theme with one look, where such
     /// a menu is as the others.
     fn baseline_menu(&self) -> Option<MenuShape> {
@@ -1667,6 +1924,15 @@ pub fn nearest(part: Part, state: State) -> Option<(Part, State)> {
         // an open title keeps the look of a pointed one
         Common::MenuTitle => (Part::MenuItem, state.when(state.has(State::OPEN), State::SELECTED.with(State::HOT))),
         Common::PopupList => (Part::Common(Common::Card(CardKind::Elevated)), state),
+        Common::Ribbon { .. } => (Part::Common(Common::TabPanel), state),
+        Common::Tool { .. } | Common::LooseClose => (Part::Common(Common::IconButton(IconButtonKind::Standard)), state),
+        Common::ToolBox => (Part::Common(Common::Select { kind: FieldKind::Outlined, notch: None }), state),
+        Common::ToolSeparator | Common::ToolHandle => (Part::Common(Common::Divider), state),
+        Common::ToolDock { .. } => (Part::DialogFace, state),
+        Common::MovableBar { .. } => (Part::Common(Common::ToolBar), state),
+        Common::LooseBar { .. } => (Part::Common(Common::Card(CardKind::Elevated)), state),
+        Common::Gallery { open } => (Part::Common(if open { Common::PopupList } else { Common::ListFrame }), state),
+        Common::GalleryTile => (Part::Common(Common::ListRow), state),
         Common::TabPanel | Common::Card(_) | Common::Tooltip | Common::Dialog { .. } | Common::Snackbar | Common::ExpanderBody => (Part::MenuPopup, state),
         Common::ToolBar | Common::StatusBar | Common::SideBar | Common::NavigationBar | Common::CommandBar | Common::TaskPane => (Part::DialogFace, state),
         _ => return None,

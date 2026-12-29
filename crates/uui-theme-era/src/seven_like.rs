@@ -14,7 +14,7 @@ use uui_scene::{Rect, Rgb, Target};
 use uui_theme::{
     SplitLine,
     ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, IconButtonKind, Label, Metric, Part, ScrollPart, Side, Size, State, Style,
-    TextRole, TextStyle, Theme, Tuning, rgb,
+    TextRole, TextStyle, Theme, ToolShape, Tuning, rgb,
 };
 
 use crate::pixel::{CARD_REACH, accent, shade, system};
@@ -142,6 +142,9 @@ pub enum Glass {
     Plain,
 }
 
+/// The room of the arrow of a box of a toolbar, from its end.
+const BOX_ARROW: i32 = 18;
+
 /// The 7-like theme.
 #[derive(Clone, Debug, Default)]
 pub struct SevenLike {
@@ -194,6 +197,7 @@ impl Theme for SevenLike {
             Part::PushButton | Part::Common(Common::Button(_) | Common::Fab | Common::Chip) => [r[0], r[1] + down, r[2], r[3] + down],
             Part::FieldFrame | Part::Common(Common::Field { .. } | Common::Breadcrumb) => inset(r, k.px(FIELD_INSET)),
             Part::Common(Common::TabPanel) => inset(r, k.stroke(1)),
+            Part::Common(Common::ToolBox) => [r[0] + k.px(5), r[1], r[2] - k.px(BOX_ARROW), r[3]],
             Part::Common(Common::Tab(_)) if !s.has(State::SELECTED) => [r[0], r[1] + k.px(TAB_RISE), r[2], r[3]],
             Part::WindowBorder { width, .. } => inset(r, width),
             Part::Common(Common::WindowBack { caption, border }) => [r[0] + border, r[1] + border + caption, r[2] - border, r[3] - border],
@@ -212,6 +216,13 @@ impl Theme for SevenLike {
             Part::CaptionButton(b) | Part::Common(Common::CaptionButton(b, _)) => paint::glyph_color(&p, b == CaptionButton::Close, s),
             Part::Common(Common::NavButton) => if disabled { p.mist_400 } else { p.white },
             _ if disabled => c(index::GRAY_TEXT),
+            // the title of a loose toolbar and its cross
+            Part::Common(Common::LooseBar { .. } | Common::LooseClose) => p.mist_900,
+            // the names of the groups
+            Part::Common(Common::Ribbon { .. }) => p.mist_700,
+            Part::Common(Common::ToolBox | Common::Gallery { .. }) => c(index::WINDOW_TEXT),
+            // on a light page
+            Part::Common(Common::GalleryTile) => 0x1B1B1B,
             Part::Common(Common::ListRow | Common::CalendarDay | Common::SideItem | Common::RailItem | Common::NavigationItem | Common::Card(_)) if selected => {
                 paint::solid_selection(self).unwrap_or(self.tune.color_or(ColorRole::OnSelection, p.mist_900))
             }
@@ -294,7 +305,14 @@ impl Style for SevenLike {
 
     fn reach(&self, part: Part) -> i32 {
         // the others have at most the shadow an app turns on
-        if part == Part::Common(Common::Card(CardKind::Elevated)) { CARD_REACH } else { 4 }
+        match part {
+            Part::Common(Common::Card(CardKind::Elevated) | Common::LooseBar { .. } | Common::Ribbon { over: true } | Common::Gallery { open: true }) => CARD_REACH,
+            _ => 4,
+        }
+    }
+
+    fn tools(&self) -> ToolShape {
+        ToolShape { dock_pad: [4, 2, 4, 2], solid_arrow: true, ..ToolShape::BASE }
     }
 
     fn draws(&self, part: Common) -> bool {
@@ -337,6 +355,11 @@ impl Style for SevenLike {
     fn own_size(&self, size: Size) -> Option<i32> {
         Some(match size {
             Size::Button | Size::Field | Size::StatusBar | Size::Segment | Size::Chip => 23,
+            Size::Tool | Size::ToolWidth => 22,
+            Size::ToolIcon => 16,
+            Size::ToolIconLarge => 28,
+            Size::RibbonTitle => 17,
+            Size::LooseTitle => 18,
             Size::ButtonPad => 10,
             Size::ButtonMin => 75,
             Size::IconButton => 22,

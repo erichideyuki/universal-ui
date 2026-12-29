@@ -4,7 +4,7 @@
 
 use alloc::string::String;
 
-use uui_core::{Access, Align, Common, Extent, Live, Measure, Paint, Rect, Role, Size, State, TextRole, Widget, fit, shape};
+use uui_core::{ColorRole, checker, Access, Align, Common, Extent, Live, Measure, Paint, Rect, Role, Size, State, TextRole, Widget, fit, shape};
 
 /// A small mark with a count or a short word, or a dot.
 #[derive(Clone, Debug, Default)]
@@ -175,5 +175,17 @@ impl Widget for Avatar {
 
     fn access(&self) -> Access {
         Access::new(Role::Image, &self.name)
+    }
+}
+
+/// The line of a place where something goes, as the theme has it: dotted in the old systems, and of the accent in
+/// the others.
+pub fn paint_mark_line(cx: &mut Paint<'_>, r: Rect) {
+    if cx.env.style.dotted_marks() {
+        let color = cx.color(ColorRole::Text);
+        cx.target.pattern(r, &checker(cx.env.scale().whole()), (r[0], r[1]), color, None);
+    } else {
+        let color = cx.color(ColorRole::Accent);
+        cx.target.fill(r, color);
     }
 }

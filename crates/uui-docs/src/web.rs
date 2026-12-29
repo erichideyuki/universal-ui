@@ -437,6 +437,7 @@ pub extern "C" fn uui_cursor(id: usize) -> u32 {
         Cursor::SizeVertical => 4,
         Cursor::SizeDown => 5,
         Cursor::SizeUp => 6,
+        Cursor::Move => 7,
         _ => 0,
     })
 }

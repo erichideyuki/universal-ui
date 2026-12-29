@@ -23,6 +23,8 @@ use uui_theme::{
 use crate::resources::{Argb, Resources};
 use crate::{WinUi, at, look, measures as m, motion, over, settled, solid};
 
+pub(crate) mod tools;
+
 /// Pixels sent to the target at a time.
 const RUN: usize = 64;
 
@@ -1263,6 +1265,9 @@ impl Pen<'_> {
     fn common(&mut self, r: Rect, common: Common) -> Drawn {
         let c = self.c;
         let accent = WinUi::accented(Part::Common(common), self.state);
+        if self.tool_part(r, common) {
+            return Drawn::Done;
+        }
         match common {
             Common::Button(ButtonKind::Text) => {
                 let radius = self.corner(Corner::Button);
@@ -1446,6 +1451,7 @@ impl Pen<'_> {
             }
             // the text alone tells the state
             Common::BreadcrumbSegment => self.ring(r, self.corner(Corner::Field)),
+            Common::Mark(Whose::RibbonTab) => self.capsule16(r.map(|v| v * 16), self.mark_accent()),
             Common::Mark(whose @ (Whose::Side | Whose::Rail | Whose::Navigation)) => self.mark_of(r, whose),
             _ => return Drawn::NotDrawn,
         }

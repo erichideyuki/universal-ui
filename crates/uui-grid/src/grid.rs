@@ -6,6 +6,7 @@ use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use uui_controls::items::Rows;
 use uui_controls::{Icon, draw_icon, draw_mark_button};
@@ -264,6 +265,8 @@ pub struct Grid {
     pressed: Option<(usize, Mods)>,
     /// Columns of the children, which are fields that filter.
     pub(crate) fields: Vec<usize>,
+    /// The fields as the last layout found them.
+    field_ids: RefCell<Vec<NodeId>>,
     fields_high: Cell32,
     focused: bool,
 }
@@ -347,6 +350,7 @@ impl Grid {
             loading: None,
             pressed: None,
             fields: Vec::new(),
+            field_ids: RefCell::default(),
             fields_high: Cell32::new(0),
             focused: false,
         }
@@ -1760,6 +1764,7 @@ impl Widget for Grid {
         let p = self.places(cx.env, r);
         let (gap, mut away) = (cx.env.px(4), r[2] + cx.env.px(64));
         let kids: Vec<NodeId> = cx.kids().collect();
+        self.field_ids.replace(kids.clone());
         for (id, column) in kids.into_iter().zip(&self.fields) {
             let Some((zone, s)) = p.spans().find(|(_, s)| s.column == *column) else { continue };
             let (from, to) = ((s.from + gap).max(zone[0]), (s.to - gap).min(zone[2]));
@@ -1770,15 +1775,15 @@ impl Widget for Grid {
         }
     }
 
-    fn children_order(&self) -> Option<Vec<usize>> {
+    fn children_order(&self) -> Option<Vec<NodeId>> {
         // the fields go along with their columns
         if self.order_of_columns.is_empty() || self.fields.is_empty() {
             return None;
         }
         let order = self.seen_order();
-        let mut all: Vec<usize> = (0..self.fields.len()).collect();
-        all.sort_by_key(|i| order.iter().position(|c| *c == self.fields[*i]).unwrap_or(usize::MAX));
-        Some(all)
+        let mut all: Vec<(NodeId, usize)> = self.field_ids.borrow().iter().copied().zip(self.fields.iter().copied()).collect();
+        all.sort_by_key(|(_, column)| order.iter().position(|c| c == column).unwrap_or(usize::MAX));
+        Some(all.into_iter().map(|(id, _)| id).collect())
     }
 
     fn clips(&self) -> bool {

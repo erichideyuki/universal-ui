@@ -376,7 +376,7 @@ impl Grid {
         }
         if let Some((_, x)) = self.target(cx.env, p) {
             let (thick, pad) = (cx.px(2), cx.px(PAD) / 2);
-            super::moving::paint_mark_line(cx, [x - thick / 2, p.panel[1] + pad, x - thick / 2 + thick, p.panel[3] - pad]);
+            uui_controls::paint_mark_line(cx, [x - thick / 2, p.panel[1] + pad, x - thick / 2 + thick, p.panel[3] - pad]);
         }
         cx.target.set_clip(clip);
     }

@@ -234,6 +234,11 @@ pub const fn size(size: Size) -> Option<i32> {
         Size::Button => 24,      // [capture (P13)]
         Size::ButtonPad => 14,   // [our choice] (mockup)
         Size::ButtonMin => 68,   // [our choice]
+        Size::Tool | Size::ToolWidth => 24, // [our choice] (mockup of the ribbon)
+        Size::ToolIcon => 16,    // [our choice] (mockup)
+        Size::ToolIconLarge => 28, // [our choice] (mockup)
+        Size::RibbonTitle => 17, // [our choice] (mockup)
+        Size::LooseTitle => 20,  // [our choice] (mockup)
         Size::IconButton => 28,  // [our choice] (mockup); 36 with the room of its group
         Size::Icon => 16,        // [our choice]
         Size::Fab => 36,         // [our choice]
@@ -302,3 +307,38 @@ pub const CAPTION: CaptionShape = CaptionShape {
     border: 1, // [our choice]: the contour line is the whole border
     group_hover: true,
 };
+
+// The ribbon and the movable toolbars: `[our choice]` (mockup, `docs/ribbon.md`).
+
+/// The corner of a tool, of a box and of a tile.
+pub const TOOL_RADIUS: i32 = 6;
+/// Opacity of the ink behind a tool under the pointer and held, and of the accent behind one that is on.
+pub const TOOL_HOT: u8 = 11;
+/// The same, held.
+pub const TOOL_PUSHED: u8 = 23;
+/// The same, on.
+pub const TOOL_ON: u8 = 31;
+/// The ink behind a box of a toolbar, at rest and under the pointer.
+pub const BOX_FILL: u8 = 10;
+/// The same, pointed at.
+pub const BOX_HOT: u8 = 19;
+/// The room of the arrow of a box, from its end.
+pub const BOX_ARROW: i32 = 18;
+/// The arrow of a box in the light scheme.
+pub const ARROW: Rgb = 0xA0A0A5;
+/// The dots of a handle in the light scheme.
+pub const GRIP: Rgb = 0xC2C2C6;
+/// In the dark one, this much of the dim text over the window.
+pub const GRIP_SOFT: u8 = 140;
+/// The corner of a docked bar.
+pub const BAR_RADIUS: i32 = 8;
+/// Its line, in ink over its face, and that of a loose one.
+pub const BAR_LINE: u8 = 15;
+/// The same of a loose one.
+pub const LOOSE_LINE: u8 = 20;
+/// Under a docked bar.
+pub const BAR_SHADOW: Shadow = (2, 1, 10);
+/// Under a loose one.
+pub const LOOSE_SHADOW: Shadow = (18, 5, 26);
+/// The page of a tile, light in every scheme.
+pub const PAGE: Rgb = 0xFFFFFF;

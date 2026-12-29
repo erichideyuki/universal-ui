@@ -9,7 +9,7 @@
 //! A spring is *spatial* for what changes place, size or shape, and may go a little past the end, or of *effects* for colours and opacities, and
 //! never does. The springs are tokens: a variant of the theme that gives them other values moves in its own way with the same tables.
 
-use uui_theme::{Animation, CardKind, Change, Common, Distance, Grow, Joint, Mark, Move, ONE, Part, Passage, ScrollPart, State};
+use uui_theme::{Animation, CardKind, Change, Common, Distance, Grow, Joint, Mark, Move, ONE, Part, Passage, ScrollPart, State, TabTurn};
 
 use crate::Material;
 use crate::tokens::T;
@@ -27,6 +27,11 @@ const EVEN: [i32; 4] = [400, 0, 600, 1000];
 /// `ease` and `ease-out` of a style sheet.
 const EASE: [i32; 4] = [250, 100, 250, 1000];
 const EASE_OUT: [i32; 4] = [0, 0, 580, 1000];
+
+/// The page of another tab. The page of transitions calls it lateral: both slide in unison, with no fade and no parallax, and nothing
+/// that bounces: side by side, all the way. The time and the curve are those of the tabs of Flutter, `kTabScrollDuration`, which is
+/// `md.sys.motion.duration.medium2`, and `Curves.ease`.
+pub(crate) const LATERAL_TURN: TabTurn = TabTurn { go: Distance::Share(1000), come: Distance::Share(1000), fades: false, covers: false };
 
 /// How long a surface takes to rise or to come down.
 const RISE: u32 = 120;
@@ -88,6 +93,7 @@ impl Material {
                 Part::Common(Common::Mark(_)) => self.default_spatial(),
                 Part::Common(Common::SliderThumb | Common::SliderTrack { .. }) => self.fast_spatial(),
                 Part::Common(Common::Tab(_)) => effects,
+                Part::Common(Common::Ribbon { .. }) => Move::bezier(self.time_of(T::Medium2), EASE),
                 _ => self.default_effects(),
             },
             Animation::Open if c.on => self.default_spatial(),

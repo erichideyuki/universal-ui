@@ -13,7 +13,7 @@
 //!
 //! What WinUI changes at once answers `None`: the colours of a check box, of a field, of a menu or of a row.
 
-use uui_theme::{Animation, CardKind, Change, Common, Distance, Grow, Mark, Move, ONE, Part, Passage, ScrollPart, State};
+use uui_theme::{Animation, CardKind, Change, Common, Distance, Grow, Mark, Move, ONE, Part, Passage, ScrollPart, State, TabTurn};
 
 /// `ControlNormalAnimationDuration`. `[Common_themeresources_any]`
 pub const NORMAL: u32 = 250;
@@ -57,6 +57,13 @@ pub const SCROLL_WAIT: (u32, u32) = (400, 500);
 pub const UNFOLD: (Move, Move) = (Move::bezier(333, SPLINE), Move::bezier(167, [1000, 1000, 0, 1000]));
 /// A pane over the contents. `[SplitView]`
 pub const PANE: (Move, Move) = (Move::bezier(350, GLIDE), Move::bezier(120, GLIDE));
+
+/// The page of an item on top comes from the side of that item: the one before goes in 150 ms, and is gone, and then the new one
+/// comes in 300. `[NavigationView/NavigationView.cpp: CreateNavigationTransitionInfo]`
+/// `[../../dxaml/phone/lib/ThemeTransitions.cpp: SlideNavigationTransitionInfo::CreateStoryboards]`
+pub const PAGE: (Move, Move) = (Move::bezier(300, GLIDE).after(150), Move::bezier(150, [700, 0, 1000, 500]));
+/// How far the one before goes, and from how far the new one comes. The same function.
+pub const PAGE_TURN: TabTurn = TabTurn { go: Distance::Px(150), come: Distance::Px(200), fades: false, covers: false };
 
 const fn way(both: (Move, Move), on: bool) -> Move {
     if on { both.0 } else { both.1 }
@@ -134,8 +141,9 @@ fn asked(animation: Animation, part: Part, on: bool) -> Option<Move> {
     };
     match (animation, common) {
         (Animation::Toggle, Common::Switch { .. }) => Some(Move::bezier(REPOSITION, GLIDE)),
-        (Animation::Selection, Common::Mark(Mark::Side | Mark::Rail)) => Some(way(STRETCH, on)),
+        (Animation::Selection, Common::Mark(Mark::Side | Mark::Rail | Mark::RibbonTab)) => Some(way(STRETCH, on)),
         (Animation::Selection, Common::Mark(Mark::Navigation)) => Some(CROSS),
+        (Animation::Selection, Common::Ribbon { .. }) => Some(way(PAGE, on)),
         (Animation::Progress, Common::Progress { .. }) => Some(Move::bezier(REPOSITION, GLIDE)),
         // 2 seconds for a whole turn, and one that goes back is there at once; every step takes the time of a tenth [ours]
         // [ProgressRing/ProgressRing.cpp]

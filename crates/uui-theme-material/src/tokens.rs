@@ -840,6 +840,13 @@ tokens! {
 
     // ----- ours, by the names every theme has -----
     UButtonMin = "uui.size.button-min": Px(64),
+    // ----- of the ribbon and of the movable toolbars, which Material has no token for -----
+    UTool = "uui.size.tool": Px(30),
+    UToolWidth = "uui.size.tool-width": As(UTool),
+    UToolIcon = "uui.size.tool-icon": Px(18),
+    UToolIconLarge = "uui.size.tool-icon-large": Px(24),
+    URibbonTitle = "uui.size.ribbon-title": Px(17),
+    ULooseTitle = "uui.size.loose-title": Px(22),
     // ----- the button in use: small, or xsmall when dense -----
     ButtonHeight = "uui.size.button": Pick(SmallHeight, XSmallHeight),
     ButtonShape = "uui.corner.button": Pick(SmallShape, XSmallShape),
@@ -974,6 +981,12 @@ pub(crate) const fn same(token: Token) -> &'static [T] {
             Size::MenuPadX => &[UMenuPadX],
             Size::MenuLead => &[UMenuLead],
             Size::MenuBar => &[UMenuBar],
+            Size::Tool => &[UTool],
+            Size::ToolWidth => &[UToolWidth],
+            Size::ToolIcon => &[UToolIcon],
+            Size::ToolIconLarge => &[UToolIconLarge],
+            Size::RibbonTitle => &[URibbonTitle],
+            Size::LooseTitle => &[ULooseTitle],
             Size::ToolBar => &[ToolBarHeight],
             Size::ToolGroupPad => &[UToolGroupPad],
             Size::ToolGroupGap => &[UToolGroupGap],

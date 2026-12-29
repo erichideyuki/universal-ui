@@ -30,8 +30,8 @@ use uui_text::{FontId, FontMetrics, FontSpec, Rgb, Smoothing, Target, Text, Text
 #[link(wasm_import_module = "text")]
 unsafe extern "C" {
     /// Opens a font from a list of faces separated by commas, with its size in
-    /// 1/64 of a pixel; answers its id.
-    fn font_open(faces: *const u8, len: usize, size64: i32, weight: i32) -> u32;
+    /// 1/64 of a pixel, slanted when `italic` is not 0; answers its id.
+    fn font_open(faces: *const u8, len: usize, size64: i32, weight: i32, italic: i32) -> u32;
     /// Writes ascent and descent, in pixels, the height of a capital, in 1/64,
     /// and the side of the square buffer a glyph needs.
     fn font_metrics(font: u32, out: *mut i32);
@@ -47,11 +47,12 @@ unsafe extern "C" {
 /// of the character inside, as in Firefox.
 #[cfg(not(target_arch = "wasm32"))]
 mod host {
-    pub unsafe fn font_open(_: *const u8, _: usize, size64: i32, _: i32) -> u32 {
-        size64 as u32 / 64
+    pub unsafe fn font_open(_: *const u8, _: usize, size64: i32, _: i32, italic: i32) -> u32 {
+        // the slanted one is another font, of the same size
+        (size64 as u32 / 64) | ((italic as u32) << 16)
     }
     pub unsafe fn font_metrics(font: u32, out: *mut i32) {
-        let size = font as i32;
+        let size = (font & 0xFFFF) as i32;
         for (i, v) in [size, size / 4, size * 7 / 10 * 64, size].into_iter().enumerate() {
             // SAFETY: the caller passes room for four numbers.
             unsafe { *out.add(i) = v };
@@ -66,7 +67,8 @@ mod host {
     }
     pub unsafe fn glyph(font: u32, character: u32, bits: *mut u8, _: usize, out: *mut i32) {
         let missing = matches!(character, 0xFFFF | 0xFB50..=0xFBFF);
-        let w = if missing { font as i32 / 4 } else { font as i32 / 2 };
+        let size = (font & 0xFFFF) as i32;
+        let w = if missing { size / 4 } else { size / 2 };
         // SAFETY: the caller passes a cell of the side asked for and room for five numbers.
         unsafe {
             for (i, v) in [0, -w, w, w, w * 64 + 40].into_iter().enumerate() {
@@ -227,7 +229,7 @@ impl TextEngine for WebText {
         let mut out = [0i32; 4];
         // SAFETY: the pointers are valid for the lengths given.
         let host = unsafe {
-            let host = font_open(faces.as_ptr(), faces.len(), spec.height64.abs(), i32::from(spec.weight));
+            let host = font_open(faces.as_ptr(), faces.len(), spec.height64.abs(), i32::from(spec.weight), i32::from(spec.italic));
             font_metrics(host, out.as_mut_ptr());
             host
         };
@@ -301,6 +303,17 @@ mod tests {
         assert_eq!(whole, font);
         e.advances(whole, Text::Utf8("açb"), &mut out);
         assert_eq!(out, [448, 448, 0, 448]);
+    }
+
+    #[test]
+    fn italic_is_a_font_of_its_own() {
+        let mut e = WebText::default();
+        let mut spec = FontSpec { face: Text::Utf8("x"), height64: -12 * 64, weight: 400, italic: false, underline: false, strike: false, fixed_pitch: false, smoothing: Smoothing::Gray };
+        let upright = e.open(&spec);
+        spec.italic = true;
+        let slanted = e.open(&spec);
+        assert_ne!(e.fonts[upright.0 as usize].host, e.fonts[slanted.0 as usize].host);
+        assert_eq!(e.metrics(upright), e.metrics(slanted));
     }
 
     #[test]

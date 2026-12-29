@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-ribbon"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Ribbon of universal-ui, and the movable toolbars it collapses into"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-controls = { path = "../uui-controls" }
+uui-navigation = { path = "../uui-navigation" }
+uui-overlays = { path = "../uui-overlays" }
+
+[dev-dependencies]
+uui-testkit = { path = "../uui-testkit" }
+uui-render-soft = { path = "../uui-render-soft" }
+uui-theme-era = { path = "../uui-theme-era" }
+uui-theme-ios = { path = "../uui-theme-ios" }
+uui-theme-macos = { path = "../uui-theme-macos" }
+uui-theme-material = { path = "../uui-theme-material" }
+uui-theme-winui = { path = "../uui-theme-winui" }

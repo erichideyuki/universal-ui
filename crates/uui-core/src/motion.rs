@@ -226,6 +226,8 @@ pub(crate) struct Wish {
     pub fills: bool,
     /// It starts here, whatever it was.
     pub from: Option<i32>,
+    /// It starts here when it was not asked since the component came into sight.
+    pub enters: Option<i32>,
     /// See [`Tween::own`].
     pub own: Option<Move>,
     /// In the window.
@@ -235,7 +237,7 @@ pub(crate) struct Wish {
 impl Wish {
     /// A number that goes to `to`.
     pub fn new(key: u8, animation: Animation, part: Part, to: i32) -> Wish {
-        Wish { key, animation, part, to: [to, 0, 0, 0], on: None, layout: false, place: false, what: None, shifts: false, rows: None, fills: false, from: None, own: None, area: [0; 4] }
+        Wish { key, animation, part, to: [to, 0, 0, 0], on: None, layout: false, place: false, what: None, shifts: false, rows: None, fills: false, from: None, enters: None, own: None, area: [0; 4] }
     }
 
     /// 0 to [`ONE`].
@@ -626,8 +628,9 @@ impl Env {
         let Some(at) = at else {
             m.tweens.reserve_exact(1);
             let area = if wish.place { to } else { area };
-            let on = wish.on.unwrap_or(wish.from.is_none_or(|f| to[0] >= f));
-            let from = wish.from.map_or(to, |f| [f, 0, 0, 0]);
+            let start = wish.from.or(wish.enters);
+            let on = wish.on.unwrap_or(start.is_none_or(|f| to[0] >= f));
+            let from = start.map_or(to, |f| [f, 0, 0, 0]);
             let moving = from != to && starts(self, how(on));
             m.tweens.push(Tween { key: wish.key, animation: wish.animation, part: wish.part, from, to, start: self.clock, moving, on, layout: wish.layout, place: wish.place, what: wish.what, shifts: wish.shifts, rows, fills: wish.fills, seen: if moving { from[0] } else { to[0] }, span: (from[0], from[0]), own: wish.own, area });
             return if moving { [from[0], 0, 0, 0] } else { wish.to };

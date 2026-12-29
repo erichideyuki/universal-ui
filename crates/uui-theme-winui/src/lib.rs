@@ -35,7 +35,7 @@ use uui_scene::shape::{inset, mix};
 use uui_theme::{
     ButtonSize, SplitLine, SplitMeasures,
     ButtonKind, CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, Glass, GroupTitle, IconButtonKind, Label, Mark, Metric, Move, Moving, Part, Passage, Rect, Rgb, Size,
-    State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
+    RibbonTabs, State, Style, Target, TextRole, TextStyle, Theme, Token, ToolShape, Tuning, Value, rgb,
 };
 
 use measures::Shades;
@@ -229,6 +229,10 @@ impl Theme for WinUi {
         match part {
             // inside the round corners too: a square whose corner is on the arc is 0.3 of the radius from each side
             Part::Common(Common::TabPanel) => inset(r, self.tune.scale.stroke(1) + (self.tune.scale.px(self.corner(Corner::Card)) * 3 + 9) / 10),
+            Part::Common(Common::ToolBox) => {
+                let k = self.tune.scale;
+                [r[0] + k.px(5), r[1], r[2] - k.px(paint::tools::BOX_ARROW), r[3]]
+            }
             _ => r, // nothing shifts when pressed
         }
     }
@@ -259,6 +263,10 @@ impl Theme for WinUi {
             // text with no face of its own, which fades instead
             let bare = |rest| if pushed { on_base(self.res.text_tertiary) } else if state.has(State::HOT) { secondary } else { rest };
             match part {
+                // the names of the groups, the title of a loose toolbar and its cross
+                Part::Common(Common::Ribbon { .. } | Common::LooseBar { .. } | Common::LooseClose) => secondary,
+                // on a light page
+                Part::Common(Common::GalleryTile) => rgb(0x001B_1B1B),
                 Part::Caption | Part::Common(Common::WindowBack { .. }) => c(if active { 9 } else { 19 }),
                 Part::PushButton => if pushed { secondary } else { c(18) },
                 Part::MenuArrow if pushed => on_base(self.res.text_tertiary),
@@ -295,6 +303,7 @@ impl Theme for WinUi {
             // the glyph of 12, with 14 to the border, in the middle [ComboBox]
             Part::DropButton => Some((36, 28)),
             Part::SizeGrip => square(12),
+            Part::Common(Common::Mark(Mark::RibbonTab)) => Some((measures::PILL.1, measures::PILL.0)),
             Part::MenuCheck | Part::MenuArrow => square(12),
             // the arrows of the original show only in the expanded bar
             _ => None,
@@ -405,9 +414,10 @@ impl Style for WinUi {
         debug_assert!(drawn == Drawn::Done);
     }
 
-    /// The indicator of a navigation view goes from item to item; that of a selector bar comes and goes in each.
+    /// The indicator of a navigation view goes from item to item, also in one with its items on top, as the tabs of a ribbon;
+    /// that of a selector bar comes and goes in each.
     fn slides(&self, mark: Mark) -> bool {
-        matches!(mark, Mark::Side | Mark::Rail | Mark::Navigation)
+        matches!(mark, Mark::Side | Mark::Rail | Mark::Navigation | Mark::RibbonTab)
     }
 
     fn caption(&self) -> CaptionShape {
@@ -428,6 +438,9 @@ impl Style for WinUi {
             Part::MenuPopup | Part::Common(Common::PopupList | Common::Snackbar) => measures::MENU_SHADOW,
             Part::Common(Common::Dialog { .. }) => measures::DIALOG_SHADOW,
             Part::Common(Common::Card(CardKind::Elevated) | Common::Tooltip) => measures::TIP_SHADOW,
+            Part::Common(Common::LooseBar { .. } | Common::Gallery { open: true } | Common::Ribbon { over: true }) => measures::MENU_SHADOW,
+            Part::Common(Common::Ribbon { over: false }) => paint::tools::PANEL_SHADOW,
+            Part::Common(Common::MovableBar { .. }) => paint::tools::BAR_SHADOW,
             _ => (0, 0, [0; 2]),
         };
         let shadow = if self.effect(Effect::Shadow) == 0 { 0 } else { blur + down };
@@ -448,6 +461,10 @@ impl Style for WinUi {
                         | Common::Card(_)
                         | Common::Select { .. }
                         | Common::NavButton
+                        | Common::Tool { .. }
+                        | Common::ToolBox
+                        | Common::LooseClose
+                        | Common::GalleryTile
                 )
         );
         shadow.max(if ringed { measures::FOCUS_REACH } else { 0 })
@@ -476,6 +493,20 @@ impl Style for WinUi {
         let usual = self.button(None).height.max(1);
         let to = |v: i32| (v * m.height + usual / 2) / usual;
         SplitMeasures { lead: [m.pad; 2], gap: 0, pad: to(12), mark: to(12), off: 0 }
+    }
+
+    fn tools(&self) -> ToolShape {
+        ToolShape {
+            tabs: RibbonTabs::Marked,
+            tabs_height: 36, // [ours] (mockup)
+            dock_pad: [8, 1, 8, 5],
+            bar_gap: 5,
+            separator: [7, 22],
+            panel_margin: [8, 0, 8, 6],
+            turn: motion::PAGE_TURN,
+            locked_fills: false,
+            ..ToolShape::BASE
+        }
     }
 
     fn list_opens_over(&self) -> bool {

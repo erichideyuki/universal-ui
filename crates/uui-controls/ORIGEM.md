@@ -1,6 +1,6 @@
 # Origin of `uui-controls`
 
-No code, value or drawing of another product. Every pixel comes from the theme, except the icons.
+No code, value or drawing of another product. Every pixel comes from the theme, except the icons and the drawings of an app.
 
 | what | source |
 |---|---|
@@ -8,6 +8,7 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | parts, states, sizes, colour roles | `uui-theme` contract |
 | `icon.rs` | our own drawings, from `poc/janela/src/lite_icons.rs`, except the six of the next row |
 | `icon.rs`: Plus, Left, UpDown, SideBar, Calendar, Warning | drawn in this round, not in that file: Plus is the two strokes of Close upright; Left is Right mirrored; UpDown is an up and a down arrow, one over the other; SideBar is a rectangle with a line; Calendar is a framed page with two rings; Warning is a triangle with a bar and a dot |
+| `drawing.rs`: a drawing of an app as strokes, areas and letters over 16 by 16, in inks that the theme gives (`Style::drawing`) | ours (2026-12-28) |
 | `items.rs`: type-ahead, one letter moves on, a prefix ends after a pause | WAI-ARIA APG, "Listbox" and "Menu" patterns; the pause of 1000 ms is our choice (behaviour of `universal-material` `select`, read, not copied) |
 | marks and labels: size converted before anything is added, mark in the middle of its row, capitals of the label on the middle of the mark | our own design, after comparing Flutter 3.50.4, Compose (AndroidX `c6ccc207`), egui 0.38.1 and Avalonia 12.2.2; nothing copied |
 | a radio button in the middle of the column of the check boxes | measured on the host: Windows draws its 12 px radio inside the 13 px cell of the check box |

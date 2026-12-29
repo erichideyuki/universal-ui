@@ -9,7 +9,7 @@ use uui_scene::shape::{
 use uui_scene::{Mask, MaskDepth, Scale, fit, mid, upright};
 use uui_theme::{
     BorderKind, ButtonKind, CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Edge, Effect, Fade, FieldKind, IconButtonKind, Mark as PartMark, ONE,
-    Part, Place, Rect, Rgb, ScrollPart, Size, State, Style, Target, Token, draw_edge, rgb, busy_lines, busy_ring, part_of, quarter_turn,
+    Part, Place, Rect, Rgb, ScrollPart, Size, State, Style, Target, Token, DockSide, draw_edge, rgb, busy_lines, busy_ring, part_of, quarter_turn,
 };
 
 use crate::measures as m;
@@ -27,6 +27,8 @@ pub(crate) fn button_label(theme: &Macos, kind: ButtonKind, state: State, normal
         normal
     }
 }
+
+mod tools;
 
 /// What a part needs to paint itself.
 struct Pen<'a> {
@@ -857,6 +859,9 @@ impl Pen<'_> {
 
     fn common(&mut self, r: Rect, common: Common) -> Drawn {
         let p = self.p;
+        if self.tool_part(r, common) {
+            return Drawn::Done;
+        }
         match common {
             Common::Button(kind) => self.kind(r, kind),
             Common::JoinedButton { kind, place, .. } => self.split_half(r, kind, place.is_last()),

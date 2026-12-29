@@ -71,6 +71,8 @@ pub enum Cursor {
     SizeDown,
     /// Bottom left to top right.
     SizeUp,
+    /// Four ways: over something that can be carried.
+    Move,
 }
 
 /// What a widget receives. Positions are in window pixels, from the side the window

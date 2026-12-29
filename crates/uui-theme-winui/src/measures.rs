@@ -182,6 +182,11 @@ pub const fn size(size: Size) -> Option<i32> {
     Some(match size {
         Size::Button => 32,          // [Button]: 1 + 5 + 20 + 6 and the border, less its rounding
         Size::ButtonPad => 12,       // [Button]: 11 and the border
+        Size::Tool | Size::ToolWidth => 26, // [ours] (mockup of the ribbon)
+        Size::ToolIcon => 16,        // [ours] (mockup)
+        Size::ToolIconLarge => 28,   // [ours] (mockup)
+        Size::RibbonTitle => 17,     // [ours] (mockup)
+        Size::LooseTitle => 20,      // [ours] (mockup)
         Size::IconButton => 36,      // [AppBarButton]: 48 less 6 above and below
         Size::IconButtonWidth => 40, // [AppBarButton] [NavigationView]
         Size::Icon => 16,            // [NavigationView] [AppBarButton]

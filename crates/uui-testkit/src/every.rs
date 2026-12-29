@@ -35,6 +35,7 @@ pub fn every_common() -> Vec<Common> {
         C::ListRow, C::Divider, C::ToolBar, C::StatusBar, C::SideBar, C::SideItem, C::RailItem, C::NavigationBar,
         C::NavigationItem, C::Tooltip, C::Dialog { foot: 0 }, C::Dialog { foot: 12 }, C::Snackbar, C::Scrim, C::ExpanderHeader, C::ExpanderBody, C::TreeToggle, C::CalendarDay,
         C::TaskPane, C::TaskPaneHeader, C::TaskPaneBody, C::NavButton, C::Breadcrumb, C::BreadcrumbSegment, C::CommandBar,
+        C::Ribbon { over: false }, C::Ribbon { over: true }, C::ToolBox, C::ToolSeparator, C::ToolHandle, C::MovableBar { whole: false }, C::MovableBar { whole: true }, C::LooseBar { title: 12 }, C::LooseClose, C::Gallery { open: false }, C::Gallery { open: true }, C::GalleryTile,
         C::MenuTitle, C::PopupList, C::SpinButton { up: true }, C::SpinButton { up: false },
     ];
     v.extend([ButtonKind::Standard, ButtonKind::Filled, ButtonKind::Tonal, ButtonKind::Outlined, ButtonKind::Text, ButtonKind::Elevated].map(C::Button));
@@ -60,6 +61,9 @@ pub fn every_common() -> Vec<Common> {
         v.extend([None, Some((10, 20))].map(|notch| C::Combo { kind, notch }));
     }
     v.extend([MenuPart::Popup, MenuPart::Item, MenuPart::Separator, MenuPart::Check, MenuPart::Arrow].map(C::BaselineMenu));
+    v.extend(DockSide::ALL.map(|side| C::ToolDock { side }));
+    v.extend(PLACES.map(|place| C::Tool { place, column: false }));
+    v.extend([Place::First, Place::Last].map(|place| C::Tool { place, column: true }));
     v.extend(PLACES.map(C::Tab));
     v.extend(PLACES.map(C::Segment));
     v.extend(PLACES.map(C::ColumnHeader));

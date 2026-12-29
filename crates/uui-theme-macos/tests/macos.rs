@@ -148,10 +148,13 @@ fn only_elevated_surfaces_and_the_focus_ring_paint_outside() {
             Part::PushButton | Part::CheckBox | Part::RadioButton | Part::FieldFrame
                 | Part::Common(Common::Button(_) | Common::JoinedButton { .. } | Common::IconButton(_) | Common::Fab | Common::Switch { .. } | Common::SliderThumb | Common::Field { .. })
                 | Part::Common(Common::Chip | Common::Segment(_) | Common::Tab(_) | Common::Card(_) | Common::NavButton | Common::Breadcrumb)
+                | Part::Common(Common::Tool { .. } | Common::ToolBox | Common::LooseClose | Common::GalleryTile)
         )
     };
     let elevated = |p: Part| {
         matches!(p, Part::MenuPopup | Part::Common(Common::Button(ButtonKind::Elevated) | Common::JoinedButton { kind: ButtonKind::Elevated, .. } | Common::Tooltip | Common::Dialog { .. } | Common::Snackbar | Common::PopupList | Common::Card(CardKind::Elevated)))
+            // the bars of the ribbon have a shadow
+            || matches!(p, Part::Common(Common::MovableBar { .. } | Common::LooseBar { .. } | Common::Gallery { open: true } | Common::Ribbon { over: true }))
     };
     for part in every_part() {
         for state in [NONE, HOT, PUSHED, FOCUSED, SELECTED, CHECKED] {
@@ -1050,6 +1053,36 @@ fn a_split_button_is_one_piece() {
                 let apart: Vec<i32> = (0..140 * 60).filter(|i| whole.pixels[*i as usize] != two.pixels[*i as usize]).map(|i| i % 140).collect();
                 assert!(!apart.is_empty() && apart.iter().all(|x| *x == 100), "{kind:?} {h}: {apart:?}");
             }
+        }
+    }
+}
+
+/// The measures of the ribbon and of the movable toolbars (`docs/ribbon.md` §3).
+#[test]
+fn measures_of_the_tools() {
+    let theme = light();
+    let sizes = [Size::Tool, Size::ToolWidth, Size::ToolIcon, Size::ToolIconLarge, Size::RibbonTitle, Size::LooseTitle].map(|s| theme.size(s));
+    assert_eq!(sizes, [24, 24, 16, 28, 17, 20]);
+    assert_eq!(
+        theme.tools(),
+        uui_theme::ToolShape { tabs: uui_theme::RibbonTabs::Alone, turn: uui_theme::TabTurn { fades: true, ..uui_theme::TabTurn::NONE }, bar_pad: [4, 2, 4, 2], dock_pad: [8, 3, 8, 7], bar_gap: 6, separator: [7, 14], loose_pad: [5, 1, 5, 5], locked_fills: false, ..uui_theme::ToolShape::BASE }
+    );
+}
+
+#[test]
+fn the_tools_in_every_state() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    check(dir, "tools-light", &uui_testkit::tools::sheet(&light()));
+    check(dir, "tools-dark", &uui_testkit::tools::sheet(&dark()));
+}
+
+/// No accent in a drawing: what stands out has the colour of its lines.
+#[test]
+fn a_drawing_has_no_accent() {
+    for theme in [light(), dark()] {
+        for state in [State::NONE, State::CHECKED, State::DISABLED] {
+            let inks = theme.drawing(Common::Tool { place: Place::Only, column: false }, state);
+            assert_eq!((inks.accent, inks.paper, inks.bright), (inks.line, None, None), "{state:?}");
         }
     }
 }

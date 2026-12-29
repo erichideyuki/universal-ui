@@ -28,6 +28,32 @@ pub enum Align {
     Stretch,
 }
 
+/// Most fonts of [`Face`] kept open.
+const FACES: usize = 32;
+
+/// A font of the app, apart from the roles of the theme: for a list that shows each font in its own letters, or a style
+/// as it looks ([`Env::draw_face`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Face<'a> {
+    /// Names of fonts, separated by commas, the preferred one first.
+    pub faces: &'a str,
+    /// Size of the letters, in logical pixels.
+    pub size: i32,
+    /// 400 is the usual one, 700 is bold.
+    pub weight: u16,
+    /// Slanted letters.
+    pub italic: bool,
+}
+
+/// A font of a [`Face`] that is open.
+struct OpenFace {
+    faces: String,
+    size: i32,
+    weight: u16,
+    italic: bool,
+    font: FontId,
+}
+
 /// How many paragraphs that are not plain are kept: a layout measures the texts of a row more than once.
 const KEPT: usize = 8;
 
@@ -115,6 +141,8 @@ pub struct Env {
     /// Those of a text on its way from the size of a role to that of another, with
     /// the role it has the face of and the height in pixels.
     between: Vec<(TextRole, i32, FontId)>,
+    /// Those of [`Face`], the one used last at the end.
+    faces: Vec<OpenFace>,
     /// Milliseconds, for animations.
     pub clock: u32,
     /// The system wants things to move ([`crate::Ui::set_system_motion`]).
@@ -214,7 +242,7 @@ impl Env {
 
     /// The controls and the frame may use different themes.
     pub fn new(style: Box<dyn Style>, frame: Box<dyn Style>, text: Box<dyn TextEngine>) -> Env {
-        Env { style, frame, scale: Scale::ONE, measures: [const { Cell::new(Env::UNKNOWN) }; Env::MEASURES], inks: RefCell::default(), watched: Cell::default(), text, spare: Default::default(), resolved: Vec::new(), wrapped: None, resolves: 0, rtl: false, fonts: [None; 2 * TextRole::ALL.len()], between: Vec::new(), clock: 0, system_motion: true, ticked: false, hurried: false, frames: 1, motion: RefCell::default(), painting: Cell::default(), faded: Cell::default(), fading: Cell::default(), moving: RefCell::default(), probing: Cell::default(), sampling: Cell::default(), stands: Cell::default(), aside: Cell::default(), back: Cell::default(), anchored: Cell::default(), grown: Cell::default(), active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
+        Env { style, frame, scale: Scale::ONE, measures: [const { Cell::new(Env::UNKNOWN) }; Env::MEASURES], inks: RefCell::default(), watched: Cell::default(), text, spare: Default::default(), resolved: Vec::new(), wrapped: None, resolves: 0, rtl: false, fonts: [None; 2 * TextRole::ALL.len()], between: Vec::new(), faces: Vec::new(), clock: 0, system_motion: true, ticked: false, hurried: false, frames: 1, motion: RefCell::default(), painting: Cell::default(), faded: Cell::default(), fading: Cell::default(), moving: RefCell::default(), probing: Cell::default(), sampling: Cell::default(), stands: Cell::default(), aside: Cell::default(), back: Cell::default(), anchored: Cell::default(), grown: Cell::default(), active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
     }
 
     /// Replaces both themes; fonts are opened again when used.
@@ -232,7 +260,7 @@ impl Env {
     /// The theme changes: nothing that it answered stays.
     fn close_fonts(&mut self) {
         self.measures.iter().for_each(|m| m.set(Env::UNKNOWN));
-        for font in self.fonts.iter_mut().filter_map(Option::take).chain(self.between.drain(..).map(|f| f.2)) {
+        for font in self.fonts.iter_mut().filter_map(Option::take).chain(self.between.drain(..).map(|f| f.2)).chain(self.faces.drain(..).map(|f| f.font)) {
             self.text.close(font);
         }
         self.forget_advances();
@@ -412,17 +440,55 @@ impl Env {
 
     fn open_font(&mut self, look: &TextStyle, height64: i32) -> FontId {
         // the engine receives the whole preference list, separated by commas
-        let faces = look.faces.join(",");
+        self.open_spec(&look.faces.join(","), height64, look.weight, false, look.smooth)
+    }
+
+    fn open_spec(&mut self, faces: &str, height64: i32, weight: u16, italic: bool, smooth: bool) -> FontId {
         self.text.open(&FontSpec {
-            face: Text::Utf8(&faces),
+            face: Text::Utf8(faces),
             height64: -height64,
-            weight: look.weight,
-            italic: false,
+            weight,
+            italic,
             underline: false,
             strike: false,
             fixed_pitch: false,
-            smoothing: if look.smooth { Smoothing::Gray } else { Smoothing::Mono },
+            smoothing: if smooth { Smoothing::Gray } else { Smoothing::Mono },
         })
+    }
+
+    /// The font of a face, smoothed as the text of the theme is. It stays open until others push it out, or the theme or
+    /// the scale changes.
+    fn face_font(&mut self, face: &Face<'_>) -> FontId {
+        let is = |f: &OpenFace| (f.size, f.weight, f.italic) == (face.size, face.weight, face.italic) && f.faces == face.faces;
+        if let Some(at) = self.faces.iter().rposition(is) {
+            let used = self.faces.remove(at);
+            let font = used.font;
+            self.faces.push(used);
+            return font;
+        }
+        if self.faces.len() == FACES {
+            let old = self.faces.remove(0).font;
+            self.text.close(old);
+            self.forget_advances();
+        }
+        let smooth = self.look(TextRole::Body, false).smooth;
+        let font = self.open_spec(face.faces, self.scale.px64(face.size), face.weight, face.italic, smooth);
+        self.faces.push(OpenFace { faces: face.faces.into(), size: face.size, weight: face.weight, italic: face.italic, font });
+        font
+    }
+
+    /// Width of a line of text in a face of the app, rounded up.
+    pub fn face_width<'a>(&mut self, face: &Face<'_>, text: impl Into<Run<'a>>) -> i32 {
+        let font = self.face_font(face);
+        self.width_of(font, &text.into())
+    }
+
+    /// Draws one line in a face of the app, as [`Env::draw_text`] does: its capitals centred vertically in `r`, cut with
+    /// an ellipsis when it does not fit.
+    pub fn draw_face<'a>(&mut self, t: &mut dyn Target, face: &Face<'_>, text: impl Into<Run<'a>>, r: Rect, align: Align, color: Rgb) {
+        let font = self.face_font(face);
+        let baseline = self.baseline_of(font, r);
+        self.draw_font(t, font, baseline, &text.into(), r, align, color);
     }
 
     /// How far a component may paint outside its rectangle.
@@ -565,6 +631,10 @@ impl Env {
 
     fn width_in(&mut self, role: TextRole, run: &Run<'_>, frame: bool) -> i32 {
         let font = self.font(role, frame);
+        self.width_of(font, run)
+    }
+
+    fn width_of(&mut self, font: FontId, run: &Run<'_>) -> i32 {
         if run.is_plain() {
             let advances = self.advances_of(font, run.as_str());
             let width = width64(&advances);
@@ -589,6 +659,10 @@ impl Env {
 
     fn baseline_in(&mut self, role: TextRole, r: Rect, frame: bool) -> i32 {
         let font = self.font(role, frame);
+        self.baseline_of(font, r)
+    }
+
+    fn baseline_of(&mut self, font: FontId, r: Rect) -> i32 {
         // to the nearest; a tie goes up
         ((r[1] + r[3]) * 32 + self.text.metrics(font).cap64 / 2 + 31) >> 6
     }

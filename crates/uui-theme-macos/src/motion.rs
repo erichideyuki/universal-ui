@@ -7,7 +7,7 @@
 //! what answers the hand is there at once, and only goes away little by little;
 //! menus and rows do not move at all when they come.
 
-use uui_theme::{Animation, CardKind, Change, Common, Distance, Move, Part, Passage, ScrollPart, State};
+use uui_theme::{Animation, CardKind, Change, Common, Distance, Move, Part, Passage, ScrollPart, State, TabTurn};
 
 /// Fast at the start, and slow at the end.
 const OUT: [i32; 4] = [200, 600, 300, 1000];
@@ -26,6 +26,11 @@ pub const MARK: Move = Move::bezier(120, OUT);
 pub const SWITCH: Move = Move::bezier(200, IN_OUT);
 /// The pill of the chosen tab or segment.
 pub const PILL: Move = Move::bezier(220, IN_OUT);
+/// The groups of another tab of a ribbon: a cross-fade, the default of a tab view controller (AppKit,
+/// `NSTabViewController.transitionOptions`, read 2026-12-29). It gives no time: this is that of the pill.
+pub const CROSSFADE: Move = PILL;
+/// They fade where they are.
+pub const CROSSFADE_TURN: TabTurn = TabTurn { fades: true, ..TabTurn::NONE };
 /// A disclosure triangle, and what it opens.
 pub const EXPAND: Move = Move::bezier(200, IN_OUT);
 /// The thumb of a scroll bar.
@@ -59,6 +64,7 @@ pub(crate) fn moves(change: Change) -> Option<Move> {
             (Animation::Toggle, Part::Common(Common::Switch { .. })) => SWITCH,
             (Animation::Toggle, _) => MARK,
             (Animation::Selection, Part::Common(Common::Mark(_))) => PILL,
+            (Animation::Selection, Part::Common(Common::Ribbon { .. })) => CROSSFADE,
             (Animation::Expand, _) => EXPAND,
             (Animation::Scroll, _) => SCROLL,
             (_, Part::Common(Common::SliderThumb | Common::SliderTrack { .. })) | (Animation::Progress, _) => PROGRESS,

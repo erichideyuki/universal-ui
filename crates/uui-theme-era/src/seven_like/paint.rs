@@ -35,6 +35,8 @@ const UPRIGHT: Sides = Sides(Sides::LEFT.0 | Sides::RIGHT.0);
 
 type Ctx<'a> = Pen<'a, SevenLike, Palette>;
 
+mod tools;
+
 /// The colour of what is written on a selection of one solid colour, that of an
 /// app that chose it; on its own the theme selects with a pale face.
 pub(super) fn solid_selection(theme: &SevenLike) -> Option<Rgb> {
@@ -53,6 +55,10 @@ pub(super) fn draw(theme: &SevenLike, t: &mut dyn Target, part: Part, r: Rect, s
         colors
     };
     let mut c = Ctx::new(t, theme, p, s, colors);
+    // those of the ribbon have what is around them of their own
+    if let Part::Common(common) = part && tools::draw(&mut c, common, r) {
+        return Drawn::Done;
+    }
     c.float_shadow(part, r);
     // with the outline of the focus around it
     let around = if s.has(State::FOCUSED) { -(c.one + c.scale.stroke(2)) } else { 0 };

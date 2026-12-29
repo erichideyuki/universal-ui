@@ -426,6 +426,12 @@ const MEASURES: &[(Size, [&str; 3])] = &[
     (Size::Spacing, ["8 ours", "11 L-99", "11 L-7"]),
     (Size::CalendarDay, ["22 ours", "15 H5", "15 H6"]),
     (Size::CalendarDayWidth, ["", "23 H5", "31 H6"]),
+    (Size::Tool, ["22 C-w97", "22 C-w97", "22 ours"]),
+    (Size::ToolWidth, ["23 C-w97", "23 C-w97", "22 ours"]),
+    (Size::ToolIcon, ["16 C-w97", "16 C-w97", "16 ours"]),
+    (Size::ToolIconLarge, ["28 ours", "28 ours", "28 ours"]),
+    (Size::RibbonTitle, ["17 ours", "17 ours", "17 ours"]),
+    (Size::LooseTitle, ["18 C-w97", "15 C-w97", "18 ours"]),
 ];
 
 #[test]
@@ -962,8 +968,10 @@ fn clipped_tiles_equal_the_whole() {
                 // only floating surfaces paint outside their rectangle, and the focus of the buttons of 10/11
                 let floating = matches!(
                     part,
-                    Part::MenuPopup | Part::Common(Common::Dialog { .. } | Common::Tooltip | Common::Snackbar | Common::Card(_))
-                );
+                    Part::MenuPopup | Part::Common(Common::Dialog { .. } | Common::Tooltip | Common::Snackbar | Common::Card(_) | Common::LooseBar { .. } | Common::Gallery { open: true } | Common::Ribbon { over: true })
+                )
+                    // the line around the field of a box of 3.11 and 9x is outside it
+                    || part == Part::Common(Common::ToolBox) && theme.reach(part) == 1 && (s.has(State::HOT) || s.has(State::OPEN) || s.has(State::PUSHED));
                 if !floating && (theme.reach(part) == 0 || !s.has(State::FOCUSED)) {
                     let outside = (0..w * h).any(|i| {
                         let (x, y) = (i % w, i / w);
@@ -1510,4 +1518,178 @@ fn a_ring_is_twelve_blocks() {
             assert!(busy(50) == busy(1250) && busy(50) != busy(150));
         }
     }
+}
+
+/// The measures of the ribbon and of the movable toolbars (`docs/ribbon.md` §3).
+#[test]
+fn measures_of_the_tools() {
+    let old = uui_theme::ToolShape {
+        bar_pad: [4, 2, 2, 2],
+        dock_pad: [0; 4],
+        bar_gap: 0,
+        gap: 0,
+        handle: [6, 22, 3],
+        separator: [6, 22],
+        arrow: 11,
+        box_end: 4,
+        loose_border: 4,
+        loose_pad: [2, 3, 2, 2],
+        loose_close: [16, 16],
+        gallery_pad: 3,
+        menus_in_bar: true,
+        solid_arrow: true,
+        ..uui_theme::ToolShape::BASE
+    };
+    assert_eq!(Classic::w311().tools(), old);
+    assert_eq!(Classic::w9x().tools(), uui_theme::ToolShape { loose_close: [11, 13], ..old });
+    assert_eq!(Classic::w10().tools(), uui_theme::ToolShape { dock_pad: [2; 4], ..uui_theme::ToolShape::BASE });
+}
+
+#[test]
+fn the_tools_in_every_state() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    for (theme, _, name) in looks() {
+        check(dir, &format!("classic-{name}-tools"), &uui_testkit::tools::sheet(&theme));
+    }
+    check(dir, "classic-w10-tools-dark", &uui_testkit::tools::sheet(&dark()));
+}
+
+/// The chosen tab and what it opens are one surface.
+#[test]
+fn the_tab_and_the_ribbon_are_one() {
+    for (theme, _, _) in looks() {
+        uui_testkit::tools::assert_seam(&theme);
+    }
+    uui_testkit::tools::assert_seam(&dark());
+}
+
+/// White, face, shade, black and navy.
+const INKS: [(u32, char); 5] = [(0x00FF_FFFF, 'w'), (0x00C0_C0C0, 'f'), (0x0080_8080, 's'), (0, 'k'), (0x0000_0080, 'n')];
+
+/// Paints parts of 3.11 or 9x over the face, and reads `r` as letters.
+fn relief(theme: &Classic, parts: &[(Common, Rect, State)], size: (i32, i32), r: Rect) -> Vec<String> {
+    let image = shot(size.0, size.1, 0x00C0_C0C0, |t| {
+        for (part, at, s) in parts {
+            draw(theme, t, Part::Common(*part), *at, *s);
+        }
+    });
+    uui_testkit::tools::letters(&image, r, &INKS)
+}
+
+const TOOL: Common = Common::Tool { place: Place::Only, column: false };
+
+/// The relief of 3.11 and 9x as it was measured on the two captures of Word 97 (`docs/ribbon.md` §3), pixel by pixel.
+#[test]
+fn the_bar_and_its_handle_are_as_measured() {
+    for theme in [Classic::w311(), Classic::w9x()] {
+        // a bar of 26 with its handle of 6 by 22, 3 after its own line
+        let parts = [(Common::MovableBar { whole: false }, [0, 0, 16, 26], State::NONE), (Common::ToolHandle, [4, 2, 10, 24], State::NONE)];
+        let mut want = vec!["wwwwwwwwwwwwwwws"];
+        want.push("wffffffffffffffs");
+        // the light goes on over the face at the top, and the shade at the bottom
+        want.push("wfffwwswwsfffffs");
+        want.extend(["wfffwfswfsfffffs"; 20]);
+        want.push("wfffwsswssfffffs");
+        want.push("wffffffffffffffs");
+        want.push("ssssssssssssssss");
+        assert_eq!(relief(&theme, &parts, (16, 26), [0, 0, 16, 26]), want, "{:?}", theme.era());
+    }
+}
+
+#[test]
+fn a_tool_is_flat_and_sunken_over_a_pattern_when_on() {
+    for theme in [Classic::w311(), Classic::w9x()] {
+        let tool = |s| relief(&theme, &[(TOOL, [0, 0, 23, 22], s)], (23, 22), [0, 0, 23, 22]);
+        assert_eq!(tool(State::NONE), ["fffffffffffffffffffffff"; 22]);
+        // on: the light wins the corners it shares, and light and face take turns
+        let mut want = vec!["ssssssssssssssssssssssw"];
+        for _ in 0..10 {
+            want.push("sfwfwfwfwfwfwfwfwfwfwfw");
+            want.push("swfwfwfwfwfwfwfwfwfwfww");
+        }
+        want.push("wwwwwwwwwwwwwwwwwwwwwww");
+        assert_eq!(tool(State::CHECKED), want);
+        assert_eq!(tool(State::SELECTED), want);
+        // held: the same lines, with nothing inside
+        let mut held = vec!["ssssssssssssssssssssssw"];
+        held.extend(["sfffffffffffffffffffffw"; 20]);
+        held.push("wwwwwwwwwwwwwwwwwwwwwww");
+        assert_eq!(tool(State::PUSHED), held);
+        // under the pointer, ours: raised by one, the shade winning the corners
+        let mut hot = vec!["wwwwwwwwwwwwwwwwwwwwwws"];
+        hot.extend(["wfffffffffffffffffffffs"; 20]);
+        hot.push("sssssssssssssssssssssss");
+        assert_eq!(tool(State::HOT), hot);
+        // what is held or on moves its contents 1 down and 1 to the end
+        for s in [State::PUSHED, State::CHECKED] {
+            assert_eq!(theme.content(Part::Common(TOOL), [0, 0, 23, 22], s), [1, 1, 24, 23]);
+        }
+        assert_eq!(theme.content(Part::Common(TOOL), [0, 0, 23, 22], State::HOT), [0, 0, 23, 22]);
+    }
+}
+
+#[test]
+fn the_separator_and_the_box_are_as_measured() {
+    for theme in [Classic::w311(), Classic::w9x()] {
+        // shade and light, with 2 on each side
+        let got = relief(&theme, &[(Common::ToolSeparator, [0, 0, 6, 22], State::NONE)], (6, 22), [0, 0, 6, 22]);
+        assert_eq!(got, ["ffswff"; 22]);
+        // a white field of 15, 3 from the top, and in it an arrow of 5 by 3 in a face of 9
+        let got = relief(&theme, &[(Common::ToolBox, [0, 0, 16, 22], State::NONE)], (16, 22), [0, 0, 16, 22]);
+        let mut want = vec!["ffffffffffffffff"; 3];
+        want.push("wwwwwwwwwwwwwwww");
+        want.extend(["wwwwwwfffffffffw"; 5]);
+        want.push("wwwwwwffkkkkkffw");
+        want.push("wwwwwwfffkkkfffw");
+        want.push("wwwwwwffffkffffw");
+        want.extend(["wwwwwwfffffffffw"; 5]);
+        want.push("wwwwwwwwwwwwwwww");
+        want.extend(["ffffffffffffffff"; 4]);
+        assert_eq!(got, want);
+        assert_eq!(theme.content(Part::Common(Common::ToolBox), [0, 0, 80, 22], State::NONE), [3, 3, 69, 18]);
+    }
+}
+
+#[test]
+fn the_frames_of_a_loose_bar_are_as_measured() {
+    let title = |theme: &Classic| theme.size(Size::LooseTitle);
+    let paint = |theme: &Classic, r| relief(theme, &[(Common::LooseBar { title: title(theme) }, [0, 0, 60, 50], State::NONE)], (60, 50), r);
+    // 9x: face and black outside, light and shade inside
+    let theme = Classic::w9x();
+    assert_eq!(paint(&theme, [0, 0, 8, 5]), ["ffffffff", "fwwwwwww", "fwffffff", "fwffffff", "fwffnnnn"]);
+    assert_eq!(paint(&theme, [52, 0, 60, 5]), ["fffffffk", "wwwwwwsk", "ffffffsk", "ffffffsk", "nnnnffsk"]);
+    assert_eq!(paint(&theme, [0, 47, 8, 50]), ["fwffffff", "fsssssss", "kkkkkkkk"]);
+    // 3.11: black, face of 2 and black, with the marks at 22 from the corners
+    let theme = Classic::w311();
+    let top = paint(&theme, [0, 0, 26, 5]);
+    assert_eq!(top, ["kkkkkkkkkkkkkkkkkkkkkkkkkk", "kfffffffffffffffffffffkfff", "kfffffffffffffffffffffkfff", "kffkkkkkkkkkkkkkkkkkkkkkkk", "kffknnnnnnnnnnnnnnnnnnnnnn"]);
+    // the mark is just past the title, which ends at 22
+    assert_eq!(paint(&theme, [0, 21, 5, 24]), ["kffkn", "kkkkf", "kffkf"]);
+    // the other two corners have theirs too
+    assert_eq!(paint(&theme, [37, 46, 38, 50]), ["k", "k", "k", "k"]);
+    assert_eq!(paint(&theme, [55, 27, 60, 28]), ["fkkkk"]);
+}
+
+/// Every pixel the old systems paint in a ribbon is one of the sixteen colours, on a screen of any number of them.
+#[test]
+fn the_tools_of_the_old_systems_have_the_sixteen_colours() {
+    const SIXTEEN: [u32; 16] = [0, 0x80_0000, 0x00_8000, 0x80_8000, 0x00_0080, 0x80_0080, 0x00_8080, 0xC0_C0C0, 0x80_8080, 0xFF_0000, 0x00_FF00, 0xFF_FF00, 0x00_00FF, 0xFF_00FF, 0x00_FFFF, 0xFF_FFFF];
+    let tools = |p: &Part| {
+        matches!(p, Part::Common(Common::Ribbon { .. } | Common::Tool { .. } | Common::ToolBox | Common::ToolSeparator | Common::ToolHandle | Common::ToolDock { .. } | Common::MovableBar { .. } | Common::LooseBar { .. } | Common::LooseClose | Common::Gallery { .. } | Common::GalleryTile))
+    };
+    for mut theme in [Classic::w311(), Classic::w9x()] {
+        for screen in [ScreenColors::C256, ScreenColors::C16] {
+            theme.set_screen(screen);
+            for part in every_part().into_iter().filter(tools) {
+                for s in STATES {
+                    let image = shot(64, 48, 0x00C0_C0C0, |t| _ = draw(&theme, t, part, [4, 4, 60, 44], s));
+                    assert!(image.pixels.iter().all(|c| SIXTEEN.contains(c)), "{part:?} {s:?}");
+                }
+            }
+            let inks = theme.drawing(TOOL, State::NONE);
+            assert_eq!((inks.line, inks.accent, inks.fill, inks.paper, inks.bright), (0, 0x00_0080, Some(0x00_FFFF), Some(0xFF_FFFF), Some(0xFF_FF00)));
+        }
+    }
+    let inks = Classic::w10().drawing(TOOL, State::NONE);
+    assert_eq!((inks.paper, inks.bright), (None, None));
 }

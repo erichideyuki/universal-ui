@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Moments of an example after some input, side by side in a PNG:
-//!   cargo run --release -p uui-docs --example film -- FILE THEME EXAMPLE STEP... [every=40] [frames=8] [scale=100] [dark=1] [crop=x,y,w,h]
+//!   cargo run --release -p uui-docs --example film -- FILE THEME EXAMPLE STEP... [every=40] [frames=8] [scale=100] [dark=1] [crop=x,y,w,h] [size=w,h] [fonts=1]
 //!
 //! `THEME` is one of the page, or `lively`, the plain one where everything moves.
-//! A step is `move:x,y`, `down:x,y`, `up:x,y`, `click:x,y`, `key:Down`, `wait:ms`
+//! A step is `move:x,y`, `down:x,y`, `up:x,y`, `click:x,y`, `right:x,y`, `key:Down`, `ctrl:F1`, `wait:ms`
 //! or `film`: what comes before it settles, and what comes after it is filmed;
-//! without it, the last step is. Positions are in logical pixels.
+//! without it, the last step is. Positions are in logical pixels. `fonts=1` writes with the fonts of Windows, and not with blocks.
 
 use uui_core::{Button, ColorRole, Env, Flex, Key, Mods, Scale, Style, Ui, UiEvent};
 use uui_docs::{Choice, EXAMPLES, THEMES, make};
@@ -53,6 +53,11 @@ impl Film {
                 self.step(&format!("down:{rest}"), scale);
                 self.step(&format!("up:{rest}"), scale);
             }
+            "right" => self.ui.pointer_down(at().0, at().1, 1, Button::Secondary, Mods::default()),
+            "ctrl" => {
+                let number = rest.strip_prefix('F').expect("F1 to F12").parse().unwrap();
+                self.ui.key(Key::Function(number), Mods { ctrl: true, ..Mods::default() });
+            }
             "wait" => self.after(rest.parse().unwrap()),
             "key" => {
                 let keys = [Key::Tab, Key::Enter, Key::Space, Key::Escape, Key::Up, Key::Down, Key::Left, Key::Right, Key::Home, Key::End];
@@ -62,6 +67,15 @@ impl Film {
             _ => panic!("{step} is not a step"),
         }
     }
+}
+
+fn text(real: bool) -> Box<dyn uui_text::TextEngine> {
+    #[cfg(windows)]
+    if real {
+        return Box::new(uui_text_gdi::Gdi::default());
+    }
+    let _ = real;
+    Box::<uui_text_web::WebText>::default()
 }
 
 fn main() {
@@ -77,12 +91,13 @@ fn main() {
             None => Box::new(Lively::default()),
         }
     };
-    let mut ui = Ui::new(Env::new(style(), style(), Box::<uui_text_web::WebText>::default()), Flex::column().pad(16).gap(12));
+    let mut ui = Ui::new(Env::new(style(), style(), text(option("fonts").is_some())), Flex::column().pad(16).gap(12));
     let e = EXAMPLES.iter().find(|e| e.id == *example).expect("an example of the page");
     let root = ui.root();
     let handler = (e.build)(&mut ui, root);
     ui.set_scale(scale);
-    let size = (scale.px(e.size.0), scale.px(if e.size.1 == 0 { 400 } else { e.size.1 }));
+    let wanted: Vec<i32> = option("size").map_or(vec![e.size.0, if e.size.1 == 0 { 400 } else { e.size.1 }], |c| c.split(',').map(|v| v.parse().unwrap()).collect());
+    let size = (scale.px(wanted[0]), scale.px(wanted[1]));
     ui.resize(size.0, size.1);
     let mut film = Film { ui, handler, size, pixels: vec![0; (size.0 * size.1) as usize], clock: 1000 };
     film.after(0);
@@ -95,7 +110,7 @@ fn main() {
     for step in steps[start..].iter().filter(|s| **s != "film") {
         film.step(step, scale);
     }
-    let crop: Vec<i32> = option("crop").map_or(vec![0, 0, e.size.0, 400], |c| c.split(',').map(|v| v.parse().unwrap()).collect());
+    let crop: Vec<i32> = option("crop").map_or(vec![0, 0, wanted[0], wanted[1].max(400)], |c| c.split(',').map(|v| v.parse().unwrap()).collect());
     let [x, y, w, h] = [0, 1, 2, 3].map(|i| scale.px(crop[i]));
     let (w, h) = (w.min(size.0 - x), h.min(size.1 - y));
     let (frames, every) = (number("frames", 8) as i32, number("every", 40));

@@ -165,6 +165,10 @@ impl Material {
                 Common::NavigationItem => pick(T::NavInk, T::NavOnInk),
                 Common::Tab(_) => pick(T::TabInk, T::TabOnInk),
                 Common::CalendarDay => pick(if s.has(State::DEFAULT) { T::TodayInk } else { T::DayInk }, T::DayOnInk),
+                Common::Tool { .. } => pick(T::SysOnSurface, T::SysOnSecondaryContainer),
+                Common::Ribbon { .. } | Common::LooseBar { .. } | Common::LooseClose => T::SysOnSurfaceVariant,
+                // on a light page
+                Common::GalleryTile => return 0x1B_1B1B,
                 Common::Badge => T::BadgeInk,
                 Common::Tooltip => T::TooltipInk,
                 Common::Snackbar => T::SnackbarInk,
@@ -623,6 +627,9 @@ impl Material {
         let plain = |t: &mut dyn Target, shape: Corners, face: Option<T>| {
             self.layer(t, Layer { r, shape, face: face.map(|f| (self.rgb(f), 255)), ink: ink(), sees: Layer::ALL }, m);
         };
+        if self.tool_part(t, part, r, m, colors) {
+            return;
+        }
         match part {
             Common::Button(kind) => self.button(t, (kind, ButtonForm::default()), r, m),
             Common::FormedButton(kind, form) => self.button(t, (kind, form), r, m),

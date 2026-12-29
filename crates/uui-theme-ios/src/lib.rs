@@ -27,7 +27,7 @@ use uui_scene::shape::{inset, mix};
 use uui_theme::{
     ButtonKind, IconButtonKind,
     CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldLabel, GroupTitle, Label, Mark, Metric, Move, Moving,
-    Part, Passage, Rect, Rgb, Size, State, Style, TabLayout, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
+    Part, Passage, Rect, Rgb, RibbonTabs, Size, State, Style, TabLayout, Target, TextRole, TextStyle, Theme, Token, ToolShape, Tuning, Value, rgb, DrawingInks,
 };
 
 use cupertino as c;
@@ -147,6 +147,10 @@ impl Theme for Ios {
         match part {
             // inside the round corners too: a square whose corner is on the arc is 0.3 of the radius from each side
             Part::Common(Common::TabPanel) => inset(r, (self.tune.scale.px(self.corner(Corner::Card)) * 3 + 9) / 10),
+            Part::Common(Common::ToolBox) => {
+                let k = self.tune.scale;
+                [r[0] + k.px(5), r[1], r[2] - k.px(measures::BOX_ARROW), r[3]]
+            }
             _ => r, // nothing shifts when pushed
         }
     }
@@ -162,6 +166,13 @@ impl Theme for Ios {
             at(17)
         } else {
             match part {
+                // the names of the groups, the title of a loose toolbar and its cross
+                Part::Common(Common::Ribbon { .. } | Common::LooseBar { .. } | Common::LooseClose) => own(p.text_dim),
+                // on a light page
+                Part::Common(Common::GalleryTile) => rgb(0x001B_1B1B),
+                // what is on has the accent
+                Part::Common(Common::Tool { .. }) if toggled(state) && !state.has(State::OPEN) => own(accent),
+                Part::Common(Common::Tool { .. } | Common::ToolBox) => own(p.text),
                 Part::Caption | Part::Common(Common::WindowBack { .. }) => at(if state.has(State::ACTIVE) { 9 } else { 19 }),
                 Part::PushButton => own(self.held(if state.has(State::DEFAULT) { on } else { p.text }, state)),
                 Part::Common(Common::Button(ButtonKind::Standard | ButtonKind::Outlined)) if !toggled(state) && !state.has(State::DEFAULT) => own(self.held(p.text, state)),
@@ -312,6 +323,27 @@ impl Style for Ios {
         paint::draw(self, t, part, r, moving.fade, &self.colors);
     }
 
+    fn tools(&self) -> ToolShape {
+        ToolShape {
+            tabs: RibbonTabs::Alone,
+            turn: motion::PAGE_TURN,
+            bar_pad: [7, 3, 7, 3],
+            dock_pad: [8, 3, 8, 8],
+            bar_gap: 8,
+            separator: [7, 28],
+            panel_margin: [8, 4, 8, 8],
+            loose_pad: [7, 3, 7, 7],
+            locked_fills: false,
+            ..ToolShape::BASE
+        }
+    }
+
+    /// No accent in a drawing: what stands out has the colour of its lines.
+    fn drawing(&self, part: Common, state: State) -> DrawingInks {
+        let line = rgb(self.label(Part::Common(part), state, &[]).color);
+        DrawingInks { line, accent: line, fill: Some(mix(self.color(ColorRole::View), line, 97)), paper: None, bright: None }
+    }
+
     fn caption(&self) -> CaptionShape {
         measures::CAPTION
     }
@@ -366,6 +398,8 @@ impl Style for Ios {
             Part::MenuPopup | Part::Common(Common::PopupList | Common::Tooltip | Common::Snackbar) => measures::MENU_SHADOW,
             Part::Common(Common::Card(CardKind::Elevated) | Common::Button(Elevated) | Common::Fab) => measures::CARD_SHADOW,
             Part::Common(Common::SliderThumb) => measures::KNOB_SHADOW,
+            Part::Common(Common::MovableBar { .. }) => measures::BAR_SHADOW,
+            Part::Common(Common::LooseBar { .. } | Common::Gallery { open: true } | Common::Ribbon { over: true }) => measures::MENU_SHADOW,
             _ => (0, 0, 0),
         };
         let shadow = if self.effect(Effect::Shadow) == 0 { 0 } else { blur + down };
@@ -389,6 +423,10 @@ impl Style for Ios {
                         | Common::Card(_)
                         | Common::NavButton
                         | Common::Breadcrumb
+                        | Common::Tool { .. }
+                        | Common::ToolBox
+                        | Common::LooseClose
+                        | Common::GalleryTile
                 )
         );
         shadow.max(if ringed { c::FOCUS_RING } else { 0 })

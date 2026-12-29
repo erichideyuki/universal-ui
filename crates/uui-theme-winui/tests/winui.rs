@@ -1372,3 +1372,22 @@ fn scale_sheet() {
     let image = assert_tiles_equal((WIDTH, 760), (53, 37), "scales", scales_sheet);
     check(env!("CARGO_MANIFEST_DIR"), "scales", &image);
 }
+
+/// The measures of the ribbon and of the movable toolbars (`docs/ribbon.md` §3).
+#[test]
+fn measures_of_the_tools() {
+    let theme = light();
+    let sizes = [Size::Tool, Size::ToolWidth, Size::ToolIcon, Size::ToolIconLarge, Size::RibbonTitle, Size::LooseTitle].map(|s| theme.size(s));
+    assert_eq!(sizes, [26, 26, 16, 28, 17, 20]);
+    assert_eq!(
+        theme.tools(),
+        uui_theme::ToolShape { tabs: uui_theme::RibbonTabs::Marked, tabs_height: 36, dock_pad: [8, 1, 8, 5], bar_gap: 5, separator: [7, 22], panel_margin: [8, 0, 8, 6], turn: uui_theme::TabTurn { go: uui_theme::Distance::Px(150), come: uui_theme::Distance::Px(200), fades: false, covers: false }, locked_fills: false, ..uui_theme::ToolShape::BASE }
+    );
+}
+
+#[test]
+fn the_tools_in_every_state() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    check(dir, "winui-tools-light", &uui_testkit::tools::sheet(&light()));
+    check(dir, "winui-tools-dark", &uui_testkit::tools::sheet(&dark()));
+}

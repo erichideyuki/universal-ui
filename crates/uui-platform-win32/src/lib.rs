@@ -910,6 +910,8 @@ impl Window {
                     Cursor::SizeVertical => 32645,
                     Cursor::SizeDown => 32642,
                     Cursor::SizeUp => 32643,
+                    // the four arrows
+                    Cursor::Move => 32646,
                     _ => 32512,
                 };
                 // SAFETY: the shapes of the system; an old one has no hand.

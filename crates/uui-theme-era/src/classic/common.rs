@@ -241,6 +241,7 @@ impl Classic {
         let s = self.stroke(1);
         let w311 = self.era == ClassicEra::W311;
         match part {
+            part if super::tools::is_tool_part(part) => self.tool_part(t, part, r, state, colors),
             Common::Button(kind) => self.button(t, self.button_box(r), kind, self.corners(Corner::Button), state, colors),
             Common::Fab => {
                 let corners = self.corners(Corner::Fab);

@@ -60,6 +60,8 @@
   (m3.material.io/components/snackbar/guidelines, read on that day). `show` replaces the open one, which emits `Dismiss`; the page also has them wait in turns, which is left to the app.
 - Drawer: `Size::SideBar` wide, leaving at least two row heights of window.
 - Movement (2026-12-23): the list of a select says it is a `PopupList` and a popover a raised card, for the theme to open each in its way (`Widget::surface`).
+- Lists drawn by the app (2026-12-28, asked for by Eric for the fonts and the styles of a ribbon), ours: the app draws the inside of a row (`ItemPainter`), and the frame, the marks, the keyboard and what is told stay here. Titles between the
+  options are not options; the actions at the end stay in sight while the rows scroll. An entry of a menu may have a swatch, a drawing, or content of the app, and may leave the menu open.
 
 ## Prior knowledge, to be replaced
 

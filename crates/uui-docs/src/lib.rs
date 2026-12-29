@@ -8,6 +8,8 @@
 
 #![warn(missing_docs)]
 
+#[rustfmt::skip]
+mod drawings;
 mod examples;
 mod meanings;
 mod stage;

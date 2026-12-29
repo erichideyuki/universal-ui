@@ -106,6 +106,44 @@ pub struct Words {
     pub is_blank: String,
     /// How many more there are than those that are told; the number goes before it.
     pub others: String,
+    /// What the handle of a toolbar does; the name of the toolbar is told after it.
+    pub move_bar: String,
+    /// Opens the tabs that did not fit.
+    pub more_tabs: String,
+    /// Name of what the toolbars have to be set with.
+    pub toolbars: String,
+    /// Takes a toolbar out of its row, to float.
+    pub let_loose: String,
+    /// Puts a floating toolbar back where it was.
+    pub put_back: String,
+    /// Takes a toolbar off the screen; the name of the toolbar is told after it.
+    pub hide: String,
+    /// Keeps the toolbars from being moved.
+    pub lock_toolbars: String,
+    /// Puts every toolbar where it was at first.
+    pub first_arrangement: String,
+    /// From toolbars back to the ribbon.
+    pub show_ribbon: String,
+    /// From the ribbon to toolbars.
+    pub collapse_to_toolbars: String,
+    /// Name of the button at the corner of a group.
+    pub settings: String,
+    /// Where a carried toolbar went: it floats.
+    pub loose: String,
+    /// Where it went: the side above the document.
+    pub side_top: String,
+    /// The side below it.
+    pub side_bottom: String,
+    /// The side the window reads from.
+    pub side_start: String,
+    /// The side it reads to.
+    pub side_end: String,
+    /// Before the number of a row of toolbars.
+    pub row: String,
+    /// The same of a column, at a side.
+    pub column: String,
+    /// Before the number of a place in a row or column.
+    pub place: String,
 }
 
 impl Default for Words {
@@ -159,6 +197,25 @@ impl Default for Words {
             is_one_of: "is one of".into(),
             is_blank: "is blank".into(),
             others: "more".into(),
+            move_bar: "Move".into(),
+            more_tabs: "More tabs".into(),
+            toolbars: "Toolbars".into(),
+            let_loose: "Let loose".into(),
+            put_back: "Put back".into(),
+            hide: "Hide".into(),
+            lock_toolbars: "Lock the toolbars".into(),
+            first_arrangement: "First arrangement".into(),
+            show_ribbon: "Show the ribbon".into(),
+            collapse_to_toolbars: "Collapse into toolbars".into(),
+            settings: "Settings".into(),
+            loose: "Loose".into(),
+            side_top: "Top".into(),
+            side_bottom: "Bottom".into(),
+            side_start: "Start".into(),
+            side_end: "End".into(),
+            row: "row".into(),
+            column: "column".into(),
+            place: "place".into(),
         }
     }
 }

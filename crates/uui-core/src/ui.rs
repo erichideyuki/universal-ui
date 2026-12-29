@@ -125,9 +125,9 @@ pub trait Widget: Any {
         false
     }
 
-    /// The order its children are read and Tab goes through them, by the places they have among them, when that is not the one they were added in. Each
-    /// is told once.
-    fn children_order(&self) -> Option<Vec<usize>> {
+    /// The order its children are read and Tab goes through them, when that is not the one they are in. Each is told once;
+    /// what is not told is neither read nor reached.
+    fn children_order(&self) -> Option<Vec<NodeId>> {
         None
     }
 
@@ -229,6 +229,13 @@ pub trait Widget: Any {
 
     /// Text shown when the pointer rests on it.
     fn tip(&self) -> Option<&str> {
+        None
+    }
+
+    /// The tip of an item that it paints itself, under the point `x`, `y` of its rectangle `r`, with a number that tells
+    /// the items apart. The tip of another item waits its own turn. Where there is none, [`Widget::tip`] counts.
+    fn tip_at(&self, env: &Env, r: Rect, x: i32, y: i32) -> Option<(usize, String)> {
+        let _ = (env, r, x, y);
         None
     }
 
@@ -603,6 +610,8 @@ enum Request {
     CloseOwned,
     TellOwned(Event),
     Focus(NodeId),
+    FocusIn(NodeId),
+    Raise(NodeId),
     Wake(u32),
     Repeat(u32),
     Reveal(Rect),
@@ -677,7 +686,8 @@ pub struct Ui {
     /// The component that the wheel scrolled last, and whether it glides: where it comes to rest
     /// something else is under the pointer.
     glided: Option<(NodeId, bool)>,
-    tip: Option<(NodeId, u32)>,
+    /// Whose tip is waited for or shown, since when, and of which item of it.
+    tip: Option<(NodeId, u32, Option<usize>)>,
     /// The one on the screen, and the one before it, on its way out.
     tip_shown: Option<Tip>,
     tip_gone: Option<Tip>,
@@ -2286,7 +2296,7 @@ impl Ui {
         self.changes = changes;
         self.check_ink();
         self.cancel_dead();
-        if self.tip.is_some_and(|(id, _)| !self.shown(id)) {
+        if self.tip.is_some_and(|(id, ..)| !self.shown(id)) {
             self.drop_tip();
         }
         if let Some(focus) = self.focus
@@ -2406,10 +2416,14 @@ impl Ui {
             let at = |ui: &Ui| (ui.hot, ui.hot.map(|id| ui.rect_of(id)));
             let was = at(self);
             self.run_layout();
+            // one that the layout hid does not see its button go up
+            if self.captured.is_some_and(|id| is_empty(self.rect_of(id))) {
+                self.cancel();
+            }
             // what is under a pointer that stands still may be another thing
             let (x, y) = self.pointer;
             let (over, layer) = if contains(self.everywhere(), x, y) { self.target_at(x, y) } else { (None, None) };
-            if self.hot_for(over) != self.hot {
+            if self.hot_for(over) != self.hot || self.tip.is_some_and(|t| self.tip_under(over) != Some((t.0, t.2))) {
                 self.hover(over);
             }
             // it is in another place, or what is in it is, or the pointer is
@@ -2872,7 +2886,7 @@ impl Ui {
 
     /// Shows the tooltip under the pointer.
     fn show_tip(&mut self) {
-        let Some(text) = self.tip.and_then(|(id, _)| self.node(id)).and_then(|n| n.widget.as_ref()).and_then(|w| w.tip()).map(String::from) else { return };
+        let Some(text) = self.tip.and_then(|(id, _, item)| self.tip_of(id, item)) else { return };
         let (w, h) = (self.env.width(TextRole::Small, &text) + 2 * self.env.px(8), self.env.line(TextRole::Small) + 2 * self.env.px(4));
         let at = Anchor::At(self.pointer.0 + self.env.px(4), self.pointer.1 + self.env.px(20));
         let r = place_layer(at, (w, h), self.room.unwrap_or(self.window()), self.window(), 0);
@@ -2880,6 +2894,16 @@ impl Ui {
             let way = self.passes(Way::new(Part::Common(crate::Common::Tooltip), true, [0; 4]));
             self.tip_shown = Some(Tip { text, r, way, at });
             self.damage_rect(inset(r, -self.env.spill()));
+        }
+    }
+
+    /// The text of the tip of a node, or of one of its items, if the pointer is still on it.
+    fn tip_of(&self, id: NodeId, item: Option<usize>) -> Option<String> {
+        let n = self.node(id)?;
+        let w = n.widget.as_ref()?;
+        match item {
+            Some(item) => w.tip_at(&self.env, n.place.rect.get(), self.pointer.0, self.pointer.1).filter(|t| t.0 == item).map(|t| t.1),
+            None => w.tip().map(String::from),
         }
     }
 
@@ -2949,7 +2973,7 @@ impl Ui {
                 self.point(self.pointer.0, self.pointer.1);
             }
         }
-        if let Some((_, since)) = self.tip
+        if let Some((_, since, _)) = self.tip
             && before.wrapping_sub(since) < TIP_DELAY
             && milliseconds.wrapping_sub(since) >= TIP_DELAY
         {
@@ -3162,6 +3186,10 @@ impl Ui {
                     }
                 }
                 Request::Focus(id) => self.focus_on(Some(id)),
+                Request::FocusIn(id) => {
+                    self.focus_in(id);
+                }
+                Request::Raise(id) => self.raise(id),
                 Request::Wake(at) => {
                     if let Some(n) = self.node_mut(id)
                         && n.wake.replace(at).is_none()
@@ -3330,11 +3358,29 @@ impl Ui {
     /// Hot node and tooltip for what is under the pointer.
     fn hover(&mut self, over: Option<NodeId>) {
         self.set_hot(self.hot_for(over));
-        let tip = over.and_then(|id| self.closest(id, |_, n| n.widget.as_ref().is_some_and(|w| w.tip().is_some())));
-        if tip != self.tip.map(|t| t.0) {
+        let tip = self.tip_under(over);
+        if tip != self.tip.map(|t| (t.0, t.2)) {
             self.drop_tip();
-            self.tip = tip.map(|id| (id, self.env.clock));
+            self.tip = tip.map(|(id, item)| (id, self.env.clock, item));
         }
+    }
+
+    /// Whose tip is under the pointer: the nearest node that has one there, and the item.
+    fn tip_under(&self, over: Option<NodeId>) -> Option<(NodeId, Option<usize>)> {
+        let mut at = over;
+        while let Some(id) = at {
+            let n = self.node(id)?;
+            if let Some(w) = n.widget.as_ref() {
+                if let Some((item, _)) = w.tip_at(&self.env, n.place.rect.get(), self.pointer.0, self.pointer.1) {
+                    return Some((id, Some(item)));
+                }
+                if w.tip().is_some() {
+                    return Some((id, None));
+                }
+            }
+            at = n.parent;
+        }
+        None
     }
 
     /// Tells what came under a pointer that stands still where it is: the item there may
@@ -3404,7 +3450,12 @@ impl Ui {
         }
         // only the main button drags: the host does not tell when another goes up
         if button == Button::Main && self.layers.len() <= layers {
-            self.captured = used.filter(|u| self.node(*u).is_some());
+            // what the press took out of sight holds nothing: what is under the pointer lights up in its place
+            // (nothing to do when the press changed no place)
+            if self.dirty_layout || !self.touched.is_empty() {
+                self.layout();
+            }
+            self.captured = used.filter(|u| self.node(*u).is_some() && !is_empty(self.rect_of(*u)));
             if let Some(id) = self.captured {
                 self.damage_change(id);
                 // during the capture nothing else is hot
@@ -3551,6 +3602,34 @@ impl Ui {
         }
     }
 
+    /// Lays out, and moves the focus to the first component in or under `id` that takes it; false when there is none,
+    /// and the focus stays.
+    pub fn focus_in(&mut self, id: NodeId) -> bool {
+        self.layout();
+        // what is above may keep it from being used
+        let first = self.enabled(id).then(|| self.focus_order(id).first().copied()).flatten();
+        if let Some(first) = first {
+            self.focus_on(Some(first));
+            let r = self.rect_of(first);
+            self.reveal(first, r);
+        }
+        first.is_some()
+    }
+
+    /// Makes a node the last child of its parent: it is painted over the others, and is under the pointer before them.
+    pub fn raise(&mut self, id: NodeId) {
+        let Some(parent) = self.node(id).and_then(|n| n.parent) else { return };
+        let Some(p) = self.node_mut(parent) else { return };
+        if p.children.last() == Some(&id) {
+            return;
+        }
+        p.children.retain(|c| *c != id);
+        p.children.push(id);
+        self.damage_node(id);
+        // one that places its children by their order places them again
+        self.invalidate(parent);
+    }
+
     /// The focus is marked only after the keyboard was used.
     fn set_show_focus(&mut self, on: bool) {
         if self.show_focus != on {
@@ -3607,7 +3686,7 @@ impl Ui {
     fn in_order(&self, id: NodeId) -> Vec<NodeId> {
         let all = self.children(id);
         let order = self.node(id).and_then(|n| n.widget.as_ref()).and_then(|w| w.children_order());
-        order.map_or_else(|| all.to_vec(), |order| order.iter().filter_map(|i| all.get(*i).copied()).collect())
+        order.map_or_else(|| all.to_vec(), |order| order.into_iter().filter(|c| all.contains(c)).collect())
     }
 
     /// Visits the visible and enabled nodes in order.
@@ -4272,6 +4351,15 @@ impl Paint<'_> {
         self.asks(Wish { area, shifts: true, ..Wish::new(key, animation, part, to) })[0]
     }
 
+    /// The share, from 0 to [`ONE`], of a component that takes the place of another in the same
+    /// area: the page of a tab. It begins the first time it is asked after the component came into sight, when
+    /// it `comes` in the place of the other; when it does not, or later, it is there. `on` only tells the theme which of
+    /// two movements it is ([`crate::Change::on`]): that of what comes, or that of what goes. As in
+    /// [`Paint::shift`], what was at a place in the area is not taken for what is there now.
+    pub fn enter(&mut self, key: u8, animation: Animation, part: Part, on: bool, comes: bool, area: Rect) -> i32 {
+        self.asks(Wish { area, on: Some(on), shifts: true, enters: comes.then_some(0), ..Wish::new(key, animation, part, ONE) })[0]
+    }
+
     /// Paints the mark of what is chosen, in a theme where it is a thing of its own
     /// that goes from one item to another ([`Style::slides`]); in the others it
     /// does nothing. `what` is the item and `r` its rectangle; `None` when there is none to
@@ -4329,6 +4417,11 @@ impl Paint<'_> {
     /// Draws one line of text, its capitals centred vertically in `r`.
     pub fn text<'a>(&mut self, role: TextRole, text: impl Into<Run<'a>>, r: Rect, align: Align, color: crate::Rgb) {
         self.env.draw_text(self.target, role, text, r, align, color);
+    }
+
+    /// Draws one line in a face of the app ([`Env::draw_face`]).
+    pub fn face_text<'a>(&mut self, face: &crate::Face<'_>, text: impl Into<Run<'a>>, r: Rect, align: Align, color: crate::Rgb) {
+        self.env.draw_face(self.target, face, text, r, align, color);
     }
 
     /// A measure of the theme.
@@ -4395,6 +4488,12 @@ impl EventCx<'_> {
     /// Tells the app, or the owner of the layer, what happened.
     pub fn emit(&mut self, action: Action) {
         self.out.push(action);
+    }
+
+    /// The actions emitted so far in this event, taken out: for a component that holds another, hands it the event, and
+    /// reads what it told without letting that out.
+    pub fn taken(&mut self) -> Vec<Action> {
+        core::mem::take(self.out)
     }
 
     /// Asks for a new paint of the widget.
@@ -4481,6 +4580,11 @@ impl EventCx<'_> {
         self.scrolled.push((self.redraw.len(), area, rows, by));
     }
 
+    /// The same for components that are already in boxes.
+    pub fn open_boxed(&mut self, widget: Box<dyn Widget>, inside: Vec<Box<dyn Widget>>, how: Layer) {
+        self.requests.push(Request::Open(widget, inside, how));
+    }
+
     /// Opens a layer owned by this widget.
     pub fn open(&mut self, widget: impl Widget, how: Layer) {
         self.requests.push(Request::Open(Box::new(widget), Vec::new(), how));
@@ -4523,6 +4627,16 @@ impl EventCx<'_> {
     /// column, the space after the last one.
     pub fn no_ink(&mut self) {
         self.requests.push(Request::NoInk);
+    }
+
+    /// Makes a node the last child of its parent ([`Ui::raise`]).
+    pub fn raise(&mut self, id: NodeId) {
+        self.requests.push(Request::Raise(id));
+    }
+
+    /// Moves the focus to the first component in or under `id` that takes it, after the layout ([`Ui::focus_in`]).
+    pub fn focus_in(&mut self, id: NodeId) {
+        self.requests.push(Request::FocusIn(id));
     }
 
     /// Asks for [`Event::Tick`] when the clock (`env.clock`) gets to a time;

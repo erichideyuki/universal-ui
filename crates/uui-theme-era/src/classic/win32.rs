@@ -57,7 +57,7 @@ const EDGE_FOOT: Tone = tone(0x006BBE, Base::Accent, -26);
 // BUTTON, check box and radio button
 pub(super) const BOX: Tone = tone(0xF3F3F3, Base::View, 0);
 const BOX_HOT: Tone = tone(0xEAEAEA, Base::View, -20);
-const BOX_PUSHED: Tone = tone(0xE2E2E2, Base::View, -29);
+pub(super) const BOX_PUSHED: Tone = tone(0xE2E2E2, Base::View, -29);
 const BOX_OFF: Tone = tone(0xF9F9F9, Base::View, -6);
 const BOX_EDGE: Tone = tone(0x626262, Base::Face, -150);
 /// The line of a mark that is held or off, and the fill of one that is on and off.
@@ -73,7 +73,7 @@ const TEXT_FOOT: Tone = tone(0x838383, Base::Face, -116);
 const TEXT_ON_FOOT: Tone = tone(0x0067C0, Base::Accent, -36);
 const TEXT_OFF_FOOT: Tone = tone(0xEDEDED, Base::Face, -3);
 // COMBOBOX, border and drop button
-const FIELD_EDGE: Tone = tone(0x8D8D8D, Base::Face, -105);
+pub(super) const FIELD_EDGE: Tone = tone(0x8D8D8D, Base::Face, -105);
 const FIELD_OFF_EDGE: Tone = tone(0xC8C8C8, Base::Face, -42);
 const DROP_HOT: Tone = tone(0xE5F1FB, Base::Accent, 230);
 const DROP_EDGE: Tone = tone(0x005FB7, Base::Accent, -51);
@@ -104,7 +104,7 @@ pub(super) const HAIR: Tone = tone(0xE5E5E5, Base::Line, 0);
 /// STATUS and MENU: separators.
 pub(super) const SEPARATOR: Tone = tone(0xD7D7D7, Base::Line, 0);
 // TAB
-const TAB: Tone = tone(0xF3F3F3, Base::Face, 0);
+pub(super) const TAB: Tone = tone(0xF3F3F3, Base::Face, 0);
 const TAB_HOT: Tone = tone(0xEDEDED, Base::Face, -8);
 /// The current tab and the panel under it.
 pub(super) const TAB_ON: Tone = tone(0xF9F9F9, Base::Face, 0);

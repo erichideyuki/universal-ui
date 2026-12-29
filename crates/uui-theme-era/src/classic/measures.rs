@@ -20,6 +20,8 @@ const H5: &str = "H5";
 const H6: &str = "H6";
 /// The Windows Classic theme of WPF.
 const WPF: &str = "WPF";
+/// Measured on two captures of Word 97, on NT 3.51 and on 95 (`docs/ribbon.md` §3).
+const C97: &str = "C-w97";
 /// No source: our choice.
 pub(super) const OURS: &str = "ours";
 
@@ -86,6 +88,12 @@ pub(super) const fn measures(size: Size) -> [Own; 3] {
         Size::Spacing =>           [(8, OURS),     (11, L99),   (11, L7)],
         Size::CalendarDay =>       [(22, OURS),    (15, H5),    (15, H6)],
         Size::CalendarDayWidth =>  [NONE,          (23, H5),    (31, H6)],
+        Size::Tool =>              [(22, C97),     (22, C97),   (22, OURS)],
+        Size::ToolWidth =>         [(23, C97),     (23, C97),   (22, OURS)],
+        Size::ToolIcon =>          [(16, C97),     (16, C97),   (16, OURS)],
+        Size::ToolIconLarge =>     [(28, OURS),    (28, OURS),  (28, OURS)],
+        Size::RibbonTitle =>       [(17, OURS),    (17, OURS),  (17, OURS)],
+        Size::LooseTitle =>        [(18, C97),     (15, C97),   (18, OURS)],
         _ =>                       [NONE; 3],
     }
 }

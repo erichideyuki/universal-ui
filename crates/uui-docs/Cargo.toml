@@ -21,6 +21,7 @@ uui-navigation = { path = "../uui-navigation" }
 uui-overlays = { path = "../uui-overlays" }
 uui-pickers = { path = "../uui-pickers" }
 uui-render-soft = { path = "../uui-render-soft" }
+uui-ribbon = { path = "../uui-ribbon" }
 uui-scene = { path = "../uui-scene" }
 uui-surfaces = { path = "../uui-surfaces" }
 uui-text = { path = "../uui-text" }

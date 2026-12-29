@@ -132,6 +132,12 @@ const SIZES: &[(Size, i32, &str)] = &[
     (Size::Spacing, 11, "L-7"),
     (Size::CalendarDay, 24, "ours"),
     (Size::CalendarDayWidth, 24, "ours"),
+    (Size::Tool, 22, "ours"),
+    (Size::ToolWidth, 22, "ours"),
+    (Size::ToolIcon, 16, "ours"),
+    (Size::ToolIconLarge, 28, "ours"),
+    (Size::RibbonTitle, 17, "ours"),
+    (Size::LooseTitle, 18, "ours"),
 ];
 
 #[test]
@@ -261,6 +267,11 @@ fn gloss_has_two_halves_only_with_effect() {
 
 const STATES: [State; 10] = [N, State::HOT, State::PUSHED, State::CHECKED, State::MIXED, State::SELECTED, State::FOCUSED, State::DEFAULT, State::DISABLED, State::OPEN];
 
+/// The parts of a ribbon that float, with a shadow outside them.
+fn floats(part: Part) -> bool {
+    matches!(part, Part::Common(Common::LooseBar { .. } | Common::Gallery { open: true } | Common::Ribbon { over: true }))
+}
+
 /// The parts whose focus is an outline around them, which goes 3 pixels out.
 fn is_ringed(style: &dyn Style, mut part: Part) -> bool {
     // one that the theme does not draw is another one
@@ -270,7 +281,7 @@ fn is_ringed(style: &dyn Style, mut part: Part) -> bool {
     {
         part = other;
     }
-    matches!(part, Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Chip | Common::Segment(_) | Common::NavButton))
+    matches!(part, Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Chip | Common::Segment(_) | Common::NavButton | Common::Tool { .. } | Common::LooseClose | Common::GalleryTile))
 }
 
 #[test]
@@ -279,7 +290,7 @@ fn every_part_is_drawn_inside_its_rectangle() {
     let raised = Part::Common(Common::Card(CardKind::Elevated));
     for glass in GLASSES {
         let style = SevenLike::new(glass);
-        for part in every_part().into_iter().filter(|p| *p != raised) {
+        for part in every_part().into_iter().filter(|p| *p != raised && !floats(*p)) {
             if let Part::Common(c) = part
                 && !style.draws(c)
             {
@@ -795,5 +806,32 @@ fn headers_and_the_action_of_a_snackbar() {
             let message = theme.label(Part::Common(Common::Snackbar), State::ACTIVE, theme.default_colors()).color;
             assert_eq!(theme.color(ColorRole::InverseLink), rgb(message), "{} {text:?}", theme.name());
         }
+    }
+}
+
+/// The measures of the ribbon and of the movable toolbars (`docs/ribbon.md` §3).
+#[test]
+fn measures_of_the_tools() {
+    let theme = SevenLike::new(Glass::Opaque);
+    let sizes = [Size::Tool, Size::ToolWidth, Size::ToolIcon, Size::ToolIconLarge, Size::RibbonTitle, Size::LooseTitle].map(|s| theme.size(s));
+    assert_eq!(sizes, [22, 22, 16, 28, 17, 18]);
+    assert_eq!(
+        theme.tools(),
+        uui_theme::ToolShape { dock_pad: [4, 2, 4, 2], solid_arrow: true, ..uui_theme::ToolShape::BASE }
+    );
+}
+
+#[test]
+fn the_tools_in_every_state() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    check(dir, "seven-like-tools", &uui_testkit::tools::sheet(&SevenLike::new(Glass::Opaque)));
+    check(dir, "seven-like-tools-plain", &uui_testkit::tools::sheet(&SevenLike::new(Glass::Plain)));
+}
+
+/// The chosen tab and what it opens are one surface.
+#[test]
+fn the_tab_and_the_ribbon_are_one() {
+    for glass in GLASSES {
+        uui_testkit::tools::assert_seam(&SevenLike::new(glass));
     }
 }

@@ -26,17 +26,26 @@ pub struct TabItem {
     pub icon: Option<Icon>,
     /// A disabled tab is skipped.
     pub enabled: bool,
+    /// The keyboard goes to it without choosing it.
+    pub waits: bool,
 }
 
 impl TabItem {
     /// A tab with a label.
     pub fn new(label: &str) -> TabItem {
-        TabItem { label: label.into(), icon: None, enabled: true }
+        TabItem { label: label.into(), icon: None, enabled: true, waits: false }
     }
 
     /// Sets the icon.
     pub fn icon(mut self, icon: Icon) -> TabItem {
         self.icon = Some(icon);
+        self
+    }
+
+    /// The arrows, typing and focus put the keyboard on this tab without choosing it; Enter, Space or a press chooses
+    /// it. For a tab that does something when it is chosen.
+    pub fn waits(mut self, on: bool) -> TabItem {
+        self.waits = on;
         self
     }
 
@@ -54,10 +63,20 @@ impl From<&str> for TabItem {
 }
 
 /// A row of tabs and the panel of the selected one. Emits `Select(i)`.
+///
+/// There may be none chosen ([`Tabs::set_none`]), and no panel then.
 #[derive(Clone, Debug, Default)]
 pub struct Tabs {
     items: Vec<TabItem>,
     selected: usize,
+    /// No tab is chosen; [`Tabs::selected`] is where it was.
+    none: bool,
+    /// Paints no line of its own under the tabs.
+    bare: bool,
+    /// What the row keeps clear of in its rectangle.
+    margins: [i32; 4],
+    /// The tab the keyboard is on, when it is not the chosen one.
+    keyboard: Option<usize>,
     panels: Vec<NodeId>,
     /// One area for all the tabs, whose content the app changes.
     area: bool,
@@ -81,6 +100,17 @@ impl Widget for Panel {
     }
 }
 
+/// The tabs of a ribbon are segments with a mark in this theme.
+fn has_marks(env: &Env) -> bool {
+    env.style.tools().tabs == RibbonTabs::Marked
+}
+
+/// Width of a label; with `marks`, that of the wider of its two fonts, so that nothing moves when the tab is chosen.
+fn label_width(env: &mut Env, role: TextRole, marks: bool, label: &str) -> i32 {
+    let w = env.width(role, label);
+    if marks { w.max(env.width(TextRole::Strong, label)) } else { w }
+}
+
 /// Where a tab goes, and the width of its label.
 #[derive(Clone, Copy, Debug)]
 struct Spot {
@@ -97,6 +127,28 @@ impl Tabs {
     /// Tabs from items.
     pub fn items(items: Vec<TabItem>) -> Tabs {
         Tabs { items, ..Tabs::default() }
+    }
+
+    /// Paints no background of its own behind the row, for tabs on something else: those of a ribbon, which look as
+    /// [`ToolShape::tabs`] says.
+    pub fn bare(mut self) -> Tabs {
+        self.bare = true;
+        self
+    }
+
+    /// The row keeps clear of this much of its rectangle, in display pixels: at the start, the top, the end and the
+    /// bottom. For a component that holds the tabs and gives them all of its own rectangle, so that what moves in them
+    /// is placed from the corner the tree knows.
+    pub fn set_margins(&mut self, margins: [i32; 4]) {
+        if margins != self.margins {
+            self.margins = margins;
+            self.places.clear();
+        }
+    }
+
+    fn within(&self, r: Rect) -> Rect {
+        let [a, b, c, d] = self.margins;
+        [r[0] + a, r[1] + b, r[2] - c, r[3] - d]
     }
 
     /// Accessible name.
@@ -118,14 +170,30 @@ impl Tabs {
         self
     }
 
-    /// The selected tab.
+    /// The selected tab; with none chosen, the one that was.
     pub fn current(&self) -> usize {
         self.selected
+    }
+
+    /// The selected tab, if there is one.
+    pub fn chosen(&self) -> Option<usize> {
+        (!self.none && !self.items.is_empty()).then_some(self.selected)
+    }
+
+    /// The tab the keyboard is on.
+    pub fn marked(&self) -> usize {
+        self.keyboard.unwrap_or(self.selected)
     }
 
     /// Selects a tab, without emitting.
     pub fn set_selected(&mut self, i: usize) {
         self.selected = i.min(self.items.len().saturating_sub(1));
+        (self.none, self.keyboard) = (false, None);
+    }
+
+    /// Leaves no tab selected, without emitting.
+    pub fn set_none(&mut self) {
+        (self.none, self.keyboard) = (true, None);
     }
 
     /// The tabs.
@@ -143,18 +211,34 @@ impl Tabs {
         ui.add(holder, panel)
     }
 
+    /// The row of a ribbon is made of segments, each as wide as its text, with a mark on the chosen one.
+    fn marks(&self, env: &Env) -> bool {
+        self.bare && has_marks(env)
+    }
+
+    /// The tabs are segments, in a group or alone.
+    fn segments(&self, env: &Env) -> bool {
+        env.style.tabs() == TabLayout::Segmented || self.marks(env)
+    }
+
     /// Text of the labels.
-    fn text(env: &Env) -> TextRole {
-        if env.style.tabs() == TabLayout::Segmented { TextRole::Segment } else { TextRole::Tab }
+    fn text(&self, env: &Env) -> TextRole {
+        if self.segments(env) { TextRole::Segment } else { TextRole::Tab }
     }
 
     /// Height of the row of tabs.
-    fn height(env: &Env) -> i32 {
-        lined(env, Size::Tab, Tabs::text(env))
+    fn height(&self, env: &Env) -> i32 {
+        lined(env, Size::Tab, self.text(env))
     }
 
-    fn strip(env: &Env, r: Rect) -> Rect {
-        [r[0], r[1], r[2], (r[1] + Tabs::height(env)).min(r[3])]
+    fn strip(&self, env: &Env, r: Rect) -> Rect {
+        [r[0], r[1], r[2], (r[1] + self.height(env)).min(r[3])]
+    }
+
+    /// Width of a tab of a [bare](Tabs::bare) row with only a label.
+    pub fn bare_width(env: &mut Env, label: &str) -> i32 {
+        let role = if env.style.tabs() == TabLayout::Segmented || has_marks(env) { TextRole::Segment } else { TextRole::Tab };
+        2 * env.size(Size::TabPad) + label_width(env, role, has_marks(env), label)
     }
 
     /// Space between the row and the panel: segments are not joined to it.
@@ -163,21 +247,21 @@ impl Tabs {
     }
 
     /// Widths of a tab and of its label.
-    fn natural(env: &mut Env, t: &TabItem) -> (i32, i32) {
-        let label = env.width(Tabs::text(env), &t.label);
+    fn natural(&self, env: &mut Env, t: &TabItem) -> (i32, i32) {
+        let label = label_width(env, self.text(env), self.marks(env), &t.label);
         let icon = t.icon.map_or(0, |_| env.size(Size::Icon) + env.size(Size::Gap));
         (2 * env.size(Size::TabPad) + label + icon, label)
     }
 
     fn spots(&self, env: &mut Env, r: Rect) -> Rc<Vec<Spot>> {
         self.places.get(r, || {
-            let strip = Tabs::strip(env, r);
+            let strip = self.strip(env, self.within(r));
             let n = self.items.len() as i32;
             if n == 0 {
                 return Vec::new();
             }
             let room = strip[2] - strip[0];
-            let (mut widths, labels): (Vec<i32>, Vec<i32>) = self.items.iter().map(|t| Tabs::natural(env, t)).unzip();
+            let (mut widths, labels): (Vec<i32>, Vec<i32>) = self.items.iter().map(|t| self.natural(env, t)).unzip();
             let (mut x, mut y0, mut y1) = (strip[0], strip[1], strip[3]);
             match env.style.tabs() {
                 TabLayout::Attached => {
@@ -218,13 +302,51 @@ impl Tabs {
     /// The mark of the selected one, in a theme that has it apart.
     fn paint_mark(&self, cx: &mut Paint<'_>, mark: Mark, spots: &[Spot]) -> Option<Rect> {
         let still = cx.state.at_rest();
-        let state = self.track.state(cx.state, still, self.selected).when(cx.state.has(State::FOCUSED), State::FOCUSED);
-        cx.mark(mark, spots.get(self.selected).map(|s| (self.selected, s.rect)), state)
+        let state = self.track.state(cx.state, still, self.selected).when(cx.state.has(State::FOCUSED) && self.marked() == self.selected, State::FOCUSED);
+        cx.mark(mark, self.chosen().and_then(|i| spots.get(i).map(|s| (i, s.rect))), state)
+    }
+
+    /// The mark below the chosen tab of a ribbon, as wide as the theme says and in its middle.
+    fn paint_ribbon_mark(&self, cx: &mut Paint<'_>, spots: &[Spot]) {
+        let (w, h) = cx.env.preferred(Part::Common(Common::Mark(Mark::RibbonTab))).unwrap_or((cx.px(16), cx.px(3)));
+        let under = |r: Rect| {
+            let room = r[2] - r[0];
+            // one more where it would not be in the middle
+            let w = (w + ((room - w) & 1)).min(room);
+            let x = mid(r[0], r[2], w);
+            [x, (r[3] - h).max(r[1]), x + w, r[3]]
+        };
+        let state = self.track.state(cx.state, cx.state.at_rest(), self.selected);
+        cx.mark(Mark::RibbonTab, self.chosen().and_then(|i| spots.get(i).map(|s| (i, under(s.rect)))), state);
+    }
+
+    /// Puts the keyboard on a tab: it is chosen with that, unless it waits.
+    fn go(&mut self, cx: &mut EventCx<'_>, i: usize) {
+        if self.items.get(i).is_some_and(|t| t.enabled && t.waits) {
+            self.put(cx, Some(i).filter(|i| Some(*i) != self.chosen()));
+        } else {
+            self.put(cx, None);
+            self.choose(cx, i);
+        }
+    }
+
+    /// The keyboard is on this tab; `None` is on the chosen one.
+    fn put(&mut self, cx: &mut EventCx<'_>, keyboard: Option<usize>) {
+        if keyboard != self.keyboard {
+            let spots = self.spots(cx.env, cx.rect);
+            let before = self.marked();
+            self.keyboard = keyboard;
+            for i in [before, self.marked()] {
+                if let Some(s) = spots.get(i) {
+                    cx.redraw_in(shape::inset(s.rect, -cx.spill()));
+                }
+            }
+        }
     }
 
     fn choose(&mut self, cx: &mut EventCx<'_>, i: usize) {
-        if i != self.selected && self.items.get(i).is_some_and(|t| t.enabled) {
-            self.selected = i;
+        if Some(i) != self.chosen() && self.items.get(i).is_some_and(|t| t.enabled) {
+            (self.selected, self.none, self.keyboard) = (i, false, None);
             cx.emit(Action::Select(i));
             // the panel changes too
             cx.redraw();
@@ -235,8 +357,8 @@ impl Tabs {
 
 impl Widget for Tabs {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
-        let head = Tabs::height(cx.env) + if self.panels.is_empty() && !self.area { 0 } else { Tabs::apart(cx.env) };
-        let strip: i32 = self.items.iter().map(|t| Tabs::natural(cx.env, t).0).sum();
+        let head = self.height(cx.env) + if self.panels.is_empty() && !self.area { 0 } else { Tabs::apart(cx.env) };
+        let strip: i32 = self.items.iter().map(|t| self.natural(cx.env, t).0).sum();
         let (mut w, mut h) = (strip, 0);
         let frame = self.inside(cx.env, [0; 4]);
         let around = (frame[0] - frame[2], frame[1] - frame[3]);
@@ -250,9 +372,9 @@ impl Widget for Tabs {
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
         self.places.clear();
         self.spots(cx.env, r);
-        let top = (Tabs::strip(cx.env, r)[3] + Tabs::apart(cx.env)).min(r[3]);
+        let top = (self.strip(cx.env, r)[3] + Tabs::apart(cx.env)).min(r[3]);
         for child in cx.children() {
-            let shown = self.panels.iter().position(|p| *p == child).is_none_or(|i| i == self.selected);
+            let shown = self.panels.iter().position(|p| *p == child).is_none_or(|i| Some(i) == self.chosen());
             cx.place(child, if shown { self.inside(cx.env, [r[0], top, r[2], r[3]]) } else { [0; 4] });
         }
     }
@@ -260,8 +382,11 @@ impl Widget for Tabs {
     fn paint(&self, cx: &mut Paint<'_>) {
         let r = cx.rect;
         let still = cx.state.at_rest();
-        let strip = Tabs::strip(cx.env, r);
+        let strip = self.strip(cx.env, self.within(r));
         let layout = cx.env.style.tabs();
+        let (segments, marks, role) = (self.segments(cx.env), self.marks(cx.env), self.text(cx.env));
+        // the mark goes from one tab to the other, and is not of the tab
+        let slides = marks && cx.env.style.slides(Mark::RibbonTab);
         if !self.panels.is_empty() || self.area {
             // an attached tab covers the top line of the panel
             let over = if layout == TabLayout::Attached { cx.env.stroke(1) } else { 0 };
@@ -275,7 +400,7 @@ impl Widget for Tabs {
                 cx.common(Common::SegmentTrack, [a[0], a[1], b[2], b[3]], still);
             }
             on_way = self.paint_mark(cx, Mark::Segment, &spots);
-        } else {
+        } else if !self.bare {
             // the strip stops above the line the selected tab covers
             cx.common(Common::TabStrip, strip, still);
         }
@@ -285,18 +410,29 @@ impl Widget for Tabs {
                 continue;
             }
             let place = Place::of(i, n);
-            let part = if layout == TabLayout::Segmented { Common::Segment(place) } else { Common::Tab(place) };
+            let part = if segments { Common::Segment(place) } else { Common::Tab(place) };
             let state = self
                 .track
                 .state(cx.state, still, i)
                 .when(!t.enabled, State::DISABLED)
-                .when(i == self.selected, State::SELECTED)
-                .when(i == self.selected + 1, State::AFTER_SELECTED)
-                .when(i == self.selected && cx.state.has(State::FOCUSED), State::FOCUSED);
+                .when(Some(i) == self.chosen(), State::SELECTED)
+                .when(self.chosen().is_some_and(|c| i == c + 1), State::AFTER_SELECTED)
+                .when(i == self.marked() && cx.state.has(State::FOCUSED), State::FOCUSED)
+                // a tab the keyboard is on and that is not chosen is lit too, for themes that mark the focus only on the chosen one
+                .when(i == self.marked() && Some(i) != self.chosen() && cx.state.has(State::FOCUSED), State::HOT);
+            let chosen = state.has(State::SELECTED);
+            let state = if slides { state.without(State::SELECTED) } else { state };
             // the line between two segments does not show over the mark that goes by
             let over = on_way.is_some_and(|m| m[0] < q[0] && q[0] < m[2]);
             cx.common(part, q, state.when(over, State::AFTER_SELECTED));
             let inner = cx.env.content(Part::Common(part), q, state);
+            // the chosen one stands out in the room that every one has for it
+            let (role, label) = if marks {
+                let role = if chosen { TextRole::Strong } else { role };
+                (role, label.min(cx.env.width(role, &t.label)))
+            } else {
+                (role, label)
+            };
             let icon = t.icon.map_or(0, |_| cx.size(Size::Icon));
             let gap = t.icon.map_or(0, |_| cx.size(Size::Gap));
             let mut x = mid(inner[0], inner[2], icon + gap + label).max(inner[0]);
@@ -307,9 +443,11 @@ impl Widget for Tabs {
             }
             // `inner` is already shifted by a pushed theme, so the text is not
             let color = cx.label(part, state);
-            cx.text(Tabs::text(cx.env), &t.label, [x, inner[1], inner[2].min(x + label), inner[3]], Align::Start, color);
+            cx.text(role, &t.label, [x, inner[1], inner[2].min(x + label), inner[3]], Align::Start, color);
         }
-        if layout != TabLayout::Segmented {
+        if slides {
+            self.paint_ribbon_mark(cx, &spots);
+        } else if !segments {
             self.paint_mark(cx, Mark::Tab, &spots);
         }
     }
@@ -330,24 +468,38 @@ impl Widget for Tabs {
         }
         let n = self.items.len();
         let can = |i: usize| self.items[i].enabled;
-        let from = Some(self.selected);
+        let from = Some(self.marked());
         let to = match event {
             Event::Focus(on) => {
                 self.focused = on;
+                if !on {
+                    // it comes back to the chosen one
+                    self.keyboard = None;
+                }
                 return true;
             }
-            Event::Item(i) => Some(i),
-            // the tab with the focus is the selected one
+            Event::Item(i) => {
+                self.choose(cx, i);
+                return true;
+            }
+            // the tab with the focus is the selected one, unless it waits
             Event::Access(Some(i), AccessAction::Focus) if i < n && can(i) => Some(i),
+            Event::Key(Key::Enter | Key::Space, m) if self.focused && !(m.ctrl || m.alt || m.meta) && from != self.chosen() => {
+                self.choose(cx, self.marked());
+                return true;
+            }
             Event::Key(key, m) if self.focused && !(m.ctrl || m.alt || m.meta) => match key_step(key, Key::Left, Key::Right, n, from, can) {
                 None => return false,
                 to => to,
             },
-            Event::Text(c) if self.focused => self.typed.find(cx.env.clock, c, from, n, |i| can(i).then(|| self.items[i].label.as_str())),
+            Event::Text(c) if self.focused => {
+                let items = &self.items;
+                self.typed.find(cx.env.clock, c, from, n, |i| items[i].enabled.then(|| items[i].label.as_str()))
+            }
             _ => return false,
         };
         if let Some(to) = to {
-            self.choose(cx, to);
+            self.go(cx, to);
         }
         true
     }
@@ -370,7 +522,7 @@ impl Widget for Tabs {
     }
 
     fn access(&self) -> Access {
-        Access { active_item: (!self.items.is_empty()).then_some(self.selected), vertical: Some(false), ..Access::new(Role::TabList, &self.name) }
+        Access { active_item: (!self.items.is_empty()).then_some(self.marked()), vertical: Some(false), ..Access::new(Role::TabList, &self.name) }
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
@@ -381,7 +533,7 @@ impl Widget for Tabs {
             .enumerate()
             .map(|(index, (&Spot { rect, .. }, t))| {
                 let mut access = Access::new(Role::Tab, &t.label);
-                access.selected = Some(index == self.selected);
+                access.selected = Some(Some(index) == self.chosen());
                 access.disabled = !t.enabled;
                 access.position = Some((index as u32 + 1, total));
                 AccessItem { index, rect, depth: 0, access }

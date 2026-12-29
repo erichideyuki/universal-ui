@@ -127,6 +127,12 @@ const SIZES: &[(Size, i32, &str)] = &[
     (Size::Spacing, 11, "L-99"),
     (Size::CalendarDay, 15, "B-date"),
     (Size::CalendarDayWidth, 23, "B-date"),
+    (Size::Tool, 22, "ours"),
+    (Size::ToolWidth, 22, "ours"),
+    (Size::ToolIcon, 16, "ours"),
+    (Size::ToolIconLarge, 28, "ours"),
+    (Size::RibbonTitle, 17, "ours"),
+    (Size::LooseTitle, 18, "ours"),
 ];
 
 #[test]
@@ -543,6 +549,11 @@ fn sheet_of_windows() {
     check(dir, "xp_like_window_era", &sheet(XpLike::era(), windows, 600));
 }
 
+/// The parts of a ribbon that float, with a shadow outside them.
+fn floats(part: Part) -> bool {
+    matches!(part, Part::Common(Common::LooseBar { .. } | Common::Gallery { open: true } | Common::Ribbon { over: true }))
+}
+
 /// The parts whose focus is an outline around them, which goes 3 pixels out.
 fn is_ringed(style: &dyn Style, mut part: Part) -> bool {
     // one that the theme does not draw is another one
@@ -552,7 +563,7 @@ fn is_ringed(style: &dyn Style, mut part: Part) -> bool {
     {
         part = other;
     }
-    matches!(part, Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Chip | Common::Segment(_) | Common::NavButton))
+    matches!(part, Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Chip | Common::Segment(_) | Common::NavButton | Common::Tool { .. } | Common::LooseClose | Common::GalleryTile | Common::ToolBox))
 }
 
 #[test]
@@ -560,7 +571,7 @@ fn every_part_paints_inside_its_rectangle_in_every_state() {
     let bits = [State::NONE, State::HOT, State::PUSHED, State::FOCUSED, State::DISABLED, State::CHECKED, State::SELECTED, State::OPEN, State::DEFAULT, State::MIXED, State::ERROR, State::ACTIVE];
     // but for the shadow of the raised card, in `scaled.rs`
     let raised = Part::Common(Common::Card(CardKind::Elevated));
-    let parts: Vec<Part> = every_part().into_iter().filter(|p| *p != raised).collect();
+    let parts: Vec<Part> = every_part().into_iter().filter(|p| *p != raised && !floats(*p)).collect();
     const BACK: Rgb = 0x00AB_CDEF;
     for theme in [XpLike::modern(), XpLike::era()] {
         for &part in &parts {
@@ -637,4 +648,30 @@ fn headers_and_the_action_of_a_snackbar() {
             assert_eq!(theme.color(ColorRole::InverseLink), rgb(message), "{} {text:?}", theme.name());
         }
     }
+}
+
+/// The measures of the ribbon and of the movable toolbars (`docs/ribbon.md` §3).
+#[test]
+fn measures_of_the_tools() {
+    let theme = XpLike::modern();
+    let sizes = [Size::Tool, Size::ToolWidth, Size::ToolIcon, Size::ToolIconLarge, Size::RibbonTitle, Size::LooseTitle].map(|s| theme.size(s));
+    assert_eq!(sizes, [22, 22, 16, 28, 17, 18]);
+    assert_eq!(
+        theme.tools(),
+        uui_theme::ToolShape { dock_pad: [4, 2, 4, 2], solid_arrow: true, ..uui_theme::ToolShape::BASE }
+    );
+}
+
+#[test]
+fn the_tools_in_every_state() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    check(dir, "xp_like_tools", &uui_testkit::tools::sheet(&XpLike::modern()));
+    check(dir, "xp_like_tools_era", &uui_testkit::tools::sheet(&XpLike::era()));
+}
+
+/// The chosen tab and what it opens are one surface.
+#[test]
+fn the_tab_and_the_ribbon_are_one() {
+    uui_testkit::tools::assert_seam(&XpLike::modern());
+    uui_testkit::tools::assert_seam(&XpLike::era());
 }

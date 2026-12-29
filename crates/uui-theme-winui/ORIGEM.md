@@ -64,7 +64,8 @@ are ours. No font, icon or image of the project is in this repository.
 | arrow of a branch: 150 | KS .167,.167,0,1 | `AnimatedIcon/AnimatedVisuals/AnimatedChevronRightDownSmallVisualSource.cpp` |
 | mark of a list: opacity 83, height 167, pressed 167 | KS .167,.167,0,1; 0,0,0,1 | `xcp/ListViewBaseItemPresenter_Partial.cpp` |
 | mark in a list that drops, pressed: 167; of a selector bar: from 4 to 16 wide in 167 | KS 0,0,0,1 | `ComboBox/ComboBoxRES`, `ComboBoxItemScaleAnimationDuration`; `SelectorBar/SelectorBar.xaml` |
-| mark of a side bar: 200 and 400 | KS .9,.1,1,.2; .1,.9,.2,1 | `NavigationView/NavigationView.cpp`, `PlayIndicatorAnimations` |
+| mark of a side bar, and of the tabs of a ribbon: 200 and 400 | KS .9,.1,1,.2; .1,.9,.2,1 | `NavigationView/NavigationView.cpp`, `PlayIndicatorAnimations` |
+| groups of another tab of a ribbon, as the page of an item on top: what goes, 150 away in 150; what comes, from 200 in 300 | KS .7,0,1,.5; .1,.9,.2,1 | `NavigationView/NavigationView.cpp`, `CreateNavigationTransitionInfo`; `src/dxaml/phone/lib/ThemeTransitions.cpp`, `SlideNavigationTransitionInfo::CreateStoryboards` (read on 2026-12-29) |
 | scroll bar: waits 400 and 500, size 167, track 83 | KS 0,0,0,1; line | `CommonStyles/ScrollBarRES` |
 | expander: 333 and 167 | KS 0,0,0,1; 1,1,0,1 | `Expander/Expander.xaml` |
 | pane over the contents: 350 and 120 | KS .1,.9,.2,1 | `SplitView/SplitViewRES` |

@@ -18,6 +18,7 @@ extern crate alloc;
 mod button;
 mod common;
 mod deco;
+mod drawing;
 mod group;
 mod icon;
 mod item;
@@ -28,7 +29,8 @@ mod range;
 mod toggle;
 
 pub use button::{Button, Fab, IconButton, ToolGroup};
-pub use deco::{Avatar, Badge, Divider, draw_avatar, initials};
+pub use deco::{Avatar, Badge, Divider, draw_avatar, initials, paint_mark_line};
+pub use drawing::{Drawing, Letter, draw_drawing};
 pub use group::{ButtonGroup, GroupButton};
 pub use icon::*;
 pub use item::{ListItem, RowAction};

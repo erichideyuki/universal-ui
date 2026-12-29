@@ -23,8 +23,8 @@ mod surface;
 
 pub use dialog::{ButtonRole, Dialog, DialogButton, DialogNodes, DialogShape};
 pub use fab_menu::FabMenu;
-pub use menu::{MenuButton, MenuEntry, MenuPopup};
-pub use popup_list::PopupList;
+pub use menu::{Content, MenuButton, MenuEntry, MenuPopup};
+pub use popup_list::{ItemPainter, ItemPlace, PaintedItem, PopupList};
 pub use snackbar::Snackbar;
 pub use split::SplitButton;
 pub use surface::{Drawer, Popover};

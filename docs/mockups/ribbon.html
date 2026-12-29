@@ -1,0 +1,1231 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!--
+  Mockup of the ribbon and of its collapsed form, the movable toolbars. The drawing, the icons and the
+  measures are ours, but for the measures of 3.11 and 9x, taken on two captures (see the notes of the page). Self-contained: no dependency, no downloaded font, no image.
+  One description of the commands (TABS, below) makes both forms; nothing is written twice.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mockup: ribbon and movable toolbars</title>
+<style>
+/* ---------- page (not part of the component) ---------- */
+body{margin:0;background:#E4E6EA;color:#222;font:14px/1.45 system-ui,"Segoe UI",sans-serif}
+.page{max-width:1320px;margin:0 auto;padding:16px 20px 48px}
+.page h1{font-size:20px;margin:0 0 4px}
+.page h2{font-size:16px;margin:32px 0 6px}
+.page h3{font-size:13px;margin:0 0 6px}
+.page p{margin:4px 0;max-width:86ch}
+.muted{color:#555}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;margin:12px 0;font-size:13px}
+.ctl>div{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.ctl span{margin-right:3px;color:#444}
+.ctl button{font:13px system-ui,sans-serif;padding:4px 10px;border:1px solid #888;background:#fff;color:#222;border-radius:4px;cursor:pointer}
+.ctl button[aria-pressed=true]{background:#333;color:#fff;border-color:#333}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(600px,100%),1fr));gap:12px;margin:0 0 26px}
+table.map{border-collapse:collapse;font-size:13px;background:#fff}
+table.map th,table.map td{border:1px solid #C9CDD3;padding:5px 10px;text-align:left;vertical-align:top}
+table.map th{background:#F3F4F6}
+.notes{font-size:13px;max-width:96ch;padding-left:20px}
+.notes li{margin:4px 0}
+.page kbd{font:12px ui-monospace,Consolas,monospace;background:#fff;border:1px solid #BBB;border-radius:3px;padding:0 4px}
+
+/* ---------- component ---------- */
+.uui{position:relative;font:var(--fs)/1.25 var(--font);color:var(--text);
+  --rows:3;--gap:2px;--ctl:22px;--ico:16px;--ico-l:28px;--r:3px;--on-text:var(--text);--focus:var(--accent);
+  --hover-sh:none;--press-sh:none;--on-sh:none;--rest:none;--rest-sh:none;
+  --sep-w:1px;--sep:linear-gradient(var(--line),var(--line));--sep-v:var(--sep);
+  --grip-c:var(--dim);--grip-w:7px;--grip:radial-gradient(circle,var(--grip-c) 1px,transparent 1.3px) 0 0/3.5px 4px;--grip-v:radial-gradient(circle,var(--grip-c) 1px,transparent 1.3px) 0 0/4px 3.5px;--grip-sh:none;
+  --bar-pad:2px;--float-pad:3px;--bar-gap:3px;--dock-pad:2px 4px;--bar-sh:none;--field-sh:none;--panel-m:0;--panel-r:0;--panel-sh:none;
+  --menu-r:0;--menu-pad:2px;--mi:22px;--mi-r:0;--win-r:0;--cap-h:28px;--cap-align:left;--tabs-h:28px;--float-r:var(--bar-r);--fcap-h:18px;
+  --menu-sel-text:var(--text);--ico-accent:var(--accent);--strip-line:transparent}
+.uui *{box-sizing:border-box}
+:where(.uui) button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:default;-webkit-user-select:none;user-select:none}
+.uui [hidden]{display:none!important}
+.uui svg{display:block;flex:none;width:var(--ico);height:var(--ico);overflow:visible}
+.uui svg path{fill:none;stroke:currentColor;stroke-width:1.2px;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
+.uui svg path.a{stroke:var(--ico-accent)}
+.uui svg path.f{stroke:none;fill:var(--ico-accent);opacity:.38}
+.uui svg path:is(.w,.y){display:none;stroke:none;fill:#fff}
+.uui svg path.y{fill:#FFFF00}
+.uui svg text{fill:currentColor;font-family:Georgia,"Times New Roman",serif}
+.uui svg.c{width:9px;height:9px;color:var(--arrow,inherit)}
+.t:not([aria-pressed=true])>svg:not(.c){color:var(--tool,inherit)}
+.uui svg .now-fg{fill:var(--now-fg)}
+.uui svg .now-hl{fill:var(--now-hl)}
+
+.win{position:relative;display:flex;flex-direction:column;height:var(--h);background:var(--bg);border:1px solid var(--win-line);border-radius:var(--win-r);overflow:hidden}
+.title{flex:none;height:var(--cap-h);display:flex;align-items:center;gap:8px;padding:0 8px;background:var(--cap);color:var(--cap-text);font-weight:var(--cap-w,400);white-space:nowrap}
+.title b{font-weight:inherit;flex:1;text-align:var(--cap-align);overflow:hidden;text-overflow:ellipsis}
+.title i{display:flex;gap:var(--wb-gap,14px)}
+.title svg{width:10px;height:10px}
+
+.strip{flex:none;display:flex;align-items:flex-end;height:var(--tabs-h);padding:0 6px;background:var(--strip);border-bottom:1px solid var(--strip-line);position:relative;z-index:31}
+.tabs{flex:1;min-width:0;display:flex;align-items:flex-end;height:100%;overflow-x:clip;overflow-y:visible}
+.tabs.tight .tab{padding-left:5px!important;padding-right:5px!important}
+.tab{position:relative;height:calc(var(--tabs-h) - 4px);padding:0 11px;border:1px solid transparent;white-space:nowrap}
+.strip .end{display:flex;gap:2px;align-self:center;padding-left:8px}
+.strip .more-tabs{align-self:center;min-width:16px;width:16px;padding:0}
+.strip .more-tabs svg{width:9px;height:9px}
+.menus .tab{align-self:center;height:calc(var(--tabs-h) - 6px);padding:0 9px;border-radius:var(--r)}
+.menus .tab:hover,.menus .tab.open{background:var(--hover);border-color:var(--hover-line);box-shadow:var(--hover-sh)}
+
+/* a tool: a button of the ribbon or of a toolbar */
+.t{position:relative;flex:none;height:var(--ctl);min-width:var(--ctl);display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:0 3px;border:1px solid transparent;border-radius:var(--r);white-space:nowrap}
+.t:hover,.split:hover>.t{border-color:var(--hover-line)}
+.t:hover{background:var(--hover);box-shadow:var(--hover-sh)}
+.t[aria-pressed=true]{background:var(--on);border-color:var(--on-line);color:var(--on-text);box-shadow:var(--on-sh)}
+.t:active,.t.open{background:var(--press);border-color:var(--on-line);box-shadow:var(--press-sh)}
+.uui button:focus-visible,.uui .grip:focus-visible{outline:2px solid var(--focus);outline-offset:0;z-index:3}
+.t.large{flex-direction:column;justify-content:flex-start;height:100%;min-width:calc(var(--ctl)*2);padding:4px 5px 2px;gap:3px;max-width:76px}
+.t.large svg:not(.c){width:var(--ico-l);height:var(--ico-l)}
+.t.large svg path{stroke-width:1.4px}
+.t.large .lb{white-space:normal;text-align:center;line-height:1.15}
+.t.medium{justify-content:flex-start;padding:0 6px 0 4px}
+.t.small .lb{display:none}
+.t .lb2{display:none}
+.split{flex:none;display:inline-flex}
+.split>.t:first-child{border-radius:var(--r) 0 0 var(--r)}
+.split>.t+.t{min-width:14px;width:14px;padding:0;border-radius:0 var(--r) var(--r) 0;margin-left:-1px}
+.split.large{flex-direction:column;height:100%}
+.split.large>.t{width:auto;max-width:none;min-width:calc(var(--ctl)*2)}
+.split.large>.t:first-child{flex:1;height:auto;justify-content:center;padding:2px;border-radius:var(--r) var(--r) 0 0}
+.split.large>.t+.t{height:calc(var(--ctl) + 4px);margin:-1px 0 0;gap:4px;padding:0 5px;border-radius:0 0 var(--r) var(--r)}
+.split.large .t:first-child .lb{display:none}
+.split.large .lb2{display:inline}
+.split.large>.t:first-child svg{width:var(--ico-l);height:var(--ico-l)}
+.combo{flex:none;height:var(--ctl);display:inline-flex;align-items:center;gap:4px;padding:0 5px;border:1px solid var(--field-line);border-radius:var(--field-r,var(--r));background:var(--field);color:var(--field-text,var(--text));box-shadow:var(--field-sh);text-align:left}
+.combo .v{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.combo:hover,.combo.open{border-color:var(--field-hot,var(--hover-line))}
+.chk{height:var(--ctl);display:inline-flex;align-items:center;gap:6px;padding:0 6px 0 4px;border:1px solid transparent;border-radius:var(--r);white-space:nowrap}
+.chk:hover{background:var(--hover);border-color:var(--hover-line);box-shadow:var(--hover-sh)}
+.chk i{width:14px;height:14px;flex:none;display:grid;place-items:center;border:1px solid var(--field-line);border-radius:min(var(--r),4px);background:var(--field);box-shadow:var(--field-sh);color:transparent}
+.chk i svg{width:10px;height:10px}
+.chk i svg path{stroke-width:1.8px}
+.chk[aria-checked=true] i{color:var(--check-mark,var(--on-accent));background:var(--check-fill,var(--accent));border-color:var(--check-fill,var(--accent))}
+.sep{flex:none;width:7px;height:calc(var(--ctl) - 4px);align-self:center;background:var(--sep) center/var(--sep-w) 100% no-repeat}
+
+.bar .sep.brk{flex:0 0 100%;height:0;margin-bottom:calc(-1*var(--gap));background:none}
+
+/* ribbon */
+.panel{flex:none;display:flex;margin:var(--panel-m);padding:4px 4px 2px;background:var(--panel);border:1px solid var(--panel-line);border-width:var(--panel-bw,1px 0);border-radius:var(--panel-r);box-shadow:var(--panel-sh);overflow:hidden}
+.panel.over{position:absolute;left:0;right:0;z-index:30;box-shadow:var(--shadow)}
+.grp{flex:none;display:flex;flex-direction:column;position:relative;padding:0 6px}
+.panel .grp:not(:last-child)::after{content:"";position:absolute;right:0;top:3px;bottom:3px;width:var(--sep-w);background:var(--sep)}
+.gb{height:calc(var(--ctl)*var(--rows) + var(--gap)*2);display:grid;grid-auto-flow:column;grid-template-rows:repeat(3,var(--ctl));gap:var(--gap) 3px;justify-content:start}
+.gb>.large,.gb>.gal{grid-row:span 3}
+.gb.rows{display:flex;flex-direction:column;justify-content:space-evenly;gap:0}
+.gb.rows>div{display:flex;gap:var(--gap)}
+.gl{height:17px;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:calc(var(--fs) - 1px);margin-top:2px;white-space:nowrap}
+.gl .t{height:15px;min-width:15px;width:15px;padding:0;margin-left:4px;margin-right:-5px}
+.gl .t svg{width:9px;height:9px}
+.gx{display:none!important}
+.grp.is-button .gb,.grp.is-button .gl{display:none}
+.grp.is-button .gx{display:inline-flex!important}
+/* the steps of a group when the window is narrow: a large button gives way, then the labels, then the group */
+.is-medium .gb>.large,.is-small .gb>.large{grid-row:auto;flex-direction:row;height:var(--ctl);min-width:var(--ctl);max-width:none;justify-content:flex-start;padding:0 6px 0 4px;gap:5px}
+.is-medium .gb>.split.large,.is-small .gb>.split.large{padding:0;gap:0}
+.is-medium .gb .large svg:not(.c),.is-small .gb .large svg:not(.c){width:var(--ico)!important;height:var(--ico)!important}
+.is-medium .split.large>.t,.is-small .split.large>.t{height:var(--ctl)!important;min-width:0!important;flex:none!important}
+.is-medium .split.large>.t:first-child,.is-small .split.large>.t:first-child{padding:0 6px 0 4px!important;border-radius:var(--r) 0 0 var(--r)!important}
+.is-medium .split.large>.t+.t,.is-small .split.large>.t+.t{width:14px!important;padding:0!important;margin:0 0 0 -1px!important;border-radius:0 var(--r) var(--r) 0!important}
+.is-medium .split.large .t:first-child .lb{display:inline}
+.is-medium .split.large .lb2,.is-small .split.large .lb2{display:none}
+.is-small .gb:not(.rows) .t .lb{display:none}
+.is-small .gb{justify-items:start}
+.is-small .gb>.large,.is-small .gb>.medium{padding:0 3px;justify-content:center}
+.is-tiny{padding:0 2px}
+.is-tiny .gx{min-width:calc(var(--ctl) + 4px)}
+.is-tiny .gx .lb{display:none}
+.gal{display:flex;gap:2px;height:100%;padding:2px;border:1px solid var(--field-line);border-radius:var(--field-r,var(--r));background:var(--gal,var(--field));box-shadow:var(--field-sh)}
+.tile{width:66px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:3px 2px 2px;border:1px solid transparent;border-radius:var(--r);color:#1B1B1B;overflow:hidden}
+.tile>span{font-size:calc(var(--fs) - 1px);white-space:nowrap;color:#444}
+.tile em{flex:1;display:flex;align-items:center;font-style:normal;white-space:nowrap}
+.tile:hover{border-color:var(--tile-hot,var(--accent))}
+.tile[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.gal>.t{height:100%;min-width:16px;width:16px;padding:0}
+
+/* docks and toolbars */
+.dock{flex:none;display:flex;gap:var(--bar-gap);background:var(--dock);padding:var(--dock-pad)}
+.dock:empty{display:block;padding:0;border:0!important}
+.dock.top,.dock.bottom{flex-direction:column}
+.dock.top{border-bottom:1px solid var(--dock-line)}
+.dock.bottom{border-top:1px solid var(--dock-line)}
+.dock.left{border-right:1px solid var(--dock-line);padding:4px 2px}
+.dock.right{border-left:1px solid var(--dock-line);padding:4px 2px}
+.line{display:flex;gap:var(--bar-gap);min-width:0;min-height:0}
+.left .line,.right .line{flex-direction:column}
+.mid{flex:1;min-height:0;display:flex}
+.bar{flex:none;display:flex;align-items:center;gap:2px;padding:var(--bar-pad);background:var(--bar);border:1px solid var(--bar-line);border-radius:var(--bar-r);box-shadow:var(--bar-sh)}
+.bar .items{display:flex;gap:var(--gap)}
+.bar.v,.bar.v .items{flex-direction:column}
+.bar.v .split{flex-direction:column}
+.bar.v .split>.t{border-radius:var(--r) var(--r) 0 0}
+.bar.v .split>.t+.t{width:var(--ctl);height:11px;margin:-1px 0 0;border-radius:0 0 var(--r) var(--r)}
+.bar.v .sep{width:calc(var(--ctl) - 4px);height:7px;background:var(--sep-v) center/100% var(--sep-w) no-repeat}
+.bar .t,.bar .split>.t{background:var(--rest);box-shadow:var(--rest-sh)}
+.bar .t:hover{background:var(--hover);box-shadow:var(--hover-sh)}
+.bar .t[aria-pressed=true]{background:var(--on);box-shadow:var(--on-sh)}
+.bar .t:active,.bar .t.open{background:var(--press);box-shadow:var(--press-sh)}
+.grip{flex:none;width:calc(var(--grip-w) + 4px);height:var(--ctl);display:grid;place-items:center;cursor:move;touch-action:none;border-radius:2px}
+/* the dots have one size in every theme; what grows with the bar is only the place to take it */
+.grip i{width:var(--grip-w);height:16px;background:var(--grip);box-shadow:var(--grip-sh)}
+.bar.v .grip{width:var(--ctl);height:calc(var(--grip-w) + 4px)}
+.bar.v .grip i{width:16px;height:var(--grip-w);background:var(--grip-v)}
+.fcap.still{cursor:default}
+/* a locked row: from 3.11 to 10/11 it is a strip from side to side, as their bar of menus; in the others it is as long as what it has */
+:is([data-theme=w311],[data-theme=w9x],[data-theme=xp],[data-theme=seven],[data-theme=w10]) .bar.whole{flex:1 1 auto}
+.bar .more{min-width:13px;width:13px;padding:0;align-self:stretch;height:auto}
+.bar .more svg{width:9px;height:9px}
+.bar.v .more{width:auto;height:13px}
+.bar.v .more svg{transform:rotate(90deg)}
+.bar.lifted{opacity:.35}
+.carried{outline:2px dashed var(--accent);outline-offset:1px}
+.bar.float{position:absolute;z-index:10;flex-direction:column;align-items:stretch;gap:0;padding:0;border-color:var(--float-line,var(--bar-line));border-radius:var(--float-r);box-shadow:var(--float-sh,var(--shadow))}
+.bar.float .items{flex-wrap:wrap;padding:var(--float-pad);align-items:center;box-sizing:content-box}
+.fcap{height:var(--fcap-h);display:flex;align-items:center;gap:6px;padding:0 2px 0 6px;background:var(--fcap);color:var(--fcap-text);cursor:move;touch-action:none;font-size:calc(var(--fs) - 1px);font-weight:var(--cap-w,600);border-radius:calc(var(--float-r) - 1px) calc(var(--float-r) - 1px) 0 0;white-space:nowrap;overflow:hidden}
+.fcap b{flex:1;font-weight:inherit;overflow:hidden;text-overflow:ellipsis;-webkit-user-select:none;user-select:none}
+.fcap button{width:15px;height:14px;display:grid;place-items:center;border-radius:2px}
+.fcap button:hover{background:#0002}
+.fcap svg{width:9px;height:9px}
+.edge{position:absolute;right:-3px;top:var(--fcap-h);bottom:-3px;width:8px;cursor:ew-resize;touch-action:none}
+.dragging,.dragging *{cursor:move!important}
+.mark{position:absolute;z-index:20;background:var(--accent);border-radius:2px;pointer-events:none}
+.mark.band{opacity:.3}
+
+/* menus and what opens */
+.pop{position:fixed;z-index:1000;background:var(--menu);color:var(--menu-text,var(--text));border:1px solid var(--menu-line);border-radius:var(--menu-r);box-shadow:var(--shadow);padding:var(--menu-pad);max-height:calc(100vh - 12px);overflow:auto;scrollbar-width:thin}
+.pop:focus{outline:none}
+.pop.box{padding:6px;background:var(--panel);overflow:visible}
+.pop.box>.bar{border:0;background:none;box-shadow:none;padding:0}
+.pop.box>.bar .items{flex-wrap:wrap;max-width:230px;align-items:center}
+.pop button.mi{display:flex;align-items:center;gap:8px;width:100%;height:var(--mi);padding:0 10px 0 4px;border:1px solid transparent;border-radius:var(--mi-r);white-space:nowrap;text-align:left}
+.mi .k{width:20px;flex:none;display:grid;place-items:center}
+.mi .k i{width:14px;height:14px;border:1px solid #0006}
+.mi .l{flex:1}
+.mi .s{padding-left:22px;opacity:.65}
+.mi:focus,.mi.open{outline:none!important;background:var(--menu-sel);border-color:var(--menu-sel-line,transparent);color:var(--menu-sel-text)}
+.mi:focus svg path.a,.mi.open svg path.a{stroke:var(--menu-sel-ico,var(--ico-accent))}
+/* a list: the frame, the mark and the keyboard are of the component; the inside of a row may be of the app */
+.pop.list{background:var(--list,var(--menu));border-color:var(--list-line,var(--menu-line));box-shadow:var(--list-sh,var(--shadow));padding:var(--list-pad,var(--menu-pad));max-height:none;overflow:visible}
+/* the rows roll and the actions stay in sight */
+.pop.list>.rows{max-height:min(330px,60vh);overflow:auto;scrollbar-width:thin}
+.pop.list button.mi{height:auto;min-height:var(--li,var(--mi));padding:1px 12px 1px 8px}
+.pop.list .mi .l{line-height:1.2}
+.pop.list .mi[aria-selected=true]:not(:focus){background:var(--chosen,var(--on));color:var(--on-text)}
+.mh{padding:5px 8px 2px;font-size:calc(var(--fs) - 1px);color:var(--dim)}
+.own{font-style:normal}
+.combo .own{display:inline-block;line-height:1}
+/* the gallery, opened over itself */
+.pop.galpop{background:var(--gal,var(--list,var(--menu)));padding:2px;border-radius:var(--gal-r,var(--field-r,var(--r)));max-height:calc(100vh - 12px)}
+.galpop .grid{display:grid;gap:2px}
+.pop.galpop button.mi{height:var(--mi);padding:0 10px 0 4px}
+.ms{height:1px;margin:3px 4px;background:var(--line)}
+
+/* what a tab opens in the place of the ribbon: the place is ours, the inside is of the app */
+.screen{position:absolute;left:0;right:0;bottom:0;background:var(--page,#fff);display:flex;overflow:hidden}
+.screen.window{z-index:60}
+.screen.below{z-index:30;border-top:1px solid var(--dock-line)}
+
+/* document and status bar: only there to show that both forms move the same state */
+.docv{flex:1;min-width:0;overflow:auto;background:var(--desk);padding:16px 14px}
+.sheet{max-width:620px;margin:0 auto;background:#fff;color:#1B1B1B;border:1px solid #0002;padding:22px 34px;font:15px/1.5 Georgia,serif}
+.sheet h4{font:600 20px/1.3 Georgia,serif;margin:0 0 8px}
+.sheet p{margin:0 0 10px;max-width:none}
+.status{flex:none;height:21px;display:flex;align-items:center;padding:0 8px;border-top:1px solid var(--dock-line);color:var(--dim);font-size:calc(var(--fs) - 1px);white-space:nowrap;overflow:hidden}
+
+/* the screen of this example, by the app, with the colours of the theme (docs/looks.md, "Navigation") */
+.uui{--nav:#F3F3F3;--nav-line:#DADADA;--nav-on:#C4D6F3;--nav-ink:var(--text);--nav-mark:transparent;--nav-r:0}
+.fs-nav{flex:none;width:158px;background:var(--nav);border-right:1px solid var(--nav-line);padding:6px 0;display:flex;flex-direction:column;overflow:auto}
+.fs-nav button{position:relative;flex:none;display:flex;align-items:center;gap:9px;min-height:calc(var(--ctl) + 6px);margin:1px 5px;padding:0 9px;border-radius:var(--nav-r);white-space:nowrap}
+.fs-nav button:hover{background:#0000000D}
+.fs-nav button[aria-current]{background:var(--nav-on);color:var(--nav-ink)}
+.fs-nav button[aria-current]::before{content:"";position:absolute;left:0;top:25%;bottom:25%;width:3px;border-radius:2px;background:var(--nav-mark)}
+.fs-nav hr{flex:none;align-self:stretch;height:1px;border:0;margin:5px 10px;background:var(--nav-line)}
+.fs-page{flex:1;min-width:0;overflow:auto;padding:16px 22px}
+.fs-page h5{font:600 calc(var(--fs) + 7px)/1.2 var(--font);margin:0 0 12px}
+.fs-tiles{display:flex;flex-wrap:wrap;gap:12px}
+.fs-tiles button{width:92px;text-align:center}
+.fs-tiles i{display:block;height:112px;margin-bottom:5px;background:#fff;border:1px solid var(--line);padding:12px 10px}
+.fs-tiles button:hover i,.fs-tiles button:focus-visible i{border-color:var(--accent)}
+.fs-tiles u{display:block;height:3px;margin:0 0 5px;background:#C9CDD3}
+.fs-row{display:flex;align-items:center;gap:10px;width:100%;min-height:calc(var(--ctl) + 12px);padding:0 8px;border-bottom:1px solid var(--line)}
+.fs-row:hover{background:#0000000A}
+.fs-row span{flex:1;text-align:left}
+.fs-row small,.fs-page dt{font-size:inherit;color:#5E5E5E}
+.fs-page dl{display:grid;grid-template-columns:max-content 1fr;gap:7px 18px;margin:0}
+.fs-page dd{margin:0}
+.fs-print{display:flex;flex-wrap:wrap;gap:22px}
+.uui .fs-go{height:calc(var(--ctl) + 4px);padding:0 18px;margin-bottom:14px;background:var(--accent);color:var(--on-accent);border-radius:var(--r)}
+.fs-sheet{width:150px;height:205px;background:#fff;border:1px solid var(--line);box-shadow:0 1px 4px #0002;padding:20px 16px;font:6px/1.6 Georgia,serif;color:#222}
+
+/* ---------- themes ---------- */
+/* 3.11 and 9x: one drawing for both, as Word 97 had on NT 3.51 and on 95. Measured on two captures; see the notes of the page.
+   What is not the same in both is the window of a loose toolbar and the menus that open. */
+:is([data-theme=w311],[data-theme=w9x]){--font:"Microsoft Sans Serif",Tahoma,sans-serif;--fs:11px;--ctl:22px;--gap:0px;--r:0;
+  --bg:#C0C0C0;--strip:#C0C0C0;--panel:#C0C0C0;--bar:#C0C0C0;--dock:#C0C0C0;--text:#000;--dim:#000;--line:#808080;--accent:#000080;--on-accent:#fff;
+  --raised:inset -1px -1px #808080,inset 1px 1px #fff;--sunk:inset -1px -1px #fff,inset 1px 1px #808080;
+  --hover:none;--hover-line:transparent;--hover-sh:var(--raised);--press:none;--press-sh:var(--sunk);
+  --on:repeating-conic-gradient(#fff 0 25%,#C0C0C0 0 50%) 0 0/2px 2px;--on-line:transparent;--on-sh:var(--sunk);
+  --sep-w:2px;--sep:linear-gradient(90deg,#808080 50%,#fff 50%);--sep-v:linear-gradient(#808080 50%,#fff 50%);
+  --field:#fff;--field-line:transparent;--field-hot:transparent;--field-sh:inset 1px 1px #808080,inset -1px -1px #fff,inset 2px 2px #000,inset -2px -2px #DFDFDF;
+  --bar-line:transparent;--bar-r:0;--bar-sh:var(--raised);--bar-pad:2px 2px 2px 4px;--float-pad:2px;--dock-pad:0;--bar-gap:0px;--dock-line:#808080;--panel-bw:0;--panel-line:transparent;--panel-sh:var(--raised);
+  --grip-w:6px;--grip:linear-gradient(#fff,#fff) 1px 0/1px 1px no-repeat,linear-gradient(#fff,#fff) 4px 0/1px 1px no-repeat,linear-gradient(#808080,#808080) 1px 100%/1px 1px no-repeat,linear-gradient(#808080,#808080) 4px 100%/1px 1px no-repeat,repeating-linear-gradient(90deg,#fff 0 1px,#C0C0C0 1px 2px,#808080 2px 3px);
+  --grip-v:linear-gradient(#fff,#fff) 0 1px/1px 1px no-repeat,linear-gradient(#fff,#fff) 0 4px/1px 1px no-repeat,linear-gradient(#808080,#808080) 100% 1px/1px 1px no-repeat,linear-gradient(#808080,#808080) 100% 4px/1px 1px no-repeat,repeating-linear-gradient(#fff 0 1px,#C0C0C0 1px 2px,#808080 2px 3px);
+  --menu-sel:#000080;--menu-sel-text:#fff;--menu-sel-ico:#fff;--win-line:#000;--cap:#000080;--cap-text:#fff;--cap-w:700;--cap-h:20px;--tabs-h:26px;
+  --fcap:#000080;--fcap-text:#fff;--desk:#808080;--check-fill:#fff;--check-mark:#000}
+:is([data-theme=w311],[data-theme=w9x]) .t{border-width:0}
+:is([data-theme=w311],[data-theme=w9x]) .t:is(.small,.medium){padding:0 4px 0 3px}
+:is([data-theme=w311],[data-theme=w9x]) .t.small{min-width:23px}
+:is([data-theme=w311],[data-theme=w9x]) .bar{border-width:0;gap:3px}
+:is([data-theme=w311],[data-theme=w9x]) .bar.v{padding:4px 2px 2px}
+:is([data-theme=w311],[data-theme=w9x]) .split.small>.t+.t{width:12px;min-width:12px}
+:is([data-theme=w311],[data-theme=w9x]) .bar.v .split>.t+.t{width:23px;height:10px}
+:is([data-theme=w311],[data-theme=w9x]) .t:is(:active,[aria-pressed=true])>svg:not(.c){transform:translate(1px,1px)}
+:is([data-theme=w311],[data-theme=w9x]) .sep{width:6px;height:var(--ctl)}
+:is([data-theme=w311],[data-theme=w9x]) .bar.v .sep{width:23px;height:6px}
+:is([data-theme=w311],[data-theme=w9x]) .gl .t{padding:0;min-width:15px}
+:is([data-theme=w311],[data-theme=w9x]) .grip,:is([data-theme=w311],[data-theme=w9x]) .grip i{width:6px;height:22px;border-radius:0}
+:is([data-theme=w311],[data-theme=w9x]) .bar.v .grip,:is([data-theme=w311],[data-theme=w9x]) .bar.v .grip i{width:23px;height:6px}
+:is([data-theme=w311],[data-theme=w9x]) .bar.v .grip i{background:var(--grip-v)}
+:is([data-theme=w311],[data-theme=w9x]) .dock{padding:0;border:0}
+:is([data-theme=w311],[data-theme=w9x]) .docv{border:1px solid;border-color:#808080 #fff #fff #808080;box-shadow:inset 1px 1px #000}
+/* the box is a white field of 15 with the arrow in it, flat, in the height of a button */
+:is([data-theme=w311],[data-theme=w9x]) .combo{position:relative;border:solid transparent;border-width:3px 4px 4px 0;background-clip:padding-box;box-shadow:none;padding:0 11px 0 3px}
+:is([data-theme=w311],[data-theme=w9x]) .combo::after{content:"";position:absolute;right:1px;top:1px;bottom:1px;width:9px;background:#C0C0C0}
+:is([data-theme=w311],[data-theme=w9x]) .combo svg.c{position:absolute;right:3px;top:6px;z-index:1}
+:is([data-theme=w311],[data-theme=w9x]) .combo:is(:hover,.open)::before{content:"";position:absolute;inset:-1px;box-shadow:var(--sunk)}
+:is([data-theme=w311],[data-theme=w9x]) svg.c{width:5px;height:3px;background:currentColor;clip-path:polygon(0 0,5px 0,5px 1px,4px 1px,4px 2px,3px 2px,3px 3px,2px 3px,2px 2px,1px 2px,1px 1px,0 1px)}
+:is([data-theme=w311],[data-theme=w9x]) svg.c.r{width:4px;height:7px;clip-path:polygon(0 0,1px 0,1px 1px,2px 1px,2px 2px,3px 2px,3px 3px,4px 3px,4px 4px,3px 4px,3px 5px,2px 5px,2px 6px,1px 6px,1px 7px,0 7px)}
+:is([data-theme=w311],[data-theme=w9x]) svg.c path{display:none}
+/* our icons as they would be then: lines of one pixel, whole, with the paper in white */
+:is([data-theme=w311],[data-theme=w9x]) svg path{shape-rendering:crispEdges;stroke-width:1px;stroke-linecap:square;stroke-linejoin:miter}
+:is([data-theme=w311],[data-theme=w9x]) svg path:is(.w,.y){display:inline}
+:is([data-theme=w311],[data-theme=w9x]) svg path.f{opacity:1;fill:#00FFFF}
+:is([data-theme=w311],[data-theme=w9x]) .mi:is(:focus,.open) svg path:is(.w,.y,.f){display:none}
+:is([data-theme=w311],[data-theme=w9x]) svg text{font-family:"Times New Roman",serif;font-weight:700}
+:is([data-theme=w311],[data-theme=w9x]) svg rect{x:0;y:12px;width:16px;height:4px;shape-rendering:crispEdges}
+/* the tabs, and the bar of menus that they become */
+:is([data-theme=w311],[data-theme=w9x]) .strip{border:0}
+:is([data-theme=w311],[data-theme=w9x]) .tab[aria-selected]{height:19px;border:0;border-radius:2px 2px 0 0;box-shadow:inset 1px 1px #fff,inset -1px 0 #404040}
+:is([data-theme=w311],[data-theme=w9x]) .tab[aria-selected=true]{height:23px;margin-bottom:-1px;background:#C0C0C0;padding-bottom:3px;z-index:1}
+:is([data-theme=w311],[data-theme=w9x]) .strip.menus{height:23px;padding:0 2px 0 4px;box-shadow:var(--raised)}
+:is([data-theme=w311],[data-theme=w9x]) .menus .tab{height:19px;padding:0 6px;border:0}
+:is([data-theme=w311],[data-theme=w9x]) .menus .tab.open{box-shadow:var(--sunk)}
+:is([data-theme=w311],[data-theme=w9x]) .chk{border-width:0}
+:is([data-theme=w311],[data-theme=w9x]) .chk i{border:0}
+:is([data-theme=w311],[data-theme=w9x]) .gal{padding:3px}
+:is([data-theme=w311],[data-theme=w9x]){--list:#fff;--list-line:#000;--list-pad:0;--list-sh:none;--li:15px;--chosen:none}
+:is([data-theme=w311],[data-theme=w9x]) .pop.list button.mi{border:0;padding:0 8px 0 3px}
+:is([data-theme=w311],[data-theme=w9x]) .pop.list:not(:has(.mi:focus)) .mi[aria-selected=true]{background:#000080;color:#fff}
+:is([data-theme=w311],[data-theme=w9x]) .pop.list:not(:has(.mi:focus)) .mi[aria-selected=true] .own *{color:inherit!important}
+:is([data-theme=w311],[data-theme=w9x]) .mh{padding:2px 3px;background:#C0C0C0;color:#000}
+:is([data-theme=w311],[data-theme=w9x]) .ms{margin:2px 0}
+/* where the mark of the row is strong, the text of the app takes its colour too */
+:is([data-theme=w311],[data-theme=w9x],[data-theme=macos]) .mi:focus .own *{color:inherit!important}
+/* a loose one */
+:is([data-theme=w311],[data-theme=w9x]) .bar.float{border:0;padding:4px;border-radius:0}
+:is([data-theme=w311],[data-theme=w9x]) .fcap{padding:0 1px 0 4px;margin-bottom:1px;border-radius:0;font-size:11px}
+:is([data-theme=w311],[data-theme=w9x]) .fcap button,:is([data-theme=w311],[data-theme=w9x]) .fcap button:hover{border-radius:0;background:#C0C0C0;color:#000;box-shadow:inset -1px -1px #000,inset 1px 1px #fff,inset -2px -2px #808080}
+:is([data-theme=w311],[data-theme=w9x]) .fcap svg{width:8px;height:8px;margin:-1px 0 0 -1px}
+:is([data-theme=w311],[data-theme=w9x]) .fcap svg path{stroke-width:1.6px}
+:is([data-theme=w311],[data-theme=w9x]){--nav-on:#CCCCE6;--nav-line:#808080}
+[data-theme=w9x]{--fcap-h:15px;--menu:#C0C0C0;--menu-line:#808080;--menu-pad:3px;--mi:20px;--shadow:inset 1px 1px #fff,1px 1px #000;
+  --float-sh:inset -1px -1px #000,inset 1px 1px #C0C0C0,inset -2px -2px #808080,inset 2px 2px #fff}
+[data-theme=w9x] .fcap button{width:11px;height:13px}
+[data-theme=w311]{--fcap-h:18px;--cap-align:center;--menu:#fff;--menu-line:#000;--shadow:none;
+  --float-sh:inset 0 0 0 1px #000,inset 0 0 0 3px #C0C0C0,inset 0 0 0 4px #000}
+[data-theme=w311] .pop:not(.list) .mi{font-weight:700}
+[data-theme=w311] .fcap{padding-right:1px}
+[data-theme=w311] .fcap button{width:16px;height:16px}
+[data-theme=w311] .bar.float::before{content:"";position:absolute;inset:1px;pointer-events:none;--k:linear-gradient(#000,#000);
+  background:var(--k) left 21px top 0/1px 2px,var(--k) right 21px top 0/1px 2px,var(--k) left 21px bottom 0/1px 2px,var(--k) right 21px bottom 0/1px 2px,
+    var(--k) left 0 top 21px/2px 1px,var(--k) right 0 top 21px/2px 1px,var(--k) left 0 bottom 21px/2px 1px,var(--k) right 0 bottom 21px/2px 1px;background-repeat:no-repeat}
+
+[data-theme=xp]{--font:"Segoe UI",Tahoma,sans-serif;--fs:12px;--bg:#F5F7FA;--strip:#F5F7FA;--panel:linear-gradient(#fff,#ECEFF3);--panel-line:#A9B2C0;--text:#1E2633;--dim:#5E6A7D;--line:#C7CED9;
+  --accent:#3166C4;--on-accent:#fff;--hover:#DEE8F9;--hover-line:#729DDF;--press:#C4D6F3;--on:#C4D6F3;--on-line:#729DDF;--focus:#EF8F2C;
+  --field:#fff;--field-line:#8A95A6;--field-r:2px;--bar:linear-gradient(#fff,#DCE1E8);--bar-line:#C7CED9;--bar-r:3px;--dock:#ECEFF3;--dock-line:#A9B2C0;
+  --menu:#fff;--menu-line:#A9B2C0;--menu-sel:#DEE8F9;--menu-sel-line:#729DDF;--mi-r:3px;--shadow:0 2px 6px #0004;--list-line:#8A95A6;--li:20px;--win-line:#2655AE;--win-r:6px 6px 0 0;
+  --cap:linear-gradient(#4A7FD4,#2655AE);--cap-text:#fff;--cap-w:700;--fcap:linear-gradient(#4A7FD4,#2655AE);--fcap-text:#fff;--float-line:#2655AE;--desk:#C7CED9}
+[data-theme=xp]{--nav-line:#C7CED9;--nav-r:3px}
+[data-theme=xp] .tab[aria-selected]{border-color:#A9B2C0;border-bottom:0;border-radius:3px 3px 0 0;background:linear-gradient(#fff,#ECEFF3);margin-right:-1px;height:22px}
+[data-theme=xp] .tab[aria-selected=true]{height:25px;background:#fff;border-top:2px solid #4A7FD4;margin-bottom:-1px;z-index:1}
+
+[data-theme=seven]{--font:"Segoe UI",sans-serif;--fs:12px;--bg:#F6F8FA;--strip:linear-gradient(#D2E3F5,#BDD4EE);--panel:linear-gradient(#F6FAFE,#DFECFB);--panel-line:#8BA6C6;--text:#1A2330;--dim:#4A5667;--line:#A9C3E2;
+  --accent:#2A74CC;--on-accent:#fff;--hover:linear-gradient(#fff,#F0F6FD 48%,#DFECFB 52%,#C6DDF7);--hover-line:#74ABE8;--press:linear-gradient(#C6DDF7,#9CC4EF);--on:linear-gradient(#DFECFB,#C6DDF7);--on-line:#74ABE8;
+  --field:#fff;--field-line:#A8B3C1;--bar:linear-gradient(#fff,#F0F6FD 48%,#DFECFB 52%,#D3E4F8);--bar-line:#A9C3E2;--bar-r:4px;--dock:#D9E7F7;--dock-line:#8BA6C6;
+  --menu:#fff;--menu-line:#8692A3;--menu-sel:linear-gradient(#F0F6FD,#C6DDF7);--menu-sel-line:#9CC4EF;--mi-r:3px;--shadow:0 3px 8px #0004;--win-line:#6A88AC;--win-r:7px 7px 0 0;
+  --cap:linear-gradient(#D2E3F5,#BDD4EE 48%,#A8C5E7 52%,#BDD4EE);--cap-text:#1A2330;--fcap:linear-gradient(#D2E3F5,#A8C5E7);--fcap-text:#1A2330;--float-line:#6A88AC;--desk:#C5CED9}
+[data-theme=seven]{--nav-on:#C6DDF7;--nav-line:#C5CED9;--nav-r:3px}
+[data-theme=seven] .tab[aria-selected]{border-radius:4px 4px 0 0;height:24px}
+[data-theme=seven] .tab[aria-selected=false]:hover{background:#fff8}
+[data-theme=seven] .tab[aria-selected=true]{background:#F6FAFE;border-color:#8BA6C6;border-bottom:0;margin-bottom:-1px;height:25px;z-index:1}
+
+[data-theme=w10]{--font:"Segoe UI",sans-serif;--fs:12px;--bg:#F0F0F0;--strip:#fff;--panel:#F5F6F7;--panel-line:#DADBDC;--text:#000;--dim:#646464;--line:#DCDCDC;
+  --accent:#0078D7;--on-accent:#fff;--r:0;--hover:#E5F3FF;--hover-line:#A8D5FA;--press:#CCE8FF;--on:#CCE8FF;--on-line:#7CBDEE;--focus:#000;
+  --field:#fff;--field-line:#ACACAC;--field-hot:#0078D7;--bar:#F5F6F7;--bar-line:transparent;--bar-r:0;--dock:#F5F6F7;--dock-line:#DADBDC;--dock-pad:2px;
+  --menu:#F9F9F9;--menu-line:#CCC;--menu-sel:#CCE8FF;--shadow:2px 2px 4px #0004;--win-line:#8A8A8A;--cap:#fff;--cap-text:#000;
+  --fcap:#E3E3E3;--fcap-text:#000;--float-line:#A0A0A0;--desk:#E3E3E3}
+[data-theme=w10]{--nav-on:#E1E1E1;--nav-mark:#0078D7}
+[data-theme=w10] .tab[aria-selected]{height:26px}
+[data-theme=w10] .tab[aria-selected=false]:hover{color:#0078D7}
+[data-theme=w10] .tab[aria-selected=true]{background:#F5F6F7;border-color:#DADBDC;border-bottom:0;margin-bottom:-1px;color:#0067C0;z-index:1}
+
+[data-theme=winui]{--font:"Segoe UI Variable Text","Segoe UI",sans-serif;--fs:13px;--ctl:26px;--bg:#F3F3F3;--strip:#F3F3F3;--panel:#FBFBFB;--panel-line:#E5E5E5;--panel-bw:1px;--panel-m:0 8px 6px;--panel-r:8px;--panel-sh:0 1px 3px #00000014;
+  --text:#1B1B1B;--dim:#5F5F5F;--line:#E3E3E3;--accent:#005FB8;--on-accent:#fff;--r:4px;--hover:#0000000B;--hover-line:transparent;--press:#00000006;--on:#CFE1F2;--on-line:transparent;--focus:#1B1B1B;
+  --field:#fff;--field-line:#D6D6D6;--field-hot:#BDBDBD;--bar:#FBFBFB;--bar-line:#E5E5E5;--bar-r:6px;--bar-sh:0 1px 2px #00000010;--dock:#F3F3F3;--dock-line:transparent;--dock-pad:1px 8px 5px;--bar-gap:5px;
+  --menu:#FCFCFC;--menu-line:#DADADA;--menu-r:8px;--menu-pad:4px;--menu-sel:#0000000C;--mi:30px;--mi-r:4px;--shadow:0 8px 16px #00000024;--win-line:#BDBDBD;--win-r:8px;--cap:#F3F3F3;--cap-text:#1B1B1B;--cap-h:32px;--tabs-h:36px;
+  --fcap:transparent;--fcap-text:#5F5F5F;--fcap-h:20px;--float-r:8px;--float-line:#D0D0D0;--desk:#EAEAEA}
+[data-theme=material]{--font:Roboto,"Segoe UI",sans-serif;--fs:13px;--ctl:30px;--ico:18px;--ico-l:24px;--bg:#F9F9FF;--strip:#F9F9FF;--panel:#EDEDF4;--panel-line:transparent;--panel-bw:0;--panel-m:4px 8px 8px;--panel-r:16px;
+  --text:#191C20;--dim:#44474E;--line:#C4C6D0;--accent:#415F91;--on-accent:#fff;--r:8px;--hover:#44474E14;--hover-line:transparent;--press:#44474E1F;--on:#D6E3FF;--on-line:transparent;--on-text:#0A305F;
+  --field:transparent;--field-line:#74777F;--field-r:8px;--gal:#fff;--bar:#EDEDF4;--bar-line:transparent;--bar-r:12px;--bar-pad:3px 6px;--float-pad:3px 7px 7px;--bar-gap:8px;--dock:#F9F9FF;--dock-line:transparent;--dock-pad:2px 8px 6px;
+  --menu:#EDEDF4;--menu-line:transparent;--menu-r:16px;--menu-pad:4px;--menu-sel:#44474E1A;--mi:36px;--mi-r:12px;--shadow:0 2px 6px 2px #00000026,0 1px 2px #0000004D;--win-line:#C4C6D0;--win-r:12px;--cap:#DAE2F9;--cap-text:#131C2B;--cap-h:34px;--tabs-h:40px;
+  --fcap:transparent;--fcap-text:#44474E;--fcap-h:22px;--float-r:16px;--desk:#E7E8EE}
+[data-theme=winui]{--nav-on:#E6E6E6;--nav-mark:var(--accent);--nav-r:4px}
+[data-theme=material]{--nav:#EDEDF4;--nav-line:transparent;--nav-on:#D6E3FF;--nav-ink:#0A305F;--nav-r:18px;--page:#F9F9FF}
+[data-theme=material] .bar.v{padding:6px 3px}
+[data-theme=material] .tile{border-radius:6px}
+[data-theme=macos]{--font:-apple-system,"SF Pro Text",Inter,"Segoe UI",sans-serif;--fs:13px;--ctl:24px;--bg:#F5F5F5;--strip:#F5F5F5;--panel:#F5F5F5;--panel-line:#E3E3E3;--panel-bw:0 0 1px;--text:#262626;--dim:#7F7F82;--line:#E6E6E8;
+  --accent:#007AFF;--on-accent:#fff;--r:6px;--hover:#0000000B;--hover-line:transparent;--press:#00000017;--on:#E1EEFF;--on-line:transparent;--on-text:#0A6FE0;--ico-accent:currentColor;
+  --field:#fff;--field-line:#E3E3E5;--bar:#FCFCFC;--bar-line:#0000000F;--bar-r:8px;--bar-pad:2px 4px;--float-pad:1px 5px 5px;--bar-sh:0 1px 2px #0000000A;--bar-gap:6px;--tool:#606066;--arrow:#A0A0A5;--grip-c:#C2C2C6;--dock:#F5F5F5;--dock-line:#EAEAEC;--dock-pad:3px 8px 7px;
+  --menu:#F1F1F1;--menu-line:#C9C9C9;--menu-r:10px;--menu-pad:5px;--menu-sel:#007AFF;--menu-sel-text:#fff;--mi:24px;--mi-r:6px;--shadow:0 8px 20px #0000002E;--win-line:#C4C4C4;--win-r:12px;--cap:#F5F5F5;--cap-text:#4C4C4C;--cap-w:600;--cap-align:center;--cap-h:32px;--tabs-h:36px;
+  --fcap:transparent;--fcap-text:#7F7F82;--fcap-h:20px;--float-r:10px;--float-line:#00000014;--float-sh:0 5px 18px #0000001A,0 1px 3px #0000000D;--desk:#fff}
+[data-theme=macos]{--nav:#EBEBEB;--nav-line:#DEDEE0;--nav-on:#DCDCDD;--nav-ink:#007AFF;--nav-r:6px}
+[data-theme=ios]{--nav:#F2F2F7;--nav-line:#DEDEE3;--nav-on:#fff;--nav-ink:#007AFF;--nav-r:9px}
+[data-theme=macos] .bar.v{padding:4px 2px}
+/* soft: no line around a box inside a line around a bar, short separators, and a colour that comes in slowly */
+[data-theme=macos] .combo{background:#0000000A;border-color:transparent}
+[data-theme=macos] .combo:is(:hover,.open){background:#00000013}
+[data-theme=macos] .bar .sep{height:14px}
+[data-theme=macos] .bar.v .sep{height:7px;width:14px}
+[data-theme=macos] svg path{stroke-width:1.1px}
+[data-theme=macos] :is(.t,.combo,.tab){transition:background-color .14s}
+[data-theme=ios]{--font:-apple-system,"SF Pro Text",Inter,"Segoe UI",sans-serif;--fs:14px;--ctl:32px;--ico:19px;--ico-l:28px;--bg:#F2F2F7;--strip:#F2F2F7;--panel:#fff;--panel-line:transparent;--panel-bw:0;--panel-m:4px 8px 8px;--panel-r:14px;--text:#000;--dim:#8A8A8E;--line:#D8D8DC;
+  --accent:#007AFF;--on-accent:#fff;--r:9px;--hover:#0000000A;--hover-line:transparent;--press:#0000001A;--on:#DCEBFF;--on-line:transparent;--on-text:#007AFF;--ico-accent:currentColor;
+  --field:#EFEFF1;--field-line:transparent;--gal:#fff;--bar:#fff;--bar-line:transparent;--bar-r:19px;--bar-pad:3px 7px;--float-pad:3px 7px 7px;--bar-sh:0 1px 4px #0000001A;--bar-gap:8px;--dock:#F2F2F7;--dock-line:transparent;--dock-pad:3px 8px 8px;
+  --menu:#FAFAFC;--menu-line:#0000001A;--menu-r:14px;--menu-pad:5px;--menu-sel:#0000000F;--mi:38px;--mi-r:9px;--shadow:0 10px 30px #00000033;--win-line:#D0D0D5;--win-r:14px;--cap:#F2F2F7;--cap-text:#000;--cap-w:600;--cap-align:center;--cap-h:34px;--tabs-h:42px;
+  --fcap:transparent;--fcap-text:#8A8A8E;--fcap-h:22px;--float-r:16px;--desk:#E8E8EE}
+[data-theme=ios] .bar.v{padding:7px 3px}
+/* in the themes of Win32 the chosen tab and what it opens are one surface: the tab goes 1 over the line at the top of the panel, in its colour */
+:is([data-theme=xp],[data-theme=seven],[data-theme=w10]) .strip{border-bottom:0}
+:is([data-theme=w311],[data-theme=w9x],[data-theme=xp],[data-theme=seven],[data-theme=w10]) .tab.nav-on[aria-selected=true]{background:var(--nav)}
+/* tabs with a line under the chosen one */
+:is([data-theme=winui],[data-theme=material]) .tab[aria-selected]{height:100%}
+:is([data-theme=winui],[data-theme=material]) .tab[aria-selected=true]::after{content:"";position:absolute;left:50%;bottom:3px;width:18px;height:3px;margin-left:-9px;border-radius:2px;background:var(--accent)}
+[data-theme=winui] .tab[aria-selected=true]{font-weight:600}
+[data-theme=material] .tab[aria-selected=true]{color:var(--accent);font-weight:500}
+[data-theme=material] .tab[aria-selected=true]::after{left:11px;right:11px;width:auto;margin:0;bottom:0;border-radius:3px 3px 0 0}
+/* tabs as segments */
+:is([data-theme=macos],[data-theme=ios]) .strip:not(.menus) .tabs{flex:0 1 auto;margin:0 auto;height:calc(var(--tabs-h) - 8px);align-self:center;align-items:center;background:#E3E3E6;border-radius:20px;padding:2px}
+:is([data-theme=macos],[data-theme=ios]) .tab[aria-selected]{height:100%;border:0;border-radius:20px;padding:0 14px}
+:is([data-theme=macos],[data-theme=ios]) .tab[aria-selected=true]{background:#fff;box-shadow:0 1px 2px #0003;font-weight:500}
+:is([data-theme=macos],[data-theme=ios]) .strip .end{position:absolute;right:8px}
+/* the buttons at the end stand over the row, for the tabs to be in the middle of the window: the row keeps their room */
+:is([data-theme=macos],[data-theme=ios]) .strip{padding:0 calc(var(--ctl) + 14px)}
+:is([data-theme=macos],[data-theme=ios]) .strip.two{padding-right:calc(var(--ctl)*2 + 18px)}
+:is([data-theme=macos],[data-theme=ios]) .strip.menus{padding-left:6px}
+:is([data-theme=macos],[data-theme=ios]) .title i{position:absolute;left:12px;gap:8px}
+:is([data-theme=macos],[data-theme=ios]) .title i u{width:12px;height:12px;border-radius:50%}
+[data-theme=ios] .title i{display:none}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Ribbon, and the toolbars it collapses into</h1>
+  <p class="muted">The button at the end of the tabs (or <kbd>Ctrl</kbd>+<kbd>F1</kbd>, or two clicks on a tab) turns the ribbon into toolbars and
+  back. Take a toolbar by its handle to another place in the row, to a row of its own, to any side of the window, or leave it loose over the document.</p>
+  <div class="ctl" id="controls"></div>
+  <div id="main"></div>
+
+  <h2>What each thing becomes</h2>
+  <table class="map">
+    <tr><th>in the ribbon</th><th>in a toolbar</th><th>in a toolbar at a side</th></tr>
+    <tr><td>tab</td><td>a menu, with every command of the tab</td><td>the same</td></tr>
+    <tr><td>group</td><td>one toolbar, with the name of the group</td><td>the same, from top to bottom</td></tr>
+    <tr><td>large button, or button with its text</td><td>button with the icon; the name goes to the tooltip</td><td>the same</td></tr>
+    <tr><td>gallery (Styles); its arrow opens it over itself, with every style and some actions</td><td>box; its list has the same styles, drawn too, and the same actions</td><td>button that opens the list</td></tr>
+    <tr><td>box with a list (Font, Size)</td><td>the same</td><td>button that opens the list</td></tr>
+    <tr><td>check box (Ruler)</td><td>button that stays down</td><td>the same</td></tr>
+    <tr><td>corner button of a group (Font settings…)</td><td>in the menu of the tab, and with the right button on the toolbar</td><td>the same</td></tr>
+    <tr><td>no room: large → medium → icon → the group in one button → its icon alone. Tabs that do not fit go to a » too</td><td>no room: what is last goes to the » at the end</td><td>the same</td></tr>
+  </table>
+
+  <h2>What a tab may open</h2>
+  <table class="map">
+    <tr><th>the app gives</th><th>with the ribbon</th><th>with the toolbars</th></tr>
+    <tr><td>groups of commands</td><td>the ribbon, one surface with the chosen tab in the themes of Win32</td><td>a menu with the same commands, or the ribbon over the document</td></tr>
+    <tr><td>a screen: any content of its own (File)</td><td>the screen, over the whole window or below the tabs</td><td>the screen too, or a menu that the app gives for it, whose items may go to a page of the screen: chosen by tab</td></tr>
+    <tr><td>only a menu</td><td>the menu, under the tab, which is not chosen</td><td>the same</td></tr>
+  </table>
+  <ul class="notes">
+    <li>Ours: the place, the tab, <kbd>Esc</kbd> to go back, the focus that goes in and comes back to the tab, and what is under the screen out of reach. The app calls <code>back()</code> when it is done.</li>
+    <li>The arrows go past such a tab without opening it; <kbd>Enter</kbd> opens it.</li>
+    <li>The screen of File here is only an example: the navigation, the pages and the button Back are of the app.</li>
+  </ul>
+
+  <h2>What the app may draw in what opens</h2>
+  <p class="muted">The ribbon does not know what a font or a style is. It asks the app, in the ribbon, in a toolbar and in the menu of a tab alike.</p>
+  <table class="map">
+    <tr><th>the app gives</th><th>what comes of it</th><th>here</th></tr>
+    <tr><td>only the names</td><td>rows of text, by the theme</td><td>Size, Line spacing</td></tr>
+    <tr><td>how one item is drawn: it is told the name and the place, a row, a tile or the closed box</td><td>the inside of each row, tile or box is of the app</td><td>Font, Style</td></tr>
+    <tr><td>titles between the items, and actions at the end</td><td>the same, in the look of the theme</td><td>Font, Style</td></tr>
+    <tr><td>the whole content</td><td>only the frame and the place are ours</td><td>Table, in Insert</td></tr>
+  </table>
+  <ul class="notes">
+    <li>Always ours: the frame, the place, the mark of the chosen one and of the one under the pointer, the keyboard, and the name told to a screen reader. So an item that is only a drawing is still read.</li>
+    <li>The drawing takes the colour of the text of the theme unless it has its own. On a strong mark (3.11, 9x, macOS) the colour of the theme wins.</li>
+    <li>A row grows with what is drawn in it; a tile and the closed box have a fixed size.</li>
+  </ul>
+
+  <h2>Moving a toolbar</h2>
+  <ul class="notes">
+    <li><b>Drag</b> the handle: a line shows where it will stay. <kbd>Ctrl</kbd> keeps it loose near a side; <kbd>Esc</kbd> takes it back.</li>
+    <li><b>Two clicks</b> on the handle, or on the title of a loose one, let it go or put it back where it was.</li>
+    <li><b>A loose one</b> takes other shapes when its right side is dragged.</li>
+    <li><b>Keyboard:</b> <kbd>Enter</kbd> on the handle picks it up, the arrows carry it through the rows, the sides and the document, <kbd>Enter</kbd> leaves it, <kbd>Esc</kbd> takes it back.</li>
+    <li><b>Right button</b> on a toolbar, or the button beside the one that collapses: which ones are seen, lock them, the first arrangement again.</li>
+    <li><b>Locked</b>, the handles go and the toolbars of a row become one, with a separator between them, one » at the end and one stop of <kbd>Tab</kbd>. The same at a side. From 3.11 to 10/11 the row goes from side to side.
+      A loose one stays where it is, with its title, and neither moves nor changes shape. Each toolbar may still be hidden and shown, and unlocking gives every one back in its place.</li>
+    <li>With every toolbar hidden only the tabs stay, so "tabs only" needs no mode of its own.</li>
+  </ul>
+
+  <h2>Every theme</h2>
+  <p class="muted">Each one works too. At this width the ribbon already shows its groups giving way.</p>
+  <div id="all"></div>
+
+  <h2>About the drawing</h2>
+  <ul class="notes">
+    <li>Icons and the look of the ribbon are ours in every theme, and so are the measures, but for those of 3.11 and 9x below. The colours are those of our themes.</li>
+    <li>The dots of the handle are 7 × 16 from XP on, whatever the height of the bar; the place to take it is as high as the buttons.</li>
+    <li><b>3.11 and 9x</b> have the same toolbars, measured on two captures of Word 97, on NT 3.51 and on Windows 95 (from Eric, 2026-12-28). No icon came from them.
+      <ul>
+        <li>Bar: 26 high, a line of light at the top and at the left, one of shade at the bottom and at the right, no gap to the next one. The bar of the menus: 23.</li>
+        <li>Handle: two raised rules of 3 by 22, 3 from the edge, and 3 to what follows.</li>
+        <li>Button: 23 × 22, flat, icon of 16. With an arrow, 34. Down: sunken, with a pattern of white and grey, and the icon moved by 1.</li>
+        <li>Separator: shade and light, 2 wide and 22 high, with 2 on each side. Box with a list: a white field of 15, flat, with an arrow of 5 × 3 on a grey of 9.</li>
+        <li>Loose, 9x: a frame of 4 in relief and a title of 15. Loose, 3.11: a frame of 4 in black and grey, with the marks at 22 from the corners, and a title of 18.</li>
+        <li>Not in the captures, so ours: the button under the pointer, the toolbar at a side, the text in the title of a loose one, the », and the ribbon itself.</li>
+      </ul></li>
+    <li>Only WinUI, macOS, iOS and Material move when the form changes, as in <code>docs/motion.md</code>. Dark is not here.</li>
+  </ul>
+</div>
+
+<script>
+'use strict';
+/* ---------- icons: ours, on a grid of 16; s = line, a = line in the accent, f = fill in the accent;
+   w = white and y = yellow, only in 3.11 and 9x ---------- */
+const PAGE='M3.5 1.5h9v13h-9z', RING='M10.5 6.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0z';
+const ICONS={
+  paste:{w:'M3.5 3h9v11.5h-9z',y:'M5.5 1.5h5v3h-5z',s:'M5 3H3.5v11.5h9V3H11M6 8h4M6 11h4',a:'M5.5 1.5h5v3h-5z',f:'M5.5 1.5h5v3h-5z'},
+  cut:{s:'M4.8 10.4 11 1.5M11.2 10.4 5 1.5',a:'M5.5 12.3a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM14.5 12.3a2 2 0 1 1-4 0 2 2 0 0 1 4 0z'},
+  copy:{w:'M2.5 1.5h7v10h-7zM5.5 4.5h8v10h-8z',s:'M9.5 3.5v-2h-7v10h3',a:'M5.5 4.5h8v10h-8z'},
+  brush:{y:'M2.5 2.5h9V6h-9z',a:'M2.5 2.5h9V6h-9z',f:'M2.5 2.5h9V6h-9z',s:'M11.5 4h2v4h-6v2M6.5 10h2v4.5h-2z'},
+  bold:{t:'B',w:700},italic:{t:'I',i:1},underline:{t:'U',u:1},strike:{t:'S',s:'M3 8.2h10'},
+  grow:{t:'A',x:6,a:'M10.5 5l2-2.5 2 2.5'},shrink:{t:'A',x:6,z:11,a:'M10.5 2.5l2 2.5 2-2.5'},
+  fg:{t:'A',y:11,z:12,b:'now-fg'},hl:{y:'M4 9.5 10.5 2 13 4.2 6.5 11H4z',s:'M4 9.5 10.5 2 13 4.2 6.5 11H4z',b:'now-hl'},
+  bullets:{f:'M2 3h2v2H2zM2 7h2v2H2zM2 11h2v2H2z',a:'M2 3h2v2H2zM2 7h2v2H2zM2 11h2v2H2z',s:'M6.5 4H14M6.5 8H14M6.5 12H14'},
+  numbers:{a:'M2 2.5h1v3M1.8 7h1.7v1.1L1.8 9.5h1.8M1.8 11h1.7v3H1.8M2.3 12.5h1.2',s:'M6.5 4H14M6.5 8H14M6.5 12H14'},
+  left:{s:'M2 3.5h12M2 6.5h8M2 9.5h12M2 12.5h6'},center:{s:'M2 3.5h12M4 6.5h8M2 9.5h12M5 12.5h6'},
+  right:{s:'M2 3.5h12M6 6.5h8M2 9.5h12M8 12.5h6'},justify:{s:'M2 3.5h12M2 6.5h12M2 9.5h12M2 12.5h12'},
+  indent:{s:'M2 3h12M8 6.5h6M8 9.5h6M2 13h12',a:'M2 6l2.5 2L2 10'},outdent:{s:'M2 3h12M8 6.5h6M8 9.5h6M2 13h12',a:'M4.5 6 2 8l2.5 2'},
+  spacing:{s:'M8 3.5h6M8 8h6M8 12.5h6',a:'M4 2.5v11M2 4.5l2-2 2 2M2 11.5l2 2 2-2'},
+  styles:{t:'Aa',z:11},find:{w:RING,s:RING,a:'M9.6 9.6 14 14'},replace:{s:'M2.5 6.5v-3h9M9 1l2.5 2.5L9 6',a:'M13.5 9.5v3h-9M7 10l-2.5 2.5L7 15'},
+  select:{s:'M4 2l8.5 6.6-4 .5L6.3 12.8z'},
+  table:{w:'M2.5 2.5h11v11h-11z',f:'M2.5 2.5h11V6h-11z',s:'M2.5 2.5h11v11h-11zM2.5 6h11M2.5 9.8h11M6.2 6v7.5M9.8 6v7.5'},
+  picture:{w:'M1.5 3h13v10h-13z',s:'M1.5 3h13v10h-13zM11.8 6a.9.9 0 1 1-1.8 0 .9.9 0 0 1 1.8 0z',a:'M2 12l4-4.5 3 3 2-2 3 3.5'},
+  shapes:{w:'M7 2.5h7v7H7z',s:'M7 2.5h7v7H9.2',a:'M9 10.3a3.7 3.7 0 1 1-7.4 0 3.7 3.7 0 0 1 7.4 0z',f:'M9 10.3a3.7 3.7 0 1 1-7.4 0 3.7 3.7 0 0 1 7.4 0z'},
+  chart:{s:'M2 2v12h12',a:'M4 9h2v3H4zM7.5 5h2v7h-2zM11 7h2v5h-2z',f:'M4 9h2v3H4zM7.5 5h2v7h-2zM11 7h2v5h-2z'},
+  link:{s:'M7 9.5a2.5 2.5 0 0 0 3.6 0l2.2-2.2a2.5 2.5 0 0 0-3.6-3.6L8 4.9',a:'M9 6.5a2.5 2.5 0 0 0-3.6 0L3.2 8.7a2.5 2.5 0 0 0 3.6 3.6L8 11.1'},
+  bookmark:{y:'M4.5 2h7v12L8 10.8 4.5 14z',s:'M4.5 2h7v12L8 10.8 4.5 14z'},
+  textbox:{w:'M2 3h12v10H2z',s:'M2 3h12v10H2z',a:'M5.5 10.5 8 5.5l2.5 5M6.4 9h3.2'},header:{w:PAGE,s:PAGE,a:'M5.5 3.5h5v2h-5z',f:'M5.5 3.5h5v2h-5z'},symbol:{t:'Ω'},
+  margins:{w:PAGE,s:PAGE,a:'M5.7 1.5v13M10.3 1.5v13'},orient:{w:'M2.5 2.5h6v8h-6zM5.5 7.5H14v6H5.5z',s:'M5.5 10.5h-3v-8h6v5',a:'M5.5 7.5H14v6H5.5z'},
+  size:{w:'M5.5 1.5h8v10h-8z',s:'M5.5 1.5h8v10h-8z',a:'M2.5 1.5v10M1.2 3l1.3-1.5L3.8 3M1.2 10l1.3 1.5L3.8 10M5.5 14h8'},
+  columns:{s:'M2 3h5M2 6h5M2 9h5M2 12h5',a:'M9 3h5M9 6h5M9 9h5M9 12h5'},pagebreak:{w:'M3.5 1.5h9V6h-9zM3.5 10h9v4.5h-9z',s:'M3.5 1.5V6h9V1.5M3.5 14.5V10h9v4.5',a:'M1.5 8h2M5 8h2M8.5 8h2M12 8h2.5'},
+  spell:{t:'ab',y:8,z:9,x:6,a:'M6 11l2.5 2.5L14 7.5'},book:{w:'M8 3.5C6 2 3.5 2 2 2.5v10c1.5-.5 4-.5 6 1 2-1.5 4.5-1.5 6-1v-10C12.5 2 10 2 8 3.5z',s:'M8 3.5C6 2 3.5 2 2 2.5v10c1.5-.5 4-.5 6 1 2-1.5 4.5-1.5 6-1v-10C12.5 2 10 2 8 3.5zM8 3.5v10'},count:{t:'12',z:11},
+  comment:{w:'M2 2.5h12v8H8l-3 3v-3H2z',s:'M2 2.5h12v8H8l-3 3v-3H2z',a:'M5 5.5h6M5 7.8h4'},uncomment:{w:'M2 2.5h12v8H8l-3 3v-3H2z',s:'M2 2.5h12v8H8l-3 3v-3H2z',a:'M6.3 4.8l3.4 3.4M9.7 4.8 6.3 8.2'},
+  prev:{s:'M9.8 3.5 5.3 8l4.5 4.5'},next:{s:'M6.2 3.5 10.7 8l-4.5 4.5'},
+  track:{w:'M3 1.5h7v13H3z',s:'M10 2.5V1.5H3v13h7v-2',a:'M13.5 4.5l-5 5-.7 2 2-.7 5-5z'},accept:{a:'M3.5 8.5l3 3 6-7'},reject:{s:'M4 4l8 8M12 4l-8 8'},
+  print:{w:PAGE,s:PAGE,a:'M5.5 5h5M5.5 8h5M5.5 11h5'},web:{s:'M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0z',a:'M2 8h12M8 2c2.5 3 2.5 9 0 12M8 2c-2.5 3-2.5 9 0 12'},
+  ruler:{w:'M1.5 5h13v6h-13z',s:'M1.5 5h13v6h-13z',a:'M4 5v2.5M6.5 5v3.5M9 5v2.5M11.5 5v3.5'},grid:{w:'M2.5 2.5h11v11h-11z',s:'M2.5 2.5h11v11h-11z',a:'M6.2 2.5v11M9.8 2.5v11M2.5 6.2h11M2.5 9.8h11'},
+  pane:{w:'M2 2.5h12v11H2z',s:'M2 2.5h12v11H2zM6 2.5v11',f:'M2 2.5h4v11H2z'},zoom:{w:RING,s:RING,a:'M9.6 9.6 14 14M4.7 6.5h3.6M6.5 4.7v3.6'},
+  newwin:{w:'M4.5 1.5h10v8h-10zM1.5 6.5h10v8h-10z',s:'M4.5 4.5v-3h10v8h-3',a:'M1.5 6.5h10v8h-10zM1.5 8.5h10'},splitwin:{w:'M2 2.5h12v11H2z',s:'M2 2.5h12v11H2z',a:'M2 8h12'},
+  down:{s:'M3 5.5l5 5 5-5'},up:{s:'M3 10.5l5-5 5 5'},side:{s:'M5.5 3l5 5-5 5'},more:{s:'M3 3.5 7.5 8 3 12.5M8.5 3.5 13 8l-4.5 4.5'},corner:{s:'M3 7V3h4M13 7.5V13H7.5M7 7l6 6'},
+  close:{s:'M3 3l10 10M13 3 3 13'},check:{s:'M2.5 8.5l3.5 3.5 7.5-8'},
+  sheet:{w:PAGE,s:PAGE,a:'M8 5.5v5M5.5 8h5'},folder:{y:'M1.5 4h5L8 6h6.5v7.5h-13z',s:'M1.5 4h5L8 6h6.5v7.5h-13z'},save:{s:'M2.5 2.5h9.5l1.5 1.5v9.5h-11zM5 2.5v4h5.5v-4',a:'M4.5 13.5V9h7v4.5'},
+  printer:{w:'M4.5 2h7v4h-7z',s:'M4.5 6V2h7v4M4.5 11.5h-3V6h13v5.5h-3',a:'M4.5 9.5h7v5h-7z'},info:{s:'M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0z',a:'M8 7.3v3.9M8 4.7v.3'},tune:{s:'M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7',a:'M9 3h3v3H9zM4 10h3v3H4z'},back:{s:'M9 3.5 4.5 8 9 12.5M4.5 8H14'},
+  min:{s:'M2 8h12'},max:{s:'M2.5 2.5h11v11h-11z'},
+  bars:{s:'M1.5 3h13v4h-13zM1.5 10h8v4h-8z',a:'M4 5h.01M7 5h.01M10 5h.01M4 12h.01M7 12h.01'}
+};
+const NS='http://www.w3.org/2000/svg';
+function icon(name,cls){
+  const d=ICONS[name],svg=document.createElementNS(NS,'svg');
+  svg.setAttribute('viewBox','0 0 16 16');svg.setAttribute('aria-hidden','true');if(cls)svg.setAttribute('class',cls);
+  for(const c of ['w','f','y','s','a'])if(typeof d[c]==='string'){const p=document.createElementNS(NS,'path');p.setAttribute('d',d[c]);p.setAttribute('class',c);svg.append(p)}
+  if(d.t){const t=document.createElementNS(NS,'text');const a={x:d.x||8,y:d.y||12.6,'text-anchor':'middle','font-size':d.z||14,'font-weight':d.w||400,'font-style':d.i?'italic':'normal','text-decoration':d.u?'underline':'none'};
+    for(const k in a)t.setAttribute(k,a[k]);t.textContent=d.t;svg.append(t)}
+  if(d.b){const r=document.createElementNS(NS,'rect');for(const[k,v]of Object.entries({x:2,y:12.8,width:12,height:2.8,class:d.b}))r.setAttribute(k,v);svg.append(r)}
+  return svg;
+}
+function el(tag,attrs={},...kids){
+  const e=document.createElement(tag);
+  for(const[k,v]of Object.entries(attrs)){if(v==null||v===false)continue;if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else e.setAttribute(k,v===true?'':v)}
+  e.append(...kids.flat().filter(k=>k!=null&&k!==false));
+  return e;
+}
+
+/* ---------- how a command is written ---------- */
+const btn=(id,label,ic,o)=>({k:'btn',id,label,ic,...o}), tog=(id,label,ic,o)=>btn(id,label,ic,{toggle:1,...o}), L={size:'large'}, M={size:'medium'};
+const drop=(id,label,ic,list,o)=>({k:'drop',id,label,ic,list,...o}), split=(id,label,ic,list,o)=>({k:'split',id,label,ic,list,...o});
+const box=(id,label,ic,list,w)=>({k:'box',id,label,ic,list,w}), check=(id,label,ic)=>({k:'check',toggle:1,id,label,ic}), SEP={k:'sep'};
+const COLORS=[['Black','#1B1B1B'],['Red','#C0392B'],['Blue','#1F5FAF'],['Green','#2E7D32'],['Purple','#6750A4']], LIGHTS=[['Yellow','#FFE066'],['Green','#B8E8B0'],['Blue','#BBDDFB'],['None','transparent']];
+/* ---------- what is of the app: how its fonts, its styles and its table look; the ribbon does not know it ----------
+   draw(name, where) gives what goes inside a row, a tile or the closed box; nothing leaves the text to the theme */
+const G='Georgia,serif',U='system-ui,sans-serif';
+const STYLES=[['Normal',`15px/1.5 ${G}`],['No spacing',`15px/1.2 ${G}`],['Title',`700 25px/1.25 ${G}`],['Subtitle',`17px/1.4 ${G}`,'#5E6A7D'],['Heading 1',`600 20px/1.3 ${U}`,'#1F5FAF'],['Heading 2',`600 17px/1.3 ${U}`,'#1F5FAF'],
+  ['Quote',`italic 16px/1.5 ${G}`],['Strong',`700 15px/1.5 ${G}`],['Emphasis',`italic 15px/1.5 ${G}`,'#B3541E'],['Code','14px/1.5 Consolas,monospace'],['Caption',`12px/1.4 ${U}`,'#555'],['Reference',`small-caps 15px/1.5 ${G}`,'#A03030']];
+const FONTS=['Arial','Cambria','Comic Sans MS','Consolas','Courier New','Georgia','Impact','Palatino Linotype','Segoe UI','Times New Roman','Trebuchet MS','Verdana'];
+const fontOf=n=>{const f=STYLES.find(x=>x[0]===n)[1];return f.includes('Georgia')?'Georgia':f.includes('Consolas')?'Consolas':'Segoe UI'};
+const drawStyle=(n,where)=>{
+  if(where==='box'&&!OPT.box)return null;
+  const[,font,colour]=STYLES.find(x=>x[0]===n),max={tile:17,row:21,box:12}[where];
+  return el('b',{style:`font:${font.replace(/(\d+)px\/[\d.]+/,(m,z)=>Math.min(max,z)+'px/1.2')};color:${colour||'inherit'}`},where==='tile'?'AaBb':n);
+};
+const drawFont=(n,where)=>where==='box'&&!OPT.box?null:el('b',{style:`font-family:'${n}';font-weight:400`},n);
+/* the whole content of what opens: the app has the room and the colours of the theme, and says when it is done */
+function tableSize(rb){
+  const W=8,H=6,say=el('div',{style:'margin:0 0 5px'}),cells=[];let c=3,r=2;
+  const show=()=>{cells.forEach((e,k)=>e.style.background=k%W<c&&Math.floor(k/W)<r?'var(--accent)':'var(--field)');say.textContent=`${c} × ${r} table`;box.setAttribute('aria-label',say.textContent)};
+  const done=()=>{rb.close(true);rb.run({label:`Table of ${c} × ${r}`})};
+  for(let k=0;k<W*H;k++)cells.push(el('i',{style:'width:15px;height:15px;border:1px solid var(--dim)',onpointerenter:()=>{c=k%W+1;r=Math.floor(k/W)+1;show()}}));
+  const box=el('div',{tabindex:0,role:'group','data-focus':'',style:'outline:none',onclick:done,onkeydown:e=>{
+    const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+    if(d){c=Math.max(1,Math.min(W,c+d[0]));r=Math.max(1,Math.min(H,r+d[1]));show()}else if(e.key==='Enter')done();else return;
+    e.preventDefault();e.stopPropagation()}},say,el('div',{style:`display:grid;grid-template-columns:repeat(${W},15px);gap:2px`},cells));
+  show();return box;
+}
+
+/* the screen that the tab File opens: any content will do. The ribbon gives the place, back() to leave, and Esc */
+function fileScreen(rb,page='info'){
+  const say=t=>{rb.back();rb.say(t)},lines=n=>Array.from({length:n},(_,k)=>el('u',{style:`width:${[60,100,92,100,70][k%5]}%`}));
+  const PAGES={
+    info:['Information','info',()=>[el('dl',{},...[['Name','Letter'],['Folder','Documents'],['Pages','1'],['Words','43'],['Changed','today, 14:18']].flatMap(([a,b])=>[el('dt',{},a),el('dd',{},b)]))]],
+    new:['New','sheet',()=>[el('div',{class:'fs-tiles'},[['Blank',0],['Letter',9],['Report',11],['List',6]].map(([n,k])=>el('button',{onclick:()=>say('New: '+n)},el('i',{},lines(k)),n)))]],
+    open:['Open','folder',()=>[['Letter','today'],['Report of November','yesterday'],['Prices','18 December'],['Notes of the meeting','2 December']].map(([n,d])=>el('button',{class:'fs-row',onclick:()=>say('Open: '+n)},icon('print'),el('span',{},n),el('small',{},d)))],
+    save:['Save','save',null],
+    print:['Print','printer',()=>[el('div',{class:'fs-print'},el('div',{},el('button',{class:'fs-go',onclick:()=>say('Printed')},'Print'),el('dl',{},...[['Printer','Office, 2nd floor'],['Copies','1'],['Pages','all'],['Paper','A4']].flatMap(([a,b])=>[el('dt',{},a),el('dd',{},b)]))),el('div',{class:'fs-sheet'},el('b',{},'A letter to nobody'),el('br'),rb.para.textContent))]],
+    options:['Options','tune',()=>['Check the spelling while I write','Keep a copy when I save','Show the ruler'].map((n,k)=>el('div',{},el('button',{class:'chk',role:'checkbox','aria-checked':String(k!==1),onclick:e=>e.currentTarget.setAttribute('aria-checked',e.currentTarget.getAttribute('aria-checked')!=='true')},el('i',{},icon('check')),n)))]
+  };
+  const body=el('div',{class:'fs-page'}),nav=el('div',{class:'fs-nav',role:'navigation','aria-label':'File'});
+  const go=id=>{
+    const[name,,draw]=PAGES[id];if(!draw)return say('Saved');
+    nav.querySelectorAll('[data-page]').forEach(b=>b.dataset.page===id?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+    body.replaceChildren(el('h5',{},name),...draw());
+  };
+  nav.append(el('button',{onclick:()=>rb.back()},icon('back'),'Back'),el('hr'),...Object.entries(PAGES).map(([id,[n,ic]])=>el('button',{'data-page':id,'data-focus':id===page,onclick:()=>go(id)},icon(ic),n)));
+  nav.addEventListener('keydown',e=>{const l=[...nav.querySelectorAll('button')],d={ArrowDown:1,ArrowUp:-1}[e.key];if(d){e.preventDefault();l[(l.indexOf(document.activeElement)+d+l.length)%l.length].focus()}});
+  go(page);return[nav,body];
+}
+/* and what it is over the toolbars, where the tabs are menus: the app gives it too, and may send to a page of the screen */
+const fileMenu=rb=>[{label:'New…',icon:'sheet',key:'Ctrl+N',run:()=>rb.visit('file','new')},{label:'Open…',icon:'folder',key:'Ctrl+O',run:()=>rb.visit('file','open')},{label:'Save',icon:'save',key:'Ctrl+S',run:()=>rb.say('Saved')},{k:'sep'},
+  {label:'Print…',icon:'printer',key:'Ctrl+P',run:()=>rb.visit('file','print')},{label:'Information…',icon:'info',run:()=>rb.visit('file','info')},{k:'sep'},{label:'Options…',icon:'tune',run:()=>rb.visit('file','options')}];
+
+/* ---------- the one description: tabs, groups and commands ---------- */
+const al=(id,label,key)=>tog(id,label,id,{radio:'align',key});
+const TABS=[
+  {id:'file',label:'File',groups:[],screen:fileScreen,menu:fileMenu},
+  {id:'home',label:'Home',groups:[
+    {id:'clipboard',label:'Clipboard',ic:'paste',items:[split('paste','Paste','paste',['Keep the format','Text only','As a picture'],{...L,key:'Ctrl+V'}),btn('cut','Cut','cut',{...M,key:'Ctrl+X'}),btn('copy','Copy','copy',{...M,key:'Ctrl+C'}),btn('brush','Copy format','brush',M)]},
+    {id:'font',label:'Font',ic:'fg',corner:1,rows:[
+      [{...box('font','Font','bold',FONTS,124),draw:drawFont,sections:[['Used in this letter',['Georgia','Segoe UI']],['All of them',FONTS]]},box('size','Size','grow',['10','12','14','18','24','32'],52),btn('grow','Larger','grow'),btn('shrink','Smaller','shrink')],
+      [tog('bold','Bold','bold',{key:'Ctrl+B'}),tog('italic','Italic','italic',{key:'Ctrl+I'}),tog('underline','Underline','underline',{key:'Ctrl+U'}),tog('strike','Strikethrough','strike'),SEP,split('fg','Text colour','fg',COLORS,{color:1}),split('hl','Highlight','hl',LIGHTS,{color:1})]]},
+    {id:'paragraph',label:'Paragraph',ic:'left',corner:1,rows:[
+      [tog('bullets','Bullets','bullets'),tog('numbers','Numbers','numbers'),SEP,btn('outdent','Less indent','outdent'),btn('indent','More indent','indent')],
+      [al('left','Left','Ctrl+L'),al('center','Centre','Ctrl+E'),al('right','Right','Ctrl+R'),al('justify','Justify','Ctrl+J'),SEP,drop('spacing','Line spacing','spacing',['1.0','1.15','1.5','2.0'])]]},
+    {id:'styles',label:'Styles',ic:'styles',corner:1,items:[{k:'gallery',id:'style',label:'Style',ic:'styles',list:STYLES.map(s=>s[0]),w:104,draw:drawStyle,actions:[['newstyle','New style from the text…','styles'],['clearstyle','Clear the format','reject']]}]},
+    {id:'editing',label:'Editing',ic:'find',items:[btn('find','Find','find',{...M,key:'Ctrl+F'}),btn('replace','Replace','replace',{...M,key:'Ctrl+H'}),drop('select','Select','select',['All','Same format'],M)]}]},
+  {id:'insert',label:'Insert',groups:[
+    {id:'tables',label:'Tables',ic:'table',items:[{...drop('table','Table','table',[],L),content:tableSize}]},
+    {id:'pictures',label:'Pictures',ic:'picture',items:[btn('picture','Picture','picture',L),drop('shapes','Shapes','shapes',['Line','Rectangle','Ellipse','Arrow'],L),btn('chart','Chart','chart',L)]},
+    {id:'links',label:'Links',ic:'link',items:[btn('link','Link','link',{...M,key:'Ctrl+K'}),btn('bookmark','Bookmark','bookmark',M),btn('comment2','Comment','comment',M)]},
+    {id:'text',label:'Text',ic:'textbox',items:[btn('textbox','Text box','textbox',L),drop('header','Header','header',['Plain','With the page number'],M),btn('symbol','Symbol','symbol',M),btn('pagebreak','Page break','pagebreak',M)]}]},
+  {id:'layout',label:'Layout',groups:[
+    {id:'setup',label:'Page setup',ic:'margins',corner:1,items:[drop('margins','Margins','margins',['Normal','Narrow','Wide'],L),drop('orient','Orientation','orient',['Portrait','Landscape'],L),drop('psize','Size','size',['A4','Letter'],M),drop('columns','Columns','columns',['One','Two','Three'],M),btn('pbreak','Breaks','pagebreak',M)]}]},
+  {id:'review',label:'Review',groups:[
+    {id:'proofing',label:'Proofing',ic:'spell',items:[btn('spell','Spelling','spell',{...L,key:'F7'}),btn('thesaurus','Synonyms','book',M),btn('count','Count words','count',M)]},
+    {id:'comments',label:'Comments',ic:'comment',items:[btn('comment','New','comment',L),btn('uncomment','Delete','uncomment',M),btn('cprev','Previous','prev',M),btn('cnext','Next','next',M)]},
+    {id:'changes',label:'Changes',ic:'track',items:[tog('track','Track','track',L),split('accept','Accept','accept',['And go on','All'],M),split('reject','Reject','reject',['And go on','All'],M)]}]},
+  {id:'view',label:'View',groups:[
+    {id:'views',label:'Views',ic:'print',items:[tog('vprint','Page','print',{...L,radio:'view'}),tog('vread','Reading','book',{...L,radio:'view'}),tog('vweb','Web','web',{...L,radio:'view'})]},
+    {id:'show',label:'Show',ic:'ruler',items:[check('ruler','Ruler','ruler'),check('grid','Grid lines','grid'),check('pane','Navigation','pane')]},
+    {id:'window',label:'Window',ic:'newwin',items:[drop('zoom','Zoom','zoom',['75 %','100 %','150 %'],L),btn('newwin','New window','newwin',M),tog('splitwin','Split','splitwin',M)]}]}
+];
+const GROUPS=TABS.flatMap(t=>t.groups.map(g=>Object.assign(g,{tab:t})));
+const flat=g=>g.items||g.rows.flatMap((r,i)=>i?[SEP,...r]:r);
+const ITEM=Object.fromEntries(GROUPS.flatMap(flat).filter(i=>i.id).map(i=>[i.id,i]));
+const RADIO={};GROUPS.flatMap(flat).forEach(i=>{if(i.radio)(RADIO[i.radio]??=[]).push(i.id)});
+
+/* ---------- what the switches of the page choose, for every window ---------- */
+const OPT={per:'group',opens:'menu',box:false,file:'window',bars:'menu'};
+/* a tab may always open its screen, over the toolbars too: then it has no menu there */
+const straight=(t,menus)=>t.screen&&OPT.file!=='menu'&&!(menus&&OPT.bars==='menu');
+const MOVES=new Set(['winui','macos','ios','material']);
+const SIDES=['top','bottom','left','right'];
+const ARR={
+  group:{rows:{top:[['clipboard','font','styles'],['paragraph','editing']]},
+    sides:{top:[['clipboard','font','styles']],left:[['pictures','tables']],right:[['comments']],bottom:[['paragraph','editing']]},
+    loose:{top:[['clipboard','styles']],float:{font:[.06,.36,250],paragraph:[.5,.52,170],pictures:[.78,.34,90]}},
+    show:{top:[['clipboard','font']],left:[['pictures']],float:{paragraph:[.56,.5,170]}}},
+  tab:{rows:{top:[['t:home']]},sides:{top:[['t:home']],left:[['t:insert']],right:[['t:view']],bottom:[['t:review']]},
+    loose:{top:[['t:home']],float:{'t:insert':[.12,.5,170],'t:review':[.6,.5,150]}},show:{top:[['t:home']],left:[['t:insert']],float:{'t:review':[.56,.5,150]}}}
+};
+
+class Ribbon{
+  static all=[];
+  constructor(host,{theme,mode='ribbon',arrange='rows',height=520,name=''}){
+    Object.assign(this,{mode,tab:'home',locked:false,pops:[],z:10,on:new Set(['left','vprint','ruler']),val:{font:'Georgia',size:'14',style:'Normal',fg:'#C0392B',hl:'#FFE066'},used:{},arrange0:arrange});
+    this.root=el('div',{class:'uui','data-theme':theme,style:`--h:${height}px`});
+    this.endMode=el('button',{class:'t small','data-key':'mode',onclick:()=>this.toggle()});
+    this.endBars=el('button',{class:'t small',title:'Toolbars','aria-label':'Toolbars','aria-haspopup':'menu','data-key':'bars',onclick:e=>this.menu(e.currentTarget,()=>this.barsMenu())},icon('bars'));
+    this.tabsEl=el('div',{class:'tabs','aria-label':'Commands'});
+    this.moreTabs=el('button',{class:'t small more-tabs',hidden:true,title:'More tabs','aria-label':'More tabs','aria-haspopup':'menu','data-key':'moretabs',
+      onclick:e=>this.menu(e.currentTarget,()=>TABS.filter(t=>this.tabsEl.querySelector(`[data-tab=${t.id}]`).hidden).map(t=>({label:t.label,run:()=>this.openTab(t,this.moreTabs)})))},icon('more'));
+    this.strip=el('div',{class:'strip'},this.tabsEl,this.moreTabs,el('div',{class:'end'},this.endBars,this.endMode));
+    this.titleEl=el('div',{class:'title','aria-hidden':'true'});
+    this.slot=el('div');
+    this.d={};for(const s of SIDES)this.d[s]=el('div',{class:'dock '+s});
+    this.para=el('p',{},'This paragraph takes what you choose, in the ribbon or in a toolbar: the command and its state are the same in both, and only the place where they are changes.');
+    this.sheet=el('div',{class:'sheet'},el('h4',{},'A letter to nobody'),el('p',{},'The text around it stays as it is.'),this.para);
+    this.mid=el('div',{class:'mid'},this.d.left,el('div',{class:'docv',tabindex:-1},this.sheet),this.d.right);
+    this.status=el('div',{class:'status',role:'status'},'Ready');
+    this.floatsEl=el('div');
+    this.win=el('div',{class:'win',role:'group','aria-label':name||theme},this.titleEl,this.strip,this.slot,this.d.top,this.mid,this.d.bottom,this.status,this.floatsEl);
+    this.at=null;this.scr=null;
+    this.root.append(this.win);host.append(this.root);
+    this.root.addEventListener('contextmenu',e=>{const b=e.target.closest('.bar,.dock,.strip');if(!b||this.mode!=='bars')return;e.preventDefault();
+      this.menu({left:e.clientX,right:e.clientX,top:e.clientY,bottom:e.clientY},()=>this.barsMenu((e.target.closest('[data-own]')?.dataset.own)||e.target.closest('.bar:not(.whole)')?.dataset.bar))});
+    this.root.addEventListener('keydown',e=>this.key(e));
+    this.theme(theme);this.arrange(arrange);
+    let w=0,h=0;new ResizeObserver(()=>{const r=this.win.getBoundingClientRect();if(r.width!==w||r.height!==h){w=r.width;h=r.height;this.fit()}}).observe(this.win);
+    Ribbon.all.push(this);
+  }
+  theme(t){
+    this.root.dataset.theme=t;const mac=t==='macos'||t==='ios';
+    this.titleEl.replaceChildren(mac?el('i',{},...['#FF5F57','#FEBC2E','#28C840'].map(c=>el('u',{style:'background:'+c}))):'',el('b',{},'Letter'),mac?'':el('i',{},icon('min'),icon('max'),icon('close')));
+    if(this.docks)this.render();
+  }
+
+  /* --- the toolbars: which there are and where each one is --- */
+  bars(){return OPT.per==='group'?GROUPS.map(g=>({id:g.id,label:g.label,tab:g.tab,groups:[g]})):TABS.filter(t=>t.groups.length).map(t=>({id:'t:'+t.id,label:t.label,tab:t,groups:t.groups}))}
+  def(id){return this.bars().find(b=>b.id===id)}
+  arrange(name){
+    const a=ARR[OPT.per][name],W=this.win.clientWidth,H=this.win.clientHeight;
+    this.docks={};for(const s of SIDES)this.docks[s]=(a[s]||[]).map(l=>[...l]);
+    this.floats={};for(const[id,[x,y,w]]of Object.entries(a.float||{}))this.floats[id]={x:x*W,y:y*H,w,z:++this.z};
+    this.last={};this.render();
+  }
+  where(id){
+    if(this.floats[id])return{float:true};
+    for(const side of SIDES)for(const[line,l]of this.docks[side].entries()){const index=l.indexOf(id);if(index>=0)return{side,line,index}}
+    return null;
+  }
+  remove(id){
+    const p=this.where(id);if(!p)return;
+    if(p.float){(this.last[id]??={}).float=this.floats[id];delete this.floats[id]}
+    else{(this.last[id]??={}).dock={...p,fresh:this.docks[p.side][p.line].length===1};this.docks[p.side][p.line].splice(p.index,1)}
+  }
+  tidy(){for(const s of SIDES)this.docks[s]=this.docks[s].filter(l=>l.length)}
+  place(id,{side,line,index,fresh}){
+    this.remove(id);const lines=this.docks[side];
+    if(fresh||!lines[line])lines.splice(Math.min(line,lines.length),0,[id]);else lines[line].splice(index,0,id);
+    this.tidy();
+  }
+  loose(id,x,y){
+    const f=this.last[id]?.float;this.remove(id);this.tidy();
+    this.floats[id]={x:x??f?.x??60,y:y??f?.y??180,w:f?.w??260,z:++this.z};
+  }
+  flip(id){
+    const p=this.where(id);
+    if(p.float){const d=this.last[id]?.dock;this.place(id,d||{side:'top',line:this.docks.top.length,fresh:true})}
+    else{const r=this.barEl(id).getBoundingClientRect(),w=this.win.getBoundingClientRect(),f=this.last[id]?.float;this.loose(id,f?.x??r.left-w.left+20,f?.y??r.bottom-w.top+24)}
+    this.render();
+  }
+  hide(id){this.last[id]??={};const p=this.where(id);this.remove(id);this.tidy();this.last[id].was=p.float?'float':'dock';this.render()}
+  show(id){
+    const l=this.last[id];
+    if(l?.was==='float')this.loose(id);
+    else if(l?.dock)this.place(id,l.dock);
+    else{
+      /* a new one goes to the end of the last row, or to a row of its own when it does not fit there */
+      const n=this.docks.top.length;this.place(id,{side:'top',line:Math.max(0,n-1),index:99});this.render();
+      if(n&&[...this.d.top.lastChild.querySelectorAll('.more')].some(m=>!m.hidden))this.place(id,{side:'top',line:n,fresh:true});
+    }
+    this.render();
+  }
+  barEl(id){return this.win.querySelector(`.bar[data-bar="${id}"]`)}
+
+  /* --- drawing --- */
+  lock(on){if(this.locked===on)return;this.close();this.locked=on;this.render();this.say(on?'The toolbars are locked':'The toolbars may move');this.onlock?.(on)}
+  moves(){return MOVES.has(this.root.dataset.theme)&&!matchMedia('(prefers-reduced-motion:reduce)').matches}
+  toggle(mode){
+    if(this.at)this.back(false);
+    const rects={};this.win.querySelectorAll('.grp,.bar').forEach(e=>rects[e.dataset.bar]=e.getBoundingClientRect());
+    this.close();this.mode=mode||(this.mode==='ribbon'?'bars':'ribbon');this.over=null;this.render();
+    this.say(this.mode==='bars'?'The ribbon is now toolbars':'The toolbars are now the ribbon');
+    if(!this.moves())return;
+    this.win.querySelectorAll('.grp,.bar').forEach(e=>{
+      const a=rects[e.dataset.bar],b=e.getBoundingClientRect();
+      e.animate(a?[{transform:`translate(${a.left-b.left}px,${a.top-b.top}px)`,opacity:.2},{transform:'none',opacity:1}]:[{opacity:0},{opacity:1}],{duration:260,easing:'cubic-bezier(.2,0,0,1)'});
+    });
+  }
+  render(){
+    const key=this.root.contains(document.activeElement)?document.activeElement.dataset.key:null,ribbon=this.mode==='ribbon';
+    this.win.classList.toggle('locked',this.locked);
+    /* over the toolbars the tabs are menus, unless each one opens its ribbon: then they are still tabs, with none chosen */
+    const menus=!ribbon&&OPT.opens==='menu';
+    this.strip.classList.toggle('menus',menus);this.strip.classList.toggle('two',!ribbon);
+    this.tabsEl.setAttribute('role',menus?'menubar':'tablist');
+    this.tabsEl.replaceChildren(...TABS.map(t=>{
+      const on=this.at?t.id===this.at:ribbon&&t.id===this.tab,pops=!straight(t,menus)&&(menus||t.menu&&OPT.file==='menu');
+      return el('button',{class:'tab'+(t.screen?' nav-on':''),role:menus?'menuitem':'tab','aria-selected':menus?null:String(on),'aria-haspopup':pops?'menu':null,'data-key':'tab/'+t.id,'data-tab':t.id,
+        onclick:e=>this.openTab(t,e.currentTarget),ondblclick:()=>ribbon&&!t.screen&&this.toggle(),
+        onpointerenter:e=>{const o=this.pops[0]?.opener;if(menus&&o&&o!==e.currentTarget&&o.classList?.contains('tab'))straight(t,menus)?this.close():this.openTab(t,e.currentTarget)}},t.label);
+    }));
+    const say=ribbon?'Collapse into toolbars (Ctrl+F1)':'Show the ribbon (Ctrl+F1)';
+    this.endMode.title=say;this.endMode.setAttribute('aria-label',say);this.endMode.replaceChildren(icon(ribbon?'up':'down'));
+    this.endBars.hidden=ribbon;
+    this.slot.replaceChildren(...(ribbon?[this.panel(TABS.find(t=>t.id===this.tab))]:[]));
+    for(const s of SIDES){
+      const v=s==='left'||s==='right';
+      this.d[s].replaceChildren(...(ribbon?[]:this.docks[s].map(l=>el('div',{class:'line'},this.locked?this.bar(l.join(' '),v?'v':'h',l):l.map(id=>this.bar(id,v?'v':'h'))))));
+    }
+    this.floatsEl.replaceChildren(...(ribbon?[]:Object.keys(this.floats).map(id=>this.bar(id,'float'))));
+    /* what is under a screen is out of reach, for the keyboard and for a screen reader too */
+    for(const e of [this.slot,this.d.top,this.mid,this.d.bottom,this.floatsEl])e.inert=!!this.at;
+    const whole=this.scr?.classList.contains('window');this.strip.inert=!!whole;
+    if(this.scr)this.scr.style.top=(whole?this.strip.offsetTop:this.strip.offsetTop+this.strip.offsetHeight)+'px';
+    this.fit();this.sync();
+    if(key)this.win.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
+  }
+  panel(tab,over){
+    const p=el('div',{class:'panel'+(over?' over':''),role:'tabpanel','aria-label':tab.label},tab.groups.map(g=>this.group(g)));
+    this.rove(p);return p;
+  }
+  group(g,inPop){
+    const t=i=>i.k==='sep'?el('span',{class:'sep'}):this.tool(i,i.size||'small','ribbon');
+    const body=g.rows?el('div',{class:'gb rows'},g.rows.map(r=>el('div',{},r.map(t)))):el('div',{class:'gb'},g.items.map(t));
+    const corner=g.corner&&el('button',{class:'t',title:g.label+' settings…','aria-label':g.label+' settings…',onclick:()=>this.run({id:'corner',label:g.label+' settings…'})},icon('corner'));
+    const whole=!inPop&&el('button',{class:'t large gx','aria-haspopup':'true',title:g.label,'data-key':'grp/'+g.id,
+      onclick:e=>this.box(e.currentTarget,this.group(g,true))},icon(g.ic),el('span',{class:'lb'},g.label),icon('down','c'));
+    return el('div',{class:'grp',role:'group','aria-label':g.label,'data-bar':g.id},body,el('div',{class:'gl'},g.label,corner),whole);
+  }
+  /* a command in the form that its place asks for */
+  tool(i,size,at){
+    const v=at==='v',bar=at!=='ribbon',a=(o={})=>({class:'t '+(bar?'small':size),title:i.label+(i.key?` (${i.key})`:''),'aria-label':i.label,'data-cmd':i.id,'data-key':at+'/'+i.id,...o});
+    const lb=()=>el('span',{class:'lb'},i.label),list=e=>this.dropdown(i,e.currentTarget,at),pop={'aria-haspopup':'menu'};
+    if(i.k==='check'&&!bar)return el('button',{class:'chk',role:'checkbox','data-cmd':i.id,onclick:()=>this.run(i)},el('i',{},icon('check')),i.label);
+    if(i.k==='gallery'&&!bar)return el('div',{class:'gal',role:'group','aria-label':i.label,'data-gal':i.id},
+      i.list.map(n=>this.tile(i,n)),
+      el('button',{...a(pop),class:'t',onclick:list},icon('down','c')));
+    if((i.k==='box'||i.k==='gallery')&&!v)return el('button',{class:'combo',role:'combobox','aria-haspopup':'listbox','aria-label':i.label,title:i.label,'data-val':i.id,'data-key':at+'/'+i.id,style:`width:${i.w}px`,onclick:list},el('span',{class:'v'}),icon('down','c'));
+    if(i.k==='box'||i.k==='gallery')return el('button',{...a(pop),onclick:list},i.id==='font'?icon('styles'):i.id==='style'?icon('print'):icon(i.ic));
+    if(i.k==='drop')return el('button',{...a(pop),onclick:list},icon(i.ic),lb(),v?null:icon('down','c'));
+    if(i.k==='split')return el('span',{class:'split '+(bar?'small':size)},el('button',a({onclick:()=>i.color?this.pick(i,this.val[i.id]):this.run(i)}),icon(i.ic),lb()),
+      el('button',{class:'t','aria-label':i.label+', more',title:i.label,'aria-haspopup':'menu','data-key':at+'/'+i.id+'+',onclick:list},el('span',{class:'lb2'},i.label),icon('down','c')));
+    return el('button',a({onclick:()=>this.run(i)}),icon(i.ic),lb());
+  }
+  /* each tool knows its toolbar, for the menu of the right button to know it too when the toolbars of a row are one */
+  toolsOf(d,at){
+    return d.groups.flatMap((g,n)=>[...(n?[SEP]:[]),...flat(g)].map(i=>{
+      if(i.k==='sep')return el('span',{class:'sep'});
+      const t=this.tool(i,'small',at);t.dataset.own=OPT.per==='group'?g.id:'t:'+g.tab.id;return t;
+    }));
+  }
+  /* locked: the toolbars of a row are one, with no handle and one » at the end; row = their ids */
+  bar(id,form,row){
+    const ds=row?.map(x=>this.def(x)),d=row?{label:ds.map(x=>x.label).join(', '),groups:ds.flatMap(x=>x.groups)}:this.def(id),items=el('div',{class:'items'},this.toolsOf(d,form));
+    const b=el('div',{class:'bar '+form+(row?' whole':''),role:'toolbar','aria-label':d.label,'aria-orientation':form==='v'?'vertical':'horizontal','data-bar':id});
+    if(form==='float'){
+      const f=this.floats[id];
+      const cap=el('div',{class:'fcap'+(this.locked?' still':''),tabindex:this.locked?null:-1,'data-key':'grip/'+id,onpointerdown:e=>this.drag(e,id),ondblclick:()=>this.locked||this.flip(id)},el('b',{},d.label),
+        el('button',{title:'Hide','aria-label':'Hide '+d.label,onpointerdown:e=>e.stopPropagation(),onclick:()=>this.hide(id)},icon('close')));
+      b.append(cap,items,this.locked?'':el('div',{class:'edge',onpointerdown:e=>this.reshape(e,id)}));
+      if(f){b.style.zIndex=f.z;b.addEventListener('pointerdown',()=>b.style.zIndex=f.z=++this.z)}
+      if(!this.locked){cap.setAttribute('role','button');cap.setAttribute('aria-label','Move '+d.label)}
+    }else{
+      const more=el('button',{class:'t more',hidden:true,title:'More','aria-label':'More of '+d.label,'aria-haspopup':'true','data-key':'more/'+id,onclick:e=>this.more(e.currentTarget,d,items)},icon('more'));
+      b.append(row?'':el('div',{class:'grip',role:'button',tabindex:-1,title:'Move '+d.label,'aria-label':'Move '+d.label,'data-key':'grip/'+id,onpointerdown:e=>this.drag(e,id),ondblclick:()=>this.flip(id)},el('i')),items,more);
+    }
+    this.rove(b);return b;
+  }
+  more(opener,d,items){
+    const first=[...items.children].findIndex(c=>c.hidden),b=el('div',{class:'bar',role:'toolbar','aria-label':d.label},el('div',{class:'items'},this.toolsOf(d,'pop').slice(first)));
+    const it=b.firstChild;if(it.firstChild?.className==='sep')it.firstChild.remove();
+    this.box(opener,b);
+  }
+
+  /* --- room: what gives way when the window is narrow --- */
+  /* the tabs: less room at the sides, and then the last ones go to a menu; never the chosen one */
+  fitTabs(){
+    const T=this.tabsEl,tabs=[...T.children],over=()=>T.scrollWidth>T.clientWidth;
+    T.classList.remove('tight');tabs.forEach(t=>t.hidden=false);this.moreTabs.hidden=true;
+    if(!over())return;T.classList.add('tight');if(!over())return;
+    this.moreTabs.hidden=false;for(let k=tabs.length-1;k>0&&over();k--)if(tabs[k].getAttribute('aria-selected')!=='true')tabs[k].hidden=true;
+  }
+  fit(){
+    this.fitTabs();
+    const p=this.slot.querySelector('.panel');if(p)this.fitPanel(p);
+    for(const s of SIDES)for(const l of this.d[s].children)this.fitLine(l,s==='left'||s==='right');
+    const W=this.win.clientWidth,H=this.win.clientHeight,top=this.strip.offsetTop+this.strip.offsetHeight;
+    this.floatsEl.querySelectorAll('.bar').forEach(b=>{
+      const f=this.floats[b.dataset.bar];if(!f)return;this.wrap(b,f.w);
+      /* pushed in by a small window, it goes back to its place when there is room again */
+      b.style.left=Math.round(Math.max(0,Math.min(f.x,W-b.offsetWidth)))+'px';b.style.top=Math.round(Math.max(top,Math.min(f.y,H-b.offsetHeight)))+'px';
+    });
+    this.win.querySelectorAll('.panel,.bar').forEach(c=>this.stops(c));
+  }
+  /* the gallery is the first to give way, one tile at a time, and the last to take the room that is left */
+  fitPanel(p){
+    const gs=[...p.children],gal=p.querySelector('.gal'),all=gal?gal.querySelectorAll('.tile').length:0,fits=()=>p.scrollWidth<=p.clientWidth;
+    gs.forEach(g=>g.className='grp');
+    for(let n=all;n>=3;n--){this.page(gal,n);if(fits())return}
+    steps:for(const step of ['is-medium','is-small','is-button','is-button is-tiny'])for(let i=gs.length-1;i>=0;i--){
+      if(fits())break steps;
+      gs[i].className='grp '+step;if(step==='is-small'&&gs[i].contains(gal))this.page(gal,2);
+    }
+    if(gal&&!gal.closest('.is-button'))for(let n=+gal.dataset.n+1;n<=all;n++){this.page(gal,n);if(!fits()){this.page(gal,n-1);break}}
+  }
+  /* n tiles, with the chosen one among them */
+  page(gal,n){
+    const t=[...gal.querySelectorAll('.tile')],at=Math.max(0,t.findIndex(x=>x.dataset.tile===this.val[gal.dataset.gal]));
+    let s=+gal.dataset.s||0;if(+gal.dataset.n!==n||at<s||at>=s+n)s=Math.min(Math.floor(at/n)*n,t.length-n);
+    gal.dataset.n=n;gal.dataset.s=s;t.forEach((x,k)=>x.hidden=k<s||k>=s+n);
+  }
+  fitLine(line,v){
+    const size=e=>{const r=e.getBoundingClientRect();return v?r.height:r.width},gap=parseFloat(getComputedStyle(line).gap)||0,bars=[...line.children];
+    const S=bars.map(b=>{
+      b.style.flex='none'; /* its own size, and not that of the row it may fill */
+      const items=[...b.querySelector('.items').children],more=b.querySelector('.more');items.forEach(i=>i.hidden=false);
+      const g=parseFloat(getComputedStyle(items[0].parentNode).gap)||0;more.hidden=false;const full=size(b);more.hidden=true;const w=size(b);
+      const sizes=items.map(size);b.style.flex='';
+      return{items,more,g,w,extra:full-w,left:items.length,sizes};
+    });
+    let over=S.reduce((n,s)=>n+s.w,0)+gap*(bars.length-1)-(v?line.parentNode.clientHeight-8:line.clientWidth);
+    while(over>.5){
+      const s=S.filter(s=>s.left>0).sort((a,b)=>b.w-a.w)[0];if(!s)break;
+      if(s.more.hidden){s.more.hidden=false;s.w+=s.extra;over+=s.extra}
+      do{const i=--s.left,d=s.sizes[i]+s.g;s.items[i].hidden=true;s.w-=d;over-=d}while(s.left&&s.items[s.left-1].className==='sep');
+    }
+  }
+  /* a loose toolbar is as wide as its longest row */
+  wrap(b,w){
+    const it=b.querySelector('.items'),k=[...it.children],cs=getComputedStyle(it),pl=parseFloat(cs.paddingLeft);
+    k.forEach(c=>c.classList.remove('brk'));it.style.width=Math.max(w,...k.map(c=>c.getBoundingClientRect().width))+'px';
+    /* a separator has nothing to separate at the start or at the end of a row: there it is only the break */
+    const mid=c=>{const r=c.getBoundingClientRect();return(r.top+r.bottom)/2},off=(a,c)=>Math.abs(mid(a)-mid(c))>4;
+    k.forEach((c,i)=>{if(c.className==='sep'&&(off(k[i-1],c)||off(k[i+1],c)))c.classList.add('brk')});
+    const x0=it.getBoundingClientRect().left+pl;it.style.width=Math.ceil(Math.max(...k.filter(c=>!c.classList.contains('brk')).map(c=>c.getBoundingClientRect().right-x0)))+'px';
+  }
+
+  /* --- moving a toolbar --- */
+  drag(e,id){
+    if(e.button||this.locked)return;
+    const grip=e.currentTarget,from=grip.closest('.bar'),wasFloat=from.classList.contains('float'),W=this.win.getBoundingClientRect(),r=from.getBoundingClientRect(),x0=e.clientX,y0=e.clientY;
+    let ghost=null,off,to=null;this.close();grip.setPointerCapture(e.pointerId);
+    const move=ev=>{
+      if(!ghost){
+        if(Math.hypot(ev.clientX-x0,ev.clientY-y0)<4)return;
+        if(wasFloat){ghost=from;off={x:x0-r.left,y:y0-r.top}}
+        else{ghost=this.bar(id,'float');this.floatsEl.append(ghost);this.wrap(ghost,this.last[id]?.float?.w??260);this.sync();ghost.style.zIndex=99;from.classList.add('lifted');off={x:Math.min(x0-r.left+8,ghost.offsetWidth-24),y:9}}
+        this.win.classList.add('dragging');
+      }
+      const x=ev.clientX-off.x-W.left,y=ev.clientY-off.y-W.top;ghost.style.left=x+'px';ghost.style.top=y+'px';
+      to=ev.ctrlKey?null:this.target(ev.clientX,ev.clientY,id);this.mark(to);
+    };
+    const end=drop=>{
+      for(const[t,f]of [['pointermove',move],['pointerup',up],['pointercancel',cancel]])grip.removeEventListener(t,f);
+      removeEventListener('keydown',esc,true);this.win.classList.remove('dragging');this.mark(null);
+      if(!ghost)return;
+      if(drop){
+        if(to)this.place(id,to);
+        else{const f={x:parseFloat(ghost.style.left),y:parseFloat(ghost.style.top),w:this.floats[id]?.w??this.last[id]?.float?.w??260,z:++this.z};this.remove(id);this.tidy();this.floats[id]=f}
+        this.tell(id);
+      }
+      this.render();
+    };
+    const up=()=>end(true),cancel=()=>end(false),esc=ev=>{if(ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();cancel()}};
+    grip.addEventListener('pointermove',move);grip.addEventListener('pointerup',up);grip.addEventListener('pointercancel',cancel);addEventListener('keydown',esc,true);
+  }
+  /* the place under the pointer: inside a row, between two rows, or an empty side */
+  target(x,y,id){
+    for(const side of SIDES){
+      const v=side==='left'||side==='right',R=this.d[side].getBoundingClientRect(),A=v?y:x,C=v?x:y;
+      const box=r=>v?{lo:r.left,hi:r.right,s:r.top,e:r.bottom}:{lo:r.top,hi:r.bottom,s:r.left,e:r.right};
+      const D=v?{...box(R),s:this.mid.getBoundingClientRect().top,e:this.mid.getBoundingClientRect().bottom}:box(R),first=side==='top'||side==='left',lines=[...this.d[side].children],inside=lines.length?14:26;
+      if(A<D.s-10||A>D.e+10||C<D.lo-(first?22:inside)||C>D.hi+(first?inside:22))continue;
+      const at=(c0,c1,a0,a1,band)=>v?{x:c0,y:a0,w:c1-c0,h:a1-a0,band}:{x:a0,y:c0,w:a1-a0,h:c1-c0,band};
+      if(!lines.length)return{side,line:0,fresh:true,mark:first?at(D.lo,D.lo+26,D.s,D.e,1):at(D.hi-26,D.hi,D.s,D.e,1)};
+      const L=lines.map(l=>box(l.getBoundingClientRect())),n=L.findIndex(l=>C>=l.lo+5&&C<=l.hi-5);
+      if(n>=0){
+        const bars=[...lines[n].children].filter(b=>b.dataset.bar!==id).map(b=>box(b.getBoundingClientRect())),index=bars.filter(b=>(b.s+b.e)/2<A).length;
+        const a=!bars.length?L[n].s:index<bars.length?bars[index].s-2:bars[index-1].e+1;
+        return{side,line:n,index,mark:at(L[n].lo,L[n].hi,a-1,a+2)};
+      }
+      const line=L.filter(l=>(l.lo+l.hi)/2<C).length,c=line<L.length?L[line].lo-2:L[line-1].hi+1;
+      return{side,line,fresh:true,mark:at(c-1,c+2,D.s,D.e)};
+    }
+    return null;
+  }
+  mark(t){
+    this.markEl?.remove();this.markEl=null;if(!t)return;
+    const W=this.win.getBoundingClientRect(),m=t.mark;
+    this.win.append(this.markEl=el('div',{class:'mark'+(m.band?' band':''),style:`left:${m.x-W.left-1}px;top:${m.y-W.top-1}px;width:${m.w}px;height:${m.h}px`}));
+  }
+  reshape(e,id){
+    if(e.button)return;const h=e.currentTarget,b=h.closest('.bar'),f=this.floats[id],w0=b.querySelector('.items').getBoundingClientRect().width,x0=e.clientX;
+    h.setPointerCapture(e.pointerId);const move=ev=>{f.w=Math.max(20,w0+ev.clientX-x0);this.wrap(b,f.w)};
+    h.addEventListener('pointermove',move);h.addEventListener('lostpointercapture',()=>{h.removeEventListener('pointermove',move);this.fit()},{once:true});
+  }
+  /* the same with the keyboard: one step of the toolbar that was picked up */
+  carry(id,k){
+    const p=this.where(id),dx={ArrowLeft:-1,ArrowRight:1}[k]||0,dy={ArrowUp:-1,ArrowDown:1}[k]||0;
+    if(p.float){
+      const f=this.floats[id],b=this.barEl(id),x=parseFloat(b.style.left)+dx*24,y=parseFloat(b.style.top)+dy*24,top=this.strip.offsetTop+this.strip.offsetHeight,go=(side,line)=>this.place(id,{side,line,fresh:true});
+      if(x<0)go('left',99);else if(x+b.offsetWidth>this.win.clientWidth)go('right',0);else if(y<top)go('top',99);else if(y+b.offsetHeight>this.win.clientHeight)go('bottom',0);else{f.x=x;f.y=y}
+    }else{
+      const v=p.side==='left'||p.side==='right',lines=this.docks[p.side],line=lines[p.line],along=v?dy:dx,across=v?dx:dy;
+      if(along){const j=p.index+along;if(line[j]){[line[j],line[p.index]]=[line[p.index],line[j]]}}
+      else{
+        const n=p.line+across,inward=across===(p.side==='top'||p.side==='left'?1:-1);
+        if(lines[n])this.place(id,{side:p.side,line:n,index:Math.min(p.index,lines[n].length)});
+        else if(line.length>1)this.place(id,{side:p.side,line:n<0?0:n,fresh:true});
+        else if(inward){const r=this.barEl(id).getBoundingClientRect(),w=this.win.getBoundingClientRect();this.loose(id,r.left-w.left+(v?dx*40:0),r.top-w.top+(v?0:dy*40))}
+      }
+    }
+    this.render();this.lifted(id);this.tell(id);
+  }
+  lifted(id){this.barEl(id)?.classList.add('carried')}
+  snapshot(){return JSON.stringify([this.docks,this.floats])}
+  tell(id){
+    const p=this.where(id),n=this.def(id).label;
+    this.say(p.float?`${n}: loose`:`${n}: ${p.side}, ${p.side==='top'||p.side==='bottom'?'row':'column'} ${p.line+1}, place ${p.index+1}`);
+  }
+
+  /* --- commands and their state --- */
+  run(i){
+    if(i.radio){RADIO[i.radio].forEach(o=>this.on.delete(o));this.on.add(i.id)}
+    else if(i.toggle)this.on.has(i.id)?this.on.delete(i.id):this.on.add(i.id);
+    const S=['10','12','14','18','24','32'];
+    if(i.id==='grow'||i.id==='shrink')this.val.size=S[Math.max(0,Math.min(S.length-1,S.indexOf(this.val.size)+(i.id==='grow'?1:-1)))];
+    if(i.id==='clearstyle'){this.val.style='Normal';this.val.font=fontOf('Normal');this.used={};['bold','italic','underline','strike'].forEach(x=>this.on.delete(x))}
+    if(!i.toggle)this.close();
+    this.say(i.label);this.sync();
+  }
+  pick(i,v){this.val[i.id]=v;if(i.color)this.used[i.id]=1;if(i.id==='font'||i.id==='size')this.used[i.id]=1;if(i.id==='style'){this.used={};this.val.font=fontOf(v)}this.say(`${i.label}: ${i.color?i.list.find(c=>c[1]===v)[0]:v}`);this.sync()}
+  options(i){
+    if(i.color)return i.list.map(([n,c])=>({label:n,swatch:c,run:()=>this.pick(i,c)}));
+    const row=n=>({label:n,own:this.own(i,n,'row'),check:['box','gallery'].includes(i.k)||this.val[i.id]?this.val[i.id]===n:undefined,run:()=>this.pick(i,n)}),acts=this.actions(i);
+    return[...(i.sections?i.sections.flatMap(([head,l])=>[{head},...l.map(row)]):i.list.map(row)),...(acts.length?[SEP,...acts]:[])];
+  }
+  say(s){this.status.textContent=s}
+  sync(){
+    const on=this.on,v=this.val,q=s=>this.root.querySelectorAll(s);
+    q('[data-cmd]').forEach(b=>{const i=GROUPS.flatMap(flat).find(x=>x.id===b.dataset.cmd);if(!i?.toggle)return;b.setAttribute(b.getAttribute('role')==='checkbox'?'aria-checked':'aria-pressed',on.has(i.id))});
+    q('[data-val]').forEach(b=>{const i=ITEM[b.dataset.val];b.querySelector('.v').replaceChildren(this.own(i,v[i.id],'box')||v[i.id])});
+    q('[data-tile]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tile===v[b.dataset.of]));q('.gal[data-n]').forEach(g=>this.page(g,+g.dataset.n));
+    this.root.style.setProperty('--now-fg',v.fg);this.root.style.setProperty('--now-hl',v.hl);
+    const s=this.para.style;s.font=STYLES.find(x=>x[0]===v.style)[1];
+    if(this.used.font)s.fontFamily=v.font;
+    if(this.used.size||v.size!=='14')s.fontSize=parseInt(v.size)*1.15+'px';
+    if(on.has('bold'))s.fontWeight=700;if(on.has('italic'))s.fontStyle='italic';
+    s.textDecoration=[on.has('underline')&&'underline',on.has('strike')&&'line-through'].filter(Boolean).join(' ')||'none';
+    s.color=this.used.fg?v.fg:STYLES.find(x=>x[0]===v.style)[2]||'';s.background=this.used.hl?v.hl:'';s.textAlign=RADIO.align.find(a=>on.has(a));s.lineHeight=v.spacing||'';
+  }
+
+  /* --- menus --- */
+  openTab(t,b){
+    const ribbon=this.mode==='ribbon',menus=!ribbon&&OPT.opens==='menu';
+    if(this.at){const same=this.at===t.id;this.back(same);if(same)return;b=this.tabsEl.querySelector(`[data-tab=${t.id}]`)}
+    if(t.screen)return straight(t,menus)?this.visit(t.id):this.menu(b,()=>t.menu(this));
+    if(ribbon){this.tab=t.id;this.render();return}
+    if(menus)return this.menu(b,()=>this.tabMenu(t));
+    if(this.pops[0]?.opener===b)return this.close();
+    this.close();const p=this.panel(t,true);p.style.top=this.strip.offsetTop+this.strip.offsetHeight+'px';this.win.append(p);this.fitPanel(p);this.stops(p);
+    b.classList.add('open');if(b!==this.moreTabs)b.setAttribute('aria-selected','true');this.pops=[{el:p,opener:b}];this.sync();
+  }
+  /* a tab whose place is not a ribbon: its screen comes over the whole window, or below the tabs, and the app fills it */
+  visit(id,...what){
+    const t=TABS.find(t=>t.id===id);this.close();this.scr?.remove();this.at=id;
+    this.scr=el('div',{class:'screen '+(OPT.file==='below'?'below':'window'),role:'region','aria-label':t.label},t.screen(this,...what));
+    this.win.append(this.scr);this.render();this.scr.querySelector('[data-focus]')?.focus({preventScroll:true});
+    if(this.moves())this.scr.animate([{opacity:0,transform:'translateX(-14px)'},{opacity:1,transform:'none'}],{duration:200,easing:'cubic-bezier(.2,0,0,1)'});
+  }
+  back(focus=true){const id=this.at;if(!id)return;this.at=null;this.scr.remove();this.scr=null;this.render();if(focus)this.tabsEl.querySelector(`[data-tab=${id}]`).focus({preventScroll:true})}
+  entry(i){
+    if(i.k==='sep')return i;
+    const e={label:i.label,icon:i.ic,key:i.key};
+    if(i.list)return{...e,sub:b=>this.dropdown(i,b,'menu')};
+    if(i.toggle)return{...e,check:this.on.has(i.id),run:()=>this.run(i)};
+    return{...e,run:()=>this.run(i)};
+  }
+  /* a small group is written in the menu of its tab; a big one opens from it */
+  tabMenu(t){
+    return t.groups.flatMap((g,n)=>{
+      const its=flat(g),c=g.corner?[SEP,{label:g.label+' settings…',run:()=>this.run({label:g.label+' settings…'})}]:[];
+      const small=its.length<=5;
+      return[...(n&&(small||flat(t.groups[n-1]).length<=5)?[SEP]:[]),...(small?its.map(i=>this.entry(i)):[{label:g.label,icon:g.ic,sub:b=>this.menu(b,()=>[...its.map(i=>this.entry(i)),...c])}])];
+    });
+  }
+  barsMenu(id){
+    const d=id&&this.def(id),p=id&&this.where(id),own=d?[
+      {label:p?.float?'Put back':'Let loose',disabled:this.locked,run:()=>this.flip(id)},{label:'Hide '+d.label,run:()=>this.hide(id)},
+      ...d.groups.filter(g=>g.corner).map(g=>({label:g.label+' settings…',run:()=>this.run({label:g.label+' settings…'})})),SEP]:[];
+    const line=b=>({label:b.label,icon:b.groups[0].ic,check:!!this.where(b.id),stay:true,run:()=>this.where(b.id)?this.hide(b.id):this.show(b.id)});
+    const list=OPT.per==='tab'?this.bars().map(line):TABS.filter(t=>t.groups.length).map(t=>({label:t.label,sub:b=>this.menu(b,()=>this.bars().filter(b=>b.tab===t).map(line))}));
+    return[...own,...list,SEP,{label:'Lock the toolbars',check:this.locked,run:()=>this.lock(!this.locked)},{label:'First arrangement',run:()=>this.arrange(this.arrange0)},SEP,{label:'Show the ribbon',key:'Ctrl+F1',run:()=>this.toggle('ribbon')}];
+  }
+  /* form: list = rows of a list and not of a menu; top = what the caller puts over them */
+  menu(anchor,entries,form={}){
+    const m=el('div',{class:'pop m'+(form.list?' list':'')+(form.top?' galpop':''),role:form.list||form.top?'listbox':'menu',tabindex:-1});
+    const fill=()=>{const es=entries(),cut=es.findIndex(e=>e.action),nodes=es.map((e,n)=>{
+      if(e.k==='sep')return el('div',{class:'ms',role:'separator'});
+      if(e.head)return el('div',{class:'mh',role:'presentation'},e.head);
+      const has='check'in e&&e.check!==undefined,list=form.list&&!e.action;
+      const b=el('button',{class:'mi',role:list?'option':has?'menuitemcheckbox':'menuitem','aria-selected':list?String(!!e.check):null,'aria-checked':has&&!list?String(e.check):null,'aria-label':e.label,'aria-haspopup':e.sub?'menu':null,disabled:e.disabled,style:e.disabled?'opacity:.45':null,tabindex:-1,
+        onpointerenter:()=>{b.focus({preventScroll:true});const lv=this.pops.findIndex(p=>p.el===m);if(this.pops[lv+1]?.opener!==b)this.closeFrom(lv+1);if(e.sub&&this.pops[lv+1]?.opener!==b)e.sub(b)},
+        onclick:()=>{
+          if(e.sub){if(this.pops.at(-1)?.opener!==b)e.sub(b);return}
+          if(e.stay){e.run();fill();m.querySelectorAll('.mi,.ms')[n]?.focus?.();return}
+          this.close(true);e.run();
+        }},
+        form.list?null:el('span',{class:'k'},has?(e.check?icon('check'):e.icon?icon(e.icon):null):e.swatch?el('i',{style:'background:'+e.swatch}):e.icon?icon(e.icon):null),el('span',{class:'l'},e.own||e.label),e.key?el('span',{class:'s'},e.key):null,e.sub?icon('side','c r'):null);
+      return b;
+    });
+      if(form.list){const at=cut<0?nodes.length:cut-1;m.replaceChildren(el('div',{class:'rows'},nodes.slice(0,at)),...nodes.slice(at))}
+      else m.replaceChildren(...(form.top?[form.top,el('div',{class:'ms'})]:[]),...nodes)};
+    fill();if(form.list&&anchor.classList?.contains('combo'))m.style.minWidth=anchor.offsetWidth-(parseFloat(getComputedStyle(anchor).borderRightWidth)-1)+'px';
+    this.open(m,anchor);
+    if(!m.isConnected)return null;
+    const now=form.list&&m.querySelector('[aria-selected=true]');
+    if(now){if(!anchor.classList?.contains('mi'))now.focus({preventScroll:true});const box=m.firstChild;box.scrollTop+=now.getBoundingClientRect().top-box.getBoundingClientRect().top-box.clientHeight/2}
+    return m;
+  }
+  box(anchor,content){
+    const b=el('div',{class:'pop box'},content);this.rove(b);this.open(b,anchor);b.querySelectorAll('.gal').forEach(g=>this.page(g,4));this.stops(b);this.sync();
+    if(b.isConnected)b.querySelector('[data-focus]')?.focus({preventScroll:true});
+  }
+  /* what opens from a command, in the ribbon, in a toolbar or in a menu: all of the app, a gallery over itself, or rows */
+  dropdown(i,anchor,at){
+    if(i.content)return this.box(anchor,i.content(this,i));
+    if(i.k==='gallery'&&at==='ribbon')return this.expand(i,anchor);
+    this.menu(anchor,()=>this.options(i),{list:i.k==='box'||i.k==='gallery'});
+  }
+  expand(i,arrow){
+    const gal=arrow.closest('.gal'),first=gal.querySelector('.tile:not([hidden])'),a=first.getBoundingClientRect(),cols=Math.max(4,+gal.dataset.n);
+    const grid=el('div',{class:'grid','data-cols':cols,style:`grid-template-columns:repeat(${cols},auto);grid-auto-rows:${a.height}px`},i.list.map(n=>this.tile(i,n)));
+    const m=this.menu(arrow,()=>this.actions(i),{top:grid});if(!m)return;
+    /* its first tile stands on the first one of the ribbon, as if the gallery had grown */
+    const b=grid.firstChild.getBoundingClientRect(),r=m.getBoundingClientRect(),W=document.documentElement.clientWidth;
+    m.style.left=Math.max(4,Math.min(r.left+a.left-b.left,W-r.width-4))+'px';m.style.top=Math.max(4,Math.min(r.top+a.top-b.top,innerHeight-r.height-4))+'px';
+    this.sync();
+  }
+  tile(i,n){return el('button',{class:'tile',type:'button','data-tile':n,'data-of':i.id,title:n,'aria-label':n,onclick:()=>{this.close(true);this.pick(i,n)}},el('em',{},this.own(i,n,'tile')||n),el('span',{},n))}
+  own(i,n,where){const d=i.draw?.(n,where);return d?el('span',{class:'own'},d):null}
+  actions(i){const g=GROUPS.find(g=>flat(g).includes(i));return[...(i.actions||[]).map(([id,label,ic])=>({label,icon:ic,action:1,run:()=>this.run({id,label})})),...(i.actions&&g.corner?[{label:g.label+' settings…',action:1,run:()=>this.run({label:g.label+' settings…'})}]:[])]}
+  open(p,anchor){
+    const real=anchor instanceof Element,level=real?this.pops.findIndex(o=>o.el.contains(anchor))+1:0;
+    if(real&&this.pops[level]?.opener===anchor)return this.closeFrom(level);
+    this.closeFrom(level);this.root.append(p);
+    const a=real?anchor.getBoundingClientRect():anchor,w=p.offsetWidth,h=p.offsetHeight,VW=document.documentElement.clientWidth,VH=innerHeight,sub=real&&anchor.classList.contains('mi'),dock=real&&anchor.closest('.dock.left,.dock.right');
+    let x=a.left,y=a.bottom-(real?Math.max(0,parseFloat(getComputedStyle(anchor).borderBottomWidth)-1):0);
+    if(sub||dock){x=a.right-(sub?2:0);y=a.top-(sub?4:0);if(x+w>VW-4||dock?.classList.contains('right'))x=a.left-w+(sub?2:0)}
+    else if(y+h>VH-4&&a.top-h>4)y=a.top-h;
+    p.style.left=Math.max(4,Math.min(x,VW-w-4))+'px';p.style.top=Math.max(4,Math.min(y,VH-h-4))+'px';
+    if(real)anchor.classList.add('open');this.pops[level]={el:p,opener:real?anchor:null};
+    if(!sub)p.focus({preventScroll:true});
+  }
+  closeFrom(n){while(this.pops.length>n){const p=this.pops.pop();p.el.remove();p.opener?.classList.remove('open');if(p.el.matches('.over')&&p.opener!==this.moreTabs)p.opener.setAttribute('aria-selected','false')}}
+  close(back){const o=this.pops[0]?.opener;this.closeFrom(0);if(back)o?.focus?.({preventScroll:true})}
+
+  /* --- keyboard --- */
+  rove(c){c.addEventListener('focusin',e=>{const b=e.target.closest('button,.grip,.fcap');if(b&&c.contains(b)){this.reach(c).forEach(x=>x.tabIndex=-1);b.tabIndex=0}})}
+  reach(c){return[...c.querySelectorAll('button,.grip,.fcap:not(.still)')].filter(b=>b.offsetParent)}
+  stops(c){const r=this.reach(c);if(!r.some(b=>b.tabIndex===0&&b===document.activeElement)){r.forEach(b=>b.tabIndex=-1);const f=r.find(b=>!b.matches('.grip,.fcap'))||r[0];if(f)f.tabIndex=0}}
+  key(e){
+    const k=e.key,t=e.target,next=(l,d)=>{const i=l.indexOf(document.activeElement);l[(i+d+l.length)%l.length]?.focus()};
+    if(k==='F1'&&e.ctrlKey){e.preventDefault();return this.toggle()}
+    if(this.held){
+      e.preventDefault();const id=this.held.id;
+      if(k.startsWith('Arrow'))return this.carry(id,k);
+      if(k==='Escape')[this.docks,this.floats]=JSON.parse(this.held.was);
+      if(k==='Escape'||k==='Enter'||k===' '){this.held=null;this.render();this.tell(id)}
+      return;
+    }
+    const menu=t.closest('.pop.m');
+    if(k==='Escape'&&this.pops.length){e.preventDefault();const p=this.pops.at(-1);this.closeFrom(this.pops.length-1);p.opener?.focus?.();return}
+    if(k==='Escape'&&this.at){e.preventDefault();return this.back()}
+    if(menu){
+      const l=[...menu.querySelectorAll('.mi:not(:disabled)')],i=l.indexOf(document.activeElement),grid=menu.querySelector('.grid');
+      if(grid&&k.startsWith('Arrow')&&(i<0||(i===0&&k==='ArrowUp'))){
+        const T=[...grid.children],c=+grid.dataset.cols,j=T.indexOf(document.activeElement);e.preventDefault();
+        if(j<0)return(i===0?T.at(-1):T.find(x=>x.dataset.tile===this.val[x.dataset.of])||T[0]).focus();
+        const to=j+{ArrowLeft:-1,ArrowRight:1,ArrowUp:-c,ArrowDown:c}[k];
+        return(T[to]||(k==='ArrowDown'?l[0]:T[j])).focus();
+      }
+      if(k.length===1&&k!==' '&&!e.ctrlKey&&!e.altKey){const q=k.toLowerCase(),o=[...l.slice(i+1),...l.slice(0,i+1)].find(b=>b.getAttribute('aria-label').toLowerCase().startsWith(q));if(o){e.preventDefault();o.focus()}return}
+      if(k==='ArrowDown'||k==='ArrowUp'){e.preventDefault();(i<0?(k==='ArrowDown'?l[0]:l.at(-1)):l[(i+(k==='ArrowDown'?1:-1)+l.length)%l.length]).focus()}
+      else if(k==='ArrowRight'&&t.getAttribute('aria-haspopup')){e.preventDefault();if(this.pops.at(-1).opener!==t)t.click();(this.pops.at(-1).el.querySelector('[aria-selected=true],[data-focus]')||this.pops.at(-1).el.querySelector('.mi'))?.focus()}
+      else if(k==='ArrowLeft'&&this.pops.length>1){e.preventDefault();const p=this.pops.at(-1);this.closeFrom(this.pops.length-1);p.opener.focus()}
+      else if((k==='ArrowRight'||k==='ArrowLeft')&&this.pops[0]?.opener?.classList.contains('tab')){e.preventDefault();const l=[...this.tabsEl.children],b=l[(l.indexOf(this.pops[0].opener)+(k==='ArrowRight'?1:-1)+l.length)%l.length];const to=TABS.find(x=>x.id===b.dataset.tab);if(straight(to,true)){this.close();b.focus()}else{this.openTab(to,b);this.pops[0].el.querySelector('.mi')?.focus()}}
+      return;
+    }
+    if(t.matches('.grip,.fcap')&&(k==='Enter'||k===' ')&&!this.locked){e.preventDefault();const id=t.closest('.bar').dataset.bar;this.held={id,was:this.snapshot()};this.lifted(id);this.say(this.def(id).label+': the arrows carry it, Enter leaves it, Esc takes it back');return}
+    if(t.classList.contains('tab')){
+      if(k==='ArrowRight'||k==='ArrowLeft'){e.preventDefault();next([...this.tabsEl.children].filter(x=>!x.hidden),k==='ArrowRight'?1:-1);const a=document.activeElement;if(this.mode==='ribbon'&&!a.classList.contains('nav-on')&&!this.at)a.click()}
+      else if(k==='ArrowDown'&&t.getAttribute('aria-haspopup')){e.preventDefault();if(!this.pops.length)t.click();this.pops[0]?.el.querySelector('.mi,button')?.focus()}
+      return;
+    }
+    const c=t.closest('.bar,.panel,.pop.box');
+    if(c&&k.startsWith('Arrow')){
+      if(k==='ArrowDown'&&(e.altKey||t.matches('.combo'))&&t.getAttribute('aria-haspopup')){e.preventDefault();return t.click()}
+      e.preventDefault();next(this.reach(c),k==='ArrowRight'||k==='ArrowDown'?1:-1);
+    }
+  }
+}
+addEventListener('pointerdown',e=>Ribbon.all.forEach(r=>{if(r.pops.length&&!r.pops.some(p=>p.el.contains(e.target)||p.opener?.contains(e.target)))r.close()}),true);
+addEventListener('scroll',e=>Ribbon.all.forEach(r=>{if(r.pops.length&&!r.pops.some(p=>p.el.contains(e.target)))r.close()}),true);
+addEventListener('blur',()=>Ribbon.all.forEach(r=>r.close()));
+
+/* ---------- page ---------- */
+const THEMES=[['w311','3.11'],['w9x','9x'],['xp','XP-like'],['seven','7-like'],['w10','10/11'],['winui','WinUI 3'],['macos','macOS'],['ios','iOS'],['material','Material 3']];
+const main=new Ribbon(document.getElementById('main'),{theme:'winui',height:540,name:'Example'});
+const all=document.getElementById('all');
+for(const[id,name]of THEMES){
+  const pair=el('div',{class:'pair'});all.append(el('h3',{},name),pair);
+  const a=el('div'),b=el('div');pair.append(a,b);
+  new Ribbon(a,{theme:id,height:340,name:name+', ribbon'});new Ribbon(b,{theme:id,mode:'bars',arrange:'show',height:340,name:name+', toolbars'});
+}
+const again=()=>Ribbon.all.forEach(r=>{r.back(false);r.close();r.arrange(r.arrange0)});
+function choice(label,list,now,pick){
+  const row=el('div',{role:'group','aria-label':label},el('span',{},label));
+  for(const[v,n]of list)row.append(el('button',{'aria-pressed':String(v===now),onclick:e=>{row.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===e.currentTarget));pick(v)}},n));
+  return row;
+}
+const lockRow=choice('The toolbars are',[[false,'free to move'],[true,'locked']],false,v=>{if(main.mode==='ribbon'){main.back(false);main.toggle('bars')}Ribbon.all.forEach(r=>r.lock(v))});
+main.onlock=v=>lockRow.querySelectorAll('button').forEach((b,k)=>b.setAttribute('aria-pressed',String(!!k===v)));
+document.getElementById('controls').append(
+  choice('Theme',THEMES,'winui',v=>{main.close();main.theme(v)}),
+  lockRow,
+  choice('One toolbar for each',[['group','group'],['tab','tab']],'group',v=>{OPT.per=v;again()}),
+  choice('The app draws the closed box too',[[false,'no'],[true,'yes']],false,v=>{OPT.box=v;Ribbon.all.forEach(r=>r.sync())}),
+  choice('With toolbars, a tab opens',[['menu','a menu'],['ribbon','its ribbon, over the document']],'menu',v=>{OPT.opens=v;again()}),
+  choice('The tab File opens',[['window','a screen over the window'],['below','a screen below the tabs'],['menu','only a menu']],'window',v=>{OPT.file=v;Ribbon.all.forEach(r=>{r.close();r.back(false);r.render()})}),
+  choice('With toolbars, File opens',[['menu','its menu'],['screen','its screen']],'menu',v=>{OPT.bars=v;Ribbon.all.forEach(r=>{r.close();r.back(false);r.render()})}),
+  el('div',{role:'group','aria-label':'Arrangement'},el('span',{},'Show the toolbars'),...[['rows','in two rows'],['sides','at every side'],['loose','loose']].map(([v,n])=>el('button',{onclick:()=>{main.back(false);main.toggle('bars');main.arrange(v)}},n))),
+  el('div',{},el('span',{},'Width of the window'),el('input',{type:'range',min:340,max:1280,value:1280,'aria-label':'Width of the window',oninput:e=>main.root.style.maxWidth=e.target.value+'px'}))
+);
+</script>
+</body>
+</html>

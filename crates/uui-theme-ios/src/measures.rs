@@ -198,6 +198,11 @@ pub const fn size(size: Size) -> Option<i32> {
         Size::Button => c::BUTTON,
         Size::ButtonPad => c::BUTTON_PAD,
         Size::ButtonMin => c::BUTTON, // a button is at least square
+        Size::Tool | Size::ToolWidth => 32,
+        Size::ToolIcon => 19,
+        Size::ToolIconLarge => 28,
+        Size::RibbonTitle => 17,
+        Size::LooseTitle => 22,
         Size::IconButton => c::TOUCH,
         Size::Icon => c::BUTTON_ICON,
         Size::NavigationIcon => c::TAB_ICON,
@@ -283,3 +288,30 @@ pub const CAPTION: CaptionShape = CaptionShape {
     border: 1,
     group_hover: false,
 };
+
+// The ribbon and the movable toolbars: `[our choice]` (mockup, `docs/ribbon.md`).
+
+/// The corner of a tool, of a box and of a tile.
+pub const TOOL_RADIUS: i32 = 9;
+/// Opacity of the ink behind a tool under the pointer.
+pub const TOOL_HOT: u8 = 10;
+/// The same, held.
+pub const TOOL_PUSHED: u8 = 26;
+/// Opacity of the accent behind a tool that is on.
+pub const TOOL_ON: u8 = 36;
+/// The same, pointed at or held.
+pub const TOOL_ON_HOT: u8 = 48;
+/// The room of the arrow of a box, from its end.
+pub const BOX_ARROW: i32 = 18;
+/// The dots of a handle of the dark scheme: this much of the dim text over the window.
+pub const GRIP_SOFT: u8 = 150;
+/// The corner of a docked bar: a capsule at its usual height.
+pub const BAR_RADIUS: i32 = 19;
+/// The corner of a loose one.
+pub const LOOSE_RADIUS: i32 = 16;
+/// The surface of the groups of a ribbon. `[ours]` (mockup)
+pub const PANEL_RADIUS: i32 = 14;
+/// Under a docked bar.
+pub const BAR_SHADOW: Shadow = (4, 1, 26);
+/// The page of a tile, light in every scheme.
+pub const PAGE: Rgb = 0xFFFFFF;

@@ -25,6 +25,7 @@ mod motion;
 mod ripple;
 mod scheme;
 mod tokens;
+mod tools;
 
 pub use scheme::Seed;
 
@@ -35,7 +36,7 @@ use uui_scene::shape::{inset, intersect, is_empty, mix};
 use uui_theme::{
     ButtonMeasures, ButtonSize, ChipMeasures, RowMeasures, FabMeasures, FabMenuMeasures, FabSize, GroupMeasures, SplitMeasures, IconButtonMeasures, IconButtonWidth,
     ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, Fade, FieldKind, FieldLabel, Ink, InkStep, Label, Mark, MenuPart, MenuShape, Metric, Move, Moving, Part, Passage, Rect,
-    Rgb, Scale, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
+    Rgb, RibbonTabs, Scale, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, ToolShape, Tuning, Value, rgb,
 };
 
 /// Public `COLOR_*` numbers the theme paints with.
@@ -329,6 +330,8 @@ impl Material {
             Part::PushButton => (shadow(T::FilledLevel).max(shadow(T::FilledHotLevel)), true),
             Part::MenuPopup | Part::Common(Common::PopupList | Common::BaselineMenu(MenuPart::Popup)) => (shadow(T::MenuLevel), false),
             Part::Common(part) => match part {
+                Common::LooseBar { .. } | Common::Gallery { open: true } | Common::Ribbon { over: true } => (shadow(T::MenuLevel), false),
+                Common::Tool { .. } | Common::ToolBox | Common::LooseClose | Common::GalleryTile => (0, true),
                 Common::Dialog { .. } => (shadow(T::DialogLevel), false),
                 Common::Snackbar => (shadow(T::SnackbarLevel), false),
                 Common::Chip => (shadow(T::ChipLevel).max(shadow(T::ChipHotLevel)), true),
@@ -380,6 +383,7 @@ impl Theme for Material {
             Part::MenuPopup | Part::Common(Common::PopupList) => (self.px(T::UMenuPadX), self.px(T::UMenuPad)),
             Part::Common(Common::BaselineMenu(MenuPart::Popup)) => (0, self.dp(BASELINE_PAD)),
             Part::WindowBorder { width, .. } => (width, width),
+            Part::Common(Common::ToolBox) => return [r[0] + self.dp(5), r[1], r[2] - self.dp(tools::BOX_ARROW), r[3]],
             Part::GroupBox => (self.px(T::UCardPad), self.px(T::UCardPad)),
             _ => (0, 0),
         };
@@ -576,6 +580,7 @@ impl Style for Material {
                 Common::Card(_) => state.has(State::PUSHED) || state.has(State::FOCUSED),
                 Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::Fab | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { .. } | Common::Segment(_) | Common::Chip | Common::FormedChip(_) | Common::Tab(_) | Common::ListRow | Common::FormedRow(_) | Common::GridRow => true,
                 Common::SideItem | Common::RailItem | Common::NavigationItem | Common::ColumnHeader(_) | Common::CalendarDay | Common::ExpanderHeader => true,
+                Common::Tool { .. } | Common::LooseClose => true,
                 Common::BaselineMenu(MenuPart::Item) | Common::TreeToggle | Common::TaskPaneHeader | Common::NavButton | Common::BreadcrumbSegment => true,
                 _ => false,
             },
@@ -613,7 +618,22 @@ impl Style for Material {
     }
 
     fn draws(&self, part: Common) -> bool {
-        (self.waves || !matches!(part, Common::ProgressWave { .. } | Common::ProgressRingWave { .. })) && !matches!(part, Common::MenuTitle | Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame | Common::GridHeader(_) | Common::Mark(Mark::Segment | Mark::Side | Mark::Rail | Mark::Navigation))
+        (self.waves || !matches!(part, Common::ProgressWave { .. } | Common::ProgressRingWave { .. })) && !matches!(part, Common::MenuTitle | Common::SpinButton { .. } | Common::Select { .. } | Common::Combo { .. } | Common::ListFrame | Common::GridHeader(_) | Common::Mark(Mark::Segment | Mark::Side | Mark::Rail | Mark::Navigation | Mark::RibbonTab))
+    }
+
+    fn tools(&self) -> ToolShape {
+        ToolShape {
+            tabs: RibbonTabs::Alone,
+            turn: motion::LATERAL_TURN,
+            bar_pad: [6, 3, 6, 3],
+            dock_pad: [8, 2, 8, 6],
+            bar_gap: 8,
+            separator: [7, 26],
+            panel_margin: [8, 4, 8, 8],
+            loose_pad: [7, 3, 7, 7],
+            locked_fills: false,
+            ..ToolShape::BASE
+        }
     }
 
     fn spill(&self) -> i32 {

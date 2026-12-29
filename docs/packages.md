@@ -57,6 +57,7 @@ never the engine (`estrutura-e-fronteira.md` §1).
 | `uui-overlays` | the layer system above the screen, menu, overflow menu, dialog, snackbar, popover | universal-material: menu, overflow-menu, dialog, snackbar; the select's list also opens in it |
 | `uui-surfaces` | card, expansion panel, collapse, divider | universal-material: card, expansion-panel, collapse |
 | `uui-grid` | row model, columns, data source, paging and infinite scrolling, sorting, filtering, grouping, summaries, tree data, selection and cell ranges, keyboard, editing, bands, fixed and full-width rows, header menu, toolbar and context menu, templates, saved state, i18n | data-grid: `row-model`, `data`, `features`, `state`, `render`, `grid-i18n` |
+| `uui-ribbon` | ribbon, and the movable toolbars it collapses into: docked at the four sides, loose, locked; galleries and lists drawn by the app; screens opened by a tab (`ribbon.md`) | new (2026-12-28) |
 | `uui-grid-export` | export of the grid to XLSX and PDF, over the `xlsx` and `pdf` crates | data-grid: `export-xlsx`, `export-pdf` |
 
 Parts of universal-material that do not become components: **ripple** and **elevation** become state and tokens of
@@ -124,7 +125,7 @@ Second round, with an API still to be reviewed by Eric. Root cargo workspace, no
 | foundation | `uui-scene`, `uui-theme`, `uui-text`, `uui-bidi` (order and joined letters of text from right to left: `rtl.md`) | |
 | engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple, the movement and its settings, and the `Pacer`, which says when a frame is painted: `motion.md`), `uui-render-soft`, `uui-text-web`, `uui-text-gdi` (one glyph for each character, or for a Hebrew or Arabic letter with its marks, without shaping), `uui-platform-win32` (a tree in a window of a host), `uui-access-win32` (UI Automation and MSAA) | GPU and GDI renderers; text with DirectWrite, on Linux and on macOS, and complex scripts; hosts for X11, Wayland and macOS; accessibility on macOS and Linux, high contrast |
 | themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-winui` (WinUI 3), `uui-theme-ios`, `uui-theme-material` (Material, from the published tokens, with two options: density and progress in waves) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
-| components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation`; `uui-grid` (first two slices); `uui-view` (boxes styled in the code) | time and colour pickers |
+| components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation`; `uui-grid` (first two slices); `uui-ribbon`; `uui-view` (boxes styled in the code) | time and colour pickers |
 | bindings | `uui-capi` (`uui.dll`), `bindings/winforms` | web elements, React, Angular, Vue, Node, Java; the generator |
 | documents, facade | | all |
 | tools | `uui-testkit`, `uui-docs`, `uui-bench` | |
@@ -261,4 +262,4 @@ The other pages are read when their components are compared.
    4. groups and totals (done on 2026-12-27, before the third one: Eric): by one or more columns, by the app or by the user, who drags the headers to a strip, or uses the keyboard; what is open is kept by the values of the groups; sum, average, smallest, largest and count
       of each group and of all the rows. Not there yet: a total that the app works out, a line of totals after the rows of a group, groups by a range of values such as a decade, and the menu of the strip; 5. editing; 6. export.
 
-   Moving columns is there (2026-12-27). Not placed yet: headers in bands, hiding columns, saved state, tree data, details of a row, and the layer for .NET and Delphi. Its specifications are in `.specs` of our `data-grid`. Ribbon, docking and charts stay out.
+   Moving columns is there (2026-12-27). Not placed yet: headers in bands, hiding columns, saved state, tree data, details of a row, and the layer for .NET and Delphi. Its specifications are in `.specs` of our `data-grid`. Docking and charts stay out; the ribbon is a package of its own (`ribbon.md`).

@@ -21,6 +21,8 @@ const BODY: Sides = Sides(Sides::LEFT.0 | Sides::RIGHT.0 | Sides::BOTTOM.0);
 /// What every painter needs.
 type Ctx<'a> = Pen<'a, XpLike, XpPalette>;
 
+mod tools;
+
 impl Ctx<'_> {
     /// Vertical gradient, in bands of 4 pixels in the era mode.
     fn grad(&self, from: Rgb, to: Rgb) -> Brush {
@@ -87,6 +89,10 @@ pub(super) fn draw(theme: &XpLike, t: &mut dyn Target, part: Part, r: Rect, s: S
         colors
     };
     let mut c = Ctx::new(t, theme, p, s, colors);
+    // those of the ribbon have what is around them of their own
+    if let Part::Common(common) = part && tools::draw(&mut c, common, r) {
+        return Drawn::Done;
+    }
     c.float_shadow(part, r);
     let clip = c.t.clip();
     c.t.set_clip(intersect(clip, r));

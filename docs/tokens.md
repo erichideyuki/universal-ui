@@ -145,6 +145,12 @@ The same texts are on the Tokens page, which also shows the values of each theme
 | `uui.size.spacing` | Space around the panes of a window and between its cards: the scaffold-spacing of docs/scaffold.md (P2) |
 | `uui.size.calendar-day` | Height of a calendar day |
 | `uui.size.calendar-day-width` | Width of a calendar day, when it is not square |
+| `uui.size.tool` | Height of a tool of a ribbon or of a movable toolbar |
+| `uui.size.tool-width` | Width of a tool with an icon alone, when it is not square |
+| `uui.size.tool-icon` | Side of the icon of a tool |
+| `uui.size.tool-icon-large` | Side of the icon of a large tool |
+| `uui.size.ribbon-title` | Height of the names of the groups of a ribbon |
+| `uui.size.loose-title` | Height of the title of a loose toolbar |
 | `uui.corner.button` | Corner radius: buttons |
 | `uui.corner.icon-button` | Corner radius: icon buttons |
 | `uui.corner.fab` | Corner radius: floating action button |

@@ -6,9 +6,24 @@
 //! not from tables: at any scale they have the parity of the box they are in
 //! ([`fit`]), so the same space is left on opposite sides.
 
-use uui_scene::shape::{Brush, Corners, Smoothing, disc16, fill_round, inset, intersect, is_empty, mix, shadow, stroke_round};
+use uui_scene::shape::{Brush, Corners, Smoothing, disc16, fill_round, inset, intersect, is_empty, line16, mix, shadow, stroke_round};
 use uui_scene::{Rect, Rgb, Scale, Target, fit, mid, upright};
-use uui_theme::{CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, Effect, Part, Sides, Size, State, Style, Token, Tuning, Value, rgb};
+use uui_theme::{CaptionButton, CardKind, ColorRef, ColorRole, Common, Corner, DockSide, Effect, Part, Sides, Size, State, Style, Token, Tuning, Value, rgb};
+
+/// The side of a dock that is towards the document.
+pub(crate) fn inner_side(side: DockSide) -> Sides {
+    match side {
+        DockSide::Top => Sides::BOTTOM,
+        DockSide::Bottom => Sides::TOP,
+        DockSide::Start => Sides::RIGHT,
+        DockSide::End => Sides::LEFT,
+    }
+}
+
+/// Whether a tool is to show that it is on: chosen, or checked.
+pub(crate) fn on(s: State) -> bool {
+    s.has(State::CHECKED) || s.has(State::SELECTED)
+}
 
 /// The colour the app gave to the accent, when it changed it.
 pub(crate) fn accent(tune: &Tuning) -> Option<Rgb> {
@@ -252,6 +267,43 @@ impl<'a, T: Style, P> Pen<'a, T, P> {
         } else {
             let y = mid(r[1], r[3], n);
             self.fill([r[0], y, r[2], y + n], color);
+        }
+    }
+
+    /// The dots of the handle of a movable toolbar, two rows of four about 7 by 16 in the middle of `r`, along its longer
+    /// side.
+    pub fn grip_dots(&mut self, r: Rect, color: Rgb) {
+        let upright = r[3] - r[1] >= r[2] - r[0];
+        let (cx, cy) = ((r[0] + r[2]) * 8, (r[1] + r[3]) * 8);
+        let radius = self.scale.px16(1) + self.scale.px16(1) / 8;
+        for across in [-self.scale.px16(7) / 4, self.scale.px16(7) / 4] {
+            for along in [-6i32, -2, 2, 6] {
+                let along = self.scale.px16(along.abs()) * along.signum();
+                let (x, y) = if upright { (cx + across, cy + along) } else { (cx + along, cy + across) };
+                // nothing of it outside a handle that is too small
+                self.within(r, |c| disc16(c.t, x, y, radius, color, c.smooth));
+            }
+        }
+    }
+
+    /// A line as long as `r` is, in the middle of it along its longer side.
+    pub fn tool_line(&mut self, r: Rect, color: Rgb) {
+        let (n, w, h) = (self.one, r[2] - r[0], r[3] - r[1]);
+        if h >= w {
+            let x = mid(r[0], r[2], n);
+            self.fill([x, r[1], x + n, r[3]], color);
+        } else {
+            let y = mid(r[1], r[3], n);
+            self.fill([r[0], y, r[2], y + n], color);
+        }
+    }
+
+    /// The cross of the button that hides a loose toolbar.
+    pub fn small_cross(&mut self, r: Rect, color: Rgb) {
+        let (cx, cy) = ((r[0] + r[2]) * 8, (r[1] + r[3]) * 8);
+        let (half, width) = (self.scale.px16(3), self.scale.px16(5) / 4);
+        for side in [-half, half] {
+            self.within(r, |c| line16(c.t, (cx - half, cy - side), (cx + half, cy + side), width, color, c.smooth));
         }
     }
 

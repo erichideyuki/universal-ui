@@ -99,6 +99,7 @@ dependencies = [
  "uui-overlays",
  "uui-pickers",
  "uui-render-soft",
+ "uui-ribbon",
  "uui-scene",
  "uui-surfaces",
  "uui-testkit",
@@ -207,6 +208,23 @@ name = "uui-render-soft"
 version = "0.0.0"
 dependencies = [
  "uui-scene",
+]
+
+[[package]]
+name = "uui-ribbon"
+version = "0.0.0"
+dependencies = [
+ "uui-controls",
+ "uui-core",
+ "uui-navigation",
+ "uui-overlays",
+ "uui-render-soft",
+ "uui-testkit",
+ "uui-theme-era",
+ "uui-theme-ios",
+ "uui-theme-macos",
+ "uui-theme-material",
+ "uui-theme-winui",
 ]
 
 [[package]]

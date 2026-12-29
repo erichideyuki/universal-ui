@@ -1149,3 +1149,33 @@ fn the_thumb_of_a_switch_gets_longer() {
     assert!((long - round - c::THUMB_EXTENSION).abs() <= 1, "{round} {long}");
     assert!((length(ONE / 2) - (round + long) / 2).abs() <= 1);
 }
+
+/// The measures of the ribbon and of the movable toolbars (`docs/ribbon.md` §3).
+#[test]
+fn measures_of_the_tools() {
+    let theme = light();
+    let sizes = [Size::Tool, Size::ToolWidth, Size::ToolIcon, Size::ToolIconLarge, Size::RibbonTitle, Size::LooseTitle].map(|s| theme.size(s));
+    assert_eq!(sizes, [32, 32, 19, 28, 17, 22]);
+    assert_eq!(
+        theme.tools(),
+        uui_theme::ToolShape { tabs: uui_theme::RibbonTabs::Alone, turn: uui_theme::TabTurn { go: uui_theme::Distance::Share(333), come: uui_theme::Distance::Share(1000), fades: false, covers: true }, bar_pad: [7, 3, 7, 3], dock_pad: [8, 3, 8, 8], bar_gap: 8, separator: [7, 28], panel_margin: [8, 4, 8, 8], loose_pad: [7, 3, 7, 7], locked_fills: false, ..uui_theme::ToolShape::BASE }
+    );
+}
+
+#[test]
+fn the_tools_in_every_state() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    check(dir, "tools-light", &uui_testkit::tools::sheet(&light()));
+    check(dir, "tools-dark", &uui_testkit::tools::sheet(&dark()));
+}
+
+/// No accent in a drawing: what stands out has the colour of its lines.
+#[test]
+fn a_drawing_has_no_accent() {
+    for theme in [light(), dark()] {
+        for state in [State::NONE, State::CHECKED, State::DISABLED] {
+            let inks = theme.drawing(Common::Tool { place: Place::Only, column: false }, state);
+            assert_eq!((inks.accent, inks.paper, inks.bright), (inks.line, None, None), "{state:?}");
+        }
+    }
+}

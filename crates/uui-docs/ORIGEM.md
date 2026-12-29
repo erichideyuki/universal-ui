@@ -8,6 +8,7 @@
 | Examples (`src/examples/`), their texts and data | ours; the people, messages and addresses are invented |
 | `Stage`, the functions of `web.rs`, the page (`docs/site`) | ours |
 | `Stage::in_window` and `Stage::with_text`: the same examples in a window of the desktop (`poc/leitor`) | ours |
+| Icons of the example of the ribbon (`src/drawings.rs`) | our own drawings, those of `docs/mockups/ribbon.html`; none is of another product |
 | Wallpaper of the window examples (`stage.rs`: gradient, bands and their colours) | ours, drawn so that a translucent frame has something behind it |
 | Canvas, pointer, keyboard, clipboard and `IntersectionObserver` calls | public web platform APIs |
 | Arrangement of the examples "Notes", "Editor with inspector" and "Cards on one surface" | our design, from Apple's published guidance (Human Interface Guidelines and AppKit reference on split views, side bars and toolbars, read 2026-12-22); the widths are ours, except the inspector's 270 (`NSSplitViewItem`, inspector) |
@@ -39,6 +40,8 @@ Prior knowledge, to be replaced:
   (`src/themes.rs`). They were not taken from a source; two of them match named colours of public palettes (Flat UI
   "Wisteria", CSS `seagreen`). They are choices of the page, not part of the theme. Blue is `Macos::ACCENT`, with its
   origin in `../uui-theme-macos/ORIGEM.md`;
+- the inks of the example of the ribbon (`src/examples/ribbon.rs`): Red `0xC0392B`, Green `0x2E7D32` and Purple `0x6750A4` match named colours of public palettes (Flat UI, Material). They were not taken from a source, and
+  are choices of the example, not part of a theme;
 - the shares of the font size used for the ascent (0.93) and the descent (0.24) where the browser does not have
   `fontBoundingBoxAscent` and `fontBoundingBoxDescent` (`docs/site/site.js`).
 

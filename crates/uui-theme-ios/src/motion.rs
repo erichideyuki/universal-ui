@@ -12,7 +12,7 @@
 //! file of each. What that library changes at once changes at once here too,
 //! unless a line says "ours".
 
-use uui_theme::{Animation, CardKind, Change, Common, Distance, Grow, Move, Part, Passage, ScrollPart, State};
+use uui_theme::{Animation, CardKind, Change, Common, Distance, Grow, Move, Part, Passage, ScrollPart, State, TabTurn};
 
 /// curves.dart, `Curves.ease`.
 const EASE: [i32; 4] = [250, 100, 250, 1000];
@@ -75,6 +75,12 @@ pub const MENU_CLOSE: (Move, Move) = (
     Move::path(350, &[[67, 0, 133, 165, 200, 301], [300, 504, 400, 671, 500, 772], [667, 941, 833, 977, 1000, 1000]]),
     Move::path(350, &[[50, 0, 100, 161, 150, 300], [217, 484, 283, 647, 350, 749], [433, 876, 517, 928, 600, 956], [733, 1002, 867, 998, 1000, 1000]]),
 );
+/// route.dart, `CupertinoPageTransition`: the page in front, `kTransitionDuration` along `fastEaseInToSlowEaseOut`, which is the same
+/// when it goes; and the one behind it, along `linearToEaseOut`. A tab bar of the original changes at once: that the groups of a ribbon
+/// go as pages is ours.
+pub const PAGE: (Move, Move) = (Move::path(500, &[[56, 24, 108, 308, 198, 541], [366, 1000, 546, 989, 1000, 1000]]), Move::bezier(500, [350, 910, 330, 970]));
+/// route.dart, `_kRightMiddleTween` and `_kMiddleLeftTween`. The shadow at the edge of the page in front, of 4 in 255, is left out.
+pub const PAGE_TURN: TabTurn = TabTurn { go: Distance::Share(333), come: Distance::Share(1000), fades: false, covers: true };
 /// Ours: the bar of the original is where its value is.
 pub const PROGRESS: Move = Move::bezier(250, EASE_IN_OUT);
 /// Ours: a small surface with no counterpart in the original.
@@ -118,6 +124,8 @@ pub(crate) fn moves(change: Change) -> Option<Move> {
             (Animation::Toggle, _) => MARK,
             // the thumb under the chosen one
             (Animation::Selection, Part::Common(Common::Mark(_))) => SEGMENT,
+            // the page in front, and the one behind it
+            (Animation::Selection, Part::Common(Common::Ribbon { .. })) => if on { PAGE.0 } else { PAGE.1 },
             (Animation::Expand, _) => EXPAND,
             // ours: a month goes by in the time of what unfolds
             (Animation::Scroll, Part::Common(Common::CalendarDay)) => EXPAND,

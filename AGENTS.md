@@ -91,6 +91,7 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 | `docs\rtl.md` (this repository) | text and windows from right to left: the mirror at the door of `Ui`, order and joined letters, keys, themes, hosts, tests, cost and what stays out |
 | `docs\styling.md` (this repository) | boxes styled in the code with chained methods (`uui-view`): what there is, states, accessibility, cost and what is left out |
 | `docs\scaffold.md` (this repository) | the scaffold model: panes, `scaffold-spacing`, appbars in rows and columns, title bar and rail toggle; examples and open questions |
+| `docs\ribbon.md` (this repository) | the ribbon and the movable toolbars it collapses into: behaviour, how it is built, contract with the themes; the approved mockup is `docs\mockups\ribbon.html` |
 | `docs\site\` (this repository) | documentation page with live examples of every component in every theme; how to build, serve and test it: `docs\packages.md` §6 |
 | `docs\wrappers.md` (this repository) | entry into existing ecosystems: thin wrappers, the embedding API, per-host fitting and host content inside our components |
 | `bindings\delphi\` (this repository) | the controls for Delphi 7 and Lazarus, over those of the VCL; `README.md` |
@@ -318,6 +319,17 @@ documentation and code.
 - The default button is `Standard`, the one of the system. Elevated follows Material in every theme; filled, tonal and
   outlined are flat; icon buttons have no elevated one.
 - A switch is never drawn as a check box.
+
+## Ribbon [D] (2026-12-28)
+
+- **One description, two forms:** the ribbon collapses into toolbars that the user moves as in the old Office. A group is a toolbar, and the tabs become a bar of menus with every command.
+- In the themes of Win32 the ribbon is always one surface with the chosen tab.
+- In WinUI its tabs are text with a mark under the chosen one, as in the mockup, and not cards; in Material there is no line under them (2026-12-29).
+- In WinUI the mark goes from tab to tab and the groups change with a movement, as in Word; Material, macOS and iOS have each the version of its own system. In Material the ribbon has the square buttons, not the round ones (2026-12-29).
+- 3.11 and 9x have the toolbars of Word 97, measured on two captures from Eric; no icon of it is used.
+- A list may be drawn by the app (fonts, styles), in both forms. A tab or any command may open a screen of the app, in both forms.
+- Locked, the handles go and the toolbars of a row are one.
+- Details, and what is still **[P]**: `docs\ribbon.md`.
 
 ## Motion [D] (2026-12-23)
 

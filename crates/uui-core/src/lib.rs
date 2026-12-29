@@ -47,7 +47,7 @@ mod ui;
 mod words;
 
 pub use corners::{corner_clips, corner_cut};
-pub use env::{Align, Env, JoinedCaption};
+pub use env::{Align, Env, Face, JoinedCaption};
 pub use event::{Access, AccessAction, AccessItem, AccessLine, AccessNode, AccessText, Action, Button, Checked, Cursor, Event, Key, Live, Mods, Popup, Role, UiEvent};
 pub use layout::{Flex, Flow, Justify, Scroll, ScrollBar, Spacer, Stack};
 pub use line::{LineMap, ParagraphSpan, Run};

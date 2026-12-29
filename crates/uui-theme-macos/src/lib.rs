@@ -26,7 +26,7 @@ use uui_theme::{
     ButtonMeasures, ButtonSize, CaptionShape, CardKind, Change, ColorRef, ColorRole, Common, Corner, Drawn, Effect, FabMeasures, FabSize, Fade, FieldLabel, IconButtonMeasures,
     IconButtonWidth, Joint, Label, Mark, Metric, Move, Moving, Part, Passage, Rect, Rgb, Size, SplitMeasures,
     State, Style,
-    TabLayout, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb,
+    RibbonTabs, TabLayout, Target, TextRole, TextStyle, Theme, Token, ToolShape, Tuning, Value, rgb, DrawingInks,
 };
 
 /// Entries of the colour table, one for each public `COLOR_*` number up to 30.
@@ -154,6 +154,10 @@ impl Theme for Macos {
         match part {
             // inside the round corners too: a square whose corner is on the arc is 0.3 of the radius from each side
             Part::Common(Common::TabPanel) => inset(r, self.tune.scale.stroke(1) + (self.tune.scale.px(self.corner(Corner::Card)) * 3 + 9) / 10),
+            Part::Common(Common::ToolBox) => {
+                let k = self.tune.scale;
+                [r[0] + k.px(5), r[1], r[2] - k.px(measures::BOX_ARROW), r[3]]
+            }
             _ => r, // nothing shifts when pushed
         }
     }
@@ -170,6 +174,12 @@ impl Theme for Macos {
             c(17)
         } else {
             match part {
+                // the names of the groups, the title of a loose toolbar and its cross
+                Part::Common(Common::Ribbon { .. } | Common::LooseBar { .. } | Common::LooseClose) => own(p.text_dim),
+                // on a light page
+                Part::Common(Common::GalleryTile) => rgb(0x001B_1B1B),
+                // what is on has the accent
+                Part::Common(Common::Tool { .. }) if state.has(State::CHECKED) || selected => own(self.color(ColorRole::Link)),
                 Part::Caption | Part::Common(Common::WindowBack { .. }) => c(if active { 9 } else { 19 }),
                 Part::PushButton if state.has(State::DEFAULT) => on,
                 Part::Common(Common::Button(kind)) => paint::button_label(self, kind, state, c(18)),
@@ -346,6 +356,34 @@ impl Style for Macos {
         paint::draw(self, t, part, r, moving.fade, &self.colors);
     }
 
+    fn tools(&self) -> ToolShape {
+        ToolShape {
+            tabs: RibbonTabs::Alone,
+            turn: motion::CROSSFADE_TURN,
+            bar_pad: [4, 2, 4, 2],
+            dock_pad: [8, 3, 8, 7],
+            bar_gap: 6,
+            separator: [7, 14],
+            loose_pad: [5, 1, 5, 5],
+            locked_fills: false,
+            ..ToolShape::BASE
+        }
+    }
+
+    /// No accent in a drawing: what stands out has the colour of its lines. Those of a tool at rest are grey.
+    fn drawing(&self, part: Common, state: State) -> DrawingInks {
+        let line = if state.has(State::DISABLED) {
+            self.color(ColorRole::TextDisabled)
+        } else if state.has(State::CHECKED) || state.has(State::SELECTED) {
+            self.color(ColorRole::Link)
+        } else if matches!(part, Common::Tool { .. }) {
+            self.palette.tool_icon
+        } else {
+            self.color(ColorRole::Text)
+        };
+        DrawingInks { line, accent: line, fill: Some(mix(self.color(ColorRole::View), line, 97)), paper: None, bright: None }
+    }
+
     fn caption(&self) -> CaptionShape {
         measures::CAPTION
     }
@@ -370,6 +408,9 @@ impl Style for Macos {
             Part::Common(Common::Dialog { .. }) => measures::DIALOG_SHADOW,
             Part::Common(Common::Card(CardKind::Elevated) | Common::Tooltip | Common::Snackbar) => measures::CARD_SHADOW,
             Part::Common(Common::Button(uui_theme::ButtonKind::Elevated)) => measures::BUTTON_SHADOW,
+            Part::Common(Common::MovableBar { .. }) => measures::BAR_SHADOW,
+            Part::Common(Common::LooseBar { .. }) => measures::LOOSE_SHADOW,
+            Part::Common(Common::Gallery { open: true } | Common::Ribbon { over: true }) => measures::MENU_SHADOW,
             _ => (0, 0, 0),
         };
         let shadow = if self.effect(Effect::Shadow) == 0 { 0 } else { blur + down };
@@ -393,6 +434,10 @@ impl Style for Macos {
                         | Common::Card(_)
                         | Common::NavButton
                         | Common::Breadcrumb
+                        | Common::Tool { .. }
+                        | Common::ToolBox
+                        | Common::LooseClose
+                        | Common::GalleryTile
                 )
         );
         shadow.max(if ringed { measures::FOCUS_RING } else { 0 })

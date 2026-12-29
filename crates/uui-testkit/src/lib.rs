@@ -18,6 +18,7 @@ mod lively;
 pub mod marks;
 mod plain;
 mod recorder;
+pub mod tools;
 mod twins;
 pub use access::{access_problems, assert_accessible};
 pub use calls::{Call, Calls};

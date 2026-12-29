@@ -8,15 +8,39 @@
 //! built with [`MenuPopup::in_menu_bar`], `Value(-1)` or `Value(1)` to ask for
 //! the previous or next menu of the bar.
 
+use alloc::boxed::Box;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use uui_controls::items::{Pointer, Track, Typed, step};
-use uui_controls::{Icon, draw_icon};
+use uui_controls::{Drawing, Icon, draw_drawing, draw_icon};
 use uui_core::shape::{centred, intersect, is_empty};
 use uui_core::*;
 
 use crate::corners::{Look, in_border, lit, row_at, row_clips, rows_area, seen};
+
+/// Makes the root of a layer, and the components in it.
+type Build = dyn Fn() -> (Box<dyn Widget>, Vec<Box<dyn Widget>>);
+
+/// What an entry opens in the place of a submenu: a component of the app, made each time it opens. Two are equal when
+/// they are the same one.
+#[derive(Clone)]
+pub struct Content(pub Rc<Build>);
+
+impl core::fmt::Debug for Content {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Content")
+    }
+}
+
+impl PartialEq for Content {
+    fn eq(&self, other: &Content) -> bool {
+        core::ptr::addr_eq(Rc::as_ptr(&self.0), Rc::as_ptr(&other.0))
+    }
+}
+
+impl Eq for Content {}
 
 /// One line of a menu, as data: the app declares commands and the menu
 /// presents them.
@@ -28,6 +52,8 @@ pub struct MenuEntry {
     pub label: String,
     /// Icon in the leading column.
     pub icon: Option<Icon>,
+    /// A drawing of the app in that column, when there is no icon.
+    pub drawing: Option<&'static Drawing>,
     /// Shortcut text, already in the host's convention.
     pub shortcut: Option<String>,
     /// `Some` for an entry that can be checked.
@@ -38,12 +64,19 @@ pub struct MenuEntry {
     pub submenu: Vec<MenuEntry>,
     /// A line between groups; the other fields are ignored.
     pub separator: bool,
+    /// A square of this colour in the column of the icon.
+    pub swatch: Option<Rgb>,
+    /// Choosing it turns [`MenuEntry::checked`] over and tells the command, and the menu stays open.
+    pub stays: bool,
+    /// What opens beside it in the place of a submenu. What that emits as `Command` closes the menus, `Dismiss` closes
+    /// only it, and nothing else goes out.
+    pub content: Option<Content>,
 }
 
 impl MenuEntry {
     /// A command.
     pub fn new(command: u32, label: &str) -> MenuEntry {
-        MenuEntry { command, label: label.into(), icon: None, shortcut: None, checked: None, enabled: true, submenu: Vec::new(), separator: false }
+        MenuEntry { command, label: label.into(), icon: None, drawing: None, shortcut: None, checked: None, enabled: true, submenu: Vec::new(), separator: false, swatch: None, stays: false, content: None }
     }
 
     /// A separator line.
@@ -54,6 +87,12 @@ impl MenuEntry {
     /// Sets the icon.
     pub fn icon(mut self, icon: Icon) -> MenuEntry {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Shows a drawing of the app in the column of the icon.
+    pub fn drawing(mut self, drawing: &'static Drawing) -> MenuEntry {
+        self.drawing = Some(drawing);
         self
     }
 
@@ -80,6 +119,46 @@ impl MenuEntry {
         self.submenu = entries;
         self
     }
+
+    /// Shows a colour in the column of the icon.
+    pub fn swatch(mut self, color: Rgb) -> MenuEntry {
+        self.swatch = Some(color);
+        self
+    }
+
+    /// Keeps the menu open when it is chosen.
+    pub fn stays(mut self) -> MenuEntry {
+        self.stays = true;
+        self
+    }
+
+    /// Opens a component of the app beside it: `build` gives the root of the layer and what goes in it.
+    pub fn content(mut self, build: impl Fn() -> (Box<dyn Widget>, Vec<Box<dyn Widget>>) + 'static) -> MenuEntry {
+        self.content = Some(Content(Rc::new(build)));
+        self
+    }
+
+    /// It has a number to tell: not a line, nor what opens something beside it.
+    pub fn is_command(&self) -> bool {
+        !self.separator && !self.opens()
+    }
+
+    /// Whether something opens beside it.
+    fn opens(&self) -> bool {
+        !self.submenu.is_empty() || self.content.is_some()
+    }
+
+    /// For the owner of a menu that told `Command(command)`: when it is of an entry that keeps the menu open, among
+    /// these or in their submenus, turns its check over in this copy of them and answers true.
+    pub fn stayed(entries: &mut [MenuEntry], command: u32) -> bool {
+        entries.iter_mut().any(|e| {
+            if e.stays && e.command == command && !e.separator && !e.opens() {
+                e.checked = e.checked.map(|on| !on);
+                return true;
+            }
+            MenuEntry::stayed(&mut e.submenu, command)
+        })
+    }
 }
 
 /// An open menu.
@@ -95,6 +174,8 @@ pub struct MenuPopup {
     child: bool,
     baseline: bool,
     name: String,
+    /// A key of the owner, and the command it tells.
+    key: Option<(Key, Mods, u32)>,
 }
 
 /// Smallest width of a menu, in logical pixels (our choice).
@@ -103,7 +184,19 @@ const MIN_WIDTH: i32 = 120;
 impl MenuPopup {
     /// A menu with no entry marked.
     pub fn new(entries: Vec<MenuEntry>) -> MenuPopup {
-        MenuPopup { entries, active: None, track: Track::default(), typed: Typed::default(), open_sub: None, bar: ScrollBar::default(), in_bar: false, child: false, baseline: false, name: String::new() }
+        MenuPopup { entries, active: None, track: Track::default(), typed: Typed::default(), open_sub: None, bar: ScrollBar::default(), in_bar: false, child: false, baseline: false, name: String::new(), key: None }
+    }
+
+    /// A key that the owner hears also while the menu is open: the menu tells `Command(command)` and closes. So do its
+    /// submenus.
+    pub fn on_key(mut self, key: Key, mods: Mods, command: u32) -> MenuPopup {
+        self.key = Some((key, mods, command));
+        self
+    }
+
+    /// The entries, to change checks and enabled states while it is open.
+    pub fn entries_mut(&mut self) -> &mut Vec<MenuEntry> {
+        &mut self.entries
     }
 
     /// Accessible name.
@@ -232,7 +325,7 @@ impl MenuPopup {
     /// What assistive technology asks of an entry; false when it cannot be done.
     fn asked(&mut self, cx: &mut EventCx<'_>, i: usize, what: AccessAction) -> bool {
         let Some(e) = self.entries.get(i).filter(|e| !e.separator) else { return false };
-        let opens = e.enabled && !e.submenu.is_empty();
+        let opens = e.enabled && e.opens();
         match what {
             AccessAction::Focus => {
                 self.close_sub(cx, Some(i));
@@ -258,34 +351,45 @@ impl MenuPopup {
 
     fn open(&mut self, cx: &mut EventCx<'_>, i: usize, keyboard: bool) {
         let e = &self.entries[i];
-        if !e.enabled || e.submenu.is_empty() || self.open_sub == Some(i) {
+        if !e.enabled || !e.opens() || self.open_sub == Some(i) {
             return;
-        }
-        let mut sub = MenuPopup::new(e.submenu.clone()).named(&e.label);
-        sub.child = true;
-        sub.in_bar = self.in_bar;
-        sub.baseline = self.baseline;
-        if keyboard {
-            sub = sub.active_first();
         }
         let r = self.rows(cx.env, cx.rect)[i];
         let pad = self.look(cx.env).pad;
+        let how = Layer { anchor: Anchor::Beside([cx.rect[0], r[1] - pad, cx.rect[2], r[3]]), modal: false, light: true, takes_focus: true };
         cx.close_owned();
-        cx.open(sub, Layer { anchor: Anchor::Beside([cx.rect[0], r[1] - pad, cx.rect[2], r[3]]), modal: false, light: true, takes_focus: true });
+        if let Some(content) = &e.content {
+            let (root, inside) = (content.0)();
+            cx.open_boxed(root, inside, how);
+        } else {
+            let mut sub = MenuPopup::new(e.submenu.clone()).named(&e.label);
+            sub.child = true;
+            sub.in_bar = self.in_bar;
+            sub.baseline = self.baseline;
+            sub.key = self.key;
+            if keyboard {
+                sub = sub.active_first();
+            }
+            cx.open(sub, how);
+        }
         let before = self.open_sub.replace(i);
         self.redraw(cx, [before, Some(i)]);
     }
 
     fn choose(&mut self, cx: &mut EventCx<'_>, i: usize, keyboard: bool) {
-        let e = &self.entries[i];
+        let e = &mut self.entries[i];
         if !e.enabled || e.separator {
             return;
         }
-        if e.submenu.is_empty() {
+        if e.opens() {
+            self.open(cx, i, keyboard);
+        } else if e.stays {
+            e.checked = e.checked.map(|on| !on);
+            cx.emit(Action::Command(e.command));
+            self.redraw(cx, [Some(i)]);
+        } else {
             cx.emit(Action::Command(e.command));
             cx.close();
-        } else {
-            self.open(cx, i, keyboard);
         }
     }
 
@@ -304,7 +408,7 @@ impl MenuPopup {
                     self.choose(cx, i, true);
                 }
             }
-            Key::Right => match self.active.filter(|i| !self.entries[*i].submenu.is_empty() && self.entries[*i].enabled) {
+            Key::Right => match self.active.filter(|i| self.entries[*i].opens() && self.entries[*i].enabled) {
                 Some(i) => self.open(cx, i, true),
                 None if self.in_bar => {
                     cx.emit(Action::Value(1));
@@ -354,7 +458,17 @@ impl MenuPopup {
         let (left, right) = (q[0] + inset, q[2] - inset - bar);
         let start = left + cx.size(Size::MenuLead);
         let lead = [left, q[1], start, q[3]];
-        if e.checked == Some(true) {
+        if let Some(color) = e.swatch {
+            let side = cx.size(Size::Icon).min(height - 2 * edge) - edge;
+            let square = centred(lead, side, side);
+            cx.target.fill(square, color);
+            // the chosen one has a heavier line, in the colour of the label
+            let (thick, line) = if e.checked == Some(true) { (cx.env.stroke(2), cx.env.label(part, st)) } else { (cx.env.stroke(1), cx.color(ColorRole::TextDim)) };
+            let [x0, y0, x1, y1] = shape::inset(square, -thick);
+            for side in [[x0, y0, x1, y0 + thick], [x0, y1 - thick, x1, y1], [x0, y0 + thick, x0 + thick, y1 - thick], [x1 - thick, y0 + thick, x1, y1 - thick]] {
+                cx.target.fill(side, line);
+            }
+        } else if e.checked == Some(true) {
             let mark = centred(lead, (start - left).min(height) - 2 * edge, height - 2 * edge);
             if !cx.try_part(look.part(MenuPart::Check), mark, st.with(State::CHECKED)) {
                 draw_icon(cx.target, Icon::Check, mark, mark[2] - mark[0] - edge, color, false);
@@ -362,15 +476,20 @@ impl MenuPopup {
         } else if let Some(icon) = e.icon {
             let size = cx.size(Size::Icon).min(height - edge);
             draw_icon(cx.target, icon, lead, size, color, false);
+        } else if let Some(drawing) = e.drawing {
+            let size = cx.size(Size::Icon).min(height - edge);
+            let accent = if st.has(State::SELECTED) || st.has(State::DISABLED) { color } else { cx.color(ColorRole::Accent) };
+            let inks = DrawingInks { line: color, accent, fill: None, paper: None, bright: None };
+            draw_drawing(cx.env, cx.target, drawing, lead, size, &inks);
         }
-        let end = right - if e.submenu.is_empty() { gap } else { height };
+        let end = right - if e.opens() { height } else { gap };
         let text = [start, q[1], end, q[3]];
         cx.env.label_text(cx.target, TextRole::Menu, part, st, &e.label, text, Align::Start);
         if let Some(s) = &e.shortcut {
             let dim = if st.has(State::SELECTED) || !e.enabled { color } else { cx.color(ColorRole::TextDim) };
             cx.text(TextRole::Menu, s, text, Align::End, dim);
         }
-        if !e.submenu.is_empty() {
+        if e.opens() {
             let column = [end, q[1], right, q[3]];
             if !cx.try_part(look.part(MenuPart::Arrow), shape::inset(column, 2 * edge), st) {
                 draw_icon(cx.target, Icon::Right, column, height - 2 * edge, color, false);
@@ -384,8 +503,9 @@ impl MenuPopup {
         a.checked = e.checked.map(Checked::from);
         a.disabled = !e.enabled;
         a.shortcut = e.shortcut.clone().unwrap_or_default();
-        if !e.submenu.is_empty() {
-            (a.popup, a.expanded) = (Some(Popup::Menu), Some(self.open_sub == Some(i)));
+        if e.opens() {
+            let popup = if e.content.is_some() { Popup::Dialog } else { Popup::Menu };
+            (a.popup, a.expanded) = (Some(popup), Some(self.open_sub == Some(i)));
         }
         a
     }
@@ -399,7 +519,7 @@ impl Widget for MenuPopup {
             if let Some(s) = &e.shortcut {
                 short = short.max(cx.env.width(TextRole::Menu, s) + 2 * cx.size(Size::Gap));
             }
-            if !e.submenu.is_empty() {
+            if e.opens() {
                 arrow = look.item;
             }
         }
@@ -495,6 +615,11 @@ impl Widget for MenuPopup {
                 true
             }
             Event::Access(Some(i), what) => self.asked(cx, i, what),
+            Event::Key(key, mods) if self.key.is_some_and(|k| (k.0, k.1) == (key, mods)) => {
+                cx.emit(Action::Command(self.key.map_or(0, |k| k.2)));
+                cx.close();
+                true
+            }
             Event::Key(key, _) => self.key(cx, key),
             Event::Text(c) => {
                 let entries = &self.entries;
@@ -506,11 +631,18 @@ impl Widget for MenuPopup {
                 true
             }
             Event::Layer(action) => {
+                let content = self.open_sub.is_some_and(|i| self.entries[i].content.is_some());
                 match action {
                     Action::Dismiss => {
                         let closed = self.open_sub.take();
+                        if content {
+                            cx.close_owned();
+                        }
                         self.redraw(cx, [closed]);
                     }
+                    // what else a component of the app tells is of itself
+                    other if content && !matches!(other, Action::Command(_)) => {}
+                    Action::Command(c) if !content && self.open_sub.is_some_and(|i| MenuEntry::stayed(&mut self.entries[i].submenu, c)) => cx.emit(action),
                     other => {
                         cx.emit(other);
                         cx.close();
@@ -697,6 +829,7 @@ impl Widget for MenuButton {
             Event::Layer(action) => {
                 self.open = false;
                 if let Action::Command(n) = action {
+                    self.open = MenuEntry::stayed(&mut self.entries, n);
                     cx.emit(Action::Command(n));
                 }
                 cx.redraw();

@@ -2,7 +2,7 @@
 
 | what | source |
 |---|---|
-| tabs: roles, arrows going round, Home/End, automatic activation, one tab stop | W3C WAI-ARIA Authoring Practices (APG), "Tabs" |
+| tabs: roles, arrows going round, Home/End, automatic activation, or manual for a tab that waits (`TabItem::waits`), one tab stop | W3C WAI-ARIA Authoring Practices (APG), "Tabs" |
 | menu bar: keys, open and move between menus, type to move | APG "Menu and Menubar"; the menus are `uui-overlays` |
 | tool bar: one tab stop, arrows inside | APG "Toolbar" |
 | breadcrumb as a navigation landmark, its levels links, the last one current | https://www.w3.org/WAI/ARIA/apg/patterns/breadcrumb/ (read 2026-12-22) |
@@ -42,7 +42,7 @@ No third-party code.
   disabled row whose level is above that of what is under it.
 - Task pane: a tool bar for assistive technology, for it is one Tab stop with arrows inside, and it holds commands.
 - Items out of view are not told; they take `AccessAction::Focus` and `Reveal` by their index. `Focus` never chooses, except
-  in tabs, whose focus is on the chosen one.
+  in tabs, whose focus is on the chosen one, unless the tab waits.
 - A menu bar without a name is called `Words::menu_bar`. A pane has a name only when `Scaffold::set_named_pane` gives it.
 - The rail toggle tells whether the rail shows. In a small window that says nothing of the app's drawer.
 - Tool bar without a band: a run between separators is a `ToolGroup`; where `Size::ToolGroupGap` is 0, separators stay.
@@ -94,6 +94,8 @@ No third-party code.
   of a title bar includes its buttons (`NSWindow.windowTitlebarLayoutDirection`); for the frames of Windows it is what a mirrored window is (Microsoft
   Learn, "Window Features", Window Layout and Mirroring).
 
+- For the ribbon (2026-12-28 and 29), ours: tabs with none chosen (`Tabs::set_none`), tabs that wait, a row without a background (`Tabs::bare`) that keeps clear of margins and may be made of segments with a mark; a title of a menu bar that
+  does something and opens nothing (`Menu::command`), and a menu bar without a background that hears a key of its owner.
 
 ## Prior knowledge, to be replaced
 

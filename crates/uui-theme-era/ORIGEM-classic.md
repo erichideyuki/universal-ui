@@ -45,6 +45,7 @@ own drawing and are not captures of any system.
 | L-7f | learn.microsoft.com/windows/win32/uxguide/vis-fonts |
 | B-pb | bridge `xp/61-ctl-small.md`, the progress bar |
 | B-w95d | bridge `w95/70-diff-user32.md`, the dialog font |
+| C-w97 | two captures of Word 97 sent by Eric (2026-12-28), on NT 3.51 and on Windows 95 (`docs/ribbon.md` §3); no icon came from them |
 | WPF | github.com/dotnet/wpf, commit `6bdc37ec`, MIT: `PresentationFramework.Classic`. A redrawing by the vendor, not the original. Numbers only |
 
 Derived values:
@@ -67,11 +68,11 @@ Ours, until bridge requests 021 and 023 are answered:
   `label-gap`, `switch-width`, `switch-height`, `slider-thumb`, `slider-thumb-height`, `slider-track`, `progress`, `tab`,
   `tab-pad`, `segment`, `chip`, `row`, `column-header`, `menu-item`, `menu-separator`, `menu-pad`, `menu-lead`, `tool-bar`,
   `status-bar`, `side-item`, `rail-item`, `rail`, `side-bar`, `navigation-bar`, `card-pad`, `dialog-pad`, `gap`, `spacing`,
-  `calendar-day`.
+  `calendar-day`, `ribbon-title`, `tool-icon-large`.
 - 9x: `button-gap`, `button-pad`, `fab`, `switch-width`, `switch-height`, `progress`, `segment`, `chip`, `menu-lead`, `menu-bar`,
-  `side-item`, `rail-item`, `rail`, `side-bar`, `navigation-bar`, `scroll-bar`.
+  `side-item`, `rail-item`, `rail`, `side-bar`, `navigation-bar`, `scroll-bar`, `ribbon-title`, `tool-icon-large`.
 - 10/11: `button-gap`, `button-pad`, `chip`, `fab`, `navigation-bar`, `rail`, `rail-item`, `segment`, `side-bar`, `side-item`,
-  `switch-height`, `switch-width`.
+  `switch-height`, `switch-width`, `tool`, `tool-width`, `tool-icon`, `tool-icon-large`, `ribbon-title`, `loose-title`.
 
 ## Glyphs moved from `ubox-ui-era`
 
@@ -243,3 +244,11 @@ The kinds of button but the standard one, the switch, the surface of the navigat
 design, decided with Eric for every theme together. No source of the original was looked at: these components do not exist
 there. What each one is: `docs/looks.md`. The same goes, in 3.11 and 9x, for the chips, the segments, the cards, the boxes that open, and
 the header and the rows of the data grid. The lists, with their headers and their selection, keep the look of the system.
+
+## Ribbon and movable toolbars (2026-12-28)
+
+The plan is `docs/ribbon.md` and the look `docs/mockups/ribbon.html`, both ours and approved by Eric. The relief of 3.11 and 9x
+(bar, handle, tool held and on, separator, box, loose frames and their marks) was measured on the two captures tagged C-w97; the
+mockup was compared with them pixel by pixel, and it gives the order of light and shade where the words of the plan leave it open
+(the 9x frame: face and black outside, light and shade inside). Ours: the tool under the pointer, a bar at a side, the ribbon, the
+gallery, everything of 10/11, and that the ribbon of 3.11 has a black first line, to go on with that of its tabs.

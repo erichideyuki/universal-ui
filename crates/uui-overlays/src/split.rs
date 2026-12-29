@@ -212,6 +212,7 @@ impl Widget for SplitButton {
             Event::Layer(action) => {
                 self.open = false;
                 if let Action::Command(n) = action {
+                    self.open = MenuEntry::stayed(&mut self.entries, n);
                     cx.emit(Action::Command(n));
                 }
                 cx.redraw();

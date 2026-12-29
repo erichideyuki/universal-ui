@@ -14,7 +14,7 @@ use uui_scene::shape::mix;
 use uui_theme::{
     SplitLine,
     ButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Corner, Drawn, Effect, IconButtonKind, Label,
-    Metric, Part, Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, Tuning, Value, rgb, ScreenColors,
+    Metric, Part, Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole, TextStyle, Theme, Token, ToolShape, Tuning, Value, rgb, ScreenColors, DrawingInks,
 };
 
 mod buttons;
@@ -22,6 +22,7 @@ mod common;
 mod draw;
 mod frame;
 mod measures;
+mod tools;
 mod win32;
 
 /// Indices of the colour table: the public `COLOR_*` numbers.
@@ -306,6 +307,13 @@ impl Theme for Classic {
                 let d = self.stroke(if self.era == ClassicEra::W9x { 2 } else { 1 });
                 [r[0] + d, r[1] + d, r[2] - d, r[3] - d]
             }
+            Part::Common(Common::ToolBox) if !self.flat() => [r[0] + self.px(3), r[1] + self.px(3), r[2] - self.px(11), r[3] - self.px(4)],
+            Part::Common(Common::ToolBox) => [r[0] + self.px(5), r[1], r[2] - self.px(18), r[3]],
+            // what is on stays down, as what is held
+            Part::Common(Common::Tool { .. }) if !self.flat() && (state.has(State::PUSHED) && !state.has(State::DISABLED) || crate::pixel::on(state)) => {
+                let d = self.stroke(1);
+                [r[0] + d, r[1] + d, r[2] + d, r[3] + d]
+            }
             // the tabs that are not chosen are 2 lower
             Part::Common(Common::Tab(_)) if !state.has(State::SELECTED) => [r[0], r[1] + self.px(2), r[2], r[3]],
             Part::PushButton
@@ -353,6 +361,16 @@ impl Theme for Classic {
             return Label { color, emboss };
         }
         let selected = state.has(State::SELECTED);
+        match part {
+            // the title of a loose toolbar
+            Part::Common(Common::LooseBar { .. }) => return plain(if self.flat() { WINDOW_TEXT } else { CAPTION_TEXT }),
+            // the names of the groups
+            Part::Common(Common::Ribbon { .. }) => return plain(if self.flat() { GRAY_TEXT } else { BUTTON_TEXT }),
+            Part::Common(Common::ToolBox | Common::Gallery { .. }) => return plain(WINDOW_TEXT),
+            // on a light page
+            Part::Common(Common::GalleryTile) => return Label { color: if self.flat() { 0x001B_1B1B } else { 0 }, emboss: None },
+            _ => {}
+        }
         // on the dark selection of 3.11 and 9x the text turns light; 10/11 selects with a light grey
         // unless the app gave it a colour of selection
         let dark = !self.flat() || self.tuned(ColorRole::Selection).is_some();
@@ -495,9 +513,41 @@ impl Style for Classic {
         if self.flat() { draw::SHADOW_REACH } else { 4 }
     }
 
+    fn tools(&self) -> ToolShape {
+        match self.era {
+            ClassicEra::W10 => ToolShape { dock_pad: [2; 4], ..ToolShape::BASE },
+            era => ToolShape {
+                bar_pad: [4, 2, 2, 2],
+                dock_pad: [0; 4],
+                bar_gap: 0,
+                gap: 0,
+                handle: [6, 22, 3],
+                separator: [6, 22],
+                arrow: 11,
+                box_end: 4,
+                loose_border: 4,
+                loose_pad: [2, 3, 2, 2],
+                loose_close: if era == ClassicEra::W311 { [16, 16] } else { [11, 13] },
+                gallery_pad: 3,
+                menus_in_bar: true,
+                solid_arrow: true,
+                ..ToolShape::BASE
+            },
+        }
+    }
+
+    fn drawing(&self, part: Common, state: State) -> DrawingInks {
+        self.tool_inks(part, state)
+    }
+
     fn reach(&self, part: Part) -> i32 {
         // only what floats has a shadow; a focus mark is inside its part, but around the buttons of 10/11
         match part {
+            Part::Common(Common::Tool { .. } | Common::ToolBox | Common::LooseClose | Common::GalleryTile) if self.flat() => 4,
+            // the line around the field of 3.11 and 9x
+            Part::Common(Common::ToolBox) => 1,
+            Part::Common(Common::LooseBar { .. } | Common::Gallery { open: true } | Common::Ribbon { over: true }) if self.flat() => 6,
+            Part::Common(Common::Ribbon { over: true }) if self.era == ClassicEra::W9x => 1,
             Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Chip | Common::Segment(_)) if self.flat() => 4,
             Part::MenuPopup | Part::Common(Common::Dialog { .. } | Common::Snackbar | Common::Tooltip | Common::Card(CardKind::Elevated)) => self.spill(),
             _ => 0,

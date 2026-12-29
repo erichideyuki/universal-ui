@@ -8,7 +8,7 @@
 use uui_scene::shape::mix;
 
 use crate::motion::{ONE, cubic};
-use crate::{Animation, Ink, Part, Rgb, State};
+use crate::{Animation, Ink, Part, Rgb, Scale, State};
 
 /// Whether something moves. A thing of its own says it ([`Animation`]), or
 /// follows the setting of the whole tree, which follows the system.
@@ -310,6 +310,24 @@ pub enum Distance {
     Px(i32),
     /// In thousandths of its own height, or width for a drawer.
     Share(i32),
+}
+
+impl Distance {
+    /// The same in display pixels.
+    pub fn scaled(self, s: Scale) -> Distance {
+        match self {
+            Distance::Px(v) => Distance::Px(s.px(v)),
+            share => share,
+        }
+    }
+
+    /// Of something this long.
+    pub fn of(self, whole: i32) -> i32 {
+        match self {
+            Distance::Px(v) => v,
+            Distance::Share(v) => (i64::from(whole) * i64::from(v) / 1000) as i32,
+        }
+    }
 }
 
 /// See [`Passage::grow`].

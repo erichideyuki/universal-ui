@@ -79,4 +79,6 @@ Also ours, to be reviewed:
   - `EventCx::child_rects`, a list made for each event, is now `EventCx::child_rect(i)`;
   - tried and taken out: the clip kept in `Scaled` too, one function for all the operations of `Cut`, a loop over the near children only (0 to 2 % each); and one clip alone set as the clip of the target, 7 % of a whole list of w9x: a component then learned another reach than with corners in
     view, and was painted twice.
+- For the ribbon (2026-12-28 and 29), ours: a face of the app for a text (`Face`, `Env::draw_face`); a component that a component brings to the front (`EventCx::raise`), that gives the focus to the first in another (`focus_in`) or
+  takes back what one inside it told (`taken`); a tip for each place of a component; a page that takes the place of another (`Paint::enter`). No code of a toolkit was read for them.
 - The two constants of the random numbers of `tests/rtl.rs` are those of a common linear congruential generator (prior knowledge).

@@ -155,7 +155,8 @@ impl Icon {
     }
 }
 
-type Line = &'static [[i8; 2]];
+/// A broken line, or the outline of a surface, in the units of the box.
+pub(crate) type Line = &'static [[i8; 2]];
 
 struct Shape {
     /// Broken lines; when filled, the first is also a polygon.
@@ -281,47 +282,90 @@ pub fn draw_mark_button(cx: &mut Paint<'_>, icon: Icon, q: Rect, state: State, i
 }
 
 fn draw(t: &mut dyn Target, icon: Icon, r: Rect, size: i32, color: Rgb, filled: bool) {
-    let half = (size + 1) / 2 + 1;
-    // in sixteenths of a pixel
-    let middle = ((r[0] + r[2]) * 8, (r[1] + r[3]) * 8);
-    // half a pixel of a curve may leave the box
-    let around = [(middle.0 >> 4) - half, (middle.1 >> 4) - half, (middle.0 >> 4) + half + 1, (middle.1 >> 4) + half + 1];
-    if size <= 0 || is_empty(intersect(around, t.clip())) {
-        return;
-    }
     let shape = &SHAPES[icon as usize];
     let width = stroke(t.scale(), size);
-    let across = Axis::new(middle.0, width, crosses(shape, 0));
-    let down = Axis::new(middle.1, width, crosses(shape, 1));
-    let centre = (across.centre, down.centre);
-    // half a unit of the box of 18, in sixteenths of a pixel
-    let exact = |v: i8| i32::from(v) * size * 4 / 9;
-    let at = |line: Line, i: usize| {
-        let (x, y) = if touches_straight(line, i) { (across.edge(line[i][0], size), down.edge(line[i][1], size)) } else { (exact(line[i][0]), exact(line[i][1])) };
-        (centre.0 + x, centre.1 + y)
-    };
+    let Some(box_) = Box18::new(t, r, size, width, || [crosses(shape.lines, 0), crosses(shape.lines, 1)]) else { return };
     if (filled || shape.solid) && let Some(line) = shape.lines.first() {
+        box_.surface(t, line, color);
+    }
+    box_.lines(t, shape.lines, color);
+    box_.rings(t, shape.rings, color);
+    box_.dots(t, shape.dots, color);
+}
+
+/// The box of 18 of a drawing where it is on the screen, and how its strokes are made: what icons and the drawings of
+/// an app have in common.
+pub(crate) struct Box18 {
+    size: i32,
+    width: i32,
+    across: Axis,
+    down: Axis,
+}
+
+impl Box18 {
+    /// A square of `size` pixels in the middle of `r`, with strokes of `width`; `None` when nothing of it would be painted. `through` says, of
+    /// each axis, whether a straight stroke goes through the middle.
+    pub(crate) fn new(t: &mut dyn Target, r: Rect, size: i32, width: i32, through: impl FnOnce() -> [bool; 2]) -> Option<Box18> {
+        let half = (size + 1) / 2 + 1;
+        // in sixteenths of a pixel
+        let middle = ((r[0] + r[2]) * 8, (r[1] + r[3]) * 8);
+        // half a pixel of a curve may leave the box
+        let around = [(middle.0 >> 4) - half, (middle.1 >> 4) - half, (middle.0 >> 4) + half + 1, (middle.1 >> 4) + half + 1];
+        if size <= 0 || is_empty(intersect(around, t.clip())) {
+            return None;
+        }
+        let through = through();
+        Some(Box18 { size, width, across: Axis::new(middle.0, width, through[0]), down: Axis::new(middle.1, width, through[1]) })
+    }
+
+    /// Point `i` of a line: where it is sharp, when a straight stroke ends there.
+    fn at(&self, line: Line, i: usize) -> (i32, i32) {
+        // half a unit of the box of 18, in sixteenths of a pixel
+        let exact = |v: i8| i32::from(v) * self.size * 4 / 9;
+        let (x, y) = if touches_straight(line, i) { (self.across.edge(line[i][0], self.size), self.down.edge(line[i][1], self.size)) } else { (exact(line[i][0]), exact(line[i][1])) };
+        (self.across.centre + x, self.down.centre + y)
+    }
+
+    /// The surface inside an outline, of at most 32 points.
+    pub(crate) fn surface(&self, t: &mut dyn Target, line: Line, color: Rgb) {
         let mut points = [(0, 0); 32];
         let n = line.len().min(points.len());
         for (i, o) in points[..n].iter_mut().enumerate() {
-            *o = at(line, i);
+            *o = self.at(line, i);
         }
-        polygon16(t, &points[..n], color, Smoothing::Smooth);
-    }
-    for line in shape.lines {
-        for i in 1..line.len() {
-            line16(t, at(line, i - 1), at(line, i), width * 16, color, Smoothing::Smooth);
+        if n > 2 {
+            polygon16(t, &points[..n], color, Smoothing::Smooth);
         }
     }
-    for &[x, y, radius] in shape.rings {
-        // the sides of the ring are between two pixels too
-        let (x0, x1) = (across.edge(x - radius, size), across.edge(x + radius, size));
-        let (y0, y1) = (down.edge(y - radius, size), down.edge(y + radius, size));
-        ring16(t, centre.0 + (x0 + x1) / 2, centre.1 + (y0 + y1) / 2, (x1 - x0) / 2, width * 16, color, Smoothing::Smooth);
+
+    pub(crate) fn lines(&self, t: &mut dyn Target, lines: &[Line], color: Rgb) {
+        for line in lines {
+            for i in 1..line.len() {
+                line16(t, self.at(line, i - 1), self.at(line, i), self.width * 16, color, Smoothing::Smooth);
+            }
+        }
     }
-    for &[x, y, radius] in shape.dots {
-        // whole pixels apart, to be all alike
-        disc16(t, centre.0 + nearest(x, size), centre.1 + nearest(y, size), exact(radius).max(width * 8), color, Smoothing::Smooth);
+
+    pub(crate) fn rings(&self, t: &mut dyn Target, rings: &[[i8; 3]], color: Rgb) {
+        for &[x, y, radius] in rings {
+            // the sides of the ring are between two pixels too
+            let (x0, x1) = (self.across.edge(x - radius, self.size), self.across.edge(x + radius, self.size));
+            let (y0, y1) = (self.down.edge(y - radius, self.size), self.down.edge(y + radius, self.size));
+            ring16(t, self.across.centre + (x0 + x1) / 2, self.down.centre + (y0 + y1) / 2, (x1 - x0) / 2, self.width * 16, color, Smoothing::Smooth);
+        }
+    }
+
+    pub(crate) fn dots(&self, t: &mut dyn Target, dots: &[[i8; 3]], color: Rgb) {
+        for &[x, y, radius] in dots {
+            // whole pixels apart, to be all alike
+            let radius = (i32::from(radius) * self.size * 4 / 9).max(self.width * 8);
+            disc16(t, self.across.centre + nearest(x, self.size), self.down.centre + nearest(y, self.size), radius, color, Smoothing::Smooth);
+        }
+    }
+
+    /// The middle of the point `at` in whole pixels, near enough for a letter.
+    pub(crate) fn pixel(&self, at: [i8; 2]) -> (i32, i32) {
+        ((self.across.centre + nearest(at[0], self.size) + 8) >> 4, (self.down.centre + nearest(at[1], self.size) + 8) >> 4)
     }
 }
 
@@ -360,6 +404,12 @@ const fn stroke(scale: Scale, size: i32) -> i32 {
     if side < 18 { scale.px(1) } else { scale.stroke((side + 5) / 10) }
 }
 
+/// The same for a [`crate::Drawing`], which has more in it than an icon: one weight up to 25, and then an eighteenth of the side.
+pub(crate) const fn fine_stroke(scale: Scale, size: i32) -> i32 {
+    let side = scale.logical(size);
+    if side < 26 { scale.px(1) } else { scale.stroke((side + 8) / 18) }
+}
+
 /// Half a unit of the box of 18 to the nearest pixel, in sixteenths.
 fn nearest(v: i8, size: i32) -> i32 {
     (i32::from(v).abs() * size + 18) / 36 * 16 * i32::from(v.signum())
@@ -388,8 +438,8 @@ impl Axis {
 }
 
 /// Whether a straight stroke goes through the middle, across an axis.
-fn crosses(shape: &Shape, axis: usize) -> bool {
-    shape.lines.iter().flat_map(|l| l.windows(2)).any(|p| p[0][axis] == 0 && p[1][axis] == 0)
+pub(crate) fn crosses(lines: &[Line], axis: usize) -> bool {
+    lines.iter().flat_map(|l| l.windows(2)).any(|p| p[0][axis] == 0 && p[1][axis] == 0)
 }
 
 /// Whether point `i` of a line is an end of a horizontal or vertical stroke.

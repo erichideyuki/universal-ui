@@ -11,7 +11,7 @@
 use uui_theme::{
     SplitLine,
     ButtonKind, IconButtonKind, CaptionAlign, CaptionButton, CaptionShape, CardKind, ColorRef, ColorRole, Common, Drawn, Label, Metric, Part, Rect, Rgb, ScrollPart, Size, State, Style, Target, TextRole,
-    TextStyle, Theme, Token, Tuning, Corner, Effect, rgb,
+    TextStyle, Theme, Token, ToolShape, Tuning, Corner, Effect, rgb,
 };
 
 /// The surface of the navigation: a neutral grey, as in 9x and 10/11 (Eric, 2026-12-28).
@@ -275,6 +275,9 @@ impl XpLike {
     }
 }
 
+/// The room of the arrow of a box of a toolbar, from its end.
+const BOX_ARROW: i32 = 18;
+
 /// Whether a part of this kind moves its label down while pushed.
 fn sinks(part: Part) -> bool {
     matches!(part, Part::PushButton | Part::Common(Common::Button(_) | Common::IconButton(_) | Common::Fab | Common::Chip | Common::Segment(_)))
@@ -302,6 +305,10 @@ impl Theme for XpLike {
                 let d = self.tune.scale.stroke(1);
                 [r[0] + d, r[1] + d, r[2] - d, r[3] - d]
             }
+            Part::Common(Common::ToolBox) => {
+                let k = self.tune.scale;
+                [r[0] + k.px(5), r[1], r[2] - k.px(BOX_ARROW), r[3]]
+            }
             // the ones that are not the current one start lower
             Part::Common(Common::Tab(_)) if !state.has(State::SELECTED) => [r[0], r[1] + self.tune.scale.px(XP_MEASURES.tab_rise), r[2], r[3]],
             _ if sinks(part) && state.has(State::PUSHED) => {
@@ -321,6 +328,13 @@ impl Theme for XpLike {
             Part::Caption | Part::Common(Common::WindowBack { .. }) => sys(if active { index::CAPTION_TEXT } else { index::INACTIVE_CAPTION_TEXT }),
             Part::CaptionButton(b) | Part::Common(Common::CaptionButton(b, _)) => paint::caption_glyph_color(&p, b, state),
             _ if state.has(State::DISABLED) => sys(index::GRAY_TEXT),
+            // the title of a loose toolbar and its cross
+            Part::Common(Common::LooseBar { .. } | Common::LooseClose) => p.white,
+            // the names of the groups
+            Part::Common(Common::Ribbon { .. }) => p.cool_600,
+            Part::Common(Common::ToolBox | Common::Gallery { .. }) => sys(index::WINDOW_TEXT),
+            // on a light page
+            Part::Common(Common::GalleryTile) => 0x1B1B1B,
             // an option of a drop-down list
             Part::MenuItem if state.has(State::EMPHASIZED) => sys(index::HIGHLIGHT_TEXT),
             Part::MenuItem | Part::MenuPopup | Part::MenuCheck | Part::MenuArrow | Part::MenuBar => sys(index::MENU_TEXT),
@@ -417,7 +431,14 @@ impl Style for XpLike {
 
     fn reach(&self, part: Part) -> i32 {
         // the others have at most the shadow an app turns on
-        if part == Part::Common(Common::Card(CardKind::Elevated)) { CARD_REACH } else { 4 }
+        match part {
+            Part::Common(Common::Card(CardKind::Elevated) | Common::LooseBar { .. } | Common::Ribbon { over: true } | Common::Gallery { open: true }) => CARD_REACH,
+            _ => 4,
+        }
+    }
+
+    fn tools(&self) -> ToolShape {
+        ToolShape { dock_pad: [4, 2, 4, 2], solid_arrow: true, ..ToolShape::BASE }
     }
 
     fn draws(&self, part: Common) -> bool {
@@ -452,6 +473,11 @@ impl Style for XpLike {
     fn own_size(&self, size: Size) -> Option<i32> {
         Some(match size {
             Size::Button | Size::Field | Size::StatusBar | Size::ToolBar | Size::Segment | Size::SideItem => 23,
+            Size::Tool | Size::ToolWidth => 22,
+            Size::ToolIcon => 16,
+            Size::ToolIconLarge => 28,
+            Size::RibbonTitle => 17,
+            Size::LooseTitle => 18,
             Size::ButtonPad => 10,
             Size::ButtonMin => 75,
             Size::IconButton => 22,

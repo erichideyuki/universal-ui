@@ -4,7 +4,7 @@
 
 const $ = (id) => document.getElementById(id);
 const KEYS = ['Enter', ' ', 'Escape', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Backspace', 'Delete'];
-const CURSORS = ['default', 'pointer', 'text', 'ew-resize', 'ns-resize', 'nwse-resize', 'nesw-resize'];
+const CURSORS = ['default', 'pointer', 'text', 'ew-resize', 'ns-resize', 'nwse-resize', 'nesw-resize', 'move'];
 const still = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 // Pages about a theme: `show` lists [example, theme, options].
@@ -80,13 +80,14 @@ const GENERIC = ['serif', 'sans-serif', 'monospace', 'system-ui', 'cursive'];
 
 // The faces of a theme as CSS has them.
 const family = (faces) => faces.split(',').map((f) => f.trim()).filter(Boolean).map((f) => (GENERIC.includes(f) ? f : '"' + f + '"')).concat('sans-serif').join(',');
-const cssFont = (size64, weight, faces) => weight + ' ' + size64 / 64 + 'px ' + family(faces);
+const slant = (italic) => (italic ? 'italic ' : '');
+const cssFont = (size64, weight, faces, italic) => slant(italic) + weight + ' ' + size64 / 64 + 'px ' + family(faces);
 
 const text = {
   // Sizes and advances are in 1/64 of a pixel.
-  font_open(ptr, len, size64, weight) {
+  font_open(ptr, len, size64, weight, italic) {
     const size = size64 / 64, face = family(read(ptr, len));
-    const css = cssFont(size64, weight, read(ptr, len));
+    const css = cssFont(size64, weight, read(ptr, len), italic);
     let id = fonts.findIndex((f) => f.css === css);
     if (id < 0) {
       pen.font = css;
@@ -95,7 +96,7 @@ const text = {
       const ascent = Math.round(m.fontBoundingBoxAscent || size * 0.93);
       const descent = Math.round(m.fontBoundingBoxDescent || size * 0.24);
       // The height of a capital, from a large one: at the size of a label it would be a whole number of pixels.
-      pen.font = weight + ' 512px ' + face;
+      pen.font = slant(italic) + weight + ' 512px ' + face;
       const cap = pen.measureText('H').actualBoundingBoxAscent || 512 * 0.7;
       // Room on every side for what leaves the advance box.
       const cell = Math.ceil(size * 2.5) + 8;

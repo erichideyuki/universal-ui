@@ -119,6 +119,9 @@ examples! {
         part bars, "Menu bar, tool bar, path and status bar", (720, 340), "A narrow tool bar moves its last buttons to a menu.";
         part side_bars, "Side bar, rail, task pane and navigation bar", (900, 0), "The first one has levels, counts and sections that fold. The others are the shapes a screen may need.";
     }
+    "Ribbon" {
+        window ribbon, "Ribbon and movable toolbars", (1080, 560), "The button at the end of the tabs, or Ctrl+F1, turns the ribbon into toolbars and back. Take a toolbar by its handle to another place, to any side of the window, or leave it over the letter; two clicks on the handle do that too, and Enter on it lets the arrows carry it. The button beside the last one, or the right button, tells which toolbars are seen and locks them: then the ones of a row are one. The fonts and the styles are drawn by the app, which also answers what the table opens. File is a screen of the app.";
+    }
     "Overlays" {
         part menus, "Menus", (720, 380), "Submenus, check marks, shortcuts and disabled entries. The square button is the overflow menu. The last one asks for the baseline look, which Material still has beside the vertical menu; in the other themes it is as the first.";
         part dialogs, "Dialogs", (720, 320), "The shape gives the order and the arrangement of the buttons. It is data: the app, or the host, chooses it.";

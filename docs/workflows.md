@@ -230,4 +230,4 @@ Commit and push only when Eric asks, at the end. Before the commit: a cleanlines
 | P10 | where performance measures are recorded and what triggers the track |
 | P11 | what happens when a measure gets worse |
 | P12 | the verifier and the pre-commit hook |
-| P13 | the macOS theme measures in `docs/temas.md` §3.2 were taken from captures of the original sent by Eric; under the rule above they would have to come through the bridge or from public documentation |
+| P13 | the macOS theme measures in `docs/temas.md` §3.2 were taken from captures of the original sent by Eric; under the rule above they would have to come through the bridge or from public documentation. The same holds for the toolbars of 3.11 and 9x, measured on two captures of Word 97 that Eric sent on 2026-12-28 (`docs/ribbon.md` §3) |

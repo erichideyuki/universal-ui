@@ -25,6 +25,8 @@ pub(crate) fn is_filled_icon(kind: IconButtonKind, state: State) -> bool {
     kind == IconButtonKind::Filled || kind == IconButtonKind::Tonal && state.has(State::CHECKED)
 }
 
+mod tools;
+
 /// What a part needs to paint itself.
 struct Pen<'a> {
     theme: &'a Ios,
@@ -977,6 +979,9 @@ impl Pen<'_> {
 
     fn common(&mut self, r: Rect, common: Common) -> Drawn {
         let (p, group) = (self.p, self.group_face());
+        if self.tool_part(r, common) {
+            return Drawn::Done;
+        }
         match common {
             Common::Button(kind) => self.button(r, kind),
             Common::IconButton(kind) => self.icon_button(r, kind),

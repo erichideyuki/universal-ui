@@ -46,6 +46,7 @@ impl Lively {
             Mark::Segment => shape::inset(r, thick),
             Mark::Tab | Mark::Navigation => [r[0], r[3] - thick, r[2], r[3]],
             Mark::Side | Mark::Rail => [r[0], r[1], r[0] + thick, r[3]],
+            Mark::RibbonTab => r,
         };
         t.fill(r, if mark == Mark::Segment { 0xFFD080 } else { 0x3060C0 });
     }
@@ -126,6 +127,9 @@ impl Style for Lively {
 
     fn draws(&self, part: Common) -> bool {
         self.0.draws(part)
+    }
+    fn tools(&self) -> ToolShape {
+        ToolShape { tabs: RibbonTabs::Marked, turn: TabTurn { go: Distance::Px(60), come: Distance::Share(300), fades: true, covers: false }, ..self.0.tools() }
     }
     fn name(&self) -> &'static str {
         "Lively"

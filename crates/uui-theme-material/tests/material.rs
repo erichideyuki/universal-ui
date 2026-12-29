@@ -305,10 +305,12 @@ fn a_part_is_painted_inside_its_rectangle_or_within_the_spill() {
     // a shadow or the circle of a state goes out of these; the focus ring, out of what is not a row
     let raised = |p: Part| {
         matches!(p, Part::MenuPopup | Part::CheckBox | Part::RadioButton | Part::Common(Common::BaselineMenu(MenuPart::Popup) | Common::Dialog { .. } | Common::Snackbar | Common::PopupList | Common::Fab | Common::Switch { .. } | Common::Card(CardKind::Elevated) | Common::Button(ButtonKind::Elevated | ButtonKind::Filled | ButtonKind::Tonal) | Common::FormedButton(ButtonKind::Elevated | ButtonKind::Filled, _)
-            | Common::Chip | Common::FormedChip(_) | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { kind: ButtonKind::Tonal | ButtonKind::Filled | ButtonKind::Elevated, .. }))
+            | Common::Chip | Common::FormedChip(_) | Common::FormedFab(..) | Common::FabMenuClose(_) | Common::FabMenuItem(_) | Common::JoinedButton { kind: ButtonKind::Tonal | ButtonKind::Filled | ButtonKind::Elevated, .. }
+            | Common::LooseBar { .. } | Common::Gallery { open: true } | Common::Ribbon { over: true }))
     };
     let ringed = |p: Part| {
-        matches!(p, Part::PushButton | Part::Common(Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::JoinedButton { .. } | Common::SliderThumb | Common::Chip | Common::Segment(_) | Common::Card(_) | Common::Breadcrumb | Common::Field { kind: FieldKind::Search, .. }))
+        matches!(p, Part::PushButton | Part::Common(Common::Button(_) | Common::FormedButton(..) | Common::IconButton(_) | Common::FormedIconButton(..) | Common::JoinedButton { .. } | Common::SliderThumb | Common::Chip | Common::Segment(_) | Common::Card(_) | Common::Breadcrumb | Common::Field { kind: FieldKind::Search, .. }
+            | Common::Tool { .. } | Common::ToolBox | Common::LooseClose | Common::GalleryTile))
     };
     for theme in flavours() {
         for part in every_part() {
@@ -1121,4 +1123,36 @@ fn a_dense_button_is_the_xsmall_one() {
         assert!(theme.set_token(used, None) && theme.set_token("uui.size.button", None));
         assert_eq!(theme.size(Size::Button), first);
     }
+}
+
+/// The measures of the ribbon and of the movable toolbars (`docs/ribbon.md` §3).
+#[test]
+fn measures_of_the_tools() {
+    let theme = Material::new(Seed::Blue, false);
+    let sizes = [Size::Tool, Size::ToolWidth, Size::ToolIcon, Size::ToolIconLarge, Size::RibbonTitle, Size::LooseTitle].map(|s| theme.size(s));
+    assert_eq!(sizes, [30, 30, 18, 24, 17, 22]);
+    assert_eq!(
+        theme.tools(),
+        uui_theme::ToolShape { tabs: uui_theme::RibbonTabs::Alone, turn: uui_theme::TabTurn { go: uui_theme::Distance::Share(1000), come: uui_theme::Distance::Share(1000), fades: false, covers: false }, bar_pad: [6, 3, 6, 3], dock_pad: [8, 2, 8, 6], bar_gap: 8, separator: [7, 26], panel_margin: [8, 4, 8, 8], loose_pad: [7, 3, 7, 7], locked_fills: false, ..uui_theme::ToolShape::BASE }
+    );
+}
+
+#[test]
+fn the_tools_in_every_state() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let [light, dark] = [false, true].map(|dark| Material::new(Seed::Blue, dark));
+    check(dir, "tools-light", &uui_testkit::tools::sheet(&light));
+    check(dir, "tools-dark", &uui_testkit::tools::sheet(&dark));
+}
+
+/// The measures of the ribbon are tokens like the others.
+#[test]
+fn the_measures_of_the_tools_are_tokens() {
+    let mut theme = Material::new(Seed::Blue, false);
+    for size in [Size::Tool, Size::ToolIcon, Size::ToolIconLarge, Size::RibbonTitle, Size::LooseTitle] {
+        assert!(theme.set_token(&Token::Size(size).name(), Some(Value::Px(41))), "{size:?}");
+        assert_eq!(theme.size(size), 41, "{size:?}");
+    }
+    // the width follows the height
+    assert_eq!(theme.size(Size::ToolWidth), 41);
 }

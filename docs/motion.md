@@ -70,6 +70,7 @@ fn paint(&self, cx: &mut Paint<'_>) {
 - `put` takes it there at once: a drag. `shift` is a `value` that moves other parts of the component, such as the rows that make room; `EventCx::begin`
   starts one from an end, when the same key is now of another thing.
 - `mark` is all of it for the mark of what is chosen.
+- `enter` is for a component that takes the place of another, such as the page of a tab: it begins when it comes into sight, and `on` tells the theme whether it is what comes or what goes.
 - **It is there at once** the first time it is asked, after the component was hidden, when nobody can see the component change, after a change of
   theme, scale, tokens or window size, and in a tree whose clock was never given (`Ui::tick`): a program without one sees every end. A `slide`
   also does not move when the component has another size.
@@ -168,7 +169,10 @@ The contract between the components and the themes: each row is a movement that 
 | component | part | animation | what moves |
 |---|---|---|---|
 | switch | `Switch` | `Toggle` | `position`, 0 to 1000 |
-| tabs, segments, side bar, rail, navigation bar | `Mark(Tab \| Segment \| Side \| Rail \| Navigation)` | `Selection` | the rectangle of the mark, from one item to the other; only in a theme with `Style::slides(mark)`, which paints the mark as a part of its own also at rest, and leaves it out of the item. `on` is asked for the sides that go in front, off for those behind: with two answers it stretches |
+| tabs, segments, side bar, rail, navigation bar, tabs of a ribbon | `Mark(Tab \| Segment \| Side \| Rail \| Navigation \| RibbonTab)` | `Selection` | the rectangle of the mark, from one item to the other; only in a theme with `Style::slides(mark)`, which paints the mark as a part of its own also at rest, and leaves it out of the item. `on` is asked for the sides that go in front, off for those behind: with two answers it stretches |
+| ribbon | `Ribbon { over: false }` | `Selection` | the groups of a tab take the place of those of another, as `ToolShape::turn` says: how far they go and come, whether they fade, whether one is in front. `on` is asked for those that come, or for those in front, off for the others |
+| ribbon that becomes toolbars, and back | `MovableBar { whole: false }` | `Expand` | each toolbar, from the place of its group to its own |
+| screen of a tab of the ribbon | `SideBar` | `Expand` | its content comes in from the start side, 14 away |
 | slider | `SliderThumb` | `Selection` | thumb and filled part, after a click or a key; a drag is at once |
 | progress bar, ring, loading indicator | `Progress`, `ProgressRing`, `Loading` | `Progress` | `value`; the first one after a busy time is there at once |
 | the same as a wave | `ProgressWave`, `ProgressRingWave` | `Progress` | `swing`, how much of a wave it is; only in a theme with `Style::waves`, between the two values it gives. There the wave moves all the time: such a bar never rests, also with a value |

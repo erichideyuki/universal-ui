@@ -21,12 +21,20 @@ pub struct Menu {
     pub title: String,
     /// What it offers.
     pub entries: Vec<MenuEntry>,
+    /// For a title that opens nothing: what it tells when it is pressed.
+    pub command: Option<u32>,
 }
 
 impl Menu {
     /// A menu of the bar.
     pub fn new(title: &str, entries: Vec<MenuEntry>) -> Menu {
-        Menu { title: title.into(), entries }
+        Menu { title: title.into(), entries, command: None }
+    }
+
+    /// A title that opens nothing: a press, Enter, Space or Down on it tells `Command(n)`. When the pointer or an arrow
+    /// comes to it from an open menu, that menu closes and the title only gets the keyboard.
+    pub fn command(title: &str, command: u32) -> Menu {
+        Menu { title: title.into(), entries: Vec::new(), command: Some(command) }
     }
 }
 
@@ -41,6 +49,11 @@ pub struct MenuBar {
     typed: Typed,
     focused: bool,
     baseline: bool,
+    bare: bool,
+    /// A title without a menu that the owner has something open for.
+    opened: Option<usize>,
+    /// A key of the owner, told by the menus of the bar.
+    key: Option<(Key, Mods, u32)>,
     places: Kept<Vec<Rect>>,
 }
 
@@ -55,6 +68,23 @@ impl MenuBar {
     /// Its menus in the baseline look: [`MenuPopup::baseline`].
     pub fn baseline(mut self, on: bool) -> MenuBar {
         self.baseline = on;
+        self
+    }
+
+    /// Paints no background of its own, for a bar on something else.
+    pub fn bare(mut self) -> MenuBar {
+        self.bare = true;
+        self
+    }
+
+    /// Draws the title `i` as open: for a [`Menu::command`] whose owner has something open for it.
+    pub fn set_opened(&mut self, i: Option<usize>) {
+        self.opened = i;
+    }
+
+    /// A key that the owner hears also while a menu of the bar is open: [`MenuPopup::on_key`].
+    pub fn on_key(mut self, key: Key, mods: Mods, command: u32) -> MenuBar {
+        self.key = Some((key, mods, command));
         self
     }
 
@@ -132,6 +162,30 @@ impl MenuBar {
         (self.active, self.open) = (active, open);
     }
 
+    /// What title `i` tells, if it is one that opens nothing.
+    fn told(&self, i: usize) -> Option<u32> {
+        self.menus.get(i).and_then(|m| m.command)
+    }
+
+    /// The keyboard or the pointer came to title `i` while a menu is open: its menu opens, and one that opens nothing
+    /// only gets the keyboard.
+    fn go(&mut self, cx: &mut EventCx<'_>, i: usize, mark: Option<bool>) {
+        if self.told(i).is_some() {
+            cx.close_owned();
+            self.set(cx, i, None);
+        } else {
+            self.show(cx, i, mark);
+        }
+    }
+
+    /// Title `i` is pressed.
+    fn act(&mut self, cx: &mut EventCx<'_>, i: usize, mark: Option<bool>) {
+        self.go(cx, i, mark);
+        if let Some(command) = self.told(i) {
+            cx.emit(Action::Command(command));
+        }
+    }
+
     fn show(&mut self, cx: &mut EventCx<'_>, i: usize, mark: Option<bool>) {
         let rects = self.rects(cx.env, cx.rect);
         let r = place(&rects, i);
@@ -142,10 +196,17 @@ impl MenuBar {
             Some(m) => (m.entries.clone(), &*m.title),
             None => {
                 let hidden = self.menus.iter().zip(&*rects).filter(|(_, r)| is_empty(**r)).map(|(m, _)| m);
-                (hidden.map(|m| MenuEntry::new(0, &m.title).enabled(!m.entries.is_empty()).submenu(m.entries.clone())).collect(), &*cx.env.words.more)
+                let entry = |m: &Menu| match m.command {
+                    Some(command) => MenuEntry::new(command, &m.title),
+                    None => MenuEntry::new(0, &m.title).enabled(!m.entries.is_empty()).submenu(m.entries.clone()),
+                };
+                (hidden.map(entry).collect(), &*cx.env.words.more)
             }
         };
-        let popup = MenuPopup::new(entries).named(name).in_menu_bar().baseline(self.baseline).marked(mark);
+        let mut popup = MenuPopup::new(entries).named(name).in_menu_bar().baseline(self.baseline).marked(mark);
+        if let Some((key, mods, command)) = self.key {
+            popup = popup.on_key(key, mods, command);
+        }
         cx.close_owned();
         cx.open(popup, MenuPopup::layer_below(r));
         self.set(cx, i, Some(i));
@@ -166,7 +227,9 @@ impl Widget for MenuBar {
     fn paint(&self, cx: &mut Paint<'_>) {
         let r = cx.rect;
         let still = cx.state.at_rest();
-        cx.part(Part::MenuBar, r, still);
+        if !self.bare {
+            cx.part(Part::MenuBar, r, still);
+        }
         let rects = self.rects(cx.env, r);
         let active = self.current(&rects);
         for (i, &q) in rects.iter().enumerate() {
@@ -174,7 +237,7 @@ impl Widget for MenuBar {
                 continue;
             }
             let focus = cx.state.has(State::FOCUSED) && i == active;
-            let state = self.track.state(cx.state, still, i).when(self.open == Some(i), State::OPEN).when(focus, State::FOCUSED.with(State::HOT));
+            let state = self.track.state(cx.state, still, i).when(self.open == Some(i) || self.opened == Some(i), State::OPEN).when(focus, State::FOCUSED.with(State::HOT));
             cx.common(Common::MenuTitle, q, state);
             cx.env.label_text(cx.target, TextRole::Menu, Part::Common(Common::MenuTitle), state, self.title(i), q, Align::Centre);
         }
@@ -192,7 +255,7 @@ impl Widget for MenuBar {
                     cx.close_owned();
                     self.set(cx, i, None);
                 } else {
-                    self.show(cx, i, None);
+                    self.act(cx, i, None);
                 }
             }
             Event::Move { x, y } => {
@@ -201,7 +264,7 @@ impl Widget for MenuBar {
                 if let (Some(i), Some(open)) = (now, self.open)
                     && i != open
                 {
-                    self.show(cx, i, None);
+                    self.go(cx, i, None);
                 }
             }
             Event::Leave => self.light(cx, &rects, None),
@@ -212,6 +275,7 @@ impl Widget for MenuBar {
                 self.set(cx, i, None);
             }
             Event::Access(Some(i), what) if i < n && can(i) => match what {
+                AccessAction::Expand | AccessAction::Collapse if self.told(i).is_some() => return false,
                 AccessAction::Focus => {
                     cx.close_owned();
                     self.set(cx, i, None);
@@ -229,10 +293,11 @@ impl Widget for MenuBar {
                 }
                 _ => return false,
             },
-            Event::Item(i) if i < n => self.show(cx, i, Some(true)),
+            Event::Item(i) if i < n => self.act(cx, i, Some(true)),
             Event::Key(key, m) if !(m.ctrl || m.alt || m.meta) => {
                 match key {
-                    Key::Enter | Key::Space | Key::Down => self.show(cx, active, Some(true)),
+                    Key::Enter | Key::Space | Key::Down => self.act(cx, active, Some(true)),
+                    Key::Up if self.told(active).is_some() => {}
                     Key::Up => self.show(cx, active, Some(false)),
                     _ => match key_step(key, Key::Left, Key::Right, n, Some(active), can) {
                         Some(i) => self.set(cx, i, self.open),
@@ -250,11 +315,19 @@ impl Widget for MenuBar {
                 Action::Value(d) => {
                     let from = Some(self.open.unwrap_or(active));
                     if let Some(i) = step(n, from, d > 0, can) {
-                        self.show(cx, i, Some(true));
+                        self.go(cx, i, Some(true));
                     }
                 }
                 Action::Command(c) => {
-                    self.set(cx, active, None);
+                    // an entry that stays leaves its menu open; those in "…" are of any menu
+                    let open = self.open.filter(|i| {
+                        let of = self.menus.get_mut(*i);
+                        match of {
+                            Some(m) => MenuEntry::stayed(&mut m.entries, c),
+                            None => self.menus.iter_mut().any(|m| MenuEntry::stayed(&mut m.entries, c)),
+                        }
+                    });
+                    self.set(cx, active, open);
                     cx.emit(Action::Command(c));
                 }
                 _ => self.set(cx, active, None),
@@ -293,7 +366,9 @@ impl Widget for MenuBar {
             .enumerate()
             .map(|(k, &(index, rect))| {
                 let mut access = Access::new(Role::MenuItem, self.menus.get(index).map_or(&*env.words.more, |m| &m.title));
-                (access.popup, access.expanded) = (Some(Popup::Menu), Some(self.open == Some(index)));
+                if self.told(index).is_none() {
+                    (access.popup, access.expanded) = (Some(Popup::Menu), Some(self.open == Some(index)));
+                }
                 access.position = Some((k as u32 + 1, shown.len() as u32));
                 AccessItem { index, rect, depth: 0, access }
             })
