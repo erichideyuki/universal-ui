@@ -609,6 +609,7 @@ enum Request {
     CloseLayer,
     CloseOwned,
     TellOwned(Event),
+    FocusOwned,
     Focus(NodeId),
     FocusIn(NodeId),
     Raise(NodeId),
@@ -996,6 +997,14 @@ impl Ui {
         self.dismiss_light();
         self.forget_motion();
         self.env.set_styles(style, frame);
+        self.forget_reach();
+        self.relayout();
+    }
+
+    /// The fonts have other letters than before, as when one that a page did not have arrives: all is measured and painted again. What is
+    /// open stays, unlike with other themes.
+    pub fn fonts_changed(&mut self) {
+        self.env.reopen_fonts();
         self.forget_reach();
         self.relayout();
     }
@@ -1992,11 +2001,16 @@ impl Ui {
     }
 
     fn open(&mut self, widget: Box<dyn Widget>, how: Layer, owner: Option<NodeId>) -> NodeId {
+        self.open_so(widget, how, owner, true)
+    }
+
+    /// The same; it only comes little by little when it does not take the place of another.
+    fn open_so(&mut self, widget: Box<dyn Widget>, how: Layer, owner: Option<NodeId>, comes: bool) -> NodeId {
         self.cancel();
         let part = widget.surface().unwrap_or_else(|| surface_of(how.anchor, how.modal));
         let root = self.insert(None, widget);
         let previous_focus = self.focus;
-        let way = self.passes(Way::new(part, true, [0; 4]));
+        let way = if comes { self.passes(Way::new(part, true, [0; 4])) } else { None };
         self.layers.push(OpenLayer { root, owner, how, previous_focus, pending_focus: how.takes_focus, way, cover: None });
         if how.takes_focus {
             // what is behind hears no more keys, even with nothing to focus here
@@ -2014,6 +2028,11 @@ impl Ui {
     /// is gone at once, with its nodes; the theme may still show it going, over
     /// what is below, where nothing reaches it.
     pub fn close_layer(&mut self, root: NodeId) {
+        self.close_so(root, true);
+    }
+
+    /// The same; it is only seen going when nothing takes its place.
+    fn close_so(&mut self, root: NodeId, goes: bool) {
         let Some(at) = self.layers.iter().position(|l| l.root == root) else { return };
         let layer = self.layers.remove(at);
         self.lowest.0 = 0;
@@ -2023,7 +2042,7 @@ impl Ui {
             self.damage_tree(root);
         }
         while let Some(child) = self.layers.iter().find(|l| l.owner.is_some_and(|o| self.top_of(o) == root)).map(|l| l.root) {
-            self.close_layer(child);
+            self.close_so(child, goes);
         }
         let had_focus = self.focus.map_or(layer.how.takes_focus, |f| self.top_of(f) == root);
         let part = self.node(root).and_then(|n| n.widget.as_ref()).and_then(|w| w.surface()).unwrap_or_else(|| surface_of(layer.how.anchor, layer.how.modal));
@@ -2032,7 +2051,7 @@ impl Ui {
         let seen = self.node(root).is_some_and(|n| (n.place.first.get() != 0 || began.is_some()) && !is_empty(n.place.rect.get()));
         // one on its way in was not yet at its place
         self.damage_rect(began.map_or([0; 4], |w| w.shown));
-        match self.way_out(layer.way, part).filter(|_| seen) {
+        match self.way_out(layer.way, part).filter(|_| seen && goes) {
             Some(way) => {
                 let new = self.rename(root, None);
                 self.leaving.push(Leaving { root: new, name: root, how: layer.how, above: at, way });
@@ -3095,6 +3114,7 @@ impl Ui {
 
     fn with_widget<R>(&mut self, id: NodeId, f: impl FnOnce(&mut dyn Widget, &mut EventCx<'_>) -> R) -> Option<R> {
         let (rect, size, reach) = (self.rect_of(id), self.size, self.reach(id));
+        let owned = self.owned_layer(id).map_or([0; 4], |l| self.rect_of(l));
         let mut widget = self.node_mut(id).and_then(|n| n.widget.take())?;
         let (mut out, mut requests, mut relayout, mut only) = (Vec::new(), Vec::new(), false, false);
         let (mut arrange, mut scrolled) = (false, Vec::new());
@@ -3110,6 +3130,7 @@ impl Ui {
                 rect,
                 window: size,
                 room,
+                owned,
                 children,
                 nodes: &self.nodes,
                 out: &mut out,
@@ -3159,10 +3180,13 @@ impl Ui {
         let layer = self.layer_of(id);
         // taken before the requests: one of them may close the layer
         let owner = layer.and_then(|at| self.layers.get(at)).and_then(|l| l.owner);
-        for request in requests {
+        // a menu in the place of another is there at once: with both seen through, neither could be read
+        let opens = requests.iter().rposition(|r| matches!(r, Request::Open(_, _, how) if !how.modal));
+        let mut instead = false;
+        for (i, request) in requests.into_iter().enumerate() {
             match request {
                 Request::Open(widget, inside, how) => {
-                    let root = self.open(widget, how, Some(id));
+                    let root = self.open_so(widget, how, Some(id), !core::mem::take(&mut instead));
                     if !inside.is_empty() {
                         for widget in inside {
                             self.insert(Some(root), widget);
@@ -3177,12 +3201,18 @@ impl Ui {
                 }
                 Request::CloseOwned => {
                     if let Some(root) = self.layers.iter().find(|l| l.owner == Some(id)).map(|l| l.root) {
-                        self.close_layer(root);
+                        instead |= opens.is_some_and(|open| open > i);
+                        self.close_so(root, !instead);
                     }
                 }
                 Request::TellOwned(event) => {
                     if let Some(root) = self.layers.iter().find(|l| l.owner == Some(id)).map(|l| l.root) {
                         self.send(root, event);
+                    }
+                }
+                Request::FocusOwned => {
+                    if let Some(root) = self.owned_layer(id) {
+                        self.focus_in(root);
                     }
                 }
                 Request::Focus(id) => self.focus_on(Some(id)),
@@ -4288,6 +4318,13 @@ impl Paint<'_> {
         paint(&mut Paint { target: &mut target, env: self.env, rect: self.rect, child_rects: self.child_rects, state: self.state, focused: self.focused, inherited: self.inherited });
     }
 
+    /// Runs `paint` with a target where everything has this colour, or as usual with `None`: for the mark of an item that has one of its own.
+    pub fn in_color(&mut self, color: Option<crate::Rgb>, paint: impl FnOnce(&mut Paint<'_>)) {
+        let Some(color) = color else { return paint(self) };
+        let mut target = uui_scene::Tinted { target: self.target, color };
+        paint(&mut Paint { target: &mut target, env: self.env, rect: self.rect, child_rects: self.child_rects, state: self.state, focused: self.focused, inherited: self.inherited });
+    }
+
     /// Paints what goes along when the component scrolls: its rows. All that is painted out of this
     /// call, below or above it, stands still (a header, the scroll bar, a border),
     /// and is painted again where the moved pixels would leave it. See [`ScrollBar::scrolled`].
@@ -4463,6 +4500,8 @@ pub struct EventCx<'a> {
     pub window: Extent,
     /// Where a light layer may go: the window or, with popups of the host, what it gave ([`Ui::set_layer_room`]).
     pub room: Rect,
+    /// Where the layer that it opened is, as it was laid out last; empty when none is.
+    pub owned: Rect,
     /// Its children.
     pub children: &'a [NodeId],
     nodes: &'a [Node],
@@ -4615,6 +4654,11 @@ impl EventCx<'_> {
     /// field that keeps the focus while its list is open.
     pub fn tell_owned(&mut self, event: Event) {
         self.requests.push(Request::TellOwned(event));
+    }
+
+    /// Moves the focus into the layer this widget opened, where the press that chose it again took it out.
+    pub fn focus_owned(&mut self) {
+        self.requests.push(Request::FocusOwned);
     }
 
     /// Ends the ripple of the last press of this widget: what it was over moved

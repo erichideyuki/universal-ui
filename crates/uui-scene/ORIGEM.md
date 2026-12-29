@@ -64,3 +64,7 @@ that document. In a mirrored window of Windows bitmaps turn over by default; her
 
 Ours: `Scale::px` and `Scale::stroke` answer at once when the scale is one to one, with the same numbers. The rest of `px` is not copied into every place that
 asks.
+
+## 2026-12-29: a target of one colour
+
+Ours: `Tinted` gives everything that is drawn on it the same colour, for the mark of a tab that has a colour of its own.

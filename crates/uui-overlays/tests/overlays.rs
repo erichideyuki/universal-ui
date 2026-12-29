@@ -2,7 +2,7 @@
 
 //! Behaviour of the overlays through `Ui`, with the plain theme.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use uui_controls::Icon;
@@ -162,6 +162,26 @@ fn menu_with_the_mouse() {
     press_at(&mut ui, (400, 290));
     assert_eq!(ui.layer_count(), 0, "a press outside closes");
     assert!(!ui.get::<MenuButton>(button).unwrap().is_open());
+}
+
+#[test]
+fn a_submenu_that_is_clicked_has_the_focus_and_escape_closes_only_it() {
+    let (mut ui, button) = menu_screen();
+    click(&mut ui, button);
+    let menu = popup(&mut ui);
+    let at = item(&mut ui, "Recent");
+    ui.pointer_move(at.0, at.1);
+    // over it, the menu is open already; a second press does not change that
+    for _ in 0..2 {
+        press_at(&mut ui, at);
+        assert_eq!(ui.layer_count(), 2);
+        assert_eq!(ui.focus(), ui.owned_layer(menu), "the keyboard is in the submenu");
+    }
+    press(&mut ui, Key::Escape);
+    assert_eq!(ui.layer_count(), 1, "one Escape, one menu");
+    assert_eq!(ui.focus(), Some(menu));
+    press(&mut ui, Key::Escape);
+    assert_eq!((ui.layer_count(), ui.focus()), (0, Some(button)));
 }
 
 #[test]
@@ -1181,5 +1201,258 @@ fn a_floating_button_opens_its_actions() {
         press(&mut ui, Key::Enter);
         press(&mut ui, Key::Escape);
         assert_eq!((ui.layer_count(), ui.get::<FabMenu>(id).unwrap().is_open(), ui.focus()), (0, false, Some(id)));
+    }
+}
+
+/// A menu with a live entry that answers what `now` holds, and how many times it was asked.
+fn live_screen(now: &Rc<RefCell<Option<Vec<MenuEntry>>>>) -> (Ui, NodeId, Rc<Cell<u32>>) {
+    let asked = Rc::new(Cell::new(0));
+    let live = {
+        let (now, asked) = (now.clone(), asked.clone());
+        Rc::new(move || {
+            asked.set(asked.get() + 1);
+            now.borrow().clone()
+        })
+    };
+    let mut ui = tree(column(), (420, 300));
+    let entries = vec![MenuEntry::new(1, "First"), MenuEntry::new(7, "Recent").live(live), MenuEntry::new(3, "Last")];
+    let button = ui.add(ui.root(), MenuButton::new("File", entries));
+    ui.layout();
+    ui.focus_on(Some(button));
+    (ui, button, asked)
+}
+
+#[test]
+fn a_live_entry_is_asked_each_time_it_opens() {
+    let now = Rc::new(RefCell::new(Some(vec![MenuEntry::new(70, "a.txt")])));
+    let (mut ui, _, asked) = live_screen(&now);
+    press(&mut ui, Key::Down);
+    press(&mut ui, Key::Down);
+    assert_eq!(asked.get(), 0, "a menu that is only shown asks nothing");
+    let line = ui.access().into_iter().find(|n| n.access.name == "Recent").unwrap().access;
+    assert_eq!((line.popup, line.expanded), (Some(uui_core::Popup::Menu), Some(false)));
+    press(&mut ui, Key::Right);
+    assert_eq!((asked.get(), ui.layer_count()), (1, 2));
+    assert!(ui.access().iter().any(|n| n.access.name == "a.txt"));
+    press(&mut ui, Key::Left);
+    *now.borrow_mut() = Some(vec![MenuEntry::new(71, "b.txt").enabled(false), MenuEntry::new(72, "c.txt")]);
+    press(&mut ui, Key::Right);
+    assert_eq!((asked.get(), ui.layer_count()), (2, 2));
+    assert!(!ui.access().iter().any(|n| n.access.name == "a.txt"));
+    press(&mut ui, Key::Down);
+    press(&mut ui, Key::Enter);
+    assert_eq!((actions(&mut ui), ui.layer_count()), (vec![Action::Command(72)], 0));
+    // the pointer over it opens it, once
+    let at = item(&mut ui, "File");
+    press_at(&mut ui, at);
+    let at = item(&mut ui, "Recent");
+    ui.pointer_move(at.0, at.1);
+    ui.pointer_move(at.0 + 2, at.1);
+    ui.layout();
+    assert_eq!((asked.get(), ui.layer_count()), (3, 2));
+    // with nothing to show there is nothing beside it
+    *now.borrow_mut() = Some(Vec::new());
+    let at = item(&mut ui, "First");
+    ui.pointer_move(at.0, at.1);
+    let at = item(&mut ui, "Recent");
+    press_at(&mut ui, at);
+    assert_eq!((actions(&mut ui), ui.layer_count()), (vec![], 1));
+}
+
+#[test]
+fn a_live_entry_that_refuses_tells_its_command() {
+    let now = Rc::new(RefCell::new(None));
+    for by_key in [Key::Right, Key::Enter] {
+        let (mut ui, button, _) = live_screen(&now);
+        press(&mut ui, Key::Down);
+        press(&mut ui, Key::Down);
+        press(&mut ui, by_key);
+        assert_eq!((actions(&mut ui), ui.layer_count(), ui.focus()), (vec![Action::Command(7)], 0, Some(button)));
+    }
+    // the pointer that only passes over it closes nothing
+    let (mut ui, _, _) = live_screen(&now);
+    press(&mut ui, Key::Down);
+    let at = item(&mut ui, "Recent");
+    ui.pointer_move(at.0, at.1);
+    let at = item(&mut ui, "Last");
+    ui.pointer_move(at.0, at.1);
+    assert_eq!((actions(&mut ui), ui.layer_count()), (vec![], 1));
+    let at = item(&mut ui, "Recent");
+    press_at(&mut ui, at);
+    assert_eq!((actions(&mut ui), ui.layer_count()), (vec![Action::Command(7)], 0));
+    // and assistive technology
+    let (mut ui, _, _) = live_screen(&now);
+    press(&mut ui, Key::Down);
+    let n = ui.access().into_iter().find(|n| n.access.name == "Recent").unwrap();
+    assert!(ui.access_do(n.id, n.item, AccessAction::Expand));
+    assert_eq!((actions(&mut ui), ui.layer_count()), (vec![Action::Command(7)], 0));
+}
+
+#[test]
+fn a_disabled_live_entry_asks_nothing() {
+    let entry = MenuEntry::new(7, "Recent").live(Rc::new(|| panic!("asked"))).enabled(false);
+    assert!(!entry.is_command());
+    let mut ui = tree(column(), (420, 300));
+    let button = ui.add(ui.root(), MenuButton::new("File", vec![entry]));
+    ui.layout();
+    ui.focus_on(Some(button));
+    press(&mut ui, Key::Down);
+    press(&mut ui, Key::Right);
+    let at = item(&mut ui, "Recent");
+    press_at(&mut ui, at);
+    assert_eq!((actions(&mut ui), ui.layer_count()), (vec![], 1));
+}
+
+#[test]
+fn a_glyph_of_the_app_is_in_the_column_of_the_icon() {
+    let shot = |entry: MenuEntry| {
+        let mut ui = tree(column(), (420, 300));
+        let button = ui.add(ui.root(), MenuButton::new("File", vec![entry]));
+        ui.layout();
+        ui.focus_on(Some(button));
+        press(&mut ui, Key::Down);
+        ui.pointer_move(400, 290);
+        let r = ui.access().into_iter().find(|n| n.access.name == "Entry").unwrap().rect;
+        (shot_ui(&mut ui, (420, 300)), r)
+    };
+    let ((with, r), (without, same)) = (shot(MenuEntry::new(1, "Entry").glyph('\u{E001}')), shot(MenuEntry::new(1, "Entry")));
+    assert_eq!(r, same, "it takes no more room");
+    let changed: Vec<(i32, i32)> = (0..300).flat_map(|y| (0..420).map(move |x| (x, y))).filter(|&(x, y)| with.at(x, y) != without.at(x, y)).collect();
+    let (left, right) = (changed.iter().map(|p| p.0).min().unwrap(), changed.iter().map(|p| p.0).max().unwrap());
+    let (top, bottom) = (changed.iter().map(|p| p.1).min().unwrap(), changed.iter().map(|p| p.1).max().unwrap());
+    let lead = Env::new(Box::new(Plain::default()), Box::new(Plain::default()), Box::<uui_testkit::BlockText>::default()).size(Size::MenuLead);
+    assert!(left >= r[0] && right < r[0] + lead + 8 && top >= r[1] && bottom < r[3], "{left} {right} {top} {bottom} in {r:?}");
+}
+
+#[test]
+fn what_the_app_has_opens_beside_an_entry_and_the_menu_stays() {
+    let screen = |entries: Vec<MenuEntry>| {
+        let mut ui = tree(column(), (420, 300));
+        let button = ui.add(ui.root(), MenuButton::new("File", entries));
+        ui.layout();
+        ui.focus_on(Some(button));
+        (ui, button)
+    };
+    let entries = || {
+        let more = vec![MenuEntry::new(20, "Inside")];
+        vec![MenuEntry::new(1, "First"), MenuEntry::new(7, "Colours").live(Rc::new(|| None)).beside(), MenuEntry::new(3, "More").submenu(more)]
+    };
+    let beside = |ui: &Ui, button: NodeId| {
+        let menu = ui.owned_layer(button).unwrap();
+        ui.get::<MenuPopup>(menu).unwrap().beside(&ui.env, ui.rect(menu))
+    };
+    let expanded = |ui: &mut Ui| ui.access().into_iter().find(|n| n.access.name == "Colours").unwrap().access.expanded;
+    // the pointer that comes to it is enough
+    let (mut ui, button) = screen(entries());
+    let at = item(&mut ui, "File");
+    press_at(&mut ui, at);
+    assert_eq!(beside(&ui, button), None);
+    let at = item(&mut ui, "Colours");
+    ui.pointer_move(at.0, at.1);
+    ui.layout();
+    let (i, r) = beside(&ui, button).unwrap();
+    let menu = ui.rect(ui.owned_layer(button).unwrap());
+    assert_eq!((i, r[0], r[2]), (1, menu[0], menu[2]));
+    assert!(r[1] <= at.1 && at.1 < r[3]);
+    assert_eq!((actions(&mut ui), ui.layer_count(), expanded(&mut ui)), (vec![], 1, Some(true)));
+    // a press on it, or the pointer that goes away to what is beside, leaves it so
+    press_at(&mut ui, at);
+    ui.pointer_leave();
+    assert_eq!((actions(&mut ui), beside(&ui, button).map(|b| b.0)), (vec![], Some(1)));
+    // another entry takes its place, and gives it back
+    let at = item(&mut ui, "More");
+    ui.pointer_move(at.0, at.1);
+    ui.layout();
+    assert_eq!((beside(&ui, button), ui.layer_count()), (None, 2));
+    let at = item(&mut ui, "Colours");
+    ui.pointer_move(at.0, at.1);
+    ui.layout();
+    assert_eq!((beside(&ui, button).map(|b| b.0), ui.layer_count()), (Some(1), 1));
+    // it closed by itself
+    let menu = ui.owned_layer(button).unwrap();
+    ui.send(menu, Event::Layer(Action::Dismiss));
+    assert_eq!((beside(&ui, button), ui.layer_count(), expanded(&mut ui)), (None, 1, Some(false)));
+    // and by the keyboard
+    for key in [Key::Right, Key::Enter] {
+        let (mut ui, button) = screen(entries());
+        press(&mut ui, Key::Down);
+        press(&mut ui, Key::Down);
+        assert_eq!(beside(&ui, button), None, "the arrows only pass");
+        press(&mut ui, key);
+        assert_eq!((beside(&ui, button).map(|b| b.0), actions(&mut ui)), (Some(1), vec![]));
+        press(&mut ui, Key::Up);
+        press(&mut ui, Key::Enter);
+        assert_eq!((actions(&mut ui), ui.layer_count()), (vec![Action::Command(1)], 0));
+    }
+}
+
+/// A menu with a submenu, and what the app has beside another entry, with room for both at its side.
+fn with_ways() -> (Ui, NodeId) {
+    let lines = |from: u32| (from..from + 9).map(|i| MenuEntry::new(i, &format!("Line {i}"))).collect::<Vec<_>>();
+    let mut entries = vec![MenuEntry::new(1, "Download").submenu(lines(20)), MenuEntry::new(2, "Colours").live(Rc::new(|| None)).beside()];
+    entries.extend((3..10).map(|i| MenuEntry::new(i, &format!("Entry {i}"))));
+    let mut ui = tree(column(), (700, 500));
+    let button = ui.add(ui.root(), MenuButton::new("File", entries));
+    ui.layout();
+    let at = item(&mut ui, "File");
+    press_at(&mut ui, at);
+    ui.layout();
+    let menu = ui.owned_layer(button).unwrap();
+    (ui, menu)
+}
+
+/// The entry of `menu` that has something open beside it.
+fn opened(ui: &Ui, menu: NodeId) -> Option<usize> {
+    let m = ui.get::<MenuPopup>(menu).unwrap();
+    m.beside(&ui.env, ui.rect(menu)).map(|b| b.0).or_else(|| ui.owned_layer(menu).and(Some(0)))
+}
+
+/// Takes the pointer from one place to another, a step each 15 ms.
+fn glide(ui: &mut Ui, clock: &mut u32, from: (i32, i32), to: (i32, i32), steps: i32, mut each: impl FnMut(&Ui)) {
+    for i in 1..=steps {
+        *clock += 15;
+        ui.tick(*clock);
+        ui.pointer_move(from.0 + (to.0 - from.0) * i / steps, from.1 + (to.1 - from.1) * i / steps);
+        ui.layout();
+        each(ui);
+    }
+}
+
+#[test]
+fn the_pointer_crosses_other_entries_on_its_way_to_a_submenu() {
+    for (name, index) in [("Download", 0), ("Colours", 1)] {
+        let (mut ui, menu) = with_ways();
+        let (mut clock, r) = (1000, ui.rect(menu));
+        ui.tick(clock);
+        let (_, y) = item(&mut ui, name);
+        let from = (r[2] - 40, y);
+        ui.pointer_move(from.0, from.1);
+        ui.layout();
+        assert_eq!(opened(&ui, menu), Some(index), "{name}");
+        // to its lower lines, quickly or slowly
+        for steps in [6, 60] {
+            ui.pointer_move(from.0, from.1);
+            glide(&mut ui, &mut clock, from, (r[2] + 60, y + 130), steps, |ui| assert_eq!(opened(ui, menu), Some(index), "{name}, {steps} steps"));
+            ui.pointer_move(from.0, from.1);
+            ui.layout();
+            assert_eq!(opened(&ui, menu), Some(index));
+        }
+        // straight down is to another entry, at once
+        let other = item(&mut ui, "Entry 5");
+        ui.pointer_move(from.0, other.1);
+        ui.layout();
+        assert_eq!((opened(&ui, menu), ui.get::<MenuPopup>(menu).unwrap().active()), (None, Some(4)), "{name}");
+        // and so is one where the pointer rests on the way
+        ui.pointer_move(from.0, from.1);
+        ui.layout();
+        assert_eq!(opened(&ui, menu), Some(index), "{name}");
+        let below = item(&mut ui, "Entry 3");
+        glide(&mut ui, &mut clock, from, (r[2] - 20, below.1), 4, |_| {});
+        assert_eq!(opened(&ui, menu), Some(index), "{name}");
+        let wake = ui.next_wake().expect("it waits for the pointer");
+        assert!(wake > clock && wake <= clock + 300);
+        ui.tick(wake);
+        ui.layout();
+        assert_eq!((opened(&ui, menu), ui.get::<MenuPopup>(menu).unwrap().active()), (None, Some(2)), "{name}");
     }
 }

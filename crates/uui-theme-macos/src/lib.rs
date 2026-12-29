@@ -365,7 +365,9 @@ impl Style for Macos {
             bar_gap: 6,
             separator: [7, 14],
             loose_pad: [5, 1, 5, 5],
+            loose_ends: 5,
             locked_fills: false,
+            groups_in_menu: true,
             ..ToolShape::BASE
         }
     }

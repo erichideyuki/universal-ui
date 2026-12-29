@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Themes the page offers.
+//! The themes by name, as the pickers of a page offer them.
 
-use uui_core::{Scale, Style};
+use uui_core::{ColorRole, Rgb, Scale, Style};
 use uui_theme_era::{Classic, Glass, SevenLike, XpLike};
 use uui_theme_ios::Ios;
 use uui_theme_macos::Macos;
@@ -19,15 +19,17 @@ pub struct ThemeInfo {
     pub dark: bool,
     /// Its colour schemes; empty when it has only one.
     pub schemes: &'static [&'static str],
+    /// Its font is that of the system it looks like. Without one, an app gives that of its interface.
+    pub own_font: bool,
 }
 
 const fn info(id: &'static str, name: &'static str, dark: bool, schemes: &'static [&'static str]) -> ThemeInfo {
-    ThemeInfo { id, name, dark, schemes }
+    ThemeInfo { id, name, dark, schemes, own_font: true }
 }
 
 /// One theme with two options, by the names it gives to their combinations.
 const fn preset(i: usize) -> ThemeInfo {
-    info(PRESETS[i].id, PRESETS[i].name, true, SEEDS)
+    ThemeInfo { own_font: false, ..info(PRESETS[i].id, PRESETS[i].name, true, SEEDS) }
 }
 
 const ACCENTS: &[(&str, u32)] =
@@ -106,10 +108,37 @@ pub fn make(choice: &Choice) -> (Box<dyn Style>, Box<dyn Style>) {
 }
 
 fn one(index: usize, choice: &Choice) -> Box<dyn Style> {
-    let seed = Seed::ALL[choice.scheme.min(Seed::ALL.len() - 1)];
-    let id = THEMES[index.min(THEMES.len() - 1)].id;
-    if let Some(material) = Material::preset(id, seed, choice.dark) {
-        return Box::new(material.low_resolution_corners(choice.low));
+    let accents: fn(usize) -> Option<Rgb> = match at(index) {
+        "macos" => |i| Some(ACCENTS[i.min(ACCENTS.len() - 1)].1),
+        "ios" => |i| Some(uui_theme_ios::ACCENTS[i.min(uui_theme_ios::ACCENTS.len() - 1)].1.light.rgb()),
+        // the first one is the theme's own blue
+        "winui" => |i| (i > 0).then(|| ACCENTS[i.min(ACCENTS.len() - 1)].1),
+        _ => |_| None,
+    };
+    build(at(index), choice.dark, Seed::ALL[choice.scheme.min(Seed::ALL.len() - 1)], accents(choice.scheme), choice.low)
+}
+
+/// A theme with a colour of the app as its accent; `None` is the theme's own. Material, whose
+/// palettes are computed beforehand, takes the nearest one; the themes of the old systems have
+/// no accent.
+pub fn with_accent(index: usize, dark: bool, accent: Option<Rgb>) -> Box<dyn Style> {
+    build(at(index), dark, seed(accent), accent, false)
+}
+
+fn at(index: usize) -> &'static str {
+    THEMES[index.min(THEMES.len() - 1)].id
+}
+
+/// The palette of Material nearest to a colour.
+fn seed(accent: Option<Rgb>) -> Seed {
+    let Some(want) = accent else { return Seed::ALL[0] };
+    let away = |c: Rgb| [16, 8, 0].iter().map(|s| (c >> s & 0xFF).abs_diff(want >> s & 0xFF).pow(2)).sum::<u32>();
+    Seed::ALL.into_iter().min_by_key(|s| away(Material::new(*s, false).color(ColorRole::Accent))).unwrap_or(Seed::ALL[0])
+}
+
+fn build(id: &str, dark: bool, seed: Seed, accent: Option<Rgb>, low: bool) -> Box<dyn Style> {
+    if let Some(material) = Material::preset(id, seed, dark) {
+        return Box::new(material.low_resolution_corners(low));
     }
     match id {
         "xp-like" => Box::new(XpLike::modern()),
@@ -117,12 +146,9 @@ fn one(index: usize, choice: &Choice) -> Box<dyn Style> {
         "7-like" => Box::new(SevenLike::new(Glass::Translucent)),
         "7-like-opaque" => Box::new(SevenLike::new(Glass::Opaque)),
         "7-like-plain" => Box::new(SevenLike::new(Glass::Plain)),
-        "macos" => Box::new(Macos::new(choice.dark, ACCENTS[choice.scheme.min(ACCENTS.len() - 1)].1)),
-        "ios" => Box::new(Ios::new(choice.dark, uui_theme_ios::ACCENTS[choice.scheme.min(uui_theme_ios::ACCENTS.len() - 1)].1.light.rgb())),
-        "winui" => {
-            let scheme = choice.scheme.min(ACCENTS.len() - 1);
-            Box::new(WinUi::new(choice.dark, if scheme == 0 { uui_theme_winui::ACCENT } else { ACCENTS[scheme].1 }))
-        }
+        "macos" => Box::new(Macos::new(dark, accent.unwrap_or(Macos::ACCENT))),
+        "ios" => Box::new(Ios::new(dark, accent.unwrap_or(uui_theme_ios::ACCENTS[0].1.light.rgb()))),
+        "winui" => Box::new(WinUi::new(dark, accent.unwrap_or(uui_theme_winui::ACCENT))),
         "w10" => Box::new(Classic::w10()),
         "w9x" => Box::new(Classic::w9x()),
         _ => Box::new(Classic::w311()),

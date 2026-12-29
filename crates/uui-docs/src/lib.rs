@@ -13,10 +13,9 @@ mod drawings;
 mod examples;
 mod meanings;
 mod stage;
-mod themes;
 mod web;
 
 pub use examples::{EXAMPLES, Example};
 pub use meanings::{UNDRAWN, meanings};
 pub use stage::{Screen, Stage};
-pub use themes::{Choice, THEMES, make};
+pub use uui_platform_web::themes::{Choice, THEMES, make};

@@ -192,6 +192,8 @@ a list that come, go or are sorted, since a list does not know its rows from eac
 The states come by themselves (`Moving::fade`): `HOT`, `PUSHED`, `FOCUSED`, `ERROR`, `DISABLED` with `State`; `CHECKED`, `MIXED` with `Toggle`; `SELECTED`,
 `EMPHASIZED`, `AFTER_SELECTED` with `Selection`; `OPEN` with `Expand`; `NEAR` with `Scroll`; and each again with `Shape`.
 
+A layer that takes the place of another, closed and opened by the same component in one event, is there at once, and the other is gone: from one title of a menu bar to the next, or from one submenu to another. Both seen through, one over the other, could not be read (2026-12-29).
+
 Layers ask `Style::passage` with these surfaces: `MenuPopup` (menus, submenus, and what opens from something and says nothing else), `PopupList` (select, combo box),
 `Card(Elevated)` (the calendar of a date), `Dialog { foot: 0 }`, `Snackbar`, `SideBar` (a drawer), `Tooltip`. The side they
 open from is known to the engine, and so is which of them have a scrim.

@@ -16,16 +16,17 @@ use crate::bar::{self, Bar, Drag};
 use crate::dock::{Content, Dock, Line, Screen};
 use crate::ends::Ends;
 use crate::fit;
+use crate::live::{Hidden, Wanted};
 use crate::model::*;
 use crate::panel::{self, Panel};
-use crate::place::{Arrangement, DockSeen, Place};
+use crate::place::{Arrangement, DockSeen, Docked, DropAt, Place};
 use crate::strip::Strip;
 use crate::tools::{At, Deco, Layout, Look, Metrics, Opened, What, rows_name};
 
 /// The first of the numbers that the ribbon keeps for itself.
 pub(crate) const BASE: u32 = 0xFFF0_0000;
 /// The first of those that choose an item of a choice.
-const CHOOSE: u32 = BASE + 0x8_0000;
+const CHOOSE: u32 = BASE + 0x9_0000;
 
 /// The key that changes the form, which what the ribbon opens hears too.
 pub(crate) const FORM_KEY: (Key, Mods) = (Key::Function(1), Mods { shift: false, ctrl: true, alt: false, meta: false });
@@ -40,6 +41,8 @@ pub(crate) enum Act {
     Lock,
     First,
     Form,
+    /// Opens the live menu of a tool, by its place among all of them, or asks the app to.
+    Ask(usize),
 }
 
 impl Act {
@@ -52,12 +55,13 @@ impl Act {
             Act::Lock => (5, 0),
             Act::First => (6, 0),
             Act::Form => (7, 0),
+            Act::Ask(i) => (8, i),
         };
         BASE + (kind << 16) + arg as u32
     }
 
-    fn read(command: u32) -> Option<Act> {
-        let (kind, arg) = ((command - BASE) >> 16, (command & 0xFFFF) as usize);
+    pub fn read(command: u32) -> Option<Act> {
+        let (kind, arg) = (command.checked_sub(BASE)? >> 16, (command & 0xFFFF) as usize);
         Some(match kind {
             1 => Act::Tab(arg),
             2 => Act::ShowBar(arg),
@@ -66,6 +70,7 @@ impl Act {
             5 => Act::Lock,
             6 => Act::First,
             7 => Act::Form,
+            8 => Act::Ask(arg),
             _ => return None,
         })
     }
@@ -125,6 +130,10 @@ pub(crate) struct Geo {
     pub docks: [Rect; 4],
     /// The rows of each side: the rectangle of the row and its toolbars.
     pub rows: [Vec<(Rect, Vec<usize>)>; 4],
+    /// Which row of the arrangement each of them is: those with nothing in sight are not there.
+    pub lines: [Vec<usize>; 4],
+    /// Where the content of the app begins.
+    pub top: i32,
     /// Where each toolbar is painted; empty when it is not.
     pub bars: Vec<Rect>,
     /// Where a docked one stays, also while it is carried.
@@ -184,6 +193,27 @@ pub(crate) struct Shared {
     pub locked: Cell<bool>,
     pub arrangement: RefCell<Arrangement>,
     first: Arrangement,
+    /// Toolbars that do not fit go on in the next row, while the user moved none; and the first arrangement in the rows it has now.
+    flows: bool,
+    flowed: RefCell<Option<Arrangement>>,
+    /// What the app has instead of the menu of a tool opens beside its entry in a menu.
+    pub menus_beside: bool,
+    /// The sides where toolbars may be, and whether they may be loose.
+    pub docks: Vec<DockSide>,
+    pub may_be_loose: bool,
+    /// Nothing is painted where the content of the app goes.
+    open_content: bool,
+    /// What the app put out of sight.
+    pub hidden: RefCell<Hidden>,
+    /// Menus that the app is to open, and who shows them as open.
+    pub asked: RefCell<Vec<Wanted>>,
+    pub askers: RefCell<Vec<NodeId>>,
+    /// The lines of the live menu that opened last, and how many of the first are of the ribbon itself.
+    pub last_live: RefCell<(Vec<(u32, String)>, usize)>,
+    /// What the menu of a tab has, asked for an instant before it opens.
+    pub answered: RefCell<Option<(usize, Option<Vec<MenuEntry>>)>>,
+    /// Where the menu was that told the command which is being done.
+    pub menu_at: Cell<Option<Rect>>,
     pub geo: RefCell<Geo>,
     pub nodes: RefCell<Nodes>,
     /// Which of the ribbon has the focus.
@@ -250,6 +280,178 @@ impl Shared {
         self.geo.borrow().rows.iter().flatten().find(|r| r.1.first() == Some(&b)).map(|r| r.1.clone())
     }
 
+    /// The rows of a side with a toolbar in sight: which of the arrangement each is, and those toolbars.
+    pub fn rows_seen(&self, side: DockSide) -> Vec<(usize, Vec<usize>)> {
+        let a = self.arrangement.borrow();
+        let rows = a.rows(side).iter().map(|row| row.iter().filter_map(|id| self.bar_index(id)).filter(|b| self.shows_bar(*b)).collect::<Vec<_>>());
+        rows.enumerate().filter(|r| !r.1.is_empty()).collect()
+    }
+
+    /// The arrangement of what is in sight.
+    pub fn arrangement_seen(&self) -> Arrangement {
+        let mut a = self.arrangement.borrow().clone();
+        a.keep(|id| self.bar_index(id).is_some_and(|b| self.shows_bar(b)));
+        a
+    }
+
+    /// The place in the arrangement of a drop of toolbar `b` among those in sight.
+    pub fn real_drop(&self, to: DropAt, b: usize) -> DropAt {
+        let geo = self.geo.borrow();
+        let side = to.at.side as usize;
+        let lines = &geo.lines[side];
+        let Some(&last) = lines.last() else { return to };
+        let line = lines.get(to.at.line).copied().unwrap_or(last + 1);
+        if to.fresh {
+            return DropAt { at: Docked { line, ..to.at }, fresh: true };
+        }
+        let a = self.arrangement.borrow();
+        let Some(row) = a.rows(to.at.side).get(line) else { return to };
+        let own = &self.bars[b].id;
+        // the place in the row is counted without itself
+        let others: Vec<&String> = row.iter().filter(|id| *id != own).collect();
+        let place = |b: usize| others.iter().position(|id| **id == self.bars[b].id);
+        let seen: Vec<usize> = geo.rows[side].get(to.at.line).map_or_else(Vec::new, |r| r.1.iter().copied().filter(|o| *o != b).collect());
+        let index = match (seen.get(to.at.index), seen.last()) {
+            (Some(next), _) => place(*next),
+            (None, Some(before)) => place(*before).map(|i| i + 1),
+            (None, None) => row.iter().position(|id| id == own),
+        };
+        DropAt { at: Docked { line, index: index.unwrap_or(0), ..to.at }, fresh: false }
+    }
+
+    /// Nobody moved, hid or let loose a toolbar.
+    fn is_first(&self) -> bool {
+        let a = self.arrangement.borrow();
+        a.is_as(&self.first) || self.flowed.borrow().as_ref().is_some_and(|f| a.is_as(f))
+    }
+
+    /// How long a row of toolbars is with all their tools, and the room there is for it.
+    fn row_length(&self, env: &mut Env, m: &Metrics, bars: &[usize]) -> (i32, i32) {
+        let sizes: i32 = bars.iter().map(|b| bar::whole(self, env, m, &[*b], false)).sum();
+        (sizes + m.shape.bar_gap * (bars.len() as i32 - 1).max(0), self.geo.borrow().size.0 - m.shape.dock_pad[0] - m.shape.dock_pad[2])
+    }
+
+    /// The toolbars of the first arrangement in as many rows as they need. Those of a tab that is only there sometimes go on after the
+    /// others, so that what comes with a choice takes no more of the document than it has to.
+    fn in_rows(&self, env: &mut Env, m: &Metrics) -> Arrangement {
+        let (gap, room) = (m.shape.bar_gap, self.geo.borrow().size.0 - m.shape.dock_pad[0] - m.shape.dock_pad[2]);
+        let mut a = Arrangement::new();
+        for side in DockSide::ALL {
+            let first = self.first.rows(side);
+            let bars_of = |row: &[String]| row.iter().map(|id| self.bar_index(id).filter(|b| self.shows_bar(*b))).collect::<Vec<Option<usize>>>();
+            let is_seen = |row: &Vec<String>| bars_of(row).iter().any(Option::is_some);
+            let is_choice = |row: &[String]| row.iter().filter_map(|id| self.bar_index(id)).all(|b| self.bars[b].groups.iter().all(|g| self.tabs[self.groups[*g].0].contextual));
+            let mut rows: Vec<Vec<&str>> = Vec::new();
+            // the rows with something in sight, those with what is always there, the last of them, and what is taken of it
+            let (mut used, mut always, mut end) = (0, 0, None);
+            let mut comes = 0;
+            for (k, row) in first.iter().enumerate() {
+                if side.is_vertical() || !is_seen(row) {
+                    rows.push(row.iter().map(String::as_str).collect());
+                    continue;
+                }
+                let bars = bars_of(row);
+                let sizes: Vec<i32> = bars.iter().flatten().map(|b| bar::whole(self, env, m, &[*b], false)).collect();
+                let choice = is_choice(row);
+                let after: Option<(usize, i32)> = end.filter(|_| choice);
+                // one is left for all of those that come after it, also while what brings them is not chosen: when they come nothing else moves
+                let next = usize::from(!choice && first[k + 1..].iter().any(|row| is_choice(row) || is_seen(row)));
+                let taken = after.map_or(0, |a| a.1);
+                if choice && comes == 0 {
+                    // of all that come together
+                    let all: Vec<i32> = first[k..].iter().filter(|row| is_choice(row)).flat_map(|row| bars_of(row)).flatten().map(|b| bar::whole(self, env, m, &[b], false)).collect();
+                    comes = fit::rows_of_choice(&all, gap, room, &fit::flow(&all, gap, room, usize::MAX, taken));
+                }
+                let there = if choice { always + comes } else { fit::ROWS };
+                let left = there.min(fit::ROWS + usize::from(choice)).saturating_sub(used + next);
+                let most = if after.is_some() { left + 1 } else { left.max(1) };
+                let lines = fit::flow(&sizes, gap, room, most, taken);
+                let base = rows.len();
+                let index = |line: usize| match after {
+                    Some((at, _)) if line == 0 => at,
+                    Some(_) => base + line - 1,
+                    None => base + line,
+                };
+                let last = lines.last().copied().unwrap_or(0);
+                rows.resize_with(rows.len().max(index(last) + 1), Vec::new);
+                // one that is out of sight stays beside the one before it
+                let (mut next, mut line) = (lines.iter(), lines.first().copied().unwrap_or(0));
+                for (id, bar) in row.iter().zip(&bars) {
+                    if bar.is_some() {
+                        line = next.next().copied().unwrap_or(line);
+                    }
+                    rows[index(line)].push(id);
+                }
+                let on_last: i32 = sizes.iter().zip(&lines).filter(|(_, l)| **l == last).map(|(s, _)| s + gap).sum::<i32>() - gap;
+                let taken = match after {
+                    Some((_, taken)) if last == 0 => taken + gap + on_last,
+                    _ => on_last,
+                };
+                used += rows.len() - base;
+                if !choice {
+                    always = used;
+                }
+                end = Some((index(last), taken));
+            }
+            for row in rows {
+                a = a.row(side, &row);
+            }
+        }
+        for (id, at) in self.first.over() {
+            a = a.loose(id, *at);
+        }
+        a
+    }
+
+    /// Puts the toolbars of the first arrangement in the rows they need now.
+    fn flow(&self, env: &mut Env, m: &Metrics) {
+        if !self.flows || !self.is_first() {
+            return;
+        }
+        let a = self.in_rows(env, m).remembering(&self.arrangement.borrow());
+        if *self.arrangement.borrow() != a {
+            self.arrangement.replace(a.clone());
+        }
+        self.flowed.replace(Some(a));
+    }
+
+    /// How high the ribbon would be, at most, with one more of the tabs that are only there sometimes.
+    fn most_height(&self, env: &mut Env, m: &Metrics) -> i32 {
+        let now = self.geo.borrow().top;
+        if self.is_ribbon() || self.screen.get().is_some() || self.drag.borrow().as_ref().is_some_and(|d| d.moving) {
+            return now;
+        }
+        let rows = |s: &Shared, env: &mut Env| {
+            let flowed = (s.flows && s.is_first()).then(|| s.in_rows(env, m));
+            let a = flowed.unwrap_or_else(|| s.arrangement.borrow().clone());
+            let seen = |row: &&Vec<String>| row.iter().any(|id| s.bar_index(id).is_some_and(|b| s.shows_bar(b)));
+            a.rows(DockSide::Top).iter().filter(seen).count() as i32
+        };
+        let [_, before, _, after] = m.shape.dock_pad;
+        let across = m.shape.bar_pad[1] + m.tool + m.shape.bar_pad[3];
+        let thick = |n: i32| if n == 0 { 0 } else { before + n * across + (n - 1) * m.shape.bar_gap + after };
+        let there = rows(self, env);
+        let more = (0..self.tabs.len()).filter(|t| self.tabs[*t].contextual && !self.shows_tab(*t)).map(|t| self.with_tab(t, || rows(self, env))).max().unwrap_or(0);
+        now + thick(more.max(there)) - thick(there)
+    }
+
+    /// Where a toolbar goes that is let go over a row without room for it, among those in sight: to a row of its own below, with the line
+    /// that shows it. `None` where the row has the room, or has it already.
+    pub fn beside_full(&self, env: &mut Env, to: DropAt, b: usize) -> Option<(DropAt, Rect)> {
+        if !self.flows || to.fresh || to.at.side.is_vertical() {
+            return None;
+        }
+        let (row, bars) = self.geo.borrow().rows[to.at.side as usize].get(to.at.line).cloned()?;
+        if bars.contains(&b) {
+            return None;
+        }
+        let m = Metrics::of(env);
+        let (length, room) = self.row_length(env, &m, &bars.iter().copied().chain([b]).collect::<Vec<_>>());
+        let line = env.px(3).max(1);
+        let own = DropAt { at: Docked { line: to.at.line + 1, index: 0, ..to.at }, fresh: true };
+        (length > room).then_some((own, [row[0], row[3], row[2], row[3] + line]))
+    }
+
     pub fn state(&self, command: u32) -> CmdState {
         self.state.borrow().get(&command).copied().unwrap_or(PLAIN)
     }
@@ -290,7 +492,11 @@ impl Shared {
     /// A tab with no groups and nothing else to open: it opens nothing.
     pub fn is_empty_tab(&self, tab: usize) -> bool {
         let t = &self.tabs[tab];
-        matches!(&t.what, Opening::Groups(g) if g.is_empty()) && (self.is_ribbon() || t.menu.is_empty())
+        match &t.what {
+            Opening::Groups(g) if self.is_ribbon() => g.is_empty(),
+            Opening::Groups(_) => t.menu.is_empty() && self.groups_seen(tab).is_empty(),
+            _ => false,
+        }
     }
 
     /// The tab opens its screen, and not a menu.
@@ -400,7 +606,13 @@ impl Shared {
         match act {
             Act::Tab(i) => {
                 let anchor = cx.rect;
-                self.reopened.set(crate::strip::select_tab(self, cx, i, anchor));
+                self.reopened.set(crate::strip::select_tab(self, cx, i, anchor, false));
+            }
+            Act::Ask(i) => {
+                let anchor = self.menu_at.take().unwrap_or(cx.rect);
+                if let Some(at) = self.all_tools().nth(i) {
+                    self.reopened.set(self.open_live(cx, at, anchor));
+                }
             }
             Act::ShowBar(b) => {
                 let shown = self.arrangement.borrow().place(&self.bars[b].id).is_some();
@@ -430,7 +642,8 @@ impl Shared {
 
     /// Lets a docked toolbar loose, or puts a loose one back.
     pub fn flip(&self, cx: &mut EventCx<'_>, b: usize) {
-        if self.locked.get() {
+        let docked = matches!(self.arrangement.borrow().place(&self.bars[b].id), Some(Place::Docked(_)));
+        if self.locked.get() || docked && !self.may_be_loose {
             return;
         }
         let near = {
@@ -440,7 +653,13 @@ impl Shared {
             (s.logical(r[0]) + 20, s.logical(r[3]) + 24)
         };
         self.arrangement.borrow_mut().flip(&self.bars[b].id, near);
+        self.limit();
         self.changed(cx);
+    }
+
+    /// Every toolbar is where it may be.
+    fn limit(&self) {
+        self.arrangement.borrow_mut().limit(&self.docks, self.may_be_loose);
     }
 
     pub fn hide_bar(&self, cx: &mut EventCx<'_>, b: usize) {
@@ -457,13 +676,13 @@ impl Shared {
                 _ => return,
             };
             let m = Metrics::of(env);
-            let bars: Vec<usize> = row.iter().filter_map(|id| self.bar_index(id)).collect();
-            let taken: i32 = bars.iter().map(|b| bar::whole(self, env, &m, &[*b], false)).sum::<i32>() + m.shape.bar_gap * (bars.len() as i32 - 1);
-            let room = self.geo.borrow().size.0 - m.shape.dock_pad[0] - m.shape.dock_pad[2];
+            let bars: Vec<usize> = row.iter().filter_map(|id| self.bar_index(id)).filter(|b| self.shows_bar(*b)).collect();
+            let (taken, room) = self.row_length(env, &m, &bars);
             if taken > room {
                 self.arrangement.borrow_mut().own_row(&self.bars[b].id);
             }
         }
+        self.limit();
     }
 
     /// Leaves the screen that another thing takes the place of; true when there was one. The focus goes to the tabs.
@@ -571,7 +790,7 @@ impl Shared {
     fn head(&self, b: usize) -> Option<usize> {
         let a = self.arrangement.borrow();
         match a.place(&self.bars[b].id)? {
-            Place::Docked(at) if self.locked.get() => a.rows(at.side)[at.line].iter().find_map(|id| self.bar_index(id)),
+            Place::Docked(at) if self.locked.get() => a.rows(at.side)[at.line].iter().filter_map(|id| self.bar_index(id)).find(|b| self.shows_bar(*b)),
             _ => Some(b),
         }
     }
@@ -584,9 +803,9 @@ impl Shared {
         if Some(node) == nodes.strip || Some(node) == nodes.ends {
             !window
         } else if let Some(t) = nodes.panels.iter().position(|n| *n == node) {
-            self.is_ribbon() && self.tab.get() == t && screen.is_none()
+            self.is_ribbon() && self.tab.get() == t && screen.is_none() && self.shows_tab(t)
         } else if let Some(b) = nodes.bars.iter().position(|n| *n == node) {
-            !self.is_ribbon() && screen.is_none() && self.head(b) == Some(b)
+            !self.is_ribbon() && screen.is_none() && self.shows_bar(b) && self.head(b) == Some(b)
         } else {
             true
         }
@@ -627,13 +846,23 @@ impl Shared {
         }
     }
 
+    /// The command that an entry of a menu is of. One that opens something is of the tool that opens it.
+    fn command_of_entry(&self, e: &MenuEntry) -> Option<u32> {
+        if let Some(Act::Ask(i)) = Act::read(e.command) {
+            return self.all_tools().nth(i).map(|at| self.tool(at).command);
+        }
+        (!e.separator && (e.is_command() || self.first_with(e.command).is_some())).then_some(e.command)
+    }
+
     /// Gives the entries of an open menu the state of these commands.
     fn follow(&self, entries: &mut [MenuEntry], commands: &[u32]) {
         for e in entries {
-            if e.is_command() && commands.contains(&e.command) {
-                let state = self.state(e.command);
+            if let Some(command) = self.command_of_entry(e).filter(|c| commands.contains(c)) {
+                let state = self.state(command);
                 e.enabled = state.enabled;
-                e.checked = e.checked.map(|_| state.on);
+                if e.is_command() {
+                    e.checked = e.checked.map(|_| state.on);
+                }
             }
             self.follow(&mut e.submenu, commands);
         }
@@ -652,7 +881,7 @@ impl Shared {
     pub fn tell(&self, env: &Env, b: usize) {
         let w = &env.words;
         let name = &self.bars[b].label;
-        let text = match self.arrangement.borrow().place(&self.bars[b].id) {
+        let text = match self.arrangement_seen().place(&self.bars[b].id) {
             Some(Place::Docked(at)) => {
                 let (side, line) = match at.side {
                     DockSide::Top => (&w.side_top, &w.row),
@@ -770,8 +999,9 @@ impl Ribbon {
             }
         }
         tabs.iter().for_each(|t| seed(&mut state, &t.menu));
-        let has_groups = |t: &RibbonTab| !t.groups_of().is_empty();
+        let has_groups = |t: &RibbonTab| !t.groups_of().is_empty() && !t.hidden;
         let tab = tabs.iter().position(has_groups).unwrap_or(0);
+        let hidden = Hidden::at_first(&tabs, &groups);
         let shared = Shared {
             name: name.into(),
             tabs,
@@ -784,6 +1014,18 @@ impl Ribbon {
             locked: Cell::new(false),
             arrangement: RefCell::new(Arrangement::new()),
             first: Arrangement::new(),
+            flows: false,
+            flowed: RefCell::default(),
+            menus_beside: false,
+            docks: DockSide::ALL.to_vec(),
+            may_be_loose: true,
+            open_content: false,
+            hidden: RefCell::new(hidden),
+            asked: RefCell::default(),
+            askers: RefCell::default(),
+            last_live: RefCell::default(),
+            answered: RefCell::default(),
+            menu_at: Cell::new(None),
             geo: RefCell::new(Geo::default()),
             nodes: RefCell::new(Nodes::default()),
             focused: Cell::new(None),
@@ -849,9 +1091,44 @@ impl Ribbon {
     /// The tab at first.
     pub fn tab_at_first(mut self, tab: usize) -> Ribbon {
         let s = self.setup();
-        if s.tabs.get(tab).is_some_and(|t| matches!(t.what, Opening::Groups(_))) {
+        if s.tabs.get(tab).is_some_and(|t| matches!(t.what, Opening::Groups(_)) && !t.hidden) {
             s.tab.set(tab);
         }
+        self
+    }
+
+    /// The sides where a toolbar may be; every one when not said. A toolbar that an arrangement has somewhere else goes to the top, or
+    /// to the first of these when that is not one of them.
+    pub fn docks(mut self, sides: &[DockSide]) -> Ribbon {
+        self.setup().docks = sides.to_vec();
+        self
+    }
+
+    /// Whether a toolbar may be loose over the document; it may when not said. When not, one that is let go over it goes back.
+    pub fn loose(mut self, on: bool) -> Ribbon {
+        self.setup().may_be_loose = on;
+        self
+    }
+
+    /// Paints nothing where the content of the app goes, for a host that has the document somewhere below the ribbon and shows only
+    /// [`Ribbon::surfaces`].
+    pub fn open_content(mut self) -> Ribbon {
+        self.setup().open_content = true;
+        self
+    }
+
+    /// The toolbars of a row that do not fit in it go on in the next one, up to four rows in all, for as long as the user moves none: the rows are
+    /// those of the first arrangement again in a wider window. One that is let go over a full row gets its own. When not said, a row stays one, and
+    /// its toolbars give their tools away.
+    pub fn flow(mut self, on: bool) -> Ribbon {
+        self.setup().flows = on;
+        self
+    }
+
+    /// In the menu of a tab, what the app has instead of the menu of a tool ([`Opens::Live`] that answers `None`) opens beside its entry and the
+    /// menu stays. It is not told by [`Ribbon::take_asked`]: the host asks each menu for [`uui_overlays::MenuPopup::beside`].
+    pub fn menus_beside(mut self, on: bool) -> Ribbon {
+        self.setup().menus_beside = on;
         self
     }
 
@@ -862,7 +1139,10 @@ impl Ribbon {
     }
 
     /// Puts the ribbon under `parent`, with all its parts.
-    pub fn build(self, ui: &mut Ui, parent: NodeId) -> RibbonNodes {
+    pub fn build(mut self, ui: &mut Ui, parent: NodeId) -> RibbonNodes {
+        let s = self.setup();
+        s.first.limit(&s.docks, s.may_be_loose);
+        s.limit();
         let s = self.shared.clone();
         let root = ui.add(parent, self);
         let mut nodes = Nodes { root: Some(root), ..Nodes::default() };
@@ -871,7 +1151,7 @@ impl Ribbon {
         nodes.strip = Some(ui.add(root, Strip::new(s.clone())));
         nodes.ends = Some(ui.add(root, Ends::new(s.clone())));
         nodes.panels = (0..s.tabs.len()).map(|t| ui.add(root, Panel::of_tab(s.clone(), t))).collect();
-        nodes.content = Some(ui.add(root, Content));
+        nodes.content = Some(ui.add(root, Content { open: s.open_content }));
         nodes.bars = (0..s.bars.len()).map(|b| ui.add(root, Bar::new(s.clone(), b))).collect();
         for t in 0..s.tabs.len() {
             if matches!(s.tabs[t].what, Opening::Screen(_)) {
@@ -908,6 +1188,27 @@ impl Ribbon {
         self.shared.arrangement.borrow().clone()
     }
 
+    /// How high the ribbon may still get, in display pixels: with the toolbars of one more of the tabs that are only there sometimes
+    /// ([`RibbonTab::contextual`]). It is its height where no row would come, and with the groups in sight. For a host that keeps that room, so that
+    /// what is chosen in its document does not move with it.
+    pub fn most_height(ui: &mut Ui, id: NodeId) -> i32 {
+        ui.layout();
+        let Some(s) = Ribbon::shared_of(ui, id) else { return 0 };
+        let m = Metrics::of(&ui.env);
+        s.most_height(&mut ui.env, &m)
+    }
+
+    /// The same for the app to keep: while the user moved none, the first arrangement and not the rows it has in this window
+    /// ([`Ribbon::flow`]).
+    pub fn arrangement_kept(&self) -> Arrangement {
+        if self.shared.is_first() { self.shared.first.clone() } else { self.arrangement_now() }
+    }
+
+    /// Where the toolbars were at first, and go back to when the user asks for it.
+    pub fn first_arrangement(&self) -> Arrangement {
+        self.shared.first.clone()
+    }
+
     /// The toolbars are locked.
     pub fn is_locked(&self) -> bool {
         self.shared.locked.get()
@@ -935,7 +1236,7 @@ impl Ribbon {
 
     // ----- changes by the app -----
 
-    fn shared_of(ui: &Ui, id: NodeId) -> Option<Rc<Shared>> {
+    pub(crate) fn shared_of(ui: &Ui, id: NodeId) -> Option<Rc<Shared>> {
         ui.get::<Ribbon>(id).map(|r| r.shared.clone())
     }
 
@@ -964,16 +1265,24 @@ impl Ribbon {
         }
         let owners = if ui.layer_count() > 0 { Ribbon::owners(s) } else { Vec::new() };
         for owner in owners {
-            let mut at = owner;
+            // the entries of a live menu, and of those opened from it, say themselves how they are; but for the first ones of that of a
+            // split tool, which are its other half
+            let (mut at, mut live) = (owner, false);
             while let Some(layer) = ui.owned_layer(at) {
                 if ui.get::<Panel>(layer).is_some() {
                     for &c in commands {
                         s.dirty.set(c);
                         ui.get_mut::<Panel>(layer);
                     }
-                } else if ui.get::<MenuPopup>(layer).is_some() {
-                    if let Some(menu) = ui.get_mut::<MenuPopup>(layer) {
-                        s.follow(menu.entries_mut(), commands);
+                } else if let Some(menu) = ui.get::<MenuPopup>(layer) {
+                    let ours = if live { Some(0) } else { s.last_live(menu.entries()) };
+                    live = ours.is_some();
+                    if ours != Some(0)
+                        && let Some(menu) = ui.get_mut::<MenuPopup>(layer)
+                    {
+                        let entries = menu.entries_mut();
+                        let n = ours.unwrap_or(entries.len());
+                        s.follow(&mut entries[..n], commands);
                     }
                 } else {
                     crate::popup::repaint(ui, layer);
@@ -1026,18 +1335,18 @@ impl Ribbon {
         Ribbon::show_state(ui, &s, &[command]);
     }
 
-    /// Sets the colour that a command shows.
-    pub fn set_swatch(ui: &mut Ui, id: NodeId, command: u32, color: Rgb) {
-        let Some(s) = Ribbon::shared_of(ui, id) else { return };
-        if s.state(command).swatch == Some(color) {
+    /// Sets the colour that a command shows; `None` for none.
+    pub fn set_swatch(ui: &mut Ui, id: NodeId, command: u32, color: impl Into<Option<Rgb>>) {
+        let (Some(s), color) = (Ribbon::shared_of(ui, id), color.into()) else { return };
+        if s.state(command).swatch == color {
             return;
         }
-        s.set_state(command, |c| c.swatch = Some(color));
+        s.set_state(command, |c| c.swatch = color);
         Ribbon::show_state(ui, &s, &[command]);
     }
 
     /// The nodes of the ribbon that may own a layer.
-    fn owners(s: &Shared) -> Vec<NodeId> {
+    pub(crate) fn owners(s: &Shared) -> Vec<NodeId> {
         let n = s.nodes.borrow();
         [n.strip, n.ends].into_iter().flatten().chain(n.panels.iter().copied()).chain(n.bars.iter().copied()).chain(n.docks.iter().copied()).collect()
     }
@@ -1055,7 +1364,7 @@ impl Ribbon {
 
     /// A change of places by the app: what is open closes, a toolbar on its way stays where the app says, all is laid
     /// out and painted again, and the focus does not stay on what went.
-    fn change(ui: &mut Ui, id: NodeId, s: &Shared, make: impl FnOnce()) {
+    pub(crate) fn change(ui: &mut Ui, id: NodeId, s: &Shared, make: impl FnOnce()) {
         Ribbon::close_ours(ui, s);
         let left = s.screen.get();
         make();
@@ -1091,7 +1400,7 @@ impl Ribbon {
     /// Shows the groups of a tab.
     pub fn set_tab(ui: &mut Ui, id: NodeId, tab: usize) {
         let Some(s) = Ribbon::shared_of(ui, id) else { return };
-        if s.tabs.get(tab).is_none_or(|t| t.groups_of().is_empty()) {
+        if s.tabs.get(tab).is_none_or(|t| t.groups_of().is_empty()) || !s.shows_tab(tab) {
             return;
         }
         if s.is_ribbon() && s.screen.get().is_none() && s.tab.get() != tab {
@@ -1107,6 +1416,7 @@ impl Ribbon {
     pub fn set_arrangement(ui: &mut Ui, id: NodeId, mut arrangement: Arrangement) {
         let Some(s) = Ribbon::shared_of(ui, id) else { return };
         arrangement.keep(|id| s.bars.iter().any(|b| b.id == id));
+        arrangement.limit(&s.docks, s.may_be_loose);
         Ribbon::change(ui, id, &s, || *s.arrangement.borrow_mut() = arrangement);
     }
 
@@ -1121,7 +1431,7 @@ impl Ribbon {
     /// Opens the screen of a tab, and gives it the focus.
     pub fn visit(ui: &mut Ui, id: NodeId, tab: usize) {
         let Some(s) = Ribbon::shared_of(ui, id) else { return };
-        let Some(slot) = s.nodes.borrow().screen(tab) else { return };
+        let Some(slot) = s.nodes.borrow().screen(tab).filter(|_| s.shows_tab(tab)) else { return };
         Ribbon::change(ui, id, &s, || s.screen.set(Some(tab)));
         ui.focus_on(Some(slot));
         ui.focus_in(slot);
@@ -1144,7 +1454,7 @@ impl Ribbon {
     pub fn key(ui: &mut Ui, id: NodeId, key: Key, mods: Mods) -> bool {
         let Some(s) = Ribbon::shared_of(ui, id) else { return false };
         match key {
-            Key::Function(1) if mods.ctrl => {
+            _ if (key, mods) == FORM_KEY => {
                 let form = if s.is_ribbon() { Form::Toolbars } else { Form::Ribbon };
                 Ribbon::set_form(ui, id, form);
                 true
@@ -1233,6 +1543,7 @@ impl Ribbon {
             geo.homes = geo.bars.clone();
             geo.layouts.resize_with(s.bars.len(), Default::default);
             geo.rows = Default::default();
+            geo.lines = Default::default();
             geo.docks = [[0; 4]; 4];
             (geo.strip, geo.ends, geo.panel, geo.surface, geo.screen, geo.line) = Default::default();
         }
@@ -1272,6 +1583,7 @@ impl Ribbon {
             let way = if share < ONE { self.way(cx, &f, share) } else { Way { share, groups: Vec::new() } };
             content = self.toolbars(cx, &f, &nodes, r, way, false);
         }
+        s.geo.borrow_mut().top = if screen.is_some() { f.strip_h } else { content[1] };
         if let Some(node) = nodes.content.filter(|n| f.shows(*n))
             && !shape::is_empty(content)
         {
@@ -1287,21 +1599,24 @@ impl Ribbon {
         let buttons = if s.is_ribbon() { 1 } else { 2 };
         let mut ends_w = 2 * pad + buttons * m.wide + (buttons - 1) * gap;
         // the tabs that do not fit, unless the menu bar takes care of its own
-        let mut seen = alloc::vec![true; s.tabs.len()];
+        let there = s.tabs_seen();
+        let mut fits = alloc::vec![true; there.len()];
         if !s.menu_bar() {
             let side = cx.size(Size::TabPad);
-            let tabs: Vec<fit::Tab> = s
-                .tabs
+            let tabs: Vec<fit::Tab> = there
                 .iter()
-                .map(|t| {
-                    let size = uui_navigation::Tabs::bare_width(cx.env, &t.label);
+                .map(|&t| {
+                    let size = uui_navigation::Tabs::bare_width(cx.env, &s.tabs[t].label);
                     fit::Tab { size, tight: size - side }
                 })
                 .collect();
             let chosen = s.screen.get().or_else(|| s.is_ribbon().then_some(s.tab.get()));
-            seen = fit::tabs(&tabs, chosen, m.wide + gap, w - ends_w - cx.px(6)).0;
+            let chosen = chosen.and_then(|c| there.iter().position(|t| *t == c));
+            fits = fit::tabs(&tabs, chosen, m.wide + gap, w - ends_w - cx.px(6)).0;
         }
-        let more = seen.contains(&false);
+        let more = fits.contains(&false);
+        let mut seen = alloc::vec![false; s.tabs.len()];
+        there.iter().zip(fits).for_each(|(t, fits)| seen[*t] = fits);
         if more {
             ends_w += m.wide + gap;
         }
@@ -1342,13 +1657,13 @@ impl Ribbon {
         let m = &f.m;
         let margin = m.shape.panel_margin;
         let tab = s.tab.get();
-        if s.tabs.get(tab).is_none_or(|t| t.groups_of().is_empty()) || !nodes.panels.get(tab).is_some_and(|n| f.shows(*n)) {
+        if s.tabs.get(tab).is_none_or(|t| t.groups_of().is_empty()) || !s.shows_tab(tab) || !nodes.panels.get(tab).is_some_and(|n| f.shows(*n)) {
             return f.strip_h;
         }
         let top = if margin[1] == 0 { f.strip_h - m.stroke } else { f.strip_h + margin[1] };
         let surface = [margin[0], top, f.size.0 - margin[2], top + surface_height(cx.env, m)];
         let node_rect = [0, f.strip_h, f.size.0, (surface[3] + margin[3]).min(f.size.1).max(f.strip_h)];
-        let lay = panel::layout(s, cx.env, m, &s.groups_of(tab).collect::<Vec<_>>(), surface[2] - surface[0], true);
+        let lay = panel::layout(s, cx.env, m, &s.groups_seen(tab), surface[2] - surface[0], true);
         {
             let mut geo = s.geo.borrow_mut();
             let by = (surface[0], surface[1] - node_rect[1]);
@@ -1371,7 +1686,7 @@ impl Ribbon {
         let tab = s.tab.get();
         let margin = m.shape.panel_margin;
         let top = if margin[1] == 0 { f.strip_h - m.stroke } else { f.strip_h + margin[1] };
-        let all: Vec<usize> = s.groups_of(tab).collect();
+        let all: Vec<usize> = s.groups_seen(tab);
         let lay = panel::layout(s, cx.env, m, &all, f.size.0 - margin[0] - margin[2], true);
         let groups = all
             .iter()
@@ -1394,6 +1709,7 @@ impl Ribbon {
         let shape = m.shape;
         let dragged = s.drag.borrow().as_ref().and_then(|d| d.moving.then_some(d.bar));
         let locked = s.locked.get();
+        s.flow(cx.env, m);
         // the space around the toolbars of a side: across its rows before and after, then along them. At a side it is
         // turned, which comes to the same here
         let [start, before, end, after] = shape.dock_pad;
@@ -1402,7 +1718,9 @@ impl Ribbon {
         for side in [DockSide::Top, DockSide::Bottom, DockSide::Start, DockSide::End] {
             let vertical = side.is_vertical();
             let there = |b: &usize| nodes.bars.get(*b).is_some_and(|n| f.shows(*n));
-            let rows: Vec<Vec<usize>> = s.arrangement.borrow().rows(side).iter().map(|row| row.iter().filter_map(|id| s.bar_index(id)).filter(there).collect()).filter(|row: &Vec<usize>| !row.is_empty()).collect();
+            let rows = s.rows_seen(side).into_iter().map(|(line, row)| (line, row.into_iter().filter(there).collect::<Vec<_>>())).filter(|r| !r.1.is_empty());
+            let (lines, rows): (Vec<usize>, Vec<Vec<usize>>) = rows.unzip();
+            s.geo.borrow_mut().lines[side as usize] = lines;
             let across = if vertical { shape.bar_pad[1] + m.wide + shape.bar_pad[3] } else { shape.bar_pad[1] + m.tool + shape.bar_pad[3] };
             let n = rows.len() as i32;
             let thick = if n == 0 { 0 } else { before + n * across + (n - 1) * shape.bar_gap + after };
@@ -1446,12 +1764,12 @@ impl Ribbon {
             }
         }
         // the loose ones, pushed into the window, and the one that is carried
-        let there = |b: usize| nodes.bars.get(b).is_some_and(|n| f.shows(*n));
+        let there = |b: usize| s.shows_bar(b) && nodes.bars.get(b).is_some_and(|n| f.shows(*n));
         let dragged = dragged.filter(|b| there(*b));
         let loose: Vec<(usize, crate::place::Loose)> = s.arrangement.borrow().over().iter().filter_map(|(id, l)| Some((s.bar_index(id)?, *l))).filter(|l| there(l.0)).collect();
         let mut over: Vec<(usize, Rect, Layout)> = Vec::new();
         for (b, l) in loose.iter().copied().filter(|l| dragged != Some(l.0)) {
-            let width = cx.px(l.width);
+            let width = bar::loose_width(s, cx.env, m, b, w);
             let lay = bar::loose(s, cx.env, m, b, width);
             let (bw, bh) = lay.size;
             let x = cx.px(l.x).min(w - bw).max(0);
@@ -1460,7 +1778,7 @@ impl Ribbon {
         }
         let drag = s.drag.borrow().clone();
         if let (Some(b), Some(d)) = (dragged, drag) {
-            let width = cx.px(s.arrangement.borrow().loose_width(&s.bars[b].id));
+            let width = bar::loose_width(s, cx.env, m, b, w);
             let lay = bar::loose(s, cx.env, m, b, width);
             let (bw, bh) = lay.size;
             let (x, y) = d.at;
@@ -1509,6 +1827,10 @@ impl Ribbon {
         let strip_bottom = geo.strip[3];
         let (w, h) = geo.size;
         DockSide::ALL.map(|side| {
+            if !shared.docks.contains(&side) {
+                // no point is near it
+                return DockSeen { area: [1 << 28; 4], rows: Vec::new() };
+            }
             let mut area = geo.docks[side as usize];
             if shape::is_empty(area) {
                 let top = geo.docks[DockSide::Top as usize];
@@ -1546,7 +1868,7 @@ impl Widget for Ribbon {
         } else {
             let row = m.shape.bar_pad[1] + m.tool + m.shape.bar_pad[3];
             for side in [DockSide::Top, DockSide::Bottom] {
-                let n = s.arrangement.borrow().rows(side).len() as i32;
+                let n = s.rows_seen(side).len() as i32;
                 if n > 0 {
                     h += m.shape.dock_pad[1] + n * row + (n - 1) * m.shape.bar_gap + m.shape.dock_pad[3];
                 }
@@ -1568,7 +1890,7 @@ impl Widget for Ribbon {
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         match event {
-            Event::Key(Key::Function(1), mods) if mods.ctrl && !(mods.alt || mods.meta) => {
+            Event::Key(key, mods) if (key, mods) == FORM_KEY => {
                 self.shared.toggle_form(cx);
                 true
             }

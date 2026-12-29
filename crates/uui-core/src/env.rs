@@ -257,6 +257,11 @@ impl Env {
         self.frame.set_scale(self.scale);
     }
 
+    /// The same names are of other fonts now: they are opened again as they are needed.
+    pub(crate) fn reopen_fonts(&mut self) {
+        self.close_fonts();
+    }
+
     /// The theme changes: nothing that it answered stays.
     fn close_fonts(&mut self) {
         self.measures.iter().for_each(|m| m.set(Env::UNKNOWN));

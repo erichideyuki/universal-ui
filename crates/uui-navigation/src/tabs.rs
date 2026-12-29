@@ -28,12 +28,14 @@ pub struct TabItem {
     pub enabled: bool,
     /// The keyboard goes to it without choosing it.
     pub waits: bool,
+    /// The colour of its text, and of the mark below it when it is chosen, when it is not that of the others.
+    pub color: Option<Rgb>,
 }
 
 impl TabItem {
     /// A tab with a label.
     pub fn new(label: &str) -> TabItem {
-        TabItem { label: label.into(), icon: None, enabled: true, waits: false }
+        TabItem { label: label.into(), icon: None, enabled: true, waits: false, color: None }
     }
 
     /// Sets the icon.
@@ -77,6 +79,8 @@ pub struct Tabs {
     margins: [i32; 4],
     /// The tab the keyboard is on, when it is not the chosen one.
     keyboard: Option<usize>,
+    /// The tab with a menu that is open.
+    opened: Option<usize>,
     panels: Vec<NodeId>,
     /// One area for all the tabs, whose content the app changes.
     area: bool,
@@ -111,6 +115,17 @@ fn label_width(env: &mut Env, role: TextRole, marks: bool, label: &str) -> i32 {
     if marks { w.max(env.width(TextRole::Strong, label)) } else { w }
 }
 
+/// Gives `left` to the tabs, or takes it from them, the same for each: what goes is the space around the texts, and no text is cut before
+/// another.
+fn share(widths: &mut [i32], mut left: i32) {
+    let n = widths.len();
+    for (i, w) in widths.iter_mut().enumerate() {
+        let part = left / (n - i) as i32;
+        *w = (*w + part).max(1);
+        left -= part;
+    }
+}
+
 /// Where a tab goes, and the width of its label.
 #[derive(Clone, Copy, Debug)]
 struct Spot {
@@ -136,6 +151,19 @@ impl Tabs {
         self
     }
 
+    /// The tab whose menu the component that holds the tabs has open. In a ribbon whose tabs are texts with a mark it looks as the open
+    /// title of a menu bar does, and not as a tab under the pointer; elsewhere it is as the others.
+    pub fn set_opened(&mut self, tab: Option<usize>) {
+        self.opened = tab;
+    }
+
+    /// The colour of the text of tab `i`, and of the mark below it, for one that is not as the others; `None` is that of the theme.
+    pub fn set_color(&mut self, i: usize, color: Option<Rgb>) {
+        if let Some(t) = self.items.get_mut(i) {
+            t.color = color;
+        }
+    }
+
     /// The row keeps clear of this much of its rectangle, in display pixels: at the start, the top, the end and the
     /// bottom. For a component that holds the tabs and gives them all of its own rectangle, so that what moves in them
     /// is placed from the corner the tree knows.
@@ -144,6 +172,11 @@ impl Tabs {
             self.margins = margins;
             self.places.clear();
         }
+    }
+
+    /// Forgets where the tabs are, for the component that holds them, when what they are measured with changed, as the fonts.
+    pub fn forget(&self) {
+        self.places.clear();
     }
 
     fn within(&self, r: Rect) -> Rect {
@@ -266,7 +299,9 @@ impl Tabs {
             match env.style.tabs() {
                 TabLayout::Attached => {
                     let sum: i32 = widths.iter().sum();
-                    if sum > room && sum > 0 {
+                    if sum > room && self.bare {
+                        share(&mut widths, room - sum);
+                    } else if sum > room && sum > 0 {
                         widths.iter_mut().for_each(|w| *w = *w * room / sum);
                     }
                 }
@@ -278,9 +313,15 @@ impl Tabs {
                     }
                 }
                 TabLayout::Segmented => {
-                    let w = widths.iter().copied().max().unwrap_or(0).min(room / n);
-                    widths.fill(w);
-                    x = mid(strip[0], strip[2], w * n);
+                    let w = widths.iter().copied().max().unwrap_or(0);
+                    if self.bare && w * n > room {
+                        // those of a ribbon have no room to be equal: a short one gives what a long one needs
+                        let sum: i32 = widths.iter().sum();
+                        share(&mut widths, room - sum);
+                    } else {
+                        widths.fill(w.min(room / n));
+                    }
+                    x = mid(strip[0], strip[2], widths.iter().sum());
                     let h = env.row(Size::Segment, TextRole::Segment).min(y1 - y0);
                     y0 = mid(y0, y1, h);
                     y1 = y0 + h;
@@ -410,11 +451,13 @@ impl Widget for Tabs {
                 continue;
             }
             let place = Place::of(i, n);
-            let part = if segments { Common::Segment(place) } else { Common::Tab(place) };
+            let opened = marks && self.opened == Some(i);
+            let part = if opened { Common::MenuTitle } else if segments { Common::Segment(place) } else { Common::Tab(place) };
             let state = self
                 .track
                 .state(cx.state, still, i)
                 .when(!t.enabled, State::DISABLED)
+                .when(opened, State::OPEN)
                 .when(Some(i) == self.chosen(), State::SELECTED)
                 .when(self.chosen().is_some_and(|c| i == c + 1), State::AFTER_SELECTED)
                 .when(i == self.marked() && cx.state.has(State::FOCUSED), State::FOCUSED)
@@ -442,13 +485,15 @@ impl Widget for Tabs {
                 x += icon + gap;
             }
             // `inner` is already shifted by a pushed theme, so the text is not
-            let color = cx.label(part, state);
+            let color = t.color.filter(|_| t.enabled).unwrap_or_else(|| cx.label(part, state));
             cx.text(role, &t.label, [x, inner[1], inner[2].min(x + label), inner[3]], Align::Start, color);
         }
+        // the mark of one with a colour of its own has it too
+        let own = self.chosen().and_then(|i| self.items.get(i)).and_then(|t| t.color);
         if slides {
-            self.paint_ribbon_mark(cx, &spots);
+            cx.in_color(own, |cx| self.paint_ribbon_mark(cx, &spots));
         } else if !segments {
-            self.paint_mark(cx, Mark::Tab, &spots);
+            cx.in_color(own, |cx| _ = self.paint_mark(cx, Mark::Tab, &spots));
         }
     }
 

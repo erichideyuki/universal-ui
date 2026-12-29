@@ -12,10 +12,10 @@ use uui_core::*;
 use uui_overlays::MenuPopup;
 
 use crate::fit;
-use crate::model::{Opens, ToolKind};
+use crate::model::ToolKind;
 use crate::place::{DropAt, Loose, Place, Sight, drop_at};
 use crate::ribbon::{Ribbon, Shared, bar_of, moved};
-use crate::tools::{At, Glyph, Host, Layout, Look, Metrics, Piece, What, box_width};
+use crate::tools::{At, Glyph, Host, Layout, Look, Metrics, Piece, What, box_width, check_width, medium_width, slot_small};
 
 /// A toolbar being moved by the pointer.
 #[derive(Clone, Debug)]
@@ -38,31 +38,53 @@ pub(crate) struct Drag {
 #[derive(Clone, Copy)]
 struct Item {
     at: Option<At>,
+    /// All it takes, with the space before it.
     size: i32,
+    /// That space, which it does not have at the start of a row.
+    before: i32,
+}
+
+impl Item {
+    fn line(m: &Metrics) -> Item {
+        Item { at: None, size: m.shape.separator[0], before: 0 }
+    }
+
+    /// Where it begins and what it takes, at `x`, or at the start of its row.
+    fn place(&self, x: i32, starts: bool) -> (i32, i32) {
+        (x + if starts { 0 } else { self.before }, self.size - self.before)
+    }
 }
 
 /// The tools of the toolbars `unit`, with what each takes along its toolbar.
 fn items(shared: &Shared, env: &mut Env, m: &Metrics, unit: &[usize], vertical: bool) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
     for &b in unit {
-        for &g in &shared.bars[b].groups {
+        for &g in shared.bars[b].groups.iter().filter(|g| shared.shows_group(**g)) {
             if !out.is_empty() {
-                out.push(Item { at: None, size: m.shape.separator[0] });
+                out.push(Item::line(m));
             }
-            for (i, t) in shared.group(g).tools.iter().enumerate() {
+            for (i, t) in shared.group(g).tools.iter().enumerate().filter(|(i, _)| shared.shows_tool((g, *i))) {
                 let size = match &t.kind {
                     ToolKind::Separator => {
-                        out.push(Item { at: None, size: m.shape.separator[0] });
+                        out.push(Item::line(m));
                         continue;
                     }
+                    ToolKind::Check if t.is_text() && !vertical => check_width(env, &t.label()),
+                    ToolKind::Button | ToolKind::Toggle | ToolKind::Radio(_) if t.is_text() && !vertical => medium_width(env, m, t),
+                    ToolKind::Drop(_) if t.is_text() && !vertical => medium_width(env, m, t) + m.more(),
+                    ToolKind::Split(_) if t.is_text() && !vertical => medium_width(env, m, t) + m.shape.arrow - m.stroke,
                     ToolKind::Split(_) if vertical => m.tool + m.shape.arrow - m.stroke,
                     ToolKind::Split(_) => m.wide + m.shape.arrow - m.stroke,
                     _ if vertical => m.tool,
                     ToolKind::Drop(_) => m.wide + m.shape.arrow,
+                    ToolKind::Slot { .. } => slot_small(env, t.width().small),
                     ToolKind::Box(c) | ToolKind::Gallery(c) => box_width(env, m, c),
                     _ => m.wide,
                 };
-                out.push(Item { at: Some((g, i)), size });
+                // the box is nearer to its own text than to that of the one before it
+                let apart = matches!(t.kind, ToolKind::Check) && t.is_text() && !vertical && out.last().is_some_and(|i| i.at.is_some());
+                let before = if apart { env.size(Size::LabelGap) + env.px(6) } else { 0 };
+                out.push(Item { at: Some((g, i)), size: size + before, before });
             }
         }
     }
@@ -81,6 +103,12 @@ fn items(shared: &Shared, env: &mut Env, m: &Metrics, unit: &[usize], vertical: 
 pub(crate) fn tool_pieces(shared: &Shared, m: &Metrics, at: At, vertical: bool, (x, y): (i32, i32), size: i32, out: &mut Vec<Piece>) {
     let t = shared.tool(at);
     let what = What::Tool(at);
+    if t.is_slot() {
+        let least = t.width().least;
+        let (right, bottom) = if vertical { (x + m.wide, y + size) } else { (x + size, y + m.tool) };
+        out.push(Piece { what, rect: [x, y, right, bottom], look: Look::Slot { count: least, small: true } });
+        return;
+    }
     if vertical {
         let right = x + m.wide;
         match &t.kind {
@@ -95,13 +123,17 @@ pub(crate) fn tool_pieces(shared: &Shared, m: &Metrics, at: At, vertical: bool, 
     let bottom = y + m.tool;
     match &t.kind {
         ToolKind::Split(_) => {
-            out.push(Piece { what, rect: [x, y, x + m.wide, bottom], look: Look::Main });
-            out.push(Piece { what: What::Arrow(at), rect: [x + m.wide - m.stroke, y, x + size, bottom], look: Look::Side(false) });
+            let main = x + size - m.shape.arrow + m.stroke;
+            out.push(Piece { what, rect: [x, y, main, bottom], look: if t.is_text() { Look::MainMedium } else { Look::Main } });
+            out.push(Piece { what: What::Arrow(at), rect: [main - m.stroke, y, x + size, bottom], look: Look::Side(false) });
         }
+        // without an icon it is its text that says what it is
+        ToolKind::Check if t.is_text() => out.push(Piece { what, rect: [x, y, x + size, bottom], look: Look::Check }),
         ToolKind::Box(_) | ToolKind::Gallery(_) => out.push(Piece { what, rect: [x, y, x + size, bottom], look: Look::Box }),
         kind => {
-            let drop = matches!(kind, ToolKind::Drop(Opens::Menu(_) | Opens::List(_) | Opens::Own(_)));
-            out.push(Piece { what, rect: [x, y, x + size, bottom], look: Look::Small { drop } });
+            let drop = matches!(kind, ToolKind::Drop(_));
+            let look = if t.is_text() { Look::Medium { drop } } else { Look::Small { drop } };
+            out.push(Piece { what, rect: [x, y, x + size, bottom], look });
         }
     }
 }
@@ -149,8 +181,9 @@ pub(crate) fn layout(shared: &Shared, env: &mut Env, m: &Metrics, unit: &[usize]
         }
         match item.at {
             Some(at) => {
+                let (a, size) = item.place(a, i == 0);
                 let (x, y) = if vertical { (c0, a) } else { (a, c0) };
-                tool_pieces(shared, m, at, vertical, (x, y), item.size, &mut lay.pieces);
+                tool_pieces(shared, m, at, vertical, (x, y), size, &mut lay.pieces);
             }
             None => {
                 let long = m.shape.separator[1].min(cross);
@@ -182,7 +215,7 @@ pub(crate) fn overflow(shared: &Shared, env: &mut Env, m: &Metrics, unit: &[usiz
     let rest = &all[from..];
     let fit: Vec<fit::Item> = rest.iter().map(|i| fit::Item { size: i.size, separator: i.at.is_none() }).collect();
     let pad = env.px(4);
-    let rows = fit::wrap(&fit, m.shape.gap, env.px(240));
+    let rows = fit::balanced(&fit, m.shape.gap, env.px(240));
     let mut lay = Layout::default();
     let (mut y, mut width) = (pad, 0);
     for row in &rows {
@@ -192,7 +225,10 @@ pub(crate) fn overflow(shared: &Shared, env: &mut Env, m: &Metrics, unit: &[usiz
                 x += m.shape.gap;
             }
             match rest[i].at {
-                Some(at) => tool_pieces(shared, m, at, false, (x, y), rest[i].size, &mut lay.pieces),
+                Some(at) => {
+                    let (x, size) = rest[i].place(x, i == row.start);
+                    tool_pieces(shared, m, at, false, (x, y), size, &mut lay.pieces);
+                }
                 None => {
                     let long = m.shape.separator[1].min(m.tool);
                     let top = y + (m.tool - long) / 2;
@@ -208,21 +244,32 @@ pub(crate) fn overflow(shared: &Shared, env: &mut Env, m: &Metrics, unit: &[usiz
     lay
 }
 
+/// The most that the tools of a loose toolbar take across, in a ribbon `window` wide: what the user gave it, or else all that there is
+/// between its sides and the space that stays around it.
+pub(crate) fn loose_width(shared: &Shared, env: &Env, m: &Metrics, b: usize, window: i32) -> i32 {
+    match shared.arrangement.borrow().loose_width(&shared.bars[b].id) {
+        0 => (window - 2 * (env.px(16) + m.shape.loose_border) - m.shape.loose_pad[0] - m.shape.loose_pad[2]).max(1),
+        width => env.px(width),
+    }
+}
+
 /// The parts of a loose toolbar whose tools take at most `width` across.
 pub(crate) fn loose(shared: &Shared, env: &mut Env, m: &Metrics, b: usize, width: i32) -> Layout {
     let items = items(shared, env, m, &[b], false);
     let fit: Vec<fit::Item> = items.iter().map(|i| fit::Item { size: i.size, separator: i.at.is_none() }).collect();
-    let rows = fit::wrap(&fit, m.shape.gap, width);
+    let rows = fit::balanced(&fit, m.shape.gap, width);
     let taken = |r: &core::ops::Range<usize>| fit[r.clone()].iter().map(|i| i.size).sum::<i32>() + m.shape.gap * (r.len() as i32 - 1).max(0);
     let [close_w, close_h] = m.shape.loose_close;
     let border = m.shape.loose_border;
     let pad = m.shape.loose_pad;
     let inner = rows.iter().map(taken).max().unwrap_or(0).max(close_w * 3);
-    let w = inner + pad[0] + pad[2] + 2 * border;
+    // its title and its button are clear of round corners
+    let ends = m.shape.loose_ends;
+    let w = inner.max(close_w * 3 + 2 * ends - pad[0] - pad[2]) + pad[0] + pad[2] + 2 * border;
     let title = m.loose_title;
     let mut lay = Layout::default();
-    let close_x = w - border - m.stroke - close_w;
-    lay.pieces.push(Piece { what: What::Title(b), rect: [border, border, close_x, border + title], look: Look::Title });
+    let close_x = w - border - m.stroke - ends - close_w;
+    lay.pieces.push(Piece { what: What::Title(b), rect: [border + ends, border, close_x, border + title], look: Look::Title });
     let y = border + (title - close_h) / 2;
     lay.pieces.push(Piece { what: What::Close(b), rect: [close_x, y, close_x + close_w, y + close_h], look: Look::Close });
     let mut y = border + title + pad[1];
@@ -233,7 +280,10 @@ pub(crate) fn loose(shared: &Shared, env: &mut Env, m: &Metrics, b: usize, width
                 x += m.shape.gap;
             }
             match items[i].at {
-                Some(at) => tool_pieces(shared, m, at, false, (x, y), items[i].size, &mut lay.pieces),
+                Some(at) => {
+                    let (x, size) = items[i].place(x, i == row.start);
+                    tool_pieces(shared, m, at, false, (x, y), size, &mut lay.pieces);
+                }
                 None => {
                     let long = m.shape.separator[1].min(m.tool);
                     let top = y + (m.tool - long) / 2;
@@ -254,7 +304,7 @@ pub(crate) fn loose(shared: &Shared, env: &mut Env, m: &Metrics, b: usize, width
 pub(crate) struct Bar {
     shared: Rc<Shared>,
     index: usize,
-    host: Host,
+    pub host: Host,
     /// The end side of a loose one is dragged.
     reshaping: bool,
 }
@@ -264,7 +314,7 @@ impl Bar {
         Bar { shared, index, host: Host::default(), reshaping: false }
     }
 
-    fn layout(&self) -> Rc<Layout> {
+    pub fn layout(&self) -> Rc<Layout> {
         self.shared.geo.borrow().layouts.get(self.index).cloned().unwrap_or_default()
     }
 
@@ -322,8 +372,10 @@ impl Bar {
         if !d.moving {
             return;
         }
-        if done {
+        // where it may not be loose it goes back
+        if done && (d.drop.is_some() || self.shared.may_be_loose) {
             let id = &self.shared.bars[d.bar].id;
+            let (before, seen) = (self.shared.arrangement.borrow().clone(), self.shared.arrangement_seen());
             match d.drop {
                 Some((to, ..)) => {
                     self.shared.arrangement.borrow_mut().dock(id, to);
@@ -334,6 +386,10 @@ impl Bar {
                     let at = Loose { x: Bar::logical(cx.env, d.at.0), y: Bar::logical(cx.env, d.at.1), width };
                     self.shared.arrangement.borrow_mut().let_loose(id, at);
                 }
+            }
+            // let go where it was: nobody moved it
+            if self.shared.arrangement_seen().is_as(&seen) {
+                self.shared.arrangement.replace(before);
             }
             self.shared.tell(cx.env, d.bar);
             self.shared.changed(cx);
@@ -362,7 +418,8 @@ impl Bar {
                 (d.from.0 - r[0], d.from.1 - r[1])
             } else {
                 let m = Metrics::of(cx.env);
-                let width = cx.px(self.shared.arrangement.borrow().loose_width(&self.shared.bars[self.index].id));
+                let window = self.shared.geo.borrow().size.0;
+                let width = loose_width(&self.shared, cx.env, &m, self.index, window);
                 let w = loose(&self.shared, cx.env, &m, self.index, width).size.0;
                 ((d.from.0 - r[0] + cx.px(8)).min(w - cx.px(24)), cx.px(9))
             };
@@ -378,7 +435,9 @@ impl Bar {
         } else {
             let sides = Ribbon::sides(&self.shared, self.index);
             let env = &*cx.env;
-            drop_at((x - origin.0, y - origin.1), &sides, |v| env.px(v))
+            let drop = drop_at((x - origin.0, y - origin.1), &sides, |v| env.px(v));
+            let drop = drop.map(|(to, mark, band)| self.shared.beside_full(cx.env, to, self.index).map_or((to, mark, band), |(to, mark)| (to, mark, false)));
+            drop.map(|(to, mark, band)| (self.shared.real_drop(to, self.index), mark, band))
         };
         *self.shared.drag.borrow_mut() = Some(d);
         cx.rearrange();
@@ -399,7 +458,24 @@ impl Bar {
             room: [0, l(top), l(w), l(h)],
         };
         let id = self.shared.bars[self.index].id.clone();
-        self.shared.arrangement.borrow_mut().carry(&id, across, down, sight);
+        let (before, seen) = (self.shared.arrangement.borrow().clone(), self.shared.arrangement_seen().to_text());
+        // a step past what is hidden is not seen: it goes on until one is
+        loop {
+            let last = self.shared.arrangement.borrow().clone();
+            self.shared.arrangement.borrow_mut().carry(&id, across, down, sight);
+            let may = match self.shared.arrangement.borrow().place(&id) {
+                Some(Place::Docked(at)) => self.shared.docks.contains(&at.side),
+                Some(Place::Loose(_)) => self.shared.may_be_loose,
+                None => false,
+            };
+            if !may || last == *self.shared.arrangement.borrow() {
+                *self.shared.arrangement.borrow_mut() = before;
+                break;
+            }
+            if self.shared.arrangement_seen().to_text() != seen {
+                break;
+            }
+        }
         self.raise_loose(cx);
         self.shared.tell(cx.env, self.index);
         self.shared.touch(cx);
@@ -409,7 +485,7 @@ impl Bar {
     /// Ends the carrying by keyboard; `keep` false takes it back.
     fn put_down(&mut self, cx: &mut EventCx<'_>, keep: bool) {
         let Some((_, before)) = self.shared.carried.borrow_mut().take() else { return };
-        if !keep {
+        if !keep || self.shared.arrangement.borrow().is_as(&before) {
             *self.shared.arrangement.borrow_mut() = before;
         }
         self.shared.tell(cx.env, self.index);
@@ -513,7 +589,7 @@ impl Widget for Bar {
                         self.shared.drag.borrow_mut().take();
                         self.shared.flip(cx, self.index);
                     } else {
-                        *self.shared.drag.borrow_mut() = Some(Drag { bar: self.index, from: (x, y), offset: (0, 0), at: (0, 0), moving: false, drop: None, loose: mods.ctrl });
+                        *self.shared.drag.borrow_mut() = Some(Drag { bar: self.index, from: (x, y), offset: (0, 0), at: (0, 0), moving: false, drop: None, loose: mods.ctrl && self.shared.may_be_loose });
                     }
                     return true;
                 }
@@ -601,7 +677,7 @@ impl Widget for Bar {
     }
 
     fn changed(&self, env: &Env, r: Rect, painted: i32) -> Option<Rect> {
-        Some(changed_area(&self.shared, env, &self.layout(), r, painted as u32))
+        Some(changed_area(&self.shared, env, &self.host, &self.layout(), r, painted as u32))
     }
 
     fn cursor(&self, r: Rect, x: i32, y: i32) -> Cursor {
@@ -625,7 +701,7 @@ impl Widget for Bar {
     fn access(&self) -> Access {
         let lay = self.layout();
         Access {
-            active_item: (!lay.pieces.is_empty()).then_some(self.host.at(&self.shared, &lay)),
+            active_item: self.host.active(&self.shared, &lay),
             vertical: Some(lay.vertical),
             ..Access::new(Role::ToolBar, &self.shared.bar_label(self.index))
         }
@@ -637,8 +713,12 @@ impl Widget for Bar {
 }
 
 /// What to paint of a component at `r` for a change of `command`.
-pub(crate) fn changed_area(shared: &Shared, env: &Env, lay: &Layout, r: Rect, command: u32) -> Rect {
-    let union = shared.rects_of(lay, command).fold([0; 4], |a: Rect, b| {
+pub(crate) fn changed_area(shared: &Shared, env: &Env, host: &Host, lay: &Layout, r: Rect, command: u32) -> Rect {
+    // the keyboard goes to another part when its own cannot be used any more, and back when it can
+    let ringed = host.ringed.get();
+    let now = lay.pieces.get(host.at(shared, lay)).map(|p| p.what);
+    let rings = lay.pieces.iter().filter(|p| ringed.is_some() && now != ringed && (Some(p.what) == ringed || Some(p.what) == now)).map(|p| p.rect);
+    let union = shared.rects_of(lay, command).chain(rings).fold([0; 4], |a: Rect, b| {
         let b = moved(b, (r[0], r[1]));
         if is_empty(a) { b } else { [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])] }
     });

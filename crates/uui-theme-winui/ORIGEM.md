@@ -23,6 +23,9 @@ are ours. No font, icon or image of the project is in this repository.
 | slider: track 4, thumb 18 and 2 around (22), dot 12 by 0.86, 1.167, 0.71 | `measures::SLIDER_*` | `CommonStyles/SliderRES` |
 | list that drops, not editable: the face, the border and the focus rectangle of a button | `paint.rs`, `Common::Select` | `ComboBox/ComboBoxRES`, `ComboBoxBackground*`, `ComboBoxBorderBrush*` |
 | a button with its list or menu open: not pressed | `lib.rs`, `settled` | `ComboBox/ComboBoxRES`, state `Opened`; `CommonStyles/AppBarButtonRES`, `AppBarButton*SubMenuOpened` |
+| title of a menu bar: the face of the third subtle fill while pressed and while its menu is open, and one text colour, the first, in every state | `paint.rs`, `Common::MenuTitle`; `lib.rs`, `label` | `MenuBar/MenuBarRES`, `MenuBarItemBackgroundPressed`, `MenuBarItemBackgroundSelected`, `MenuBarItemForeground`; `MenuBar/MenuBarItem.xaml`, whose states only change the face and the border (read again on 2026-12-29, at the same tag) |
+| tab of a ribbon: paler under the pointer and pressed; with its menu open it is the title of a menu bar | the same; `uui-navigation`, `Tabs::set_opened` | `SelectorBar/SelectorBarRES`, `SelectorBarItemForegroundPointerOver` and `Pressed` (second and third text); it has no state for an open menu, so that of `MenuBarItem` is used (ours) |
+| space before the title of a loose toolbar: 4 | `Style::tools` | ours |
 | header of a group: plain text above it | `Style::group_title` | `RadioButtons/RadioButtonsRES`, `RadioButtonsHeaderForeground`; its margin of 8 is 4 here |
 | expander: header of 48, chevron in the colour of the text in every state | `measures::size`, `Style::expander_icon` | `Expander/ExpanderRES`, `ExpanderMinHeight`, `ExpanderChevron*Foreground` |
 | text of tabs 12, of segments 14 | `measures::font` | `TabView/TabViewRES`, `TabViewItemHeaderFontSize`; `SelectorBar/SelectorBar.xaml` |

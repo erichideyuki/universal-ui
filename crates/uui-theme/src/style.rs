@@ -786,6 +786,8 @@ pub struct ToolShape {
     pub loose_pad: [i32; 4],
     /// Width and height of the button of its title.
     pub loose_close: [i32; 2],
+    /// Space before its title and after that button, clear of its corners where they are round.
+    pub loose_ends: i32,
     /// Space around the tiles of a gallery, and between them.
     pub gallery_pad: i32,
     /// A locked row goes from side to side.
@@ -794,6 +796,8 @@ pub struct ToolShape {
     pub menus_in_bar: bool,
     /// The arrow of a tool that opens something is a small solid triangle, as in the boxes of the old systems.
     pub solid_arrow: bool,
+    /// A group that opens from its button, or beside a menu, is on the surface of a menu, and not on that of the ribbon over the document.
+    pub groups_in_menu: bool,
 }
 
 impl ToolShape {
@@ -816,10 +820,12 @@ impl ToolShape {
         loose_border: 1,
         loose_pad: [3; 4],
         loose_close: [15, 14],
+        loose_ends: 0,
         gallery_pad: 2,
         locked_fills: true,
         menus_in_bar: false,
         solid_arrow: false,
+        groups_in_menu: false,
     };
 
     /// The same with its measures in display pixels.
@@ -843,10 +849,12 @@ impl ToolShape {
             loose_border: of(self.loose_border),
             loose_pad: self.loose_pad.map(of),
             loose_close: self.loose_close.map(of),
+            loose_ends: of(self.loose_ends),
             gallery_pad: of(self.gallery_pad),
             locked_fills: self.locked_fills,
             menus_in_bar: self.menus_in_bar,
             solid_arrow: self.solid_arrow,
+            groups_in_menu: self.groups_in_menu,
         }
     }
 }

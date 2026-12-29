@@ -62,7 +62,7 @@ pub(crate) fn paint_back(shared: &Shared, cx: &mut Paint<'_>, strip_side: bool) 
 
 pub(crate) struct Ends {
     shared: Rc<Shared>,
-    host: Host,
+    pub host: Host,
 }
 
 impl Ends {

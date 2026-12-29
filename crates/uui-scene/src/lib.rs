@@ -329,6 +329,81 @@ impl Target for Scaled<'_> {
     }
 }
 
+/// A target where everything is drawn in one colour, whatever was asked for: for a part that a theme draws in a colour of its own, as the
+/// mark of what is chosen, and that is to have another. An image stays as it is.
+pub struct Tinted<'a> {
+    /// Where the drawing goes.
+    pub target: &'a mut dyn Target,
+    /// The colour.
+    pub color: Rgb,
+}
+
+impl Target for Tinted<'_> {
+    fn anchored(&mut self) -> Option<&mut u8> {
+        self.target.anchored()
+    }
+
+    fn bounds(&self) -> Rect {
+        self.target.bounds()
+    }
+
+    fn scale(&self) -> Scale {
+        self.target.scale()
+    }
+
+    fn clip(&self) -> Rect {
+        self.target.clip()
+    }
+
+    fn set_clip(&mut self, clip: Rect) {
+        self.target.set_clip(clip);
+    }
+
+    fn fill(&mut self, r: Rect, _: Rgb) {
+        self.target.fill(r, self.color);
+    }
+
+    fn pattern(&mut self, r: Rect, pattern: &Pattern8, origin: (i32, i32), _: Rgb, bg: Option<Rgb>) {
+        self.target.pattern(r, pattern, origin, self.color, bg.map(|_| self.color));
+    }
+
+    fn invert(&mut self, r: Rect) {
+        self.target.invert(r);
+    }
+
+    fn mask(&mut self, x: i32, y: i32, mask: &Mask<'_>, _: Rgb) {
+        self.target.mask(x, y, mask, self.color);
+    }
+
+    fn mask_back(&mut self, x: i32, y: i32, mask: &Mask<'_>, _: Rgb) {
+        self.target.mask_back(x, y, mask, self.color);
+    }
+
+    fn mirrored(&self) -> bool {
+        self.target.mirrored()
+    }
+
+    fn image(&mut self, x: i32, y: i32, image: &Image<'_>) {
+        self.target.image(x, y, image);
+    }
+
+    fn gradient(&mut self, r: Rect, _: Rgb, _: Rgb, axis: Axis) {
+        self.target.gradient(r, self.color, self.color, axis);
+    }
+
+    fn veil(&mut self, r: Rect, _: Rgb, alpha: u8) {
+        self.target.veil(r, self.color, alpha);
+    }
+
+    fn begin_group(&mut self, r: Rect) -> bool {
+        self.target.begin_group(r)
+    }
+
+    fn end_group(&mut self, alpha: u8) {
+        self.target.end_group(alpha);
+    }
+}
+
 /// A target moved: the point `(x, y)` of what is drawn goes to its `(0, 0)`.
 /// A popup is painted in the coordinates of the window it opened from, on a
 /// surface that is only as large as the popup. Its bounds start at `(x, y)`.

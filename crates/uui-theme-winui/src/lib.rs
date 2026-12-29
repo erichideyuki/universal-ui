@@ -504,6 +504,7 @@ impl Style for WinUi {
             separator: [7, 22],
             panel_margin: [8, 0, 8, 6],
             turn: motion::PAGE_TURN,
+            loose_ends: 4,
             locked_fills: false,
             ..ToolShape::BASE
         }

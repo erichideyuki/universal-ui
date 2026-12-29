@@ -22,6 +22,7 @@ mod bar;
 mod dock;
 mod ends;
 pub mod fit;
+mod live;
 mod menus;
 mod model;
 mod panel;
@@ -31,6 +32,7 @@ mod ribbon;
 mod strip;
 mod tools;
 
-pub use model::{BarsPer, Choice, Cover, Form, Opens, OverBars, Own, RibbonGroup, RibbonTab, Tool, ToolIcon, ToolKind};
+pub use live::{Asked, LineKey, SlotSeen, Surface, SurfaceKey};
+pub use model::{AskMenu, BarsPer, Cell, Choice, Cover, Form, Opens, OverBars, Own, RibbonGroup, RibbonTab, SlotWidth, Tool, ToolIcon, ToolKind};
 pub use place::{Arrangement, DockSeen, Docked, DropAt, Loose, Place, Sight, drop_at};
 pub use ribbon::{Ribbon, RibbonNodes};

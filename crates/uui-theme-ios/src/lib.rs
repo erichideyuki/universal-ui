@@ -333,6 +333,7 @@ impl Style for Ios {
             separator: [7, 28],
             panel_margin: [8, 4, 8, 8],
             loose_pad: [7, 3, 7, 7],
+            loose_ends: 8,
             locked_fills: false,
             ..ToolShape::BASE
         }

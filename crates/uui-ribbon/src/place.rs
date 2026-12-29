@@ -37,7 +37,7 @@ pub struct Loose {
     pub x: i32,
     /// From its top.
     pub y: i32,
-    /// The most its tools take across before they go to another row.
+    /// The most its tools take across before they go to another row; 0 while nobody chose it: they are in one row where the window has room.
     pub width: i32,
 }
 
@@ -79,8 +79,8 @@ pub struct Arrangement {
     last: Vec<(String, Last)>,
 }
 
-/// Width of a loose toolbar that never was one.
-const WIDTH: i32 = 260;
+/// The width of a loose toolbar that nobody gave a shape to.
+const WIDTH: i32 = 0;
 /// One step of a loose toolbar carried with the arrows.
 const STEP: i32 = 24;
 /// How far a toolbar goes when the arrows take it out of its side.
@@ -112,7 +112,7 @@ impl Arrangement {
         self.row(DockSide::End, ids)
     }
 
-    fn row(mut self, side: DockSide, ids: &[&str]) -> Arrangement {
+    pub(crate) fn row(mut self, side: DockSide, ids: &[&str]) -> Arrangement {
         let new: Vec<String> = ids.iter().filter(|id| self.place(id).is_none()).map(|id| String::from(*id)).collect();
         if !new.is_empty() {
             self.docks[side as usize].push(new);
@@ -151,12 +151,51 @@ impl Arrangement {
         })
     }
 
+    /// Every toolbar is where it is in `other`. Where one was before does not count.
+    pub(crate) fn is_as(&self, other: &Arrangement) -> bool {
+        self.docks == other.docks && self.loose == other.loose
+    }
+
+    /// The same places, and what `other` knows of where its toolbars were before.
+    pub(crate) fn remembering(mut self, other: &Arrangement) -> Arrangement {
+        self.last.clone_from(&other.last);
+        self
+    }
+
     /// Keeps only the toolbars there are.
     pub fn keep(&mut self, is: impl Fn(&str) -> bool) {
         self.docks.iter_mut().flatten().for_each(|row| row.retain(|id| is(id)));
         self.loose.retain(|l| is(&l.0));
         self.last.retain(|l| is(&l.0));
         self.tidy();
+    }
+
+    /// Takes every toolbar out of the sides that are not in `docks`, and those that are loose when they may not be. They go to rows
+    /// after the others of the top, or of the first side that may have them; where none may, they are loose.
+    pub(crate) fn limit(&mut self, docks: &[DockSide], loose: bool) {
+        let home = if docks.contains(&DockSide::Top) || docks.is_empty() && !loose { Some(DockSide::Top) } else { docks.first().copied() };
+        let mut moved: Vec<Vec<String>> = Vec::new();
+        for side in DockSide::ALL.into_iter().filter(|s| !docks.contains(s) && home != Some(*s)) {
+            moved.append(&mut self.docks[side as usize]);
+        }
+        if !loose && !self.loose.is_empty() {
+            moved.push(self.loose.drain(..).map(|l| l.0).collect());
+        }
+        match home {
+            Some(home) => self.docks[home as usize].append(&mut moved),
+            None => {
+                for (i, id) in moved.into_iter().flatten().enumerate() {
+                    let at = AWAY * (i as i32 + 1);
+                    self.loose.push((id, Loose { x: at, y: at, width: WIDTH }));
+                }
+            }
+        }
+        // nor do they go back there
+        for (_, last) in &mut self.last {
+            last.docked = last.docked.filter(|d| docks.contains(&d.at.side) || home == Some(d.at.side));
+            last.loose = last.loose.filter(|_| loose);
+            last.was_loose &= loose;
+        }
     }
 
     fn last_of(&mut self, id: &str) -> &mut Last {
@@ -361,7 +400,7 @@ impl Arrangement {
                 let Some((id, numbers)) = value.split_once('@') else { continue };
                 let mut n = numbers.split(',').map(|n| n.parse::<i32>().ok());
                 if let (Some(Some(x)), Some(Some(y)), Some(Some(width))) = (n.next(), n.next(), n.next()) {
-                    a = a.loose(&unquote(id), Loose { x, y, width: width.max(1) });
+                    a = a.loose(&unquote(id), Loose { x, y, width: width.max(WIDTH) });
                 }
             } else if let Some(i) = NAMES.iter().position(|n| *n == name) {
                 for row in value.split('/') {
@@ -517,7 +556,7 @@ mod tests {
     fn two_clicks_let_loose_and_put_back() {
         let mut a = start();
         a.flip("font", (20, 60));
-        assert_eq!(text(&a), "top=clipboard,styles/paragraph,editing;loose=font@20,60,260");
+        assert_eq!(text(&a), "top=clipboard,styles/paragraph,editing;loose=font@20,60,0");
         a.flip("font", (0, 0));
         assert_eq!(a, { let mut b = start(); b.last = a.last.clone(); b });
         // and to where it was loose
@@ -528,7 +567,7 @@ mod tests {
         // one that was alone gets a row of its own again
         let mut b = Arrangement::new().top(&["a"]).top(&["b"]);
         b.flip("a", (0, 0));
-        assert_eq!(text(&b), "top=b;loose=a@0,0,260");
+        assert_eq!(text(&b), "top=b;loose=a@0,0,0");
         b.flip("a", (0, 0));
         assert_eq!(text(&b), "top=a/b");
         // one that never was docked goes below the others
@@ -576,11 +615,11 @@ mod tests {
         }
         assert_eq!(text(&a), "top=clipboard,font,styles/editing/paragraph");
         a.carry("paragraph", 0, 1, sight(0, 82));
-        assert_eq!(text(&a), "top=clipboard,font,styles/editing;loose=paragraph@0,122,260");
+        assert_eq!(text(&a), "top=clipboard,font,styles/editing;loose=paragraph@0,122,0");
         a.carry("paragraph", 1, 0, sight(0, 122));
-        assert_eq!(a.place("paragraph"), Some(Place::Loose(Loose { x: 24, y: 122, width: 260 })));
+        assert_eq!(a.place("paragraph"), Some(Place::Loose(Loose { x: 24, y: 122, width: 0 })));
         for (across, down, x, y, side) in [(0, 1, 100, 470, "bottom"), (-1, 0, 10, 200, "start"), (1, 0, 590, 200, "end"), (0, -1, 100, 40, "top")] {
-            let mut b = Arrangement::new().loose("p", Loose { x, y, width: 260 });
+            let mut b = Arrangement::new().loose("p", Loose { x, y, width: 0 });
             b.carry("p", across, down, sight(x, y));
             assert_eq!(text(&b), format!("{side}=p"));
         }
@@ -591,7 +630,30 @@ mod tests {
         c.carry("a", 1, 0, sight(0, 100));
         assert_eq!(text(&c), "start=b/a;end=c");
         c.carry("c", -1, 0, sight(700, 100));
-        assert_eq!(text(&c), "start=b/a;loose=c@660,100,260");
+        assert_eq!(text(&c), "start=b/a;loose=c@660,100,0");
+    }
+
+    #[test]
+    fn what_may_not_be_somewhere_goes_to_the_top() {
+        let of = |docks: &[DockSide], loose| {
+            let mut a = Arrangement::from_text("top=a;bottom=b,c;start=d;loose=e@1,2,3;loose=f@4,5,6");
+            a.limit(docks, loose);
+            text(&a)
+        };
+        assert_eq!(of(&DockSide::ALL, true), "top=a;bottom=b,c;start=d;loose=e@1,2,3;loose=f@4,5,6");
+        assert_eq!(of(&[DockSide::Top], true), "top=a/b,c/d;loose=e@1,2,3;loose=f@4,5,6");
+        assert_eq!(of(&[DockSide::Top], false), "top=a/b,c/d/e,f");
+        assert_eq!(of(&[DockSide::Bottom, DockSide::Start], false), "bottom=b,c/a/e,f;start=d");
+        assert_eq!(of(&[], false), "top=a/b,c/d/e,f", "somewhere they have to be");
+        assert_eq!(of(&[], true), "loose=e@1,2,3;loose=f@4,5,6;loose=a@40,40,0;loose=b@80,80,0;loose=c@120,120,0;loose=d@160,160,0");
+        // one that is hidden does not come back where it may not be
+        let mut a = Arrangement::from_text("top=a;start=b;loose=c@1,2,3");
+        a.hide("b");
+        a.hide("c");
+        a.limit(&[DockSide::Top], false);
+        a.show("b");
+        a.show("c");
+        assert_eq!(text(&a), "top=a,b,c");
     }
 
     #[test]
@@ -603,7 +665,7 @@ mod tests {
         assert_eq!(Arrangement::from_text(&odd.to_text()), odd);
         // what is broken, twice there or unknown is left out
         let broken = Arrangement::from_text("top=a,,a/b;top=b,c;side=x;loose=d@1;loose=e@1,2,3;loose=e@4,5,6;nothing;loose=%zz@0,0,0");
-        assert_eq!(broken.to_text(), "top=a/b/c;loose=e@1,2,3;loose=%25zz@0,0,1".to_string());
+        assert_eq!(broken.to_text(), "top=a/b/c;loose=e@1,2,3;loose=%25zz@0,0,0".to_string());
         let mut some = start();
         some.keep(|id| id != "paragraph" && id != "editing");
         assert_eq!(text(&some), "top=clipboard,font,styles");

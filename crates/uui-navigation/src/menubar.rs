@@ -118,7 +118,15 @@ impl MenuBar {
     /// when all of them do.
     fn rects(&self, env: &mut Env, r: Rect) -> Rc<Vec<Rect>> {
         self.places.get(r, || {
-            let widths: Vec<i32> = self.menus.iter().map(|m| MenuBar::width(env, &m.title)).collect();
+            let mut widths: Vec<i32> = self.menus.iter().map(|m| MenuBar::width(env, &m.title)).collect();
+            let over = r[0] + widths.iter().sum::<i32>() - r[2];
+            if self.bare && over > 0 {
+                // the space around the titles goes before one of them does
+                let less = (over + widths.len() as i32 - 1) / widths.len() as i32;
+                if less <= env.size(Size::Gap) {
+                    widths.iter_mut().for_each(|w| *w -= less);
+                }
+            }
             let more = if r[0] + widths.iter().sum::<i32>() > r[2] { MenuBar::width(env, DOTS) } else { 0 };
             let (mut x, mut full) = (r[0], false);
             let mut rects: Vec<Rect> = Vec::with_capacity(widths.len() + 1);

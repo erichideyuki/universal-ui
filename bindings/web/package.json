@@ -1,0 +1,17 @@
+{
+  "name": "uui-web",
+  "version": "0.0.0",
+  "description": "The ribbon of universal-ui for web pages: the module uui-web.wasm and what the page does for it.",
+  "license": "MPL-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" }
+  },
+  "scripts": {
+    "build": "node build.mjs --out dist",
+    "test": "node test.mjs",
+    "test:unit": "node --test \"unit/*.test.mjs\""
+  }
+}

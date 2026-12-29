@@ -8,7 +8,8 @@ What assistive technology gets from the library, how it is checked, and what is 
   `access_items` and `access_text` (`crates/uui-core/src/event.rs`). `Ui::access` gives the tree. `Ui::access_do` and
   `Ui::access_write` do what a screen reader asks for. The words the library says by itself, such as "Close", are in
   `Env::words`, in English until the app changes them.
-- **Web** (`docs/site/site.js`, `crates/uui-docs/src/web.rs`): over the canvas there is one transparent element for each
+- **Web** (`docs/site/site.js` and `crates/uui-docs/src/web.rs` for the documentation page, `bindings/web/src/mirror.js` and
+  `crates/uui-web` for the web package; both take the tree as JSON from `crates/uui-platform-web/src/access.rs`): over the canvas there is one transparent element for each
   line of the tree, with its ARIA role and states. These elements have the real focus. A text field is a real `<input>`
   or `<textarea>`, kept equal to the text, caret and selection of the engine; a slider is a real range input.
 - **Windows** (`crates/uui-access-win32`): one UI Automation provider for each line of the tree, on Windows 7 and later,

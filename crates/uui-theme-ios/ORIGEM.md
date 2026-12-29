@@ -51,6 +51,7 @@ Movement, in `src/motion.rs`, from the same commit, read 2026-12-23 (paths from 
 | slider: 500 ms, `fastOutSlowIn`, when it is not dragged | `cupertino/slider.dart` |
 | dialogs, sheets and the scrim: critical spring of stiffness 522.35 (522 here) | `cupertino/route.dart` |
 | menus: springs of 337 ms with a bounce of 0.2, and of 409 ms with none; opacity through `easeIn` | `cupertino/menu_anchor.dart`, `physics/spring_simulation.dart` |
+| space before the title of a loose toolbar and after its button: 8, clear of the round corner | ours |
 | groups of another tab of a ribbon, as a page: 500 ms, the one in front from side to side (`fastEaseInToSlowEaseOut`), the one behind a third of the way (`linearToEaseOut`), the same both ways; read 2026-12-29. A tab bar changes at once in the original: that they go as pages is ours. The shadow at the edge is left out | `cupertino/route.dart`, `animation/curves.dart` |
 | at once in the original, and here: focus, being disabled, menu items, a row under the finger, tab bar, text field | the files of each |
 

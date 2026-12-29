@@ -21,6 +21,8 @@ memory, to be checked", the value is tagged so in `measures.rs`.
 | table of font faces | `docs/temas.md` §7 |
 | numbering of the colour table | the public `COLOR_*` constants |
 | shapes | `uui-scene::shape` |
+| space before the title of a loose toolbar and after its button: 5, clear of the round corner | ours |
+| a group that opens from its button, or beside a menu, is on the surface of a menu | ours |
 | the groups of another tab of a ribbon fade one into the other | Apple, AppKit, `NSTabViewController.transitionOptions`, whose default has `crossfade`, and `NSViewController.TransitionOptions.crossfade`, read 2026-12-29. No time is given: that of the pill is ours |
 | what moves, in `src/motion.rs`: brief feedback, nothing added to what happens all the time, nobody waits | Apple, Human Interface Guidelines, Motion (<https://developer.apple.com/design/human-interface-guidelines/motion>), read 2026-12-23. It gives no time and no curve; the pages Menus, Sheets, Popovers, Disclosure controls and Sidebars give none either, nor a blink of the chosen menu item |
 

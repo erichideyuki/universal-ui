@@ -572,6 +572,34 @@ development machine, shared. "Card" and "memory" is where the canvas is (`--disa
 - When the card goes away, so does the image: at `contextrestored` everything is painted again.
 - Not measured: Safari, a telephone, Chrome 77 and Firefox 98 themselves. All that is used (`drawImage` with a canvas, `copy`) is older than them; `contextrestored` is newer, and there nothing happens, as before.
 
+## 7.2 Measured: the ribbon in the page of somebody else (2026-12-29)
+
+`uui-web.wasm`, with the ribbon, its menus and all the themes, built by `bindings/web/build.mjs`:
+
+| | raw | gzip | Brotli |
+|---|---|---|---|
+| the module (`opt-level = "s"`, as released) | 1,485,236 | 552,254 | 428,668 |
+| the same with `opt-level = "z"`, a little earlier, not used: its speed was not measured | 1,323,750 | 495,767 | 386,560 |
+| the script, all files together, not minified | 77,336 | 24,141 | 21,010 |
+
+By the names of its functions, about a third of the code is of the themes (some 400 KB of 1,262, before compression), 197 KB of `uui-core` and 173 KB of `uui-ribbon`. A module with fewer themes was not built.
+
+Memory with five popups open, one over the other (the panel of a group, and a menu with three more inside), in Chrome, a ribbon 330 CSS pixels wide. `bindings/web/test.mjs` prints it:
+
+| theme, scale | module, one ribbon | with the popups | canvases, one ribbon | with the popups |
+|---|---|---|---|---|
+| Material, 1 | 1,600 KB | 1,984 KB | 233 KB | 876 KB |
+| WinUI 3, 1 | 1,536 KB | 2,048 KB | 193 KB | 1,147 KB |
+| 9x, 1 | 1,472 KB | 1,664 KB | 152 KB | 344 KB |
+| Material, 2 | 1,600 KB | 3,328 KB | 933 KB | 3,502 KB |
+| WinUI 3, 2 | 1,600 KB | 3,456 KB | 773 KB | 4,587 KB |
+| 9x, 2 | 1,600 KB | 2,176 KB | 608 KB | 1,373 KB |
+
+- The canvases are counted as four bytes for each pixel; what the browser keeps besides was not measured. The heap of the script was about 2 MB, 0.25 MB of it for the popups, and it has the test page too.
+- The memory of a module never shrinks: what five popups took stays for the next ones.
+- On the development machine, 1280 CSS pixels wide, Material: the first ribbon of a page is there in 70 to 80 ms, and a second one in 5 to 9 ms (one run at each of the scales 1 and 2). A picture after the change of one command takes 0.2 ms.
+- Not measured: an old machine, another browser, the time to load from a network.
+
 ## 8. De onde vêm as ideias
 
 | ideia | origem | como entra |

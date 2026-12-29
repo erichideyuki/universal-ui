@@ -82,3 +82,4 @@ Also ours, to be reviewed:
 - For the ribbon (2026-12-28 and 29), ours: a face of the app for a text (`Face`, `Env::draw_face`); a component that a component brings to the front (`EventCx::raise`), that gives the focus to the first in another (`focus_in`) or
   takes back what one inside it told (`taken`); a tip for each place of a component; a page that takes the place of another (`Paint::enter`). No code of a toolkit was read for them.
 - The two constants of the random numbers of `tests/rtl.rs` are those of a common linear congruential generator (prior knowledge).
+- For the ribbon in a page (2026-12-29), ours: where the layer of a component is, for it (`EventCx::owned`); fonts that change and leave open what is open (`Ui::fonts_changed`); a layer in the place of another, at once; and a mark in another colour (`Paint::in_color`, over `uui_scene::Tinted`).

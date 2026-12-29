@@ -3,7 +3,7 @@
 > Licence: MPL-2.0 (`../../LICENSE`). No dependency outside this repository, and no code of another project read or used.
 
 The interface, the format of the items and the shared text engine are ours, written on 2026-12-23 after `docs/wrappers.md` section 3. The list
-of themes is that of `uui-docs/src/themes.rs`, and a test keeps the two equal.
+of themes is that of `uui-platform-web/src/themes.rs`, and a test keeps the two equal.
 
 Our choices, to be reviewed:
 

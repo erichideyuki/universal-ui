@@ -37,7 +37,7 @@ Prior knowledge, to be replaced:
   under the pointer to be found by place, and that VoiceOver and TalkBack change a native `<input type=range>` with their
   gestures. None was tested here with a screen reader;
 - the accents Purple `0x8E44AD`, Green `0x2E8B57`, Orange `0xC8641E` and Graphite `0x697077` of the macOS-like example
-  (`src/themes.rs`). They were not taken from a source; two of them match named colours of public palettes (Flat UI
+  (now in `../uui-platform-web/src/themes.rs`). They were not taken from a source; two of them match named colours of public palettes (Flat UI
   "Wisteria", CSS `seagreen`). They are choices of the page, not part of the theme. Blue is `Macos::ACCENT`, with its
   origin in `../uui-theme-macos/ORIGEM.md`;
 - the inks of the example of the ribbon (`src/examples/ribbon.rs`): Red `0xC0392B`, Green `0x2E7D32` and Purple `0x6750A4` match named colours of public palettes (Flat UI, Material). They were not taken from a source, and

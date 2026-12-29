@@ -11,7 +11,7 @@ use uui_render_soft::{Bands, Pixel, Pixels};
 use uui_text_web::WebText;
 
 use crate::examples::{Example, Handler};
-use crate::themes::{Choice, make};
+use crate::{Choice, make};
 
 /// Space around the components of an example.
 const PAD: i32 = 16;

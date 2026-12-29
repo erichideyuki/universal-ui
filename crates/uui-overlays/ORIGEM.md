@@ -70,3 +70,5 @@
 - A menu or a list that drops moves its rows with their pixels when it scrolls; it does not glide (2026-12-24, ours).
 - PageUp and PageDown do nothing in a menu: they scrolled it without painting it (2026-12-23, ours).
 - The rows of a menu or a list that are painted again leave out the border of the popup, which no row reaches (2026-12-25, ours).
+- The way of the pointer to a submenu (`Way`, 2026-12-29): the entries that it crosses are not chosen while it is inside the triangle from where it left the entry to the near side of what is open. That menus of desktop systems and of pages do so is **prior knowledge**: no code was read,
+  and nothing was measured on another system. The geometry, the 300 ms without coming nearer, and the 320 above and below for what the app opens, whose size a menu does not know, are ours. A test on Windows and on macOS would say what theirs do.

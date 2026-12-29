@@ -43,7 +43,7 @@ accessibility). Media controls and number pads that must stay LTR are out of thi
 pub enum Direction { #[default] Auto, Ltr, Rtl }   // uui-bidi, re-exported by uui-core
 
 ui.set_direction(Direction::Rtl);      // what the app says; Auto follows the host
-ui.set_host_direction(true);           // what the host says; false until it does
+ui.set_host_direction(true);           // what the host says; false until it does (in bindings/web, `Look.rtl`)
 ui.is_rtl();  env.is_rtl();            // what holds now
 
 TextField::new(..).direction(Direction::Ltr);        // of the text, not of the control

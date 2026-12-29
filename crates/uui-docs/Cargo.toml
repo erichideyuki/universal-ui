@@ -20,22 +20,19 @@ uui-lists = { path = "../uui-lists" }
 uui-navigation = { path = "../uui-navigation" }
 uui-overlays = { path = "../uui-overlays" }
 uui-pickers = { path = "../uui-pickers" }
+uui-platform-web = { path = "../uui-platform-web" }
 uui-render-soft = { path = "../uui-render-soft" }
 uui-ribbon = { path = "../uui-ribbon" }
 uui-scene = { path = "../uui-scene" }
 uui-surfaces = { path = "../uui-surfaces" }
 uui-text = { path = "../uui-text" }
 uui-text-web = { path = "../uui-text-web" }
-uui-theme-era = { path = "../uui-theme-era" }
-uui-theme-ios = { path = "../uui-theme-ios" }
-uui-theme-macos = { path = "../uui-theme-macos" }
-uui-theme-material = { path = "../uui-theme-material" }
-uui-theme-winui = { path = "../uui-theme-winui" }
 uui-view = { path = "../uui-view" }
 
 [dev-dependencies]
 uui-memory = { path = "../uui-memory" }
 uui-testkit = { path = "../uui-testkit" }
+uui-theme-material = { path = "../uui-theme-material" }
 
 [target.'cfg(windows)'.dev-dependencies]
 uui-text-gdi = { path = "../uui-text-gdi" }

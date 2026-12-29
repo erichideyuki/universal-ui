@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-platform-web"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "What the hosts of universal-ui in a web page share: accessibility as JSON, keys and pointer, themes by name"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-theme-era = { path = "../uui-theme-era" }
+uui-theme-ios = { path = "../uui-theme-ios" }
+uui-theme-macos = { path = "../uui-theme-macos" }
+uui-theme-material = { path = "../uui-theme-material" }
+uui-theme-winui = { path = "../uui-theme-winui" }
+
+[dev-dependencies]
+uui-controls = { path = "../uui-controls" }
+uui-testkit = { path = "../uui-testkit" }

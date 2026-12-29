@@ -21,6 +21,8 @@ extern crate alloc;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use uui_scene::{Mask, MaskDepth};
@@ -119,6 +121,21 @@ struct Font {
 pub struct WebText {
     fonts: Vec<Font>,
     closed: Vec<u32>,
+    instead: Option<Rc<Instead>>,
+}
+
+/// A name among the faces that is of no font: the letters are light, on something dark. A browser makes those heavier than dark ones, and so
+/// they are only alike beside its own when they are drawn as such.
+pub const LIGHT: &str = "uui-light";
+
+/// Gives other faces in the place of those that are asked for, or none to leave them.
+pub type Instead = dyn Fn(&str) -> Option<String>;
+
+impl WebText {
+    /// An engine that asks `instead` about the faces of each font it opens: an app may have a family of its own for its interface.
+    pub fn with(instead: Rc<Instead>) -> WebText {
+        WebText { instead: Some(instead), ..WebText::default() }
+    }
 }
 
 impl Font {
@@ -226,6 +243,8 @@ impl TextEngine for WebText {
             Text::Utf8(s) => s,
             Text::Utf16(_) => "",
         };
+        let other = self.instead.as_ref().and_then(|f| f(faces));
+        let faces = other.as_deref().unwrap_or(faces);
         let mut out = [0i32; 4];
         // SAFETY: the pointers are valid for the lengths given.
         let host = unsafe {

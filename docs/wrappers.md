@@ -252,3 +252,20 @@ table still has only cells of ours.
 
 **What a small window needed:** lists, menus, calendars and tooltips open in windows of their own, which never take the keyboard,
 inside the work area of the monitor.
+
+## 6. The web (2026-12-29) [P]
+
+The ribbon is the first component that goes into the page of somebody else: `bindings/web`, over the module of `crates/uui-web`. It does not use the C interface of section 5, because a page has no window handle to give. Against
+the five parts of section 3:
+
+| part | state |
+|---|---|
+| surface | canvases that the script makes and moves: one for the strip, and one for each menu, panel, tip and loose toolbar. The engine has one window as large as the editor, and only what it paints gets a canvas |
+| input | the pointer by its place; the keys from the element with the focus, or from the page while something is open |
+| environment | theme, dark, accent, tokens, scale, fonts of the page, less motion |
+| accessibility | the tree as JSON, which the script makes into elements over the drawing |
+| IME | none is needed: the ribbon has no field of its own, and those of the app are elements of the page |
+
+**Host content (section 4):** a slot is a reserved rectangle, and the script puts the element of the app in it, wherever the slot goes: the ribbon, the panel of a group, a toolbar in its row or over the document. The element is always the same one,
+so what was typed stays. It covers what is painted below it, and what opens is over it, in a canvas of its own. Tab goes through it in its turn, and to a screen reader it is inside the line of the slot. The width goes one way only:
+the app gives the measures of a slot, and is told the one it got.

@@ -42,6 +42,38 @@ impl PartialEq for Content {
 
 impl Eq for Content {}
 
+/// Gives the entries of a submenu as they are when it opens, or says with `None` that it is not for the menu to show them. Two are
+/// equal when they are the same one.
+#[derive(Clone)]
+pub struct LiveEntries(pub Rc<dyn Fn() -> Option<Vec<MenuEntry>>>);
+
+impl core::fmt::Debug for LiveEntries {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("LiveEntries")
+    }
+}
+
+impl PartialEq for LiveEntries {
+    fn eq(&self, other: &LiveEntries) -> bool {
+        core::ptr::addr_eq(Rc::as_ptr(&self.0), Rc::as_ptr(&other.0))
+    }
+}
+
+impl Eq for LiveEntries {}
+
+/// The font whose glyphs are the icons of the app: [`MenuEntry::glyph`]. The text engine of the host draws them; its capitals are as
+/// high as the size, which puts an icon in the middle of its place.
+pub const APP_ICONS: &str = "uui-app-icons";
+
+/// Draws an icon of the app, a character of [`APP_ICONS`], `size` pixels in the middle of `r`.
+pub fn draw_glyph(env: &mut Env, t: &mut dyn Target, glyph: char, r: Rect, size: i32, color: Rgb) {
+    let face = Face { faces: APP_ICONS, size: env.scale().logical(size).max(1), weight: 400, italic: false };
+    // with room around it: it is never cut with an ellipsis
+    let room = shape::inset(centred(r, size, size), -size);
+    let mut text = [0; 4];
+    env.draw_face(t, &face, &*glyph.encode_utf8(&mut text), room, Align::Centre, color);
+}
+
 /// One line of a menu, as data: the app declares commands and the menu
 /// presents them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +86,8 @@ pub struct MenuEntry {
     pub icon: Option<Icon>,
     /// A drawing of the app in that column, when there is no icon.
     pub drawing: Option<&'static Drawing>,
+    /// An icon of the app in that column, a character of [`APP_ICONS`], when there is neither.
+    pub glyph: Option<char>,
     /// Shortcut text, already in the host's convention.
     pub shortcut: Option<String>,
     /// `Some` for an entry that can be checked.
@@ -71,12 +105,16 @@ pub struct MenuEntry {
     /// What opens beside it in the place of a submenu. What that emits as `Command` closes the menus, `Dismiss` closes
     /// only it, and nothing else goes out.
     pub content: Option<Content>,
+    /// Gives [`MenuEntry::submenu`] each time it opens.
+    pub live: Option<LiveEntries>,
+    /// Where [`MenuEntry::live`] answers `None`, what the app has opens beside the entry, and the menu stays.
+    pub beside: bool,
 }
 
 impl MenuEntry {
     /// A command.
     pub fn new(command: u32, label: &str) -> MenuEntry {
-        MenuEntry { command, label: label.into(), icon: None, drawing: None, shortcut: None, checked: None, enabled: true, submenu: Vec::new(), separator: false, swatch: None, stays: false, content: None }
+        MenuEntry { command, label: label.into(), icon: None, drawing: None, glyph: None, shortcut: None, checked: None, enabled: true, submenu: Vec::new(), separator: false, swatch: None, stays: false, content: None, live: None, beside: false }
     }
 
     /// A separator line.
@@ -93,6 +131,12 @@ impl MenuEntry {
     /// Shows a drawing of the app in the column of the icon.
     pub fn drawing(mut self, drawing: &'static Drawing) -> MenuEntry {
         self.drawing = Some(drawing);
+        self
+    }
+
+    /// Shows an icon of the app in the column of the icon: a character of [`APP_ICONS`].
+    pub fn glyph(mut self, glyph: char) -> MenuEntry {
+        self.glyph = Some(glyph);
         self
     }
 
@@ -138,6 +182,21 @@ impl MenuEntry {
         self
     }
 
+    /// Turns it into a submenu whose entries are asked for each time it opens. Where `entries` answers `None`, choosing it closes the
+    /// menus and tells its own command, for the app to open what it has; the pointer only passing over it does not.
+    pub fn live(mut self, entries: Rc<dyn Fn() -> Option<Vec<MenuEntry>>>) -> MenuEntry {
+        self.live = Some(LiveEntries(entries));
+        self
+    }
+
+    /// Where [`MenuEntry::live`] answers `None`, the app opens what it has beside the entry, as a submenu does: also when the pointer
+    /// only comes to it. The menu tells nothing; who has it looks at [`MenuPopup::beside`] after each input, and sends it
+    /// `Event::Layer(Action::Dismiss)` when that closed by itself.
+    pub fn beside(mut self) -> MenuEntry {
+        self.beside = true;
+        self
+    }
+
     /// It has a number to tell: not a line, nor what opens something beside it.
     pub fn is_command(&self) -> bool {
         !self.separator && !self.opens()
@@ -145,7 +204,7 @@ impl MenuEntry {
 
     /// Whether something opens beside it.
     fn opens(&self) -> bool {
-        !self.submenu.is_empty() || self.content.is_some()
+        !self.submenu.is_empty() || self.content.is_some() || self.live.is_some()
     }
 
     /// For the owner of a menu that told `Command(command)`: when it is of an entry that keeps the menu open, among
@@ -169,6 +228,10 @@ pub struct MenuPopup {
     track: Track,
     typed: Typed,
     open_sub: Option<usize>,
+    /// What is open beside [`MenuPopup::open_sub`] is of the app, and no layer.
+    apart: bool,
+    /// The pointer on its way there.
+    way: Way,
     bar: ScrollBar,
     in_bar: bool,
     child: bool,
@@ -181,10 +244,49 @@ pub struct MenuPopup {
 /// Smallest width of a menu, in logical pixels (our choice).
 const MIN_WIDTH: i32 = 120;
 
+/// How long the pointer may be over other entries on its way to what is open beside one, in milliseconds, without coming nearer to it.
+const PATIENCE: u32 = 300;
+/// How far above and below its entry what the app opens beside it may go, in logical pixels: the menu does not know.
+const APART: i32 = 320;
+
+/// The pointer that goes from an entry to what is open beside it: the shortest way crosses other entries, which are not chosen by that.
+#[derive(Clone, Copy, Debug, Default)]
+struct Way {
+    /// Where it was last over that entry.
+    from: Option<(i32, i32)>,
+    /// The nearest it came.
+    left: i32,
+    /// When it is taken to be over another entry after all.
+    until: Option<u32>,
+}
+
+impl Way {
+    /// The pointer at `(x, y)` is on its way to `to`, seen from where it left the entry. `slack` forgives the first steps, which are whole pixels.
+    fn goes_on(&mut self, (x, y): (i32, i32), to: Rect, slack: i32, now: u32) -> bool {
+        let Some((x0, y0)) = self.from else { return false };
+        // from left to right, whatever the side
+        let (edge, sign) = if to[0] >= x { (to[0], 1) } else { (to[2], -1) };
+        let (gone, all) = (i64::from((x - x0) * sign + slack), i64::from((edge - x0) * sign + slack));
+        let (up, down) = (i64::from(to[1] - y0), i64::from(to[3] - y0));
+        let at = i64::from(y - y0) * all;
+        if gone <= 0 || gone > all || at < up.min(0) * gone || at > down.max(0) * gone {
+            return false;
+        }
+        let left = (edge - x) * sign;
+        match self.until {
+            Some(until) if left >= self.left => now.wrapping_sub(until) >= 1 << 31,
+            _ => {
+                (self.left, self.until) = (left, Some(now.wrapping_add(PATIENCE)));
+                true
+            }
+        }
+    }
+}
+
 impl MenuPopup {
     /// A menu with no entry marked.
     pub fn new(entries: Vec<MenuEntry>) -> MenuPopup {
-        MenuPopup { entries, active: None, track: Track::default(), typed: Typed::default(), open_sub: None, bar: ScrollBar::default(), in_bar: false, child: false, baseline: false, name: String::new(), key: None }
+        MenuPopup { entries, active: None, track: Track::default(), typed: Typed::default(), open_sub: None, apart: false, way: Way::default(), bar: ScrollBar::default(), in_bar: false, child: false, baseline: false, name: String::new(), key: None }
     }
 
     /// A key that the owner hears also while the menu is open: the menu tells `Command(command)` and closes. So do its
@@ -246,6 +348,13 @@ impl MenuPopup {
     /// The marked entry.
     pub fn active(&self) -> Option<usize> {
         self.active
+    }
+
+    /// The entry beside which the app has, or is to open, something of its own ([`MenuEntry::beside`]), and where that is in a menu at
+    /// `r`: as wide as the menu.
+    pub fn beside(&self, env: &Env, r: Rect) -> Option<(usize, Rect)> {
+        let i = self.open_sub.filter(|_| self.apart)?;
+        Some((i, self.side_of(env, r, i)))
     }
 
     /// A layer under `r`, as a menu button or a menu bar opens it.
@@ -313,11 +422,54 @@ impl MenuPopup {
         self.bar.jumped(cx, before.offset(r, content), r, content, rows);
     }
 
+    /// What an entry opens is beside this.
+    fn side_of(&self, env: &Env, r: Rect, i: usize) -> Rect {
+        let row = self.rows(env, r)[i];
+        [r[0], row[1] - self.look(env).pad, r[2], row[3]]
+    }
+
+    /// What is open beside an entry goes, if there is something.
+    fn take_sub(&mut self, cx: &mut EventCx<'_>) -> Option<usize> {
+        self.way = Way::default();
+        if !core::mem::take(&mut self.apart) {
+            cx.close_owned();
+        }
+        self.open_sub.take()
+    }
+
+    /// The pointer is over another entry only on its way to what is open beside one.
+    fn passes(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
+        let (Event::Move { x, y }, Some(open)) = (event, self.open_sub) else { return false };
+        let row = self.rows(cx.env, cx.rect)[open];
+        let to = if self.apart {
+            // after the menu, unless there is hardly any room there
+            let (far, r) = (cx.px(APART), cx.rect);
+            let (after, before) = (cx.room[2] - r[2], r[0] - cx.room[0]);
+            let x = if after < before && after < r[2] - r[0] { [r[0] - 1, r[0]] } else { [r[2], r[2] + 1] };
+            [x[0], row[1] - far, x[1], row[3] + far]
+        } else {
+            cx.owned
+        };
+        if is_empty(to) || !self.way.goes_on((x, y), to, cx.px(2), cx.env.clock) {
+            return false;
+        }
+        cx.wake_at(self.way.until.unwrap_or(cx.env.clock));
+        true
+    }
+
+    /// The pointer is over an entry: it is the marked one, and what it has opens.
+    fn enter(&mut self, cx: &mut EventCx<'_>, i: usize) {
+        if self.open_sub.is_some_and(|s| s != i) {
+            self.take_sub(cx);
+        }
+        self.active = Some(i);
+        self.open(cx, i, false, false);
+    }
+
     /// Closes the open submenu, unless it is that of `keep`.
     fn close_sub(&mut self, cx: &mut EventCx<'_>, keep: Option<usize>) {
         if self.open_sub.is_some() && self.open_sub != keep {
-            cx.close_owned();
-            let closed = self.open_sub.take();
+            let closed = self.take_sub(cx);
             self.redraw(cx, [closed]);
         }
     }
@@ -333,7 +485,7 @@ impl MenuPopup {
             }
             AccessAction::Expand if opens => {
                 self.mark(cx, Some(i));
-                self.open(cx, i, true);
+                self.open(cx, i, true, true);
             }
             AccessAction::Collapse if opens => self.close_sub(cx, None),
             AccessAction::Reveal => self.reveal(cx, i),
@@ -349,15 +501,43 @@ impl MenuPopup {
         which.into_iter().flatten().for_each(|i| cx.redraw_in(intersect(rows[i], inner)));
     }
 
-    fn open(&mut self, cx: &mut EventCx<'_>, i: usize, keyboard: bool) {
-        let e = &self.entries[i];
-        if !e.enabled || !e.opens() || self.open_sub == Some(i) {
+    /// Opens what is beside an entry; `chosen` when it was asked for, and not only passed over.
+    fn open(&mut self, cx: &mut EventCx<'_>, i: usize, keyboard: bool, chosen: bool) {
+        let e = &mut self.entries[i];
+        if !e.enabled || !e.opens() {
             return;
         }
-        let r = self.rows(cx.env, cx.rect)[i];
-        let pad = self.look(cx.env).pad;
-        let how = Layer { anchor: Anchor::Beside([cx.rect[0], r[1] - pad, cx.rect[2], r[3]]), modal: false, light: true, takes_focus: true };
-        cx.close_owned();
+        if self.open_sub == Some(i) {
+            // the pointer opened it as it passed, and the press took the focus out of it
+            if chosen {
+                cx.focus_owned();
+            }
+            return;
+        }
+        if let Some(live) = e.live.as_ref().filter(|_| e.content.is_none()) {
+            match (live.0)() {
+                Some(entries) => e.submenu = entries,
+                None if e.beside => {
+                    let before = self.take_sub(cx);
+                    (self.open_sub, self.apart) = (Some(i), true);
+                    self.redraw(cx, [before, Some(i)]);
+                    return;
+                }
+                None => {
+                    if chosen {
+                        cx.emit(Action::Command(e.command));
+                        cx.close();
+                    }
+                    return;
+                }
+            }
+            if e.submenu.is_empty() {
+                return;
+            }
+        }
+        let how = Layer { anchor: Anchor::Beside(self.side_of(cx.env, cx.rect, i)), modal: false, light: true, takes_focus: true };
+        let before = self.take_sub(cx);
+        let e = &self.entries[i];
         if let Some(content) = &e.content {
             let (root, inside) = (content.0)();
             cx.open_boxed(root, inside, how);
@@ -372,7 +552,7 @@ impl MenuPopup {
             }
             cx.open(sub, how);
         }
-        let before = self.open_sub.replace(i);
+        self.open_sub = Some(i);
         self.redraw(cx, [before, Some(i)]);
     }
 
@@ -382,7 +562,7 @@ impl MenuPopup {
             return;
         }
         if e.opens() {
-            self.open(cx, i, keyboard);
+            self.open(cx, i, keyboard, true);
         } else if e.stays {
             e.checked = e.checked.map(|on| !on);
             cx.emit(Action::Command(e.command));
@@ -409,7 +589,7 @@ impl MenuPopup {
                 }
             }
             Key::Right => match self.active.filter(|i| self.entries[*i].opens() && self.entries[*i].enabled) {
-                Some(i) => self.open(cx, i, true),
+                Some(i) => self.open(cx, i, true, true),
                 None if self.in_bar => {
                     cx.emit(Action::Value(1));
                     cx.close();
@@ -481,6 +661,9 @@ impl MenuPopup {
             let accent = if st.has(State::SELECTED) || st.has(State::DISABLED) { color } else { cx.color(ColorRole::Accent) };
             let inks = DrawingInks { line: color, accent, fill: None, paper: None, bright: None };
             draw_drawing(cx.env, cx.target, drawing, lead, size, &inks);
+        } else if let Some(glyph) = e.glyph {
+            let size = cx.size(Size::Icon).min(height - edge);
+            draw_glyph(cx.env, cx.target, glyph, lead, size, color);
         }
         let end = right - if e.opens() { height } else { gap };
         let text = [start, q[1], end, q[3]];
@@ -587,21 +770,23 @@ impl Widget for MenuPopup {
             match (pointer, self.track.hot) {
                 (Pointer::Down(i), _) => {
                     self.active = Some(i);
-                    self.open(cx, i, false);
+                    self.open(cx, i, false, false);
                 }
                 (Pointer::Activate(i), _) => self.choose(cx, i, false),
-                (_, Some(i)) if self.active != Some(i) => {
-                    if self.open_sub.is_some_and(|s| s != i) {
-                        cx.close_owned();
-                        self.open_sub = None;
-                    }
-                    self.active = Some(i);
-                    self.open(cx, i, false);
-                }
+                (_, Some(i)) if self.active != Some(i) && !self.passes(cx, event) => self.enter(cx, i),
                 _ => {}
             }
-            if event == Event::Leave && self.open_sub.is_none() {
-                self.active = None;
+            if let Event::Move { x, y } = event
+                && self.track.hot.is_some_and(|i| self.open_sub == Some(i))
+            {
+                self.way = Way { from: Some((x, y)), ..Way::default() };
+            }
+            if event == Event::Leave {
+                // it got there: what it comes back to is chosen at once
+                self.way = Way::default();
+                if self.open_sub.is_none() {
+                    self.active = None;
+                }
             }
             let now = [self.active, self.open_sub];
             if now != before {
@@ -612,6 +797,18 @@ impl Widget for MenuPopup {
         match event {
             Event::Item(i) if i < self.entries.len() => {
                 self.choose(cx, i, true);
+                true
+            }
+            // the pointer stayed over another entry
+            Event::Tick => {
+                let before = [self.active, self.open_sub];
+                if let (Some(i), Some(until)) = (self.track.hot.filter(|i| before[1].is_some_and(|open| open != *i)), self.way.until)
+                    && cx.env.clock.wrapping_sub(until) < 1 << 31
+                {
+                    self.way = Way::default();
+                    self.enter(cx, i);
+                    self.redraw(cx, before.into_iter().chain([self.active, self.open_sub]));
+                }
                 true
             }
             Event::Access(Some(i), what) => self.asked(cx, i, what),
@@ -635,6 +832,7 @@ impl Widget for MenuPopup {
                 match action {
                     Action::Dismiss => {
                         let closed = self.open_sub.take();
+                        self.apart = false;
                         if content {
                             cx.close_owned();
                         }

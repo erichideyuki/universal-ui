@@ -1381,7 +1381,7 @@ fn measures_of_the_tools() {
     assert_eq!(sizes, [26, 26, 16, 28, 17, 20]);
     assert_eq!(
         theme.tools(),
-        uui_theme::ToolShape { tabs: uui_theme::RibbonTabs::Marked, tabs_height: 36, dock_pad: [8, 1, 8, 5], bar_gap: 5, separator: [7, 22], panel_margin: [8, 0, 8, 6], turn: uui_theme::TabTurn { go: uui_theme::Distance::Px(150), come: uui_theme::Distance::Px(200), fades: false, covers: false }, locked_fills: false, ..uui_theme::ToolShape::BASE }
+        uui_theme::ToolShape { tabs: uui_theme::RibbonTabs::Marked, tabs_height: 36, dock_pad: [8, 1, 8, 5], bar_gap: 5, separator: [7, 22], panel_margin: [8, 0, 8, 6], turn: uui_theme::TabTurn { go: uui_theme::Distance::Px(150), come: uui_theme::Distance::Px(200), fades: false, covers: false }, loose_ends: 4, locked_fills: false, ..uui_theme::ToolShape::BASE }
     );
 }
 

@@ -220,7 +220,7 @@ pub fn menus(text: &str) -> Vec<Menu> {
 }
 
 pub fn tabs(text: &str) -> Vec<TabItem> {
-    items(text).iter().map(|i| TabItem { label: i.text.into(), icon: i.icon, enabled: !i.has(DISABLED), waits: false }).collect()
+    items(text).iter().map(|i| TabItem { label: i.text.into(), icon: i.icon, enabled: !i.has(DISABLED), waits: false, color: None }).collect()
 }
 
 pub fn tools(text: &str) -> Vec<ToolItem> {

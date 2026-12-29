@@ -5,7 +5,7 @@
 
 use uui_render_soft::{Bands, Pixel, Pixels, Rgb565, Rgba};
 use uui_scene::shape::{self, Brush, Corners, Shape, Smoothing};
-use uui_scene::{Axis, Image, ImageAlpha, Mask, MaskDepth, Mirror, Offset, Pattern8, Rect, Rgb, Scale, Scaled, Target, upright};
+use uui_scene::{Axis, Image, ImageAlpha, Mask, MaskDepth, Mirror, Offset, Pattern8, Rect, Rgb, Scale, Scaled, Target, Tinted, upright};
 
 mod drawing;
 use drawing::{Random, SIZE, draw};
@@ -300,6 +300,24 @@ fn a_glyph_is_not_copied() {
     assert_eq!(heard.0, [(W - PLACE[2] + 24 - PLACE[0], 14, GLYPH.bits.as_ptr() as usize, GLYPH.bits.len())]);
 }
 
+/// Everything on a target of one colour has it, and a letter in a mirrored window is not turned over by it.
+#[test]
+fn a_target_of_one_colour_gives_it_to_all() {
+    let paint = |tinted: bool| {
+        let mut data = vec![0u32; (W * SIZE.1) as usize];
+        let mut pixels = Pixels::new(&mut data, W, SIZE.1);
+        let mirror = &mut Mirror { target: &mut pixels, sum: W };
+        let draw = |t: &mut dyn Target, colors: [Rgb; 2]| {
+            t.fill([3, 3, 20, 9], colors[0]);
+            shape::fill_round(t, [30, 3, 60, 20], Corners::all(5), Brush::Vertical(colors[0], colors[1]), Smoothing::Smooth);
+            upright(t, PLACE, |t| t.mask(24, 14, &GLYPH, colors[1]));
+        };
+        if tinted { draw(&mut Tinted { target: mirror, color: 0x0012_3456 }, [0x00FF_0000, 0x0000_FF00]) } else { draw(mirror, [0x0012_3456; 2]) }
+        data
+    };
+    assert_eq!(paint(true), paint(false));
+}
+
 /// A pattern anchored at the corner of the window is noted, also in what is upright: it does not go with what moves.
 #[test]
 fn a_pattern_of_the_window_is_noted() {
@@ -359,5 +377,5 @@ fn every_wrapper_passes_mirrored_on() {
     }
     wrappers.sort();
     // that of `Clouded` is in `uui-docs/tests/glass.rs`
-    assert_eq!(wrappers, ["Clouded", "Counter", "Cut", "Mirror", "Offset", "Scaled", "Thin", "Veil", "Veil"], "a new one needs a test of a glyph in it");
+    assert_eq!(wrappers, ["Clouded", "Counter", "Cut", "Mirror", "Offset", "Scaled", "Thin", "Tinted", "Veil", "Veil"], "a new one needs a test of a glyph in it");
 }

@@ -6,6 +6,8 @@
 //!   strip at a time, and no buffer has the size of the window.
 //! - [`Pixels`] is a buffer that implements [`Target`](uui_scene::Target), for a
 //!   whole image.
+//! - [`paint_clear`] paints what is seen through, a popup with a shadow, with the
+//!   opacity of each pixel, and [`straight`] makes it that of a canvas.
 //! - [`slide`] moves pixels inside a buffer that a host keeps.
 //!
 //! Both write the format of the screen, a [`Pixel`]: `u32` for `0x00RRGGBB`,
@@ -18,12 +20,14 @@
 extern crate alloc;
 
 mod bands;
+mod clear;
 mod pixel;
 mod pixels;
 mod scene;
 mod slide;
 
 pub use bands::Bands;
+pub use clear::{paint_clear, straight};
 pub use pixel::{Pixel, Rgb565, Rgba};
 pub use pixels::Pixels;
 pub use slide::slide;

@@ -7,6 +7,8 @@
 | Glyphs made one by one, on first use, and kept as A8 masks | ours, the technique of `poc/janela/src/win32.rs` (GDI) moved to the page's canvas |
 | Host functions (`font_open`, `font_metrics`, `glyph`, `cluster`) | ours; the page implements them with the public Canvas 2D API (`measureText`, `fillText`, `getImageData`) |
 
+`WebText::with` asks the host for other faces, for the family of an app (2026-12-29, ours).
+
 Our choices, to be reviewed: advances in 1/64 of a pixel, each glyph drawn at the nearest whole pixel; whole-pixel
 advances only for `Smoothing::Mono`; the height of a capital measured on an `H` of 512 px, and taken as 0.7 of the letter
 where the browser does not tell it; no kerning and no shaping; the order and the joined
@@ -23,3 +25,6 @@ of the crate. Safari was not measured.
 
 Marks over the joined forms, looked at on 2026-12-24 in Chrome 159 with the same letters as in `uui-text-gdi`, at weights 400 and 700: they are in their places in Segoe UI, Tahoma and Arial, so the forms stay. The way of `uui-text-gdi`
 would not do: a U+200D at the end of a text is dropped, and an initial letter with a mark comes out alone (23.88 wide, and not 8.68).
+
+Light letters are heavier than dark ones when a browser draws them. Measured on 2026-12-29 in Chrome 159 on Windows, by the public canvas and by a picture of the page: "Inserir Tabela" in Segoe UI at 14 covers 73,423 drawn in white and 53,057 in black, and the same text of the page, white on something
+dark in a layer, has the weight of the white one to the pixel. So `LIGHT` has them drawn light in the dark form of a look. Not measured in Firefox, Safari or another system.

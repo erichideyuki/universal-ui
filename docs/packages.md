@@ -123,10 +123,10 @@ Second round, with an API still to be reviewed by Eric. Root cargo workspace, no
 | layer | built | not built |
 |---|---|---|
 | foundation | `uui-scene`, `uui-theme`, `uui-text`, `uui-bidi` (order and joined letters of text from right to left: `rtl.md`) | |
-| engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple, the movement and its settings, and the `Pacer`, which says when a frame is painted: `motion.md`), `uui-render-soft`, `uui-text-web`, `uui-text-gdi` (one glyph for each character, or for a Hebrew or Arabic letter with its marks, without shaping), `uui-platform-win32` (a tree in a window of a host), `uui-access-win32` (UI Automation and MSAA) | GPU and GDI renderers; text with DirectWrite, on Linux and on macOS, and complex scripts; hosts for X11, Wayland and macOS; accessibility on macOS and Linux, high contrast |
+| engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple, the movement and its settings, and the `Pacer`, which says when a frame is painted: `motion.md`), `uui-render-soft`, `uui-text-web`, `uui-text-gdi` (one glyph for each character, or for a Hebrew or Arabic letter with its marks, without shaping), `uui-platform-win32` (a tree in a window of a host), `uui-platform-web` (keys, accessibility tree and themes for a page), `uui-access-win32` (UI Automation and MSAA) | GPU and GDI renderers; text with DirectWrite, on Linux and on macOS, and complex scripts; hosts for X11, Wayland and macOS; accessibility on macOS and Linux, high contrast |
 | themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-winui` (WinUI 3), `uui-theme-ios`, `uui-theme-material` (Material, from the published tokens, with two options: density and progress in waves) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
 | components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation`; `uui-grid` (first two slices); `uui-ribbon`; `uui-view` (boxes styled in the code) | time and colour pickers |
-| bindings | `uui-capi` (`uui.dll`), `bindings/winforms` | web elements, React, Angular, Vue, Node, Java; the generator |
+| bindings | `uui-capi` (`uui.dll`), `bindings/winforms`, `uui-web` (`uui-web.wasm`) and `bindings/web`: the ribbon for a page | web elements, React, Angular, Vue, Node, Java; the generator |
 | documents, facade | | all |
 | tools | `uui-testkit`, `uui-docs`, `uui-bench` | |
 
@@ -163,6 +163,13 @@ needs a visible window and a machine nobody is using (P5 in `workflows.md`).
 - `bindings/winforms`: the library `UniversalUI.WinForms` for .NET Framework 4.8 and .NET 10, a demo and its tests. Build it with
   `bindings/winforms/build.ps1`; details in its `README.md`.
 - Written by hand, not generated from a manifest: `uui_kinds` lists the kinds for a generator to come.
+
+### The ribbon for a page (2026-12-29) [P]
+
+- `uui-platform-web`: what a page and the engine say to each other and is the same for every module: keys, cursors, the accessibility tree as JSON, the numbers of the components, the list of themes. `uui-docs` and `uui-web` use it.
+- `uui-web`: the module `uui-web.wasm`, only with the ribbon, its menus and every theme. The description, the state and the menus come as one binary tape.
+- `bindings/web`: the script that loads it and has the elements of the page, its tests in Chrome, and `build.mjs`, which makes a folder to be copied to another repository, with the licences, the commit and the sum of each file. First
+  consumer: the Universal Office. It is not one of the custom elements of §1, and is not published in npm. Guide: `bindings/web/README.md`.
 
 ### Known gaps of the theme contract
 

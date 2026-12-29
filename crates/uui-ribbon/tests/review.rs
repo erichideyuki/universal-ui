@@ -262,7 +262,10 @@ fn over_the_tabs_the_menu_of_the_toolbars_works_when_all_tabs_open_their_ribbons
 fn the_popup_of_a_group_with_a_gallery_fits_the_window() {
     for style in THEMES {
         for width in [600, 420, 300, 220] {
-            let ribbon = Ribbon::new("Letter", vec![RibbonTab::groups("Home", vec![group("Filler", (0..60).map(|i| button(i + 100, "Some long name of a tool").medium()).collect()), group("Styles", vec![Tool::new(1, "Style", Icon::Theme, ToolKind::Gallery(choice(12)))])])]);
+            // the others leave no room for it, not even closed
+            let others = (0..30).map(|i| group(&format!("Filler {i}"), vec![button(i + 100, "Some long name of a tool").medium()]));
+            let styles = group("Styles", vec![Tool::new(1, "Style", Icon::Theme, ToolKind::Gallery(choice(12)))]);
+            let ribbon = Ribbon::new("Letter", vec![RibbonTab::groups("Home", [styles].into_iter().chain(others).collect())]);
             let mut w = Window::with(style, (width, 500), ribbon);
             w.expand("Styles");
             let popup = w.ui.access().into_iter().find(|n| n.access.role == Role::Dialog).unwrap_or_else(|| panic!("{style} {width}"));

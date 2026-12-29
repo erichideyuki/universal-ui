@@ -7,26 +7,27 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
+use uui_controls::items::step;
 use uui_core::shape::{contains, is_empty};
 use uui_core::*;
 use uui_navigation::{Menu, MenuBar, TabItem, Tabs};
 use uui_overlays::MenuPopup;
 
 use crate::ends::paint_back;
-use crate::model::{Opening, OverBars};
+use crate::model::{LiveMenu, Opening, OverBars};
 use crate::panel::Panel;
 use crate::ribbon::{Act, BASE, FORM_KEY, Shared, hearing, moved};
 use crate::tools::Opened;
 
 /// The tab is chosen: it shows its groups, opens its screen or its menu. `anchor` is where a menu goes. Gives what was
 /// opened, for the owner to know.
-pub(crate) fn select_tab(shared: &Rc<Shared>, cx: &mut EventCx<'_>, i: usize, anchor: Rect) -> Option<Opened> {
+pub(crate) fn select_tab(shared: &Rc<Shared>, cx: &mut EventCx<'_>, i: usize, anchor: Rect, keyboard: bool) -> Option<Opened> {
     if shared.screen.get() == Some(i) {
         shared.back(cx);
         return None;
     }
     let t = &shared.tabs[i];
-    if shared.is_empty_tab(i) {
+    if shared.is_empty_tab(i) || !shared.shows_tab(i) {
         return None;
     }
     let left = shared.leave_screen(cx);
@@ -54,6 +55,11 @@ pub(crate) fn select_tab(shared: &Rc<Shared>, cx: &mut EventCx<'_>, i: usize, an
             return Some(Opened::Panel);
         }
     }
+    if let Some(LiveMenu(command, live)) = &t.live {
+        // it may have been asked for already, to know whether to open it
+        let answer = shared.answered.take().filter(|a| a.0 == i).map_or_else(|| shared.entries_now(live), |a| a.1);
+        return shared.open_entries(cx, answer, (*command, &t.label), (MenuPopup::layer_below(anchor), anchor), keyboard);
+    }
     let entries = crate::menus::tab_menu(shared, cx.env, i);
     cx.close_owned();
     cx.open(hearing(MenuPopup::new(entries).named(&t.label)), MenuPopup::layer_below(anchor));
@@ -77,6 +83,11 @@ fn open_over(shared: &Rc<Shared>, cx: &mut EventCx<'_>, tab: usize, tab_rect: Re
     cx.open(Panel::over(shared.clone(), tab), Layer { anchor: Anchor::Below { r, match_width: true }, modal: false, light: true, takes_focus: true });
 }
 
+/// What `event` opens is asked for by a key, or by assistive technology.
+fn by_keyboard(event: Event) -> bool {
+    matches!(event, Event::Key(..) | Event::Item(_) | Event::Access(..))
+}
+
 /// The tabs as they are now.
 #[derive(Default)]
 struct Row {
@@ -93,6 +104,8 @@ pub(crate) struct Strip {
     shared: Rc<Shared>,
     row: RefCell<Row>,
     menu: RefCell<MenuBar>,
+    /// Which of the tabs each title of the menu bar is.
+    titles: RefCell<Vec<usize>>,
     /// The state of the commands that the menus were made with.
     version: Cell<Option<u32>>,
     /// What is open of its own: a tab, and as what.
@@ -104,7 +117,7 @@ impl Strip {
     pub fn new(shared: Rc<Shared>) -> Strip {
         let name = shared.name.clone();
         let menu = MenuBar::new(Vec::new()).bare().named(&name).on_key(FORM_KEY.0, FORM_KEY.1, Act::Form.command());
-        Strip { shared, row: RefCell::default(), menu: RefCell::new(menu), version: Cell::new(None), open: None, focused: false }
+        Strip { shared, row: RefCell::default(), menu: RefCell::new(menu), titles: RefCell::default(), version: Cell::new(None), open: None, focused: false }
     }
 
     /// Makes the tabs be as the ribbon is.
@@ -112,7 +125,7 @@ impl Strip {
         let s = &*self.shared;
         let seen: Vec<usize> = {
             let geo = s.geo.borrow();
-            (0..s.tabs.len()).filter(|i| geo.seen_tabs.get(*i).copied().unwrap_or(true)).collect()
+            s.tabs_seen().into_iter().filter(|i| geo.seen_tabs.get(*i).copied().unwrap_or(true)).collect()
         };
         let mut row = self.row.borrow_mut();
         // over the toolbars, and over a screen, nothing is chosen by an arrow
@@ -127,7 +140,11 @@ impl Strip {
                 .collect();
             *row = Row { tabs: Tabs::items(items).named(&s.name).bare(), seen, waits, built: true, fresh: true };
         }
+        let Row { tabs, seen, .. } = &mut *row;
+        seen.iter().enumerate().for_each(|(k, i)| tabs.set_color(k, s.tabs[*i].color.get()));
         let chosen = s.screen.get().or_else(|| if s.is_ribbon() { Some(s.tab.get()) } else { self.open.filter(|o| o.1 == Opened::Panel).map(|o| o.0) });
+        let menu = self.open.filter(|o| o.1 != Opened::Panel).and_then(|o| row.seen.iter().position(|i| *i == o.0));
+        row.tabs.set_opened(menu);
         let local = chosen.and_then(|c| row.seen.iter().position(|i| *i == c));
         if row.tabs.chosen() != local {
             match local {
@@ -173,9 +190,9 @@ impl Strip {
     /// The titles of the menu bar, with the entries of the menus or, when `env` is not given, without.
     fn menus(&self, env: Option<&Env>) -> Vec<Menu> {
         let s = &self.shared;
-        s.tabs
-            .iter()
-            .enumerate()
+        s.tabs_seen()
+            .into_iter()
+            .map(|i| (i, &s.tabs[i]))
             .map(|(i, t)| {
                 if s.opens_screen(i) || self.opens_ribbon(i) || s.is_empty_tab(i) {
                     return Menu::command(&t.label, Act::Tab(i).command());
@@ -189,9 +206,77 @@ impl Strip {
     fn refresh_menus(&self, env: &Env) {
         let version = self.shared.version.get();
         if self.version.replace(Some(version)) != Some(version) {
-            let menus = self.menus(Some(env));
-            *self.menu.borrow_mut().menus_mut() = menus;
+            let mut menus = self.menus(Some(env));
+            let mut menu = self.menu.borrow_mut();
+            // a live one that is open keeps what it was given
+            if let Some(i) = menu.open_menu().filter(|i| self.titles.borrow().get(*i).is_some_and(|t| self.shared.tabs[*t].live.is_some()))
+                && let Some(kept) = menu.menus_mut().get(i)
+            {
+                menus[i] = kept.clone();
+            }
+            *menu.menus_mut() = menus;
         }
+    }
+
+    /// The titles of the menu bar with their places, and the "…" of those that do not fit; the numbers are those of the bar.
+    fn titles_at(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
+        let inner = self.inner(env, r);
+        self.menu.borrow().access_items(env, inner)
+    }
+
+    /// The title whose menu the menu bar opens for `event`.
+    fn will_open(&self, cx: &mut EventCx<'_>, event: Event) -> Option<usize> {
+        let items = self.titles_at(cx.env, cx.rect);
+        let hit = |x, y| items.iter().find(|a| contains(a.rect, x, y)).map(|a| a.index);
+        let (open, active) = {
+            let menu = self.menu.borrow();
+            (menu.open_menu(), menu.access().active_item.unwrap_or(0))
+        };
+        match event {
+            Event::Down { x, y, button: Button::Main, .. } => hit(x, y),
+            Event::Move { x, y } if open.is_some() => hit(x, y),
+            Event::Item(i) | Event::Access(Some(i), AccessAction::Expand) => Some(i),
+            Event::Key(Key::Enter | Key::Space | Key::Down | Key::Up, m) if !(m.ctrl || m.alt || m.meta) => Some(active),
+            Event::Layer(Action::Value(d)) => step(self.titles.borrow().len() + 1, Some(open.unwrap_or(active)), d > 0, |i| items.iter().any(|a| a.index == i)),
+            _ => None,
+        }
+        .filter(|i| Some(*i) != open)
+    }
+
+    /// Asks for the menu of a live tab an instant before the menu bar opens it. The bar opens what there is; a title with nothing to show
+    /// only tells that it was pressed, and then the app opens what it has.
+    fn give_live(&self, cx: &mut EventCx<'_>, event: Event) {
+        let Some(title) = self.will_open(cx, event) else { return };
+        let s = &*self.shared;
+        let titles = self.titles.borrow();
+        let told = |i: usize| Menu::command(&s.tabs[i].label, Act::Tab(i).command());
+        let Some(&i) = titles.get(title) else {
+            // those behind the "…" open from the strip
+            let seen: Vec<usize> = self.titles_at(cx.env, cx.rect).iter().map(|a| a.index).collect();
+            for (k, &i) in titles.iter().enumerate().filter(|(k, i)| s.tabs[**i].live.is_some() && !seen.contains(k)) {
+                self.menu.borrow_mut().menus_mut()[k] = told(i);
+            }
+            return;
+        };
+        let Some(LiveMenu(_, live)) = &s.tabs[i].live else { return };
+        let menu = match s.entries_now(live) {
+            Some(entries) if !entries.is_empty() => Menu::new(&s.tabs[i].label, entries),
+            none => {
+                s.answered.replace(Some((i, none)));
+                told(i)
+            }
+        };
+        self.menu.borrow_mut().menus_mut()[title] = menu;
+    }
+
+    /// The tab that a line of the strip is of.
+    pub fn tab_of(&self, item: usize) -> Option<usize> {
+        if self.shared.menu_bar() { self.titles.borrow().get(item).copied() } else { self.row.borrow().seen.get(item).copied() }
+    }
+
+    /// The menu of a tab is one that the app opened.
+    pub fn waits_for_app(&self) -> bool {
+        self.open.is_some_and(|o| o.1 == Opened::Host)
     }
 
     /// Tab `i` opens its ribbon over the document.
@@ -200,9 +285,9 @@ impl Strip {
         !self.shared.is_ribbon() && !t.groups_of().is_empty() && t.over == OverBars::Open
     }
 
-    /// The ribbon of tab `i` is over the document.
+    /// The ribbon of tab `i` is over the document, or the app has its menu open.
     fn is_over(&self, i: usize) -> bool {
-        self.open == Some((i, Opened::Panel))
+        matches!(self.open, Some((t, Opened::Panel | Opened::Host)) if t == i)
     }
 
     fn close_open(&mut self, cx: &mut EventCx<'_>) {
@@ -211,24 +296,18 @@ impl Strip {
         cx.redraw();
     }
 
-    /// The title that `event` would use.
+    /// The tab whose title `event` would use.
     fn title_of(&mut self, cx: &mut EventCx<'_>, event: Event) -> Option<(usize, Rect)> {
         let r = cx.rect;
-        let inner = self.inner(cx.env, r);
-        let i = match event {
-            Event::Down { x, y, button: Button::Main, .. } => {
-                let hit = self.menu.get_mut().access_items(cx.env, inner).into_iter().find(|a| contains(a.rect, x, y));
-                hit.map(|a| a.index)
-            }
+        let items = self.titles_at(cx.env, r);
+        let title = match event {
+            Event::Down { x, y, button: Button::Main, .. } => items.iter().find(|a| contains(a.rect, x, y)).map(|a| a.index),
             Event::Key(Key::Enter | Key::Space | Key::Down, m) if self.focused && !(m.ctrl || m.alt || m.meta) => self.menu.get_mut().access().active_item,
             Event::Item(i) | Event::Access(Some(i), AccessAction::Expand | AccessAction::Collapse) => Some(i),
             _ => None,
         }?;
-        if i >= self.shared.tabs.len() {
-            return None;
-        }
-        let rect = self.menu.get_mut().access_items(cx.env, inner).into_iter().find(|a| a.index == i).map_or(r, |a| a.rect);
-        Some((i, rect))
+        let tab = self.titles.borrow().get(title).copied()?;
+        Some((tab, items.into_iter().find(|a| a.index == title).map_or(r, |a| a.rect)))
     }
 
     /// An event of the menu bar over the toolbars.
@@ -243,7 +322,7 @@ impl Strip {
                     if i == screen {
                         self.shared.back(cx);
                     } else {
-                        self.open_tab(cx, i, rect);
+                        self.open_tab(cx, i, rect, by_keyboard(event));
                     }
                     return true;
                 }
@@ -253,7 +332,7 @@ impl Strip {
                 }
                 return true;
             } else if self.opens_ribbon(i) && matches!(event, Event::Access(_, AccessAction::Expand)) {
-                self.open_tab(cx, i, rect);
+                self.open_tab(cx, i, rect, true);
                 return true;
             }
             if self.open.is_some() {
@@ -269,29 +348,52 @@ impl Strip {
         if opens || self.menu.get_mut().open_menu().is_some() {
             self.refresh_menus(cx.env);
         }
+        self.give_live(cx, event);
+        // a title that only tells does it for a press, and neither expands nor takes the arrow up
+        let event = match event {
+            _ if self.shared.answered.borrow().is_none() => event,
+            Event::Access(Some(i), AccessAction::Expand) => Event::Item(i),
+            Event::Key(Key::Up, m) => Event::Key(Key::Down, m),
+            event => event,
+        };
         let r = cx.rect;
+        // the title whose menu may tell something now
+        let from = self.menu.get_mut().open_menu();
         cx.rect = self.inner(cx.env, r);
         let used = self.menu.get_mut().event(cx, event);
         cx.rect = r;
         for action in cx.taken() {
             let Action::Command(c) = action else { continue };
-            match c.checked_sub(BASE).filter(|_| (c - BASE) >> 16 == 1) {
-                Some(arg) => {
-                    let i = (arg & 0xFFFF) as usize;
-                    let inner = self.inner(cx.env, r);
-                    let at = self.menu.get_mut().access_items(cx.env, inner).iter().find(|a| a.index == i).map_or(r, |a| a.rect);
-                    self.open_tab(cx, i, at);
+            // below its title, or below the "…" that has it
+            let mut place = |title: Option<usize>| {
+                let items = self.titles_at(cx.env, r);
+                items.iter().find(|a| Some(a.index) == title).or(items.last()).map_or(r, |a| a.rect)
+            };
+            match Act::read(c) {
+                Some(Act::Tab(i)) => {
+                    let at = place(self.titles.borrow().iter().position(|t| *t == i));
+                    self.open_tab(cx, i, at, by_keyboard(event));
                 }
-                None => {
+                act => {
+                    if let Some(Act::Ask(_)) = act {
+                        self.shared.menu_at.set(Some(place(from)));
+                    }
                     self.shared.perform(cx, c, None);
+                    if let Some(kind) = self.shared.reopened.take() {
+                        let tab = from.and_then(|t| self.titles.borrow().get(t).copied());
+                        // of one behind the "…" no title looks open
+                        self.open = Some((tab.unwrap_or(usize::MAX), kind));
+                        cx.redraw();
+                    }
                 }
             }
         }
+        self.shared.answered.take();
         used
     }
 
-    fn open_tab(&mut self, cx: &mut EventCx<'_>, i: usize, anchor: Rect) {
-        self.open = select_tab(&self.shared, cx, i, anchor).map(|o| (i, o));
+    fn open_tab(&mut self, cx: &mut EventCx<'_>, i: usize, anchor: Rect, keyboard: bool) {
+        self.open = select_tab(&self.shared, cx, i, anchor, keyboard).map(|o| (i, o));
         cx.redraw();
     }
 
@@ -340,7 +442,7 @@ impl Strip {
     }
 
     fn layer(&mut self, cx: &mut EventCx<'_>, action: Action) {
-        let Some((_, kind)) = self.open else { return };
+        let Some((tab, kind)) = self.open else { return };
         match action {
             Action::Dismiss | Action::Open(false) => {
                 self.open = None;
@@ -351,7 +453,7 @@ impl Strip {
                 self.shared.redraw_command(cx, c);
             }
             Action::Command(c) if !self.shared.perform(cx, c, None) => {
-                self.open = None;
+                self.open = self.shared.reopened.take().map(|kind| (tab, kind));
                 cx.redraw();
             }
             _ => {}
@@ -367,12 +469,16 @@ impl Widget for Strip {
 
     fn arrange(&self, cx: &mut Arrange<'_>, _: Rect) {
         self.sync();
+        // the letters may be others now, in the same place
+        self.row.borrow().tabs.forget();
         if self.shared.menu_bar() {
             // it forgets where its titles were
             let mut menu = self.menu.borrow_mut();
-            if menu.menus_mut().is_empty() {
-                let titles = self.menus(None);
-                *menu.menus_mut() = titles;
+            let seen = self.shared.tabs_seen();
+            if menu.menus_mut().is_empty() || *self.titles.borrow() != seen {
+                *menu.menus_mut() = self.menus(None);
+                *self.titles.borrow_mut() = seen;
+                self.version.set(None);
             }
         }
         let _ = cx;
@@ -387,7 +493,8 @@ impl Widget for Strip {
             return;
         }
         if self.shared.menu_bar() {
-            self.menu.borrow_mut().set_opened(self.open.filter(|o| o.1 == Opened::Panel).map(|o| o.0));
+            let titles = self.titles.borrow();
+            self.menu.borrow_mut().set_opened(self.open.filter(|o| self.is_over(o.0)).and_then(|o| titles.iter().position(|t| *t == o.0)));
             cx.in_clips(&[r], |cx| {
                 cx.rect = inner;
                 self.menu.borrow().paint(cx);
@@ -445,7 +552,7 @@ impl Widget for Strip {
             match what {
                 AccessAction::Expand if !self.is_over(i) => {
                     let anchor = self.tab_rect(cx.env, r, i).unwrap_or(r);
-                    self.open_tab(cx, i, anchor);
+                    self.open_tab(cx, i, anchor, true);
                 }
                 AccessAction::Collapse if self.is_over(i) => self.close_open(cx),
                 _ => {}
@@ -480,7 +587,7 @@ impl Widget for Strip {
                     self.open = None;
                 } else {
                     let anchor = self.tab_rect(cx.env, r, i).unwrap_or(r);
-                    self.open_tab(cx, i, anchor);
+                    self.open_tab(cx, i, anchor, false);
                 }
                 cx.redraw();
                 true
@@ -492,7 +599,7 @@ impl Widget for Strip {
                     return false;
                 }
                 let anchor = self.tab_rect(cx.env, r, i).unwrap_or(r);
-                self.open_tab(cx, i, anchor);
+                self.open_tab(cx, i, anchor, true);
                 true
             }
             _ => {
@@ -520,7 +627,7 @@ impl Widget for Strip {
                 match chosen {
                     Some(i) => {
                         let anchor = self.tab_rect(cx.env, r, i).unwrap_or(r);
-                        self.open_tab(cx, i, anchor);
+                        self.open_tab(cx, i, anchor, by_keyboard(event));
                         true
                     }
                     None => used,
@@ -561,8 +668,12 @@ impl Widget for Strip {
         if self.shared.menu_bar() {
             let mut items = self.menu.borrow().access_items(env, inner);
             for item in &mut items {
-                if item.index < self.shared.tabs.len() && self.opens_ribbon(item.index) {
-                    (item.access.popup, item.access.expanded) = (Some(Popup::Dialog), Some(self.is_over(item.index)));
+                let Some(&tab) = self.titles.borrow().get(item.index) else { continue };
+                if self.opens_ribbon(tab) {
+                    (item.access.popup, item.access.expanded) = (Some(Popup::Dialog), Some(self.is_over(tab)));
+                } else if self.shared.tabs[tab].live.is_some() || self.is_over(tab) {
+                    let open = self.menu.borrow().open_menu() == Some(item.index) || self.is_over(tab);
+                    (item.access.popup, item.access.expanded) = (Some(Popup::Menu), Some(open));
                 }
             }
             return items;

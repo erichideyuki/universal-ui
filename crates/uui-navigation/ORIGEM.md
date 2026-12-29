@@ -95,7 +95,7 @@ No third-party code.
   Learn, "Window Features", Window Layout and Mirroring).
 
 - For the ribbon (2026-12-28 and 29), ours: tabs with none chosen (`Tabs::set_none`), tabs that wait, a row without a background (`Tabs::bare`) that keeps clear of margins and may be made of segments with a mark; a title of a menu bar that
-  does something and opens nothing (`Menu::command`), and a menu bar without a background that hears a key of its owner.
+  does something and opens nothing (`Menu::command`), and a menu bar without a background that hears a key of its owner. A tab whose menu is open (`Tabs::set_opened`) looks as the title of a menu bar in the theme with marks. The mark of a tab with a colour of its own (`Tabs::set_color`) has it too.
 
 ## Prior knowledge, to be replaced
 

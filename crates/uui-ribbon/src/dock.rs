@@ -82,11 +82,18 @@ impl Widget for Line {
 }
 
 /// Where the document of the app goes.
-pub(crate) struct Content;
+pub(crate) struct Content {
+    /// Nothing is painted here: the document is below the whole ribbon.
+    pub open: bool,
+}
 
 impl Widget for Content {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         cx.children().into_iter().map(|c| cx.child(c, max)).fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)))
+    }
+
+    fn paints(&self) -> bool {
+        !self.open
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {

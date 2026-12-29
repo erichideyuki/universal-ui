@@ -447,7 +447,7 @@ impl Widget for Gallery {
     }
 
     fn access(&self) -> Access {
-        Access { active_item: Some(self.active), ..Access::new(Role::List, &self.shared.tool(self.at).label) }
+        Access { active_item: Some(self.active), ..Access::new(Role::List, &self.shared.tool(self.at).label()) }
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {

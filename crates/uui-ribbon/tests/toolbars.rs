@@ -129,6 +129,47 @@ fn a_loose_one_takes_other_shapes_and_stays_in_the_window() {
 }
 
 #[test]
+fn a_loose_one_is_in_one_row_or_in_rows_of_about_the_same_length() {
+    for style in THEMES {
+        let tools: Vec<Tool> = (0..7).map(|i| Tool::new(i + 1, &format!("Tool {i}"), uui_controls::Icon::Copy, ToolKind::Button)).collect();
+        let ribbon = Ribbon::new("Letter", vec![RibbonTab::groups("Home", vec![RibbonGroup::rows("g", "Group", uui_controls::Icon::Copy, vec![tools])])]);
+        let mut w = Window::with(style, SIZE, ribbon.form_at_first(Form::Toolbars).arrangement(Arrangement::new().top(&["g"])));
+        let rows = |w: &mut Window| {
+            let mut rows: Vec<(i32, usize)> = Vec::new();
+            for i in 0..7 {
+                let y = w.find(&format!("Tool {i}")).rect[1];
+                match rows.last_mut().filter(|r| r.0 == y) {
+                    Some(r) => r.1 += 1,
+                    None => rows.push((y, 1)),
+                }
+            }
+            rows.into_iter().map(|r| r.1).collect::<Vec<_>>()
+        };
+        // nobody gave it a shape
+        let text = drop_on(&mut w, "Group", (300, 250));
+        assert!(text.ends_with(",0"), "{style}: {text}");
+        assert_eq!(rows(&mut w), [7], "{style}");
+        let bar = w.bar("Group").rect;
+        // its title and its button are clear of round corners
+        let (title, close) = (w.find("Move Group").rect, w.find("Hide Group").rect);
+        assert!(title[2] <= close[0], "{style}");
+        if ["winui", "macos", "ios", "material"].contains(&style) {
+            assert!(title[0] - bar[0] >= 5 && bar[2] - close[2] >= 5, "{style}: {title:?} and {close:?} in {bar:?}");
+        }
+        // the user drags its side, a little at a time
+        let id = w.nodes.ribbon;
+        let mut last = 1;
+        for width in (20..bar[2] - bar[0]).rev() {
+            Ribbon::set_arrangement(&mut w.ui, id, Arrangement::new().loose("g", Loose { x: 100, y: 150, width }));
+            let now = rows(&mut w);
+            assert!(now.len() >= last && now.iter().max().unwrap() - now.iter().min().unwrap() <= 1, "{style} {width}: {now:?}");
+            last = now.len();
+        }
+        assert!(last > 3, "{style}");
+    }
+}
+
+#[test]
 fn the_keyboard_carries_it() {
     for style in LOOKS {
         let mut w = Window::bars(style, SIZE);
@@ -348,4 +389,182 @@ fn each_tab_may_be_one_toolbar() {
     w.click("Toolbars");
     w.click("View");
     assert_eq!(w.text(), "top=home,view;start=insert", "it fits in the row");
+}
+
+/// The first arrangement in the rows it needs.
+fn flowing(style: &str, width: i32) -> Window {
+    let first = Arrangement::new().top(&["clipboard", "font", "paragraph", "styles", "editing"]).top(&["show"]);
+    Window::with(style, (width, 420), Ribbon::new("Letter", tabs()).arrangement(first).tab_at_first(1).form_at_first(Form::Toolbars).flow(true))
+}
+
+const FIRST: &str = "top=clipboard,font,paragraph,styles,editing/show";
+
+fn rows(w: &mut Window) -> usize {
+    w.ribbon().arrangement_now().rows(DockSide::Top).len()
+}
+
+fn mores(w: &mut Window) -> usize {
+    w.names().iter().filter(|n| n.ends_with(": More")).count()
+}
+
+#[test]
+fn the_first_arrangement_goes_on_in_other_rows_where_it_does_not_fit() {
+    for style in THEMES {
+        let mut w = flowing(style, 1400);
+        assert_eq!((w.text().as_str(), mores(&mut w)), (FIRST, 0), "{style}");
+        let mut before = 2;
+        for width in (300..1400).rev().step_by(50) {
+            w.ui.resize(width, 420);
+            w.ui.layout();
+            let n = rows(&mut w);
+            assert!((before..=4).contains(&n), "{style} {width}: {}", w.text());
+            before = n;
+            assert!(width < 700 || mores(&mut w) == 0, "{style} {width}: every tool is in sight: {}", w.text());
+            assert_eq!(w.ribbon().arrangement_kept().to_text(), FIRST, "{style}: the rows are of this window, and are not to be kept");
+        }
+        assert_eq!(before, 4, "{style}: and never more of them");
+        w.ui.resize(1400, 420);
+        w.ui.layout();
+        assert_eq!(w.text(), FIRST, "{style}");
+    }
+    // one that is hidden takes no room and stays in its place
+    let mut w = flowing("w10", 1400);
+    Ribbon::set_group_shown(&mut w.ui, w.nodes.ribbon, "font", false);
+    w.ui.layout();
+    assert_eq!(w.text(), FIRST);
+}
+
+#[test]
+fn a_toolbar_that_the_user_moves_ends_the_flow_and_does_not_squeeze_a_full_row() {
+    let mut w = flowing("w10", 500);
+    let flowed = w.text();
+    assert_ne!(flowed, FIRST);
+    // what the user did stands at every width
+    let to = handle(&mut w, "Show");
+    w.drag(to, (250, 330), Mods::default());
+    w.release((250, 330));
+    let kept = w.ribbon().arrangement_kept().to_text();
+    assert!(kept.contains("loose=show@") && kept.starts_with(&flowed.replace("/show", "")), "{kept}");
+    w.ui.resize(1400, 420);
+    w.ui.layout();
+    assert_eq!(w.text(), kept);
+    w.ui.resize(500, 420);
+    w.ui.layout();
+    // over a row that has no room for it, it gets its own below, and the line says so
+    let font = handle(&mut w, "Font");
+    let title = Window::centre(w.find("Move Show").rect);
+    w.drag(title, (font.0 + 40, font.1), Mods::default());
+    w.release((font.0 + 40, font.1));
+    let fits = w.text().contains(",show") || w.text().contains("show,");
+    assert!(fits || w.text().contains("/show/"), "{}", w.text());
+    assert_eq!(mores(&mut w), 0, "{}", w.text());
+    let paragraph = handle(&mut w, "Paragraph");
+    drop_on(&mut w, "Clipboard", (paragraph.0 + 40, paragraph.1));
+    let text = drop_on(&mut w, "Font", (paragraph.0 + 40, paragraph.1));
+    assert_eq!(mores(&mut w), 0, "{text}");
+    // the menu gives the first one back, and it flows again
+    w.click("Toolbars");
+    w.click("First arrangement");
+    assert_eq!(w.text(), flowed);
+}
+
+#[test]
+fn a_ribbon_that_was_not_asked_to_flow_keeps_its_rows() {
+    let first = Arrangement::new().top(&["clipboard", "font", "paragraph", "styles", "editing"]);
+    let mut w = Window::with("w10", (500, 420), Ribbon::new("Letter", tabs()).arrangement(first).tab_at_first(1).form_at_first(Form::Toolbars));
+    assert_eq!(rows(&mut w), 1);
+    assert!(mores(&mut w) > 0);
+    // and each toolbar shows its first tool while there is room for that
+    assert!(w.has("Font") && w.has("Paste") && w.has("Bullets"), "{:?}", w.names());
+}
+
+#[test]
+fn a_toolbar_that_is_let_go_where_it_was_was_not_moved() {
+    for style in LOOKS {
+        let mut w = flowing(style, 500);
+        let flowed = w.text();
+        assert_ne!(flowed, FIRST, "{style}");
+        for bar in ["Editing", "Clipboard", "Font"] {
+            // the hand slips a little, or thinks better of it
+            for by in [(5, 0), (0, 6), (9, 3)] {
+                let from = handle(&mut w, bar);
+                drop_on(&mut w, bar, (from.0 + by.0, from.1 + by.1));
+                assert_eq!((w.text(), w.ribbon().arrangement_kept().to_text()), (flowed.clone(), FIRST.into()), "{style}: {bar} by {by:?}");
+            }
+        }
+        // by the keyboard too: there and back
+        w.focus("Move Font");
+        w.key(Key::Enter);
+        w.key(Key::Down);
+        assert_ne!(w.text(), flowed);
+        w.key(Key::Up);
+        w.key(Key::Enter);
+        if w.text() == flowed {
+            assert_eq!(w.ribbon().arrangement_kept().to_text(), FIRST, "{style}");
+        }
+        Ribbon::set_arrangement(&mut w.ui, w.nodes.ribbon, Arrangement::from_text(FIRST));
+        w.ui.resize(1400, 420);
+        w.ui.layout();
+        assert_eq!(w.text(), FIRST, "{style}: it still flows");
+        // and one that was moved is
+        let to = handle(&mut w, "Show");
+        drop_on(&mut w, "Clipboard", (to.0 + 100, to.1));
+        assert_ne!(w.ribbon().arrangement_kept().to_text(), FIRST, "{style}");
+    }
+}
+
+/// Toolbars of a tab that is only there in a table, after those of the first one.
+fn in_a_table(style: &str, width: i32) -> Window {
+    let cells = |id: &str, n: u32| RibbonGroup::columns(id, id, uui_controls::Icon::Grid, (n..n + 4).map(|i| Tool::new(i, &format!("Cell {i}"), uui_controls::Icon::Grid, ToolKind::Button)).collect());
+    let mut all = tabs();
+    all.push(RibbonTab::groups("Table", vec![cells("rows", 200), cells("sizes", 210)]).id("table").contextual().hidden());
+    let first = Arrangement::new().top(&["clipboard", "font", "paragraph", "styles", "editing"]).top(&["rows", "sizes"]);
+    Window::with(style, (width, 420), Ribbon::new("Letter", all).arrangement(first).tab_at_first(1).form_at_first(Form::Toolbars).flow(true))
+}
+
+#[test]
+fn the_toolbars_of_what_is_chosen_go_on_after_the_others() {
+    for style in THEMES {
+        let mut told = 0;
+        for width in (400..1800).step_by(100) {
+            let mut w = in_a_table(style, width);
+            let height = |w: &Window| w.ribbon().heights().0;
+            let (before, most, first) = (height(&w), Ribbon::most_height(&mut w.ui, w.nodes.ribbon), w.text());
+            let n = w.ribbon().tab_named("table").unwrap();
+            Ribbon::set_tab_shown(&mut w.ui, w.nodes.ribbon, n, true);
+            w.ui.layout();
+            // it says beforehand how high it gets
+            assert_eq!((height(&w), Ribbon::most_height(&mut w.ui, w.nodes.ribbon)), (most, most), "{style} {width}: {}", w.text());
+            assert!(most >= before && w.has("Cell 200"), "{style} {width}");
+            // the others stay where they are
+            let others = first.split("/rows").next().unwrap();
+            assert!(w.text().starts_with(others), "{style} {width}: {} is not {first}", w.text());
+            told += usize::from(most == before);
+            assert_eq!(w.ribbon().arrangement_kept().to_text(), "top=clipboard,font,paragraph,styles,editing/rows,sizes");
+            Ribbon::set_tab_shown(&mut w.ui, w.nodes.ribbon, n, false);
+            w.ui.layout();
+            assert_eq!((w.text(), height(&w)), (first, before), "{style} {width}");
+        }
+        assert!(told > 0, "{style}: at some width there is room for them in the last row");
+    }
+    // with the groups in sight nothing comes
+    let mut w = in_a_table("w10", 900);
+    Ribbon::set_form(&mut w.ui, w.nodes.ribbon, Form::Ribbon);
+    w.ui.layout();
+    assert_eq!(Ribbon::most_height(&mut w.ui, w.nodes.ribbon), w.ribbon().heights().0);
+}
+
+#[test]
+fn a_check_box_is_nearer_to_its_own_text() {
+    let check = |n: u32, label: &str| Tool::new(n, label, ToolIcon::Glyph(' '), ToolKind::Check);
+    let group = || RibbonGroup::columns("options", "Options", uui_controls::Icon::Grid, vec![check(1, "Header row"), check(2, "Total row"), check(3, "Banded")]);
+    for style in THEMES {
+        let mut w = Window::with(style, (900, 420), Ribbon::new("Letter", vec![RibbonTab::groups("Table", vec![group()])]).form_at_first(Form::Toolbars));
+        let rects = ["Header row", "Total row", "Banded"].map(|n| w.find(n).rect);
+        let own = w.ui.env.size(Size::LabelGap);
+        for pair in rects.windows(2) {
+            assert!(pair[1][0] - pair[0][2] > own, "{style}: {rects:?}, and {own} between a box and its text");
+        }
+        w.picture(&format!("{style}-checks"));
+    }
 }

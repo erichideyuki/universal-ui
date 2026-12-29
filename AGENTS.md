@@ -331,6 +331,12 @@ documentation and code.
 - Locked, the handles go and the toolbars of a row are one.
 - Details, and what is still **[P]**: `docs\ribbon.md`.
 
+## Universal Office [D] (2026-12-29)
+
+- Universal Office (Write, Sheet, Slides) is a consumer of this library. Its ribbon is painted by it: `crates\uui-web` and `bindings\web` are the module and the JavaScript host.
+- **Goal:** Office is drawn whole by us. On the desktop it is native, without Electron; on the web everything is on the canvas but the content of the slots, which is of the host page.
+- How the slots work is shown to Eric before it is built.
+
 ## Motion [D] (2026-12-23)
 
 - The macOS, iOS, Material and WinUI themes have the animations of their components. Each kind of animation, and all of them, can

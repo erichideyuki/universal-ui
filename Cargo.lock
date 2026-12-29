@@ -98,6 +98,7 @@ dependencies = [
  "uui-navigation",
  "uui-overlays",
  "uui-pickers",
+ "uui-platform-web",
  "uui-render-soft",
  "uui-ribbon",
  "uui-scene",
@@ -106,11 +107,7 @@ dependencies = [
  "uui-text",
  "uui-text-gdi",
  "uui-text-web",
- "uui-theme-era",
- "uui-theme-ios",
- "uui-theme-macos",
  "uui-theme-material",
- "uui-theme-winui",
  "uui-view",
 ]
 
@@ -188,6 +185,20 @@ dependencies = [
  "uui-inputs",
  "uui-overlays",
  "uui-testkit",
+]
+
+[[package]]
+name = "uui-platform-web"
+version = "0.0.0"
+dependencies = [
+ "uui-controls",
+ "uui-core",
+ "uui-testkit",
+ "uui-theme-era",
+ "uui-theme-ios",
+ "uui-theme-macos",
+ "uui-theme-material",
+ "uui-theme-winui",
 ]
 
 [[package]]
@@ -347,4 +358,17 @@ dependencies = [
  "uui-testkit",
  "uui-theme-era",
  "uui-theme-material",
+]
+
+[[package]]
+name = "uui-web"
+version = "0.0.0"
+dependencies = [
+ "uui-core",
+ "uui-memory",
+ "uui-overlays",
+ "uui-platform-web",
+ "uui-render-soft",
+ "uui-ribbon",
+ "uui-text-web",
 ]

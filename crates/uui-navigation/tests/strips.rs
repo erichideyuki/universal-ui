@@ -189,3 +189,50 @@ fn a_bare_bar_paints_no_background() {
     };
     assert_ne!(paint(true), paint(false));
 }
+
+/// The width of each tab, and what its text leaves free.
+fn free(ui: &mut Ui, names: &[&str]) -> Vec<i32> {
+    names
+        .iter()
+        .map(|n| {
+            let r = node(ui, n).rect;
+            r[2] - r[0] - ui.env.width(TextRole::Tab, *n)
+        })
+        .collect()
+}
+
+#[test]
+fn the_tabs_of_a_ribbon_give_the_space_around_their_texts_and_no_text() {
+    let names = ["A very long name of a tab", "View", "Go", "Another long one"];
+    for bare in [false, true] {
+        let tabs = Tabs::new(&names);
+        let mut ui = plain(if bare { tabs.bare() } else { tabs });
+        let texts: i32 = names.iter().map(|n| ui.env.width(TextRole::Tab, *n)).sum();
+        ui.resize(texts + 4 * 6 + 1, 100);
+        ui.layout();
+        let free = free(&mut ui, &names);
+        if bare {
+            assert!(free.iter().all(|f| (6..=7).contains(f)), "{free:?}");
+        } else {
+            assert!(free.iter().any(|f| *f < 6), "a component of its own is as it was: {free:?}");
+        }
+    }
+}
+
+#[test]
+fn the_titles_of_a_bare_menu_bar_come_nearer_before_one_goes() {
+    let menus = || ["File", "Home", "Insert", "View"].map(|t| Menu::new(t, vec![MenuEntry::new(1, "One")])).to_vec();
+    let shown = |bare: bool, less: i32| {
+        let bar = MenuBar::new(menus());
+        let mut ui = plain(if bare { bar.bare() } else { bar });
+        let all: i32 = ["File", "Home", "Insert", "View"].iter().map(|t| ui.env.width(TextRole::Menu, *t) + 2 * ui.env.size(Size::Gap)).sum();
+        ui.resize(all - less, 100);
+        ui.layout();
+        ui.access().into_iter().filter(|n| n.access.role == Role::MenuItem).map(|n| n.access.name).collect::<Vec<_>>()
+    };
+    let gap = plain(Flex::column()).env.size(Size::Gap);
+    assert_eq!(shown(false, 1).last().unwrap(), "More");
+    assert_eq!(shown(true, 0), ["File", "Home", "Insert", "View"]);
+    assert_eq!(shown(true, 4 * gap), ["File", "Home", "Insert", "View"]);
+    assert_eq!(shown(true, 4 * gap + 1).last().unwrap(), "More");
+}

@@ -6,6 +6,7 @@ mod common;
 
 use common::*;
 use uui_core::*;
+use uui_overlays::MenuEntry;
 use uui_ribbon::*;
 use uui_testkit::{Twins, assert_accessible, assert_partial_repaint};
 
@@ -495,6 +496,31 @@ fn the_tabs_of_winui_are_text_with_a_mark_under_the_chosen_one() {
 }
 
 #[test]
+fn a_title_of_winui_with_its_menu_open_is_that_of_a_menu_bar() {
+    let size = (900, 600);
+    let mut all = tabs();
+    all[0] = RibbonTab::menu("File", vec![MenuEntry::new(70, "New")]);
+    let mut w = Window::with("winui", size, Ribbon::new("Letter", all).tab_at_first(1));
+    let title = Part::Common(Common::MenuTitle);
+    let (strong, back) = (w.ui.env.label(title, State::ACTIVE.with(State::OPEN)), w.ui.env.style.color(ColorRole::Window));
+    let r = w.find("File").rect;
+    // the colour of its text, and what is behind it
+    let look = |w: &mut Window| {
+        let shot = uui_testkit::shot_ui(&mut w.ui, size);
+        let text = (r[1]..r[3]).flat_map(|y| (r[0]..r[2]).map(move |x| (x, y))).any(|(x, y)| shot.at(x, y) == strong);
+        (text, shot.at((r[0] + r[2]) / 2, r[1] + w.ui.env.px(5)) != back)
+    };
+    assert_eq!(look(&mut w), (true, false));
+    w.click("File");
+    assert_eq!(w.ui.layer_count(), 1);
+    assert_eq!(look(&mut w), (true, true), "with the pointer over it, where a tab gets paler");
+    w.ui.pointer_leave();
+    assert_eq!(look(&mut w), (true, true), "and without it");
+    w.key(Key::Escape);
+    assert_eq!(look(&mut w), (true, false), "closed, it is a tab again");
+}
+
+#[test]
 fn the_chosen_tab_and_what_it_opens_are_one_surface() {
     for style in ["w311", "w9x", "xp", "7", "w10"] {
         let mut below = tabs();
@@ -523,5 +549,45 @@ fn the_chosen_tab_and_what_it_opens_are_one_surface() {
                 }
             }
         }
+    }
+}
+
+/// The tabs of a narrow ribbon.
+#[test]
+fn no_title_is_cut_while_another_has_space_around_it() {
+    let names = ["File", "Home of the page", "Go", "References and notes", "View"];
+    for style in THEMES {
+        let make = |width: i32| {
+            let tabs = names.map(|n| RibbonTab::groups(n, vec![RibbonGroup::columns(n, n, uui_controls::Icon::Copy, vec![Tool::new(1, "One", uui_controls::Icon::Copy, ToolKind::Button)])])).to_vec();
+            Window::with(style, (width, 300), Ribbon::new("Letter", tabs))
+        };
+        let mut w = make(1200);
+        let role = if w.ui.env.style.tabs() == uui_core::TabLayout::Segmented { TextRole::Segment } else { TextRole::Tab };
+        // down to the width where the » comes
+        for width in (200..1200).rev().step_by(9) {
+            w.ui.resize(width, 300);
+            w.ui.layout();
+            if !names.iter().all(|n| w.has(n)) {
+                break;
+            }
+            for n in names {
+                let r = w.find(n).rect;
+                assert!(r[2] - r[0] >= w.ui.env.width(role, n), "{style} {width}: {n} is {r:?}");
+            }
+        }
+        assert!(!names.iter().all(|n| w.has(n)), "{style}: they were made narrow enough");
+    }
+}
+
+/// The letters may come late, in a window where nothing else moves.
+#[test]
+fn the_tabs_are_measured_again_with_the_text() {
+    for form in [Form::Ribbon, Form::Toolbars] {
+        let mut w = Window::with("material", (330, 300), Ribbon::new("Letter", tabs()).tab_at_first(1).form_at_first(form));
+        let before = w.find("Insert").rect;
+        let role = if form == Form::Ribbon { "uui.text.tab.size" } else { "uui.text.menu.size" };
+        assert!(w.ui.set_token(role, Some(Value::Number(9))) || w.ui.set_token(role, Some(Value::Px(9))), "{role}");
+        w.ui.layout();
+        assert_ne!(w.find("Insert").rect, before, "{form:?}");
     }
 }

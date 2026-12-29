@@ -7,15 +7,16 @@ use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use uui_controls::items::{Pointer, Track, key_step};
 use uui_controls::{Drawing, Icon, ListItem, draw_drawing, draw_icon};
 use uui_core::shape::{contains, inset, is_empty};
 use uui_core::*;
-use uui_overlays::{ItemPainter, ItemPlace, MenuEntry, MenuPopup, PaintedItem, PopupList};
+use uui_overlays::{ItemPainter, ItemPlace, MenuEntry, MenuPopup, PaintedItem, PopupList, draw_glyph};
 
 use crate::fit::first_tile;
-use crate::model::{Choice, Opens, Tool, ToolIcon, ToolKind};
+use crate::model::{Choice, Opens, SlotWidth, Tool, ToolIcon, ToolKind};
 use crate::ribbon::{Act, BASE, FORM_KEY, Shared, hearing, moved};
 
 /// A group and a tool in it.
@@ -89,6 +90,8 @@ pub(crate) enum Look {
     Title,
     /// Its button.
     Close,
+    /// Room for what the app shows, with this many of its steps; `small` in a toolbar.
+    Slot { count: usize, small: bool },
 }
 
 /// The drawings of the library on buttons.
@@ -204,6 +207,11 @@ impl Metrics {
         (3 * self.tool + 2 * self.shape.gap).max(self.large + 2 * self.line + env.px(12))
     }
 
+    /// Where the text of a large tool begins, from the top of the group: below its icon.
+    pub fn large_text(&self, env: &Env) -> i32 {
+        env.px(3) + self.large + env.px(1)
+    }
+
     /// Width of the » and of the arrow of a gallery.
     pub fn more(&self) -> i32 {
         self.shape.arrow
@@ -213,7 +221,7 @@ impl Metrics {
 // ----- the text -----
 
 /// The label in one line, or in two when it is wider than `room` and has a space.
-pub(crate) fn two_lines<'a>(env: &mut Env, label: &'a str, room: i32) -> (&'a str, Option<&'a str>) {
+fn two_lines<'a>(env: &mut Env, label: &'a str, room: i32) -> (&'a str, Option<&'a str>) {
     if env.width(TextRole::Body, label) <= room {
         return (label, None);
     }
@@ -227,17 +235,23 @@ pub(crate) fn two_lines<'a>(env: &mut Env, label: &'a str, room: i32) -> (&'a st
     best.map_or((label, None), |(_, i)| (&label[..i], Some(&label[i + 1..])))
 }
 
-/// Width of a large button with this label.
-pub(crate) fn large_width(env: &mut Env, m: &Metrics, label: &str) -> i32 {
+/// The text of a large tool: one line, or two broken where they are the narrowest.
+fn large_lines<'a>(env: &mut Env, label: &'a str) -> (&'a str, Option<&'a str>) {
     let room = env.px(66);
-    let (a, b) = two_lines(env, label, room);
-    let text = env.width(TextRole::Body, a).max(b.map_or(0, |b| env.width(TextRole::Body, b)));
-    (text + env.px(10)).max(2 * m.tool).min(env.px(76))
+    two_lines(env, label, room)
 }
 
-/// Width of a button with its icon and its text beside it.
-pub(crate) fn medium_width(env: &mut Env, m: &Metrics, label: &str) -> i32 {
-    env.px(4) + m.icon + env.px(4) + env.width(TextRole::Body, label) + env.px(6)
+/// Width of a large button with this label: no word of it is ever cut.
+pub(crate) fn large_width(env: &mut Env, m: &Metrics, label: &str) -> i32 {
+    let (a, b) = large_lines(env, label);
+    let text = env.width(TextRole::Body, a).max(b.map_or(0, |b| env.width(TextRole::Body, b)));
+    (text + env.px(10)).max(2 * m.tool)
+}
+
+/// Width of a button with its icon, if it has one, and its text beside it.
+pub(crate) fn medium_width(env: &mut Env, m: &Metrics, t: &Tool) -> i32 {
+    let icon = if t.is_text() { env.px(2) } else { m.icon + env.px(4) };
+    env.px(4) + icon + env.width(TextRole::Body, &*t.label()) + env.px(6)
 }
 
 /// Width of a check box with its text.
@@ -248,6 +262,22 @@ pub(crate) fn check_width(env: &mut Env, label: &str) -> i32 {
 /// Width of the closed box of a choice, with the space after it.
 pub(crate) fn box_width(env: &Env, m: &Metrics, c: &Choice) -> i32 {
     env.px(c.width) + m.shape.box_end
+}
+
+/// A width of the app, no less than what it asks for at any scale.
+fn at_least(env: &Env, v: i32) -> i32 {
+    (env.scale().px64(v) + 63) >> 6
+}
+
+/// What a slot takes in the ribbon with no steps, what each step does, and how many there can be.
+pub(crate) fn slot_steps(env: &Env, t: &Tool) -> Option<(i32, i32, core::ops::RangeInclusive<usize>)> {
+    let SlotWidth { base, step, least, most, .. } = t.width();
+    t.is_slot().then(|| (at_least(env, base), at_least(env, step), least..=most.max(least)))
+}
+
+/// Width of a slot in a toolbar.
+pub(crate) fn slot_small(env: &Env, small: i32) -> i32 {
+    at_least(env, small).max(1)
 }
 
 /// Width of a tile.
@@ -271,19 +301,23 @@ impl Shared {
             _ => return None,
         };
         let t = self.tool(at);
+        let text = t.own_tip().unwrap_or_else(|| t.label());
         Some(match &t.shortcut {
-            Some(s) => format!("{} ({s})", t.label),
-            None => t.label.clone(),
+            Some(s) => format!("{text} ({s})"),
+            None => text.as_ref().into(),
         })
+    }
+
+    /// The name of the button at the corner of a group.
+    pub(crate) fn settings_name(&self, env: &Env, g: usize) -> String {
+        format!("{}: {}…", self.group(g).label, env.words.settings)
     }
 
     pub(crate) fn name(&self, env: &Env, what: What) -> String {
         let words = &env.words;
-        let settings = |g: usize| format!("{}: {}…", self.group(g).label, words.settings);
         match what {
-            What::Tool(at) | What::Arrow(at) | What::Expand(at) => self.tool(at).label.clone(),
-            What::Tile(at, _) => self.tool(at).label.clone(),
-            What::Settings(g) => settings(g),
+            What::Tool(at) | What::Arrow(at) | What::Expand(at) | What::Tile(at, _) => self.tool(at).label().as_ref().into(),
+            What::Settings(g) => self.settings_name(env, g),
             What::Group(g) => self.group(g).label.clone(),
             What::Overflow(b) => format!("{}: {}", self.bar_label(b), words.more),
             What::Handle(b) | What::Title(b) => format!("{} {}", words.move_bar, self.bar_label(b)),
@@ -306,6 +340,8 @@ impl Shared {
     /// It can be used.
     pub(crate) fn usable(&self, what: What) -> bool {
         match what {
+            // what is in a slot is of the app
+            What::Tool(at) if self.tool(at).is_slot() => false,
             What::Tool(at) | What::Arrow(at) | What::Expand(at) => self.state(self.tool(at).command).enabled,
             What::Tile(at, _) => self.state(self.tool(at).command).enabled,
             What::Settings(g) => self.group(g).settings.is_some_and(|c| self.state(c).enabled),
@@ -327,13 +363,13 @@ impl Shared {
     fn opens(&self, what: What, look: Look) -> Option<Popup> {
         match what {
             What::Tool(at) => match (&self.tool(at).kind, look) {
-                (ToolKind::Drop(Opens::Menu(_)), _) => Some(Popup::Menu),
+                (ToolKind::Drop(Opens::Menu(_) | Opens::Live(_)), _) => Some(Popup::Menu),
                 (ToolKind::Drop(Opens::Own(_)), _) => Some(Popup::Dialog),
                 (ToolKind::Drop(Opens::List(_)) | ToolKind::Box(_) | ToolKind::Gallery(_), _) => Some(Popup::List),
                 _ => None,
             },
             What::Arrow(at) => match &self.tool(at).kind {
-                ToolKind::Split(Opens::Menu(_)) => Some(Popup::Menu),
+                ToolKind::Split(Opens::Menu(_) | Opens::Live(_)) => Some(Popup::Menu),
                 ToolKind::Split(Opens::Own(_)) => Some(Popup::Dialog),
                 _ => Some(Popup::List),
             },
@@ -353,6 +389,9 @@ impl Shared {
     pub(crate) fn access_of(&self, env: &Env, piece: &Piece, open: bool) -> Access {
         let what = piece.what;
         let name = self.name(env, what);
+        if matches!(piece.look, Look::Slot { .. }) {
+            return Access::new(Role::Group, &name);
+        }
         let mut a = Access::new(Role::Button, &name);
         a.disabled = !self.usable(what);
         if let Some(popup) = self.opens(what, piece.look) {
@@ -363,6 +402,7 @@ impl Shared {
                 let t = self.tool(at);
                 let state = self.state(t.command);
                 a.shortcut = t.shortcut.clone().unwrap_or_default();
+                a.description = t.own_tip().as_deref().unwrap_or_default().into();
                 match &t.kind {
                     ToolKind::Toggle => a.checked = Some(state.on.into()),
                     ToolKind::Check => (a.role, a.checked) = (Role::CheckBox, Some(state.on.into())),
@@ -374,8 +414,16 @@ impl Shared {
                     ToolKind::Drop(_) => a.value = self.value(at),
                     _ => {}
                 }
+                // one that opens something is not a toggle: it only tells when it is on
+                if state.on && matches!(t.kind, ToolKind::Drop(_) | ToolKind::Split(_)) {
+                    a.checked = Some(Checked::On);
+                }
             }
             What::Arrow(at) => a.value = self.value(at),
+            What::Settings(g) => {
+                let (tip, shortcut) = self.group(g).settings_text.clone();
+                (a.description, a.shortcut) = (tip.unwrap_or_default(), shortcut.unwrap_or_default());
+            }
             What::Tile(at, slot) => {
                 let t = self.tool(at);
                 let n = match piece.look {
@@ -408,6 +456,10 @@ pub(crate) fn draw_tool_icon(env: &mut Env, t: &mut dyn Target, icon: ToolIcon, 
         ToolIcon::Drawing(d) => {
             let inks = env.style.drawing(part, state);
             draw_drawing(env, t, d, r, size, &inks);
+        }
+        ToolIcon::Glyph(c) => {
+            let color = env.label(Part::Common(part), state);
+            draw_glyph(env, t, c, r, size, color);
         }
     }
 }
@@ -474,13 +526,16 @@ impl Shared {
     /// Paints one part at `r`. `state` has the pointer, the focus and what is open.
     pub(crate) fn paint_piece(&self, cx: &mut Paint<'_>, m: &Metrics, piece: &Piece, r: Rect, state: State) {
         let what = piece.what;
+        if matches!(piece.look, Look::Slot { .. }) {
+            return;
+        }
         let cmd = self.command_of(what);
         let cs = cmd.map(|c| self.state(c));
         let at = match what {
             What::Tool(at) | What::Arrow(at) | What::Expand(at) | What::Tile(at, _) => Some(at),
             _ => None,
         };
-        let checked = matches!(what, What::Tool(at) if matches!(self.tool(at).kind, ToolKind::Toggle | ToolKind::Check | ToolKind::Radio(_)))
+        let checked = matches!(what, What::Tool(at) if matches!(self.tool(at).kind, ToolKind::Toggle | ToolKind::Check | ToolKind::Radio(_) | ToolKind::Split(_) | ToolKind::Drop(_)))
             && cs.is_some_and(|s| s.on);
         let mut st = state.when(!self.usable(what), State::DISABLED).when(checked, State::CHECKED);
         if st.has(State::DISABLED) {
@@ -522,7 +577,7 @@ impl Shared {
                 cx.part(Part::CheckBox, [x, y, x + side, y + side], st);
                 let color = cx.env.label(Part::CheckBox, st);
                 let text = [x + side + cx.size(Size::LabelGap), r[1], r[2], r[3]];
-                cx.env.label_text(cx.target, TextRole::Body, Part::CheckBox, st, &self.tool(at).label, text, Align::Start);
+                cx.env.label_text(cx.target, TextRole::Body, Part::CheckBox, st, &*self.tool(at).label(), text, Align::Start);
                 let _ = color;
                 if st.has(State::FOCUSED) {
                     cx.part(Part::FocusRect, r, st);
@@ -592,30 +647,26 @@ impl Shared {
                     chevron(cx, part, st, moved([right - m.more(), r[1], right, r[3]], by));
                     right -= m.more();
                 }
-                let text = [left + m.icon + cx.px(4), r[1], right, r[3]];
-                label(cx, part, st, &t.label, text, Align::Start);
+                let text = [left + if t.is_text() { cx.px(2) } else { m.icon + cx.px(4) }, r[1], right, r[3]];
+                label(cx, part, st, &t.label(), text, Align::Start);
             }
             Look::Large { .. } | Look::MainLarge => {
                 let Some(at) = at else { return };
                 let t = self.tool(at);
-                let split = piece.look == Look::MainLarge;
                 let drop = matches!(piece.look, Look::Large { drop: true });
-                let top = if split { mid(r[1], r[3], m.large) } else { r[1] + cx.px(3) };
+                let top = r[1] + cx.px(3);
                 let icon = moved([r[0], top, r[2], top + m.large], by);
                 draw_tool_icon(cx.env, cx.target, t.icon, part, st, icon, m.large);
                 self.paint_swatch(cx, t, icon, m.large);
-                if !split {
-                    self.paint_large_text(cx, m, part, st, &t.label, r, top + m.large + cx.px(1), drop);
+                // that of a split one is on the other half
+                if piece.look != Look::MainLarge {
+                    self.paint_large_text(cx, m, part, st, &t.label(), r, r[1] + m.large_text(cx.env), drop);
                 }
             }
             Look::Under => {
                 let Some(at) = at else { return };
                 let t = self.tool(at);
-                let chev = m.more().min(cx.px(9));
-                let w = cx.env.width(TextRole::Body, &t.label).min(r[2] - r[0] - chev - cx.px(4));
-                let x = mid(r[0], r[2], w + chev);
-                label(cx, part, st, &t.label, [x, r[1], x + w, r[3]], Align::Start);
-                chevron(cx, part, st, moved([x + w, r[1], x + w + chev + cx.px(2), r[3]], by));
+                self.paint_large_text(cx, m, part, st, &t.label(), r, r[1] + m.stroke, true);
             }
             Look::Side(_) => chevron(cx, part, st, inner),
             Look::Glyph(g) => {
@@ -645,7 +696,7 @@ impl Shared {
                 } else {
                     let top = r[1] + cx.px(3);
                     draw_tool_icon(cx.env, cx.target, g.icon, part, st, moved([r[0], top, r[2], top + m.large], by), m.large);
-                    self.paint_large_text(cx, m, part, st, &g.label, r, top + m.large + cx.px(1), true);
+                    self.paint_large_text(cx, m, part, st, &g.label, r, r[1] + m.large_text(cx.env), true);
                 }
             }
             _ => {}
@@ -654,8 +705,7 @@ impl Shared {
 
     #[allow(clippy::too_many_arguments)]
     fn paint_large_text(&self, cx: &mut Paint<'_>, m: &Metrics, part: Common, st: State, text: &str, r: Rect, top: i32, drop: bool) {
-        let room = r[2] - r[0] - cx.px(4);
-        let (a, b) = two_lines(cx.env, text, room.min(cx.px(66)));
+        let (a, b) = large_lines(cx.env, text);
         let line = m.line;
         cx.in_clips(&[r], |cx| {
             label(cx, part, st, a, [r[0], top, r[2], top + line], Align::Centre);
@@ -719,6 +769,8 @@ pub(crate) enum Opened {
     Gallery(At),
     Own,
     Panel,
+    /// A menu that the app opens itself.
+    Host,
 }
 
 /// The pointer, the keyboard and what is open, for a component that shows tools.
@@ -731,6 +783,8 @@ pub(crate) struct Host {
     pub open: Option<(What, Opened)>,
     /// It is in a layer: what does something closes it.
     pub popup: bool,
+    /// The part that the last picture shows the focus on.
+    pub ringed: Cell<Option<What>>,
 }
 
 impl Host {
@@ -745,6 +799,12 @@ impl Host {
             .or_else(|| (0..n).find(|i| usable(i) && !matches!(lay.pieces[*i].what, What::Handle(_) | What::Title(_) | What::Close(_))))
             .or_else(|| (0..n).find(usable))
             .unwrap_or(0)
+    }
+
+    /// The part that has the keyboard, told to assistive technology: none where there are only slots.
+    pub fn active(&self, shared: &Shared, lay: &Layout) -> Option<usize> {
+        let i = self.at(shared, lay);
+        lay.pieces.get(i).is_some_and(|p| !matches!(p.look, Look::Slot { .. })).then_some(i)
     }
 
     /// The state of part `i`.
@@ -767,6 +827,7 @@ impl Host {
         let spill = cx.env.spill();
         let keyboard = self.at(shared, lay);
         let focus = (self.focused && cx.state.has(State::FOCUSED)).then_some(keyboard);
+        self.ringed.set(focus.and_then(|i| lay.pieces.get(i)).map(|p| p.what));
         for (i, p) in lay.pieces.iter().enumerate().filter(|(i, _)| Some(*i) != focus).chain(focus.and_then(|i| lay.pieces.get(i).map(|p| (i, p)))) {
             let q = moved(p.rect, by);
             if is_empty(shape::intersect(cx.target.clip(), inset(q, -spill))) {
@@ -793,9 +854,16 @@ impl Host {
         let line = env.stroke(1);
         let i = lay.pieces.iter().position(|p| contains(moved(p.hit(line), (r[0], r[1])), x, y))?;
         let p = &lay.pieces[i];
+        let own_tip = matches!(p.what, What::Tool(at) | What::Arrow(at) if shared.tool(at).own_tip().is_some());
         let tip = match p.look {
+            Look::Slot { .. } => None,
+            _ if own_tip => shared.tip_text(p.what),
             Look::Medium { .. } | Look::Large { .. } | Look::Check | Look::Title | Look::Handle | Look::Group(false) | Look::Under => None,
-            Look::Glyph(_) | Look::Close => Some(shared.name(env, p.what)),
+            Look::Glyph(_) | Look::Close => {
+                let (tip, shortcut) = if let What::Settings(g) = p.what { shared.group(g).settings_text.clone() } else { (None, None) };
+                let text = tip.unwrap_or_else(|| shared.name(env, p.what));
+                Some(shortcut.map_or(text.clone(), |s| format!("{text} ({s})")))
+            }
             Look::Group(true) => Some(shared.name(env, p.what)),
             _ => shared.tip_text(p.what),
         };
@@ -879,7 +947,8 @@ impl Host {
                 true
             }
             Event::Access(Some(i), what) if i < n => match what {
-                AccessAction::Focus => {
+                // the keyboard cannot be on what is not to be used
+                AccessAction::Focus if can(i) => {
                     self.put(shared, cx, lay, i);
                     true
                 }
@@ -959,7 +1028,7 @@ impl Host {
                     }
                     ToolKind::Drop(opens) => self.open_from(shared, cx, lay, at, what, opens, r, keyboard),
                     ToolKind::Box(c) | ToolKind::Gallery(c) => self.open_list(shared, cx, lay, at, what, c, r),
-                    ToolKind::Separator => {}
+                    ToolKind::Slot { .. } | ToolKind::Separator => {}
                 }
             }
             What::Arrow(at) => {
@@ -1036,15 +1105,23 @@ impl Host {
         match opens {
             Opens::Menu(entries) => {
                 let entries = shared.checked_entries(entries);
-                let popup = hearing(MenuPopup::new(entries).named(&shared.tool(at).label).marked(keyboard.then_some(true)));
+                let popup = hearing(MenuPopup::new(entries).named(&shared.tool(at).label()).marked(keyboard.then_some(true)));
                 cx.close_owned();
                 cx.open(popup, place_of(r, side, false));
                 self.opened(cx, lay, what, Opened::Menu(Some(at)));
             }
+            Opens::Live(live) => {
+                let t = shared.tool(at);
+                let entries = shared.entries_now(live);
+                match shared.open_entries(cx, entries, (t.command, &t.label()), (place_of(r, side, false), r), keyboard) {
+                    Some(kind) => self.opened(cx, lay, what, kind),
+                    None => self.closed(cx, lay),
+                }
+            }
             Opens::List(c) => self.open_list(shared, cx, lay, at, what, c, r),
             Opens::Own(own) => {
                 cx.close_owned();
-                cx.open_boxed(alloc::boxed::Box::new(crate::popup::Frame::new(&shared.tool(at).label)), alloc::vec![own()], place_of(r, side, false));
+                cx.open_boxed(alloc::boxed::Box::new(crate::popup::Frame::new(&shared.tool(at).label())), alloc::vec![own()], place_of(r, side, false));
                 self.opened(cx, lay, what, Opened::Own);
             }
         }
@@ -1182,7 +1259,7 @@ impl Shared {
             None => None,
         };
         let actions = self.checked_entries(&c.actions);
-        let mut list = PopupList::new(items).titles(&titles).selected(chosen).actions(actions).named(&self.tool(at).label);
+        let mut list = PopupList::new(items).titles(&titles).selected(chosen).actions(actions).named(&self.tool(at).label());
         list = list.on_key(FORM_KEY.0, FORM_KEY.1, Act::Form.command());
         if let Some(painter) = painter {
             list = list.painter(Rc::new(Rows { names, painter }), c.row, c.width);

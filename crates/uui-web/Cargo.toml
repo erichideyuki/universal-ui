@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-web"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "The ribbon of universal-ui as a WebAssembly module for a page that has its own document (bindings/web)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-overlays = { path = "../uui-overlays" }
+uui-platform-web = { path = "../uui-platform-web" }
+uui-render-soft = { path = "../uui-render-soft" }
+uui-ribbon = { path = "../uui-ribbon" }
+uui-text-web = { path = "../uui-text-web" }
+
+[dev-dependencies]
+uui-memory = { path = "../uui-memory" }
