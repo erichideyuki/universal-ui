@@ -273,6 +273,44 @@ fn the_words_of_a_row_change_with_the_row() {
 }
 
 #[test]
+fn a_header_that_stays_is_not_taken_for_one_that_scrolled_under_it() {
+    for direction in [Direction::Ltr, Direction::Rtl] {
+        let mut ui = ui(Box::new(Lively::default()), Box::new(Lively::default()), SIZE, Flex::column().pad(8).align(Align::Stretch));
+        let id = ui.add(ui.root(), Grid::new(fixed(columns(12)), Made(100, Asked::default())).named("Orders"));
+        ui.set_direction(direction);
+        ui.set_system_motion(true);
+        let mut clock = 100;
+        // more than enough for all that moves
+        let mut rests = |ui: &mut Ui| {
+            for _ in 0..30 {
+                clock += 60;
+                ui.tick(clock);
+                for r in ui.take_damage() {
+                    shot(SIZE.0, SIZE.1, 0, |t| {
+                        t.set_clip(r);
+                        ui.paint(t);
+                    });
+                }
+            }
+            !ui.needs_paint()
+        };
+        ui.focus_on(Some(id));
+        press(&mut ui, Key::Home);
+        press(&mut ui, Key::Up);
+        // the one that comes into view ends where those of the end start: there starts the next one, out of sight
+        let on = if direction == Direction::Rtl { Key::Left } else { Key::Right };
+        for _ in 0..7 {
+            press(&mut ui, on);
+        }
+        assert!(rests(&mut ui), "{direction:?}");
+        let (c8, c4) = (header(&mut ui, "C8").unwrap(), header(&mut ui, "C4").unwrap());
+        assert!(c8[2] == c4[0] || c4[2] == c8[0], "{direction:?}: {c8:?} {c4:?}");
+        press(&mut ui, Key::End);
+        assert!(rests(&mut ui), "{direction:?}: the header of the last column never rests");
+    }
+}
+
+#[test]
 fn turned_over_twice_it_is_the_same() {
     for sides in [false, true] {
         walk::walk("grid", SIZE, 160, || screen(Grid::new(if sides { fixed(columns(9)) } else { columns(9) }, Made(60, Asked::default()))).0, |_| {});

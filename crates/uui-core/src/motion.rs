@@ -69,8 +69,8 @@ fn travels(part: Part) -> bool {
 
 /// The part that was painted in `l` is the same thing as the one in `r`: one that starts
 /// there too may have another size, as a chip that makes room for its mark.
-fn is_same(l: &Lit, part: Part, r: Rect, frame: bool, stands: bool) -> bool {
-    l.frame == frame && if travels(part) && !stands { l.part == part && !l.stands } else { l.r[..2] == r[..2] && same_kind(l.part, part) && !l.travels() }
+fn is_same(l: &Lit, part: Part, r: Rect, frame: bool, (stands, group): (bool, u8)) -> bool {
+    l.frame == frame && l.group == group && if travels(part) && !stands { l.part == part && !l.stands } else { l.r[..2] == r[..2] && same_kind(l.part, part) && !l.travels() }
 }
 
 /// `r` in the coordinates of a node, or back with `to` negative.
@@ -121,6 +121,8 @@ struct Lit {
     seen: u32,
     /// One of several marks, each of an item that stays where it is ([`crate::Paint::mark_of`]).
     stands: bool,
+    /// What starts at the same place in another group is another thing ([`crate::Paint::apart`]).
+    group: u8,
 }
 
 impl Lit {
@@ -691,9 +693,9 @@ impl Env {
         if motion.is_none() && lit == State::NONE {
             return rest;
         }
-        let (place, stands) = (from(r, corner), self.stands.get());
+        let (place, stands, group) = (from(r, corner), self.stands.get(), self.group.get());
         let now = self.frames;
-        let found = motion.as_ref().and_then(|m| m.lits.iter().position(|l| is_same(l, part, place, frame, stands)));
+        let found = motion.as_ref().and_then(|m| m.lits.iter().position(|l| is_same(l, part, place, frame, (stands, group))));
         let fresh = fresh || motion.as_ref().is_some_and(|m| m.shifted.0 == now && !is_empty(intersect(m.shifted.1, place)));
         let (at, before) = match found {
             Some(at) => {
@@ -724,7 +726,7 @@ impl Env {
                     m.drop_lit(old);
                 }
                 m.lits.reserve_exact(1);
-                m.lits.push(Lit { part, r: place, state: lit, frame, seen: now, stands });
+                m.lits.push(Lit { part, r: place, state: lit, frame, seen: now, stands, group });
                 // of what is not kept it is not known how it was
                 let known = if m.crowded { PASSING } else { TRACKED };
                 (m.lits.len() - 1, if fresh { lit } else { lit.without(known) })
@@ -771,7 +773,7 @@ impl Env {
         let (Some((corner, _)), motion) = (self.painting.get(), self.motion.borrow()) else { return false };
         let Some(m) = motion.as_ref().filter(|m| !m.slots.is_empty()) else { return false };
         let r = from(r, corner);
-        m.slots.iter().any(|s| s.bit.0 & state.0 != 0 && is_same(&m.lits[s.lit], part, r, false, self.stands.get()))
+        m.slots.iter().any(|s| s.bit.0 & state.0 != 0 && is_same(&m.lits[s.lit], part, r, false, (self.stands.get(), self.group.get())))
     }
 
     /// The value of a key is not kept any more.

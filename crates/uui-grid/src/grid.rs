@@ -1480,15 +1480,18 @@ impl Grid {
         // what has the focus may be painted a little over its neighbours
         let (clip, reach) = (cx.target.clip(), cx.px(2));
         let (first, last) = (p.spans().next().map(|s| s.1.column), p.spans().last().map(|s| s.1.column));
-        for (zone, spans) in &p.zones {
+        for (group, (zone, spans)) in (1..).zip(&p.zones) {
             let view = intersect(clip, [zone[0], clip[1], zone[2], clip[3]]);
             if is_empty(view) {
                 continue;
             }
             cx.target.set_clip(view);
-            for s in spans.iter().filter(|s| s.from < view[2] + reach && s.to > view[0] - reach) {
-                f(cx, *s, [first == Some(s.column), last == Some(s.column)]);
-            }
+            // one that scrolls may start where one that stays does
+            cx.apart(group, |cx| {
+                for s in spans.iter().filter(|s| s.from < view[2] + reach && s.to > view[0] - reach) {
+                    f(cx, *s, [first == Some(s.column), last == Some(s.column)]);
+                }
+            });
         }
         cx.target.set_clip(clip);
         if p.sideways() {

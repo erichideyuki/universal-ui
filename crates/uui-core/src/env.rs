@@ -172,6 +172,8 @@ pub struct Env {
     pub(crate) sampling: Cell<bool>,
     /// The mark that is being painted is one of several, and goes nowhere.
     pub(crate) stands: Cell<bool>,
+    /// What is painted is of this group ([`crate::Paint::apart`]).
+    pub(crate) group: Cell<u8>,
     /// A place in the part that is being painted that takes its own presses.
     pub(crate) aside: Cell<Option<Rect>>,
     /// The focus is going to the one before.
@@ -242,7 +244,7 @@ impl Env {
 
     /// The controls and the frame may use different themes.
     pub fn new(style: Box<dyn Style>, frame: Box<dyn Style>, text: Box<dyn TextEngine>) -> Env {
-        Env { style, frame, scale: Scale::ONE, measures: [const { Cell::new(Env::UNKNOWN) }; Env::MEASURES], inks: RefCell::default(), watched: Cell::default(), text, spare: Default::default(), resolved: Vec::new(), wrapped: None, resolves: 0, rtl: false, fonts: [None; 2 * TextRole::ALL.len()], between: Vec::new(), faces: Vec::new(), clock: 0, system_motion: true, ticked: false, hurried: false, frames: 1, motion: RefCell::default(), painting: Cell::default(), faded: Cell::default(), fading: Cell::default(), moving: RefCell::default(), probing: Cell::default(), sampling: Cell::default(), stands: Cell::default(), aside: Cell::default(), back: Cell::default(), anchored: Cell::default(), grown: Cell::default(), active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
+        Env { style, frame, scale: Scale::ONE, measures: [const { Cell::new(Env::UNKNOWN) }; Env::MEASURES], inks: RefCell::default(), watched: Cell::default(), text, spare: Default::default(), resolved: Vec::new(), wrapped: None, resolves: 0, rtl: false, fonts: [None; 2 * TextRole::ALL.len()], between: Vec::new(), faces: Vec::new(), clock: 0, system_motion: true, ticked: false, hurried: false, frames: 1, motion: RefCell::default(), painting: Cell::default(), faded: Cell::default(), fading: Cell::default(), moving: RefCell::default(), probing: Cell::default(), sampling: Cell::default(), stands: Cell::default(), group: Cell::default(), aside: Cell::default(), back: Cell::default(), anchored: Cell::default(), grown: Cell::default(), active: true, joined_caption: None, words: Words::default(), window: (0, 0) }
     }
 
     /// Replaces both themes; fonts are opened again when used.

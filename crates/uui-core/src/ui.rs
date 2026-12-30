@@ -4476,6 +4476,15 @@ impl Paint<'_> {
         }
     }
 
+    /// Paints things that go under others of the same component, as columns that scroll under those that stay. Parts are known by where
+    /// they start, and two of one kind may start at the same place there: with a number for each of these groups, one is not taken for
+    /// the other. What is painted without this is of group 0.
+    pub fn apart(&mut self, group: u8, paint: impl FnOnce(&mut Paint<'_>)) {
+        let before = self.env.group.replace(group);
+        paint(self);
+        self.env.group.set(before);
+    }
+
     /// Paints a part that has another one in it, painted after it, which takes the presses in `other`: they do not show on this one.
     pub fn common_around(&mut self, part: crate::Common, r: Rect, state: State, other: Option<Rect>) {
         self.env.aside.set(other);
