@@ -206,6 +206,9 @@ typedef uint32_t UuiComponent; /* 0 is the surface itself */
 #define UUI_EVENT_OPEN 6u    /* value: open or closed */
 #define UUI_EVENT_COMMAND 7u /* value: the id of the entry or of the tool */
 #define UUI_EVENT_DISMISS 8u /* the remove mark of a chip; a menu closed */
+#define UUI_EVENT_MOVED 9u /* the user carried an item to another place */
+#define UUI_EVENT_DOUBLE_CLICK 10u /* two clicks on an item that they do not choose: its index */
+#define UUI_EVENT_MENU 11u /* the menu of an item is asked for: its index, or -1 */
 
 typedef struct UuiEvent {
     uint32_t size;

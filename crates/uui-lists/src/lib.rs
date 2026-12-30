@@ -9,14 +9,16 @@
 
 extern crate alloc;
 
+mod carry;
 mod list;
 #[doc(hidden)]
 pub mod rows;
 mod table;
 mod tree;
 
-pub use list::{List, RowMark};
+pub use carry::MovedRows;
+pub use list::{List, RowMark, RowPicture};
 pub use rows::SelectionMode;
 pub use table::{Column, Table};
-pub use tree::{Tree, TreeNode};
+pub use tree::{MovedNode, Tree, TreeNode};
 pub use uui_controls::ListItem;

@@ -37,6 +37,6 @@ pub use scaffold_layout::{BarDecl, Bg, PaneDecl, PaneWidth, RailMode, TitleBar, 
 pub use sidebar::{NavItem, NavigationBar, SideBar, Tint};
 pub use split::{Between, SplitView};
 pub use statusbar::{StatusBar, StatusField};
-pub use tabs::{TabItem, Tabs};
+pub use tabs::{TabField, TabItem, Tabs};
 pub use taskpane::{TaskGroup, TaskItem, TaskPane};
 pub use toolbar::{ToolBar, ToolItem};

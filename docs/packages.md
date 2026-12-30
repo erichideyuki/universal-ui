@@ -51,7 +51,7 @@ never the engine (`estrutura-e-fronteira.md` §1).
 |---|---|---|
 | `uui-controls` | button (standard, elevated, filled, tonal, outlined, text; icon button and FAB as variants), icon, badge, checkbox, radio, switch, slider, progress, tooltip, scrollbar, label | universal-material: button, icon, badge, checkbox, radio, switch, slider, progress; new: tooltip, scrollbar, label |
 | `uui-inputs` | field (the shared base of the fields), text field, text area, button field, select, chip, chip field, search, typeahead (combobox) | universal-material: field, text-field, text-area, button-field, select, chip, chip-field, search, typeahead |
-| `uui-pickers` | calendar, date picker; later time picker, color picker | universal-material: calendar, datepicker |
+| `uui-pickers` | calendar, date picker, palette and colour picker; later time picker | universal-material: calendar, datepicker |
 | `uui-lists` | list, the virtualizer (scrolling over many items), tree view | universal-material: list; the virtualizer comes out of data-grid and is shared; tree view is new |
 | `uui-navigation` | scaffold (panes, appbars, rail; `scaffold.md`), split view, app bar, navigation rail, navigation bar, drawer, tab bar; later breadcrumb | universal-material: scaffold, app-bar, navigation, navigation-rail, navigation-bar, tab-bar |
 | `uui-overlays` | the layer system above the screen, menu, overflow menu, dialog, snackbar, popover | universal-material: menu, overflow-menu, dialog, snackbar; the select's list also opens in it |
@@ -125,7 +125,7 @@ Second round, with an API still to be reviewed by Eric. Root cargo workspace, no
 | foundation | `uui-scene`, `uui-theme`, `uui-text`, `uui-bidi` (order and joined letters of text from right to left: `rtl.md`) | |
 | engine | `uui-core` (tree, layout, events, focus, layers, accessibility, display scale, tokens, the life of a ripple, the movement and its settings, and the `Pacer`, which says when a frame is painted: `motion.md`), `uui-render-soft`, `uui-paint` (drawing by program: `drawing.md`), `uui-text-web`, `uui-text-gdi` (one glyph for each character, or for a Hebrew or Arabic letter with its marks, without shaping), `uui-platform-win32` (a tree in a window of a host), `uui-platform-web` (keys, accessibility tree and themes for a page), `uui-access-win32` (UI Automation and MSAA) | GPU and GDI renderers; text with DirectWrite, on Linux and on macOS, and complex scripts; hosts for X11, Wayland and macOS; accessibility on macOS and Linux, high contrast |
 | themes | `uui-theme-era` (3.11, 9x, 10/11, XP-like, 7-like), `uui-theme-macos`, `uui-theme-winui` (WinUI 3), `uui-theme-ios`, `uui-theme-material` (Material, from the published tokens, with two options: density and progress in waves) | GNOME and KDE, `.msstyles`, host painter; task bar, Start and tray; the blurred glass |
-| components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation`; `uui-grid` (first two slices); `uui-ribbon`; `uui-view` (boxes styled in the code) | time and colour pickers |
+| components | `uui-controls`, `-surfaces`, `-overlays`, `-lists`, `-inputs`, `-pickers`, `-navigation`; `uui-grid` (first two slices); `uui-ribbon`; `uui-view` (boxes styled in the code) | time picker |
 | bindings | `uui-capi` (`uui.dll`), `bindings/winforms`, `uui-web` (`uui-web.wasm`) and `bindings/web`: the ribbon for a page | web elements, React, Angular, Vue, Node, Java; the generator |
 | documents, facade | | all |
 | tools | `uui-testkit`, `uui-docs`, `uui-bench` | |

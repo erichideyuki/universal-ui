@@ -39,6 +39,11 @@ impl<T> Kept<T> {
         self.0.borrow().as_ref().map(|k| k.1.clone())
     }
 
+    /// The same, with the rectangle it was for.
+    pub fn last_in(&self) -> Option<(Rect, Rc<T>)> {
+        self.0.borrow().clone()
+    }
+
     /// Forgets it: the arrange pass begins, or the items changed.
     pub fn clear(&self) {
         self.0.replace(None);

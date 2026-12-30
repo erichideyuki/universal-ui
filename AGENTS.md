@@ -251,6 +251,8 @@ documentation and code.
   with the sidebar open, it sits at the end of the sidebar strip, on the appbar row.
 - **Split view (2026-12-30):** `SplitView` divides an area in two sides: which one is fixed and which takes the rest, whether the user may move the division, and what is between them (nothing, space, a line, a border, a grip) are
   the app's to say. The panes of the scaffold are made wider or narrower by the same code (P12). A side panel is a pane, and no component of its own.
+- **A status bar is a container (2026-12-30):** the library draws its look and its height; the app puts in it what it wants, placed with the boxes of `uui-view`.
+- **A tab is not a container (2026-12-30):** it tells the app of two clicks, of its menu and of where it is, and a name is edited in a field that the app opens over it.
 - Rules, examples and the still unanswered questions are in `docs\scaffold.md`.
 
 ## Repository and packages [D] (2026-12-09)

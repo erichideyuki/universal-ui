@@ -205,13 +205,14 @@ fn description(v: &View) -> String {
 /// The verb of the default action; empty when there is none.
 fn verb(a: &Access) -> &'static str {
     match a.role {
+        // what it does is to choose it, also when it has a menu
+        Role::Tab => "Switch",
         _ if a.expanded.is_some() || a.popup.is_some() => if a.expanded == Some(true) { "Close" } else { "Open" },
         Role::CheckBox | Role::Switch | Role::Radio => if a.checked == Some(Checked::On) && a.role != Role::Radio { "Uncheck" } else { "Check" },
         Role::Button | Role::ColumnHeader => "Press",
         Role::MenuItem => "Execute",
         Role::Link => "Jump",
-        Role::ListItem | Role::Row | Role::Cell | Role::TreeItem => if a.selected.is_some() { "Select" } else { "" },
-        Role::Tab => "Switch",
+        Role::ListItem | Role::Row | Role::Cell | Role::TreeItem if a.selected.is_some() => "Select",
         _ => "",
     }
 }

@@ -3,19 +3,25 @@
 //! A list of rows with an optional icon and up to three lines.
 
 use alloc::collections::BTreeSet;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use uui_controls::items::{Rows, Typed};
 use uui_controls::{ListItem, draw_avatar, draw_icon};
-use uui_core::shape::{inset, intersect};
+use uui_core::shape::{inset, intersect, is_empty};
 use uui_core::*;
 
+use crate::carry::{Carry, MovedRows, carries, is_away, line, paint_line, place, pull, said};
 use crate::rows::{frame_clips, Mark, Selection, SelectionMode, border, changed, dim, highlight, hover, is_clear, marks, paint_frame, redraw_row, row_pad, row_state, scrolled, target};
 
 /// A virtualized list. Emits `Select(i)` when the selection changes (read all
 /// of it with [`List::selection`]) and `Click` when a row is activated by
 /// Enter or a double click.
+///
+/// Rows may have a picture that the app draws ([`List::pictures`]), and the user may carry them to another place
+/// ([`List::movable`]).
 #[derive(Clone, Debug)]
 pub struct List {
     items: Vec<ListItem>,
@@ -47,6 +53,67 @@ pub struct List {
     /// The pointer is over the button of this row.
     over: Option<usize>,
     name: String,
+    pictures: Option<Pictures>,
+    /// How many times the app changed it.
+    changes: i32,
+    /// The last changes that were only of a picture: the number of each and its row.
+    redrawn: Vec<(i32, usize)>,
+    /// The rows are on their way: where a picture is seen is known only in a paint and in an event.
+    glides: Cell<bool>,
+    movable: bool,
+    held: Held,
+    moved: Option<MovedRows>,
+    /// Where they went, for a screen reader.
+    said: String,
+}
+
+/// Draws the picture of a row of a [`List`]. A closure is one.
+pub trait RowPicture {
+    /// Paints the picture of row `row` in `r`, where it is cut, over the colour of the row; from right to left it is not turned over. It is
+    /// asked only for rows in view, and again whenever the row looks different, as under the pointer: one that takes long to
+    /// draw is worth keeping as an image.
+    ///
+    /// The row is the place it has now. After [`Action::Moved`] the app moves what it keeps too, with [`MovedRows::apply`].
+    fn paint(&self, cx: &mut Paint<'_>, row: usize, r: Rect);
+}
+
+impl<F: Fn(&mut Paint<'_>, usize, Rect)> RowPicture for F {
+    fn paint(&self, cx: &mut Paint<'_>, row: usize, r: Rect) {
+        self(cx, row, r);
+    }
+}
+
+#[derive(Clone)]
+struct Pictures {
+    painter: Rc<dyn RowPicture>,
+    /// In logical pixels.
+    size: (i32, i32),
+    /// The text is below them.
+    over: bool,
+}
+
+impl core::fmt::Debug for Pictures {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Pictures {{ size: {:?}, over: {} }}", self.size, self.over)
+    }
+}
+
+/// Space over and under a picture, in logical pixels.
+const PICTURE_PAD: i32 = 4;
+/// Pictures told as changed one by one between two paints; with more of them all is painted.
+const REDRAWN: usize = 8;
+
+/// A press on a row that may be carried.
+#[derive(Clone, Debug, Default)]
+struct Held {
+    carry: Carry,
+    row: usize,
+    /// The press was on a chosen row: it chooses when it goes up without having carried.
+    later: Option<Mods>,
+    /// What is carried.
+    rows: Vec<usize>,
+    /// The row it goes before, when that is another place.
+    to: Option<usize>,
 }
 
 /// What shows that a row is chosen, besides its colour.
@@ -93,6 +160,14 @@ impl List {
             pressed: None,
             over: None,
             name: String::new(),
+            pictures: None,
+            changes: 0,
+            redrawn: Vec::new(),
+            glides: Cell::new(false),
+            movable: false,
+            held: Held::default(),
+            moved: None,
+            said: String::new(),
         };
         list.set_items(items);
         list
@@ -151,6 +226,53 @@ impl List {
         self
     }
 
+    /// A picture of this size, in logical pixels, before the text of each row and in the place of its icon.
+    ///
+    /// ```
+    /// use uui_core::{Paint, Rect};
+    /// use uui_lists::List;
+    ///
+    /// let colors = [0x3060C0, 0xC03030];
+    /// List::new(["Blue", "Red"]).pictures((64, 36), move |cx: &mut Paint<'_>, row: usize, r: Rect| cx.target.fill(r, colors[row]));
+    /// ```
+    pub fn pictures(mut self, size: (i32, i32), painter: impl RowPicture + 'static) -> List {
+        let painter: Rc<dyn RowPicture> = Rc::new(painter);
+        // a list in the place of another is not taken for the same one with a picture changed
+        self.changes = Rc::as_ptr(&painter).cast::<()>().addr() as i32;
+        self.pictures = Some(Pictures { painter, size, over: false });
+        self
+    }
+
+    /// With [`List::pictures`], the text goes below the picture, and both are in the middle.
+    pub fn text_below(mut self) -> List {
+        if let Some(p) = &mut self.pictures {
+            p.over = true;
+        }
+        self
+    }
+
+    /// The picture of a row is another one: only that is painted again.
+    pub fn picture_changed(&mut self, row: usize) {
+        self.changes = self.changes.wrapping_add(1);
+        if self.redrawn.len() == REDRAWN {
+            self.redrawn.remove(0);
+        }
+        self.redrawn.push((self.changes, row));
+    }
+
+    /// The user may carry rows to another place, with the pointer, or with Alt and Up, Down, Home or End; the chosen ones go together, or only
+    /// the one that is held where rows have [`List::marks`]. The list moves its rows and what is chosen with them, and emits
+    /// [`Action::Moved`]: see [`List::moved`].
+    pub fn movable(mut self) -> List {
+        self.movable = true;
+        self
+    }
+
+    /// The rows that the user carried last, and to where.
+    pub fn moved(&self) -> Option<&MovedRows> {
+        self.moved.as_ref()
+    }
+
     /// Replaces the rows; the selection is cleared.
     pub fn set_items<T: Into<ListItem>>(&mut self, items: impl IntoIterator<Item = T>) {
         self.items = items.into_iter().map(Into::into).collect();
@@ -162,6 +284,9 @@ impl List {
         self.icons = self.items.iter().any(|i| i.icon.is_some());
         self.selection.clear();
         (self.active, self.hot, self.action, self.pressed, self.over) = (None, None, None, None, None);
+        (self.held, self.moved) = (Held::default(), None);
+        self.said.clear();
+        self.changes = self.changes.wrapping_add(1);
         self.bar.scroll_to(0);
     }
 
@@ -183,6 +308,7 @@ impl List {
         }
         self.active = self.selection.set.iter().next().copied();
         self.selection.anchor = self.active.unwrap_or(0);
+        self.changes = self.changes.wrapping_add(1);
     }
 
     /// The row with the focus.
@@ -200,7 +326,39 @@ impl List {
         let more = over * env.line(TextRole::RowNote) + under * env.line(TextRole::RowDetail);
         // letters larger than the row was made for make it higher; a theme may have only the height of one line
         let text = if own > 0 { env.line(TextRole::Row) } else { env.row(Size::Row, TextRole::Row) };
-        own.max(text + more) + self.apart(env)
+        let text = own.max(text + more);
+        let row = self.pictures.as_ref().map_or(text, |p| {
+            let (pad, high) = (env.px(PICTURE_PAD), env.px(p.size.1));
+            if p.over { pad + high + 2 * pad + env.line(TextRole::Row) + more } else { text.max(high + 2 * pad) }
+        });
+        row + self.apart(env)
+    }
+
+    /// The picture in a row filled in `q`.
+    fn picture_at(&self, env: &Env, q: Rect) -> Rect {
+        let Some(p) = &self.pictures else { return [0; 4] };
+        let (w, h, pad) = (env.px(p.size.0), env.px(p.size.1), env.size(Size::RowPad));
+        let mark = self.lead(env, q[3] - q[1]).0;
+        let left = q[0] + pad + if mark > 0 { mark + env.row_parts().gap } else { 0 };
+        let at = if p.over { [mid(left, q[2] - pad - self.tail(env), w), q[1] + env.px(PICTURE_PAD)] } else { [left, mid(q[1], q[3], h)] };
+        [at[0], at[1], at[0] + w, at[1] + h]
+    }
+
+    /// Room of a mark at the end of the rows.
+    fn tail(&self, env: &Env) -> i32 {
+        if self.mark.is_some_and(|m| m.1) { self.mark_size(env).0 + env.row_parts().gap } else { 0 }
+    }
+
+    fn paint_picture(&self, cx: &mut Paint<'_>, i: usize, q: Rect, state: State) {
+        let (Some(p), r) = (&self.pictures, self.picture_at(cx.env, q)) else { return };
+        // most of what is painted in a row is beside it
+        if is_empty(intersect(cx.target.clip(), intersect(r, q))) {
+            return;
+        }
+        let (env, focused, inherited, clip) = (&mut *cx.env, cx.focused, cx.inherited, cx.target.clip());
+        cx.target.set_clip(intersect(clip, intersect(r, q)));
+        upright(cx.target, r, |target| p.painter.paint(&mut Paint { target, env, rect: r, child_rects: &[], state, focused, inherited }, i, r));
+        cx.target.set_clip(clip);
     }
 
     fn rows(&self, env: &Env, r: Rect) -> Rows {
@@ -252,6 +410,80 @@ impl List {
         shape::contains(self.action_at(env, self.fill(env, rows.rect(i))), x, y).then_some(i)
     }
 
+    /// What goes along with a row that is carried.
+    fn with(&self, i: usize) -> Vec<usize> {
+        let set = &self.selection.set;
+        if self.mark.is_none() && set.contains(&i) { set.iter().copied().collect() } else { alloc::vec![i] }
+    }
+
+    /// The pointer holds rows at `y`: shows where they go, and scrolls near an edge.
+    fn carry_to(&mut self, cx: &mut EventCx<'_>, y: i32) {
+        let rows = self.rows(cx.env, cx.rect);
+        // where they will be: nothing asks again when they stop gliding
+        let rest = rows.at_rest();
+        let gap = ((y - rest.rect(0)[1] + rest.height / 2).max(0) / rest.height) as usize;
+        let to = Some(gap.min(rows.count)).filter(|to| MovedRows::to(&self.held.rows, *to).is_some());
+        let old = core::mem::replace(&mut self.held.to, to);
+        if old != to {
+            old.into_iter().chain(to).for_each(|at| cx.redraw_in(self.line_at(cx.env, &rows, at)));
+        }
+        self.held.carry.wait(cx, pull(&self.bar, &rest, y).is_some(), None);
+    }
+
+    fn line_at(&self, env: &Env, rows: &Rows, at: usize) -> Rect {
+        line(env, rows, at, highlight(env, rows.area())[0])
+    }
+
+    /// What is held is let go: where it is shown to go, or where it was.
+    fn let_go(&mut self, cx: &mut EventCx<'_>, keep: bool) {
+        let Held { rows, to, .. } = core::mem::take(&mut self.held);
+        let Some(at) = to else { return };
+        let line = self.line_at(cx.env, &self.rows(cx.env, cx.rect), at);
+        cx.redraw_in(line);
+        if let Some(to) = MovedRows::to(&rows, at).filter(|_| keep) {
+            self.put(cx, MovedRows { rows, to }, false);
+        }
+    }
+
+    /// Carries what goes with the current row, by keyboard.
+    fn carry_by(&mut self, cx: &mut EventCx<'_>, key: Key) {
+        let Some(i) = self.active.filter(|i| self.items[*i].enabled) else { return };
+        // what the pointer holds is known by where it was
+        self.let_go(cx, false);
+        let rows = self.with(i);
+        let to = match key {
+            Key::Up => rows[0].saturating_sub(1),
+            Key::Down => (rows[rows.len() - 1] + 2).min(self.items.len()),
+            Key::Home => 0,
+            _ => self.items.len(),
+        };
+        if let Some(to) = MovedRows::to(&rows, to) {
+            self.put(cx, MovedRows { rows, to }, true);
+        }
+    }
+
+    /// Rows are in another place, and all that is told by the number of a row with them.
+    fn put(&mut self, cx: &mut EventCx<'_>, to: MovedRows, reveal: bool) {
+        self.change(cx, |list, cx| {
+            to.apply(&mut list.items);
+            list.selection.set = list.selection.set.iter().map(|i| to.now(*i)).collect();
+            list.selection.anchor = to.now(list.selection.anchor);
+            (list.active, list.action) = (list.active.map(|i| to.now(i)), list.action.map(|i| to.now(i)));
+            if let Some(i) = list.active.filter(|_| reveal) {
+                list.reveal(cx, i);
+            }
+        });
+        let rows = self.rows(cx.env, cx.rect);
+        let (first, last) = (to.rows[0].min(to.to), to.rows[to.rows.len() - 1].max(to.to + to.rows.len() - 1));
+        // the line under the row before them depends on them
+        let area = [rows.view[0], rows.rect(first.saturating_sub(1))[1], rows.view[2], rows.rect(last)[3]];
+        cx.shifted(area);
+        cx.redraw_in(area);
+        self.said = place(&cx.env.words, &self.items[to.to].label, to.rows.len() - 1, None, to.to);
+        self.moved = Some(to);
+        cx.emit(Action::Moved);
+    }
+
     /// The row to be shown pressed or activated is painted again even when
     /// nothing changes in it: the theme may draw the press moving.
     fn touch(&self, cx: &mut EventCx<'_>, i: usize) {
@@ -263,7 +495,7 @@ impl List {
     fn lead(&self, env: &Env, height: i32) -> (i32, i32) {
         let m = env.row_parts();
         let mark = if self.mark.is_some_and(|m| !m.1) { self.mark_size(env).0 } else { 0 };
-        let shown = if self.people { m.picture.min(height - env.px(4)) } else if self.icons { m.icon } else { 0 };
+        let shown = if let Some(p) = &self.pictures { if p.over { 0 } else { env.px(p.size.0) } } else if self.people { m.picture.min(height - env.px(4)) } else if self.icons { m.icon } else { 0 };
         (mark, shown)
     }
 
@@ -306,11 +538,13 @@ impl List {
             self.paint_mark(cx, i, left, q, st);
             left += mark + m.gap;
         }
+        let below = self.pictures.as_ref().is_some_and(|p| p.over);
+        self.paint_picture(cx, i, q, st);
         if shown > 0 {
             let at = [left, q[1], left + shown, q[3]];
-            if let Some(name) = &item.person {
+            if let Some(name) = item.person.as_ref().filter(|_| self.pictures.is_none()) {
                 draw_avatar(cx, name, at, st);
-            } else if let Some(icon) = item.icon {
+            } else if let Some(icon) = item.icon.filter(|_| self.pictures.is_none()) {
                 let (color, side) = (cx.label(part, st), m.icon.min(q[3] - q[1] - cx.px(2)));
                 draw_icon(cx.target, icon, at, side, color, false);
             }
@@ -339,11 +573,13 @@ impl List {
         let over = if item.overline.is_some() { note } else { 0 };
         let under = i32::from(item.secondary.is_some()) + i32::from(item.tertiary.is_some());
         // rows of one height, and what each has in the middle of it
-        let body = if many { first } else { q[3] - q[1] };
-        let mut top = mid(q[1], q[3], over + body + under * more);
+        let body = if many || below { first } else { q[3] - q[1] };
+        let foot = if below { self.picture_at(cx.env, q)[3] } else { q[1] };
+        let mut top = mid(foot, q[3], over + body + under * more);
+        let align = if below { Align::Centre } else { Align::Start };
         if let Some(text) = &item.overline {
             let faint = dim(cx, part, st);
-            cx.text(TextRole::RowNote, text, [left, top, right, top + over], Align::Start, faint);
+            cx.text(TextRole::RowNote, text, [left, top, right, top + over], align, faint);
             top += over;
         }
         let line = [left, top, right, top + body];
@@ -356,11 +592,11 @@ impl List {
             end -= w + m.gap;
         }
         let role = if item.strong { TextRole::RowStrong } else { TextRole::Row };
-        cx.label_text(role, part, st, &item.label, [left, line[1], end, line[3]], Align::Start);
+        cx.label_text(role, part, st, &item.label, [left, line[1], end, line[3]], align);
         let mut y = line[3];
         if let Some(text) = &item.secondary {
             let faint = dim(cx, part, st);
-            cx.text(TextRole::RowDetail, text, [left, y, right, y + more], Align::Start, faint);
+            cx.text(TextRole::RowDetail, text, [left, y, right, y + more], align, faint);
             y += more;
         }
         if let Some((icon, text)) = &item.tertiary {
@@ -370,7 +606,7 @@ impl List {
                 draw_icon(cx.target, *icon, [at, y, at + more, y + more], more, faint, false);
                 at += more + m.gap / 2;
             }
-            cx.text(TextRole::RowDetail, text, [at, y, right, y + more], Align::Start, faint);
+            cx.text(TextRole::RowDetail, text, [at, y, right, y + more], align, faint);
         }
         left
     }
@@ -431,6 +667,7 @@ impl List {
         let old = cx.target.clip();
         cx.target.set_clip(intersect(old, view));
         let rows = self.rows(cx.env, cx.rect);
+        self.glides.set(rows.glides());
         let content = rows.content();
         self.bar.glide_rows(cx, view, content, view, rows.area());
         cx.in_scroll(|cx| self.paint_rows(cx));
@@ -463,6 +700,19 @@ impl List {
                 cx.common(Common::RowDivider, line, State::NONE);
             }
         }
+        if let Some(at) = self.held.to {
+            paint_line(cx, self.line_at(cx.env, &rows, at));
+        }
+    }
+
+    /// What a press chooses.
+    fn choose(&mut self, cx: &mut EventCx<'_>, i: usize, mods: Mods) {
+        // with marks each press is of one row, as on the mark
+        let mods = if self.mark.is_some() && !mods.shift { Mods { ctrl: true, ..mods } } else { mods };
+        if self.selection.press(i, mods, |p| p) {
+            self.drop_disabled();
+            cx.emit(Action::Select(i));
+        }
     }
 }
 
@@ -482,6 +732,26 @@ impl Widget for List {
         true
     }
 
+    fn painted(&self) -> Option<i32> {
+        self.pictures.as_ref().map(|_| self.changes)
+    }
+
+    fn changed(&self, env: &Env, r: Rect, painted: i32) -> Option<Rect> {
+        let news = self.changes.wrapping_sub(painted);
+        let new = || self.redrawn.iter().filter(|c| c.0.wrapping_sub(painted) > 0).map(|c| c.1);
+        // all that changed was a picture, and it is known where it is
+        if self.glides.get() || news <= 0 || new().count() as i32 != news {
+            return None;
+        }
+        let rows = self.rows(env, r);
+        let at = new().map(|i| intersect(self.picture_at(env, self.fill(env, rows.rect(i))), rows.view)).filter(|r| !is_empty(*r));
+        Some(at.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).unwrap_or([0; 4]))
+    }
+
+    fn cursor(&self, _: Rect, _: i32, _: i32) -> Cursor {
+        if self.held.to.is_some() { Cursor::Move } else { Cursor::Arrow }
+    }
+
     fn paint(&self, cx: &mut Paint<'_>) {
         let view = paint_frame(cx, self.framed);
         let clips = frame_clips(cx, self.framed, view);
@@ -498,6 +768,7 @@ impl Widget for List {
             if used {
                 self.point(cx, &rows, None);
                 scrolled(cx, &self.bar, &before, &rows, &mut self.hot, is_clear(cx.env, rows.area(), 0));
+                self.glides.set(self.rows(cx.env, cx.rect).glides());
             }
             return used;
         }
@@ -516,14 +787,18 @@ impl Widget for List {
                 true
             }
             Event::Down { x, y, count, button: Button::Main, mods } => {
+                self.held = Held::default();
                 if let Some(i) = rows.at(x, y).filter(|i| self.items[*i].enabled) {
+                    // chosen rows are carried together, and a mark does not change for being carried
+                    let many = self.mark.is_some() || self.selection.mode == SelectionMode::Multiple && self.selection.set.contains(&i);
+                    let later = Some(mods).filter(|m| self.movable && many && count == 1 && !m.shift);
+                    if self.movable && count == 1 {
+                        self.held = Held { carry: Carry::press(x, y), row: i, later, ..Held::default() };
+                    }
                     self.change(cx, |list, cx| {
                         (list.active, list.action) = (Some(i), None);
-                        // with marks each press is of one row, as on the mark
-                        let mods = if list.mark.is_some() && !mods.shift { Mods { ctrl: true, ..mods } } else { mods };
-                        if list.selection.press(i, mods, |p| p) {
-                            list.drop_disabled();
-                            cx.emit(Action::Select(i));
+                        if later.is_none() {
+                            list.choose(cx, i, mods);
                         }
                         if count == 2 {
                             cx.emit(Action::Click);
@@ -532,6 +807,46 @@ impl Widget for List {
                     });
                     self.touch(cx, i);
                 }
+                true
+            }
+            Event::Move { x, y } if self.held.carry.follow(cx, x, y) => {
+                if self.held.rows.is_empty() {
+                    self.held.rows = self.with(self.held.row);
+                    self.point(cx, &rows, None);
+                    hover(cx, &rows, &mut self.hot, None, true, is_clear(cx.env, rows.area(), 0));
+                }
+                self.carry_to(cx, y);
+                true
+            }
+            Event::Repeat { y, .. } if self.held.carry.is_moving() => {
+                self.held.carry.step();
+                if let Some(to) = pull(&self.bar, &rows, y) {
+                    self.bar.scroll_to(to);
+                    scrolled(cx, &self.bar, &before, &rows, &mut self.hot, is_clear(cx.env, rows.area(), 0));
+                }
+                self.carry_to(cx, y);
+                true
+            }
+            Event::Up { x, y, .. } if self.movable => {
+                if self.held.carry.is_moving() {
+                    self.let_go(cx, !is_away(x, y));
+                } else {
+                    let Held { row, later, .. } = core::mem::take(&mut self.held);
+                    if let Some(mods) = later.filter(|_| !is_away(x, y)) {
+                        self.change(cx, |list, cx| list.choose(cx, row, mods));
+                    }
+                }
+                true
+            }
+            Event::Key(key, _) if self.held.carry.is_moving() => {
+                if key == Key::Escape {
+                    self.let_go(cx, false);
+                }
+                true
+            }
+            Event::Text(_) if self.held.carry.is_moving() => true,
+            Event::Key(key @ (Key::Up | Key::Down | Key::Home | Key::End), mods) if self.movable && carries(mods) => {
+                self.carry_by(cx, key);
                 true
             }
             Event::Move { x, y } => {
@@ -553,6 +868,11 @@ impl Widget for List {
                     self.active = Some(self.selection.set.iter().next().copied().unwrap_or(0));
                 }
                 cx.redraw();
+                false
+            }
+            // it was said, and is not something to be found among the rows
+            Event::Focus(false) => {
+                self.said.clear();
                 false
             }
             Event::Key(key @ (Key::Left | Key::Right), _) if self.active.is_some_and(|i| self.items[i].action.is_some()) => {
@@ -681,6 +1001,7 @@ impl Widget for List {
                 }
                 all
             })
+            .chain(said(&self.said, r))
             .collect()
     }
 }

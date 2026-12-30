@@ -352,6 +352,9 @@ impl Content for Tree {
                 Action::Open(on) => (6, on.into()),
                 Action::Command(n) => (7, n.cast_signed()),
                 Action::Dismiss => (8, 0),
+                Action::Moved => (9, 0),
+                Action::DoubleClick(i) => (10, i32::try_from(i).unwrap_or(-1)),
+                Action::Menu { item, .. } => (11, item.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1)),
                 _ => continue,
             };
             // a menu at a point belongs to nobody: it is of the surface

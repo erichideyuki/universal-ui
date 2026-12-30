@@ -317,6 +317,10 @@ fn numbers_alone_are_as_they_were_written() {
         let (mut ui, id) = alone(rtl, false, NumberField::new("Copies", -9, 9).value(-5));
         let (line, r) = (lines(&mut ui, id).remove(0), ui.rect(id));
         assert_eq!(if rtl { r[2] - line.rect[2] } else { line.rect[0] - r[0] }, 6);
+        // and its unit is after it
+        let (mut ui, id) = alone(rtl, false, NumberField::new("Left", -900, 900).decimals(2).unit("cm").value(-125));
+        let line = lines(&mut ui, id).remove(0);
+        assert!(!line.rtl && line.edges.windows(2).all(|w| w[0] < w[1]), "{:?}", line.edges);
     }
 }
 

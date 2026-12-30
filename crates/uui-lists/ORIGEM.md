@@ -5,6 +5,7 @@
 | list: keys, single selection following focus, multiple selection (Space, Shift+arrows, Ctrl+A), type-ahead, position in set | W3C WAI-ARIA Authoring Practices, "Listbox" pattern |
 | table: rows and header reachable by keyboard, sort told by the header | WAI-ARIA APG, "Grid" and "Table" (sortable) patterns |
 | tree: arrows, Home, End, `*`, type-ahead, expanded state | WAI-ARIA APG, "Tree View" pattern |
+| list: Alt+Up and Alt+Down carry rows, the focus stays on them, and a live region says it | W3C, https://www.w3.org/WAI/ARIA/apg/patterns/listbox/examples/listbox-rearrangeable/ (read on 2026-12-30) |
 | heights, insets, indents, fonts and colours | the theme (`Size::Row`, `Row2`, `Row3`, `TreeRow`, `TableRow`, `ListInset`, `RowPad`, `SideIndent`, `Icon`, `Gap`...); their sources are in the `ORIGEM.md` of each theme crate |
 
 ## What assistive technology is told
@@ -61,6 +62,8 @@ W3C pages read on 2026-12-22.
 - What is painted (2026-12-25): the frame only around the view, a step of the wheel only the rows that came in and the thumb (all of the bar where a row may paint below it; the bar beside a row that changes, too), and nothing for the pointer in a theme whose
   rows do not light up (`Style::lights_rows`). All ours.
 - Cost of a paint (2026-12-25): rows go around the round corners of the frame only when a corner is in what is painted; the dim colour of a row is asked for only by one that has a second text. All ours.
+- Carrying (2026-12-30): 4 pixels before a press carries, Alt+Home and Alt+End, the scroll near an edge, before/into/after by quarters of a row of a tree, 700 ms over a
+  closed branch, Alt with the arrows in a tree (its W3C pattern has no keys for it), the line and the ring in the accent colour. Pictures of rows: 4 pixels over and under. All ours.
 
 ## Prior knowledge, to be replaced
 

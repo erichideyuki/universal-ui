@@ -44,6 +44,7 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | Select: typing while closed chooses directly (the pattern opens the list) | |
 | ComboBox: Up and Down go through the open list, which stays open, and come round at its ends | |
 | NumberField: the buttons are `Common::SpinButton`, which the theme draws with its arrow, as it does the drop button; without a drawing of its own, an icon button and our arrow, which moves as the theme moves its content | |
+| NumberField with decimals or a unit (2026-12-30): a step goes to the next multiple of it, asked for as in office suites; the decimals are always all shown; `.` and `,` are both read as the separator; a new number is selected whole, to be typed over; it is told by its words only, without a range, which has no unit; without a number it steps from 0 or the nearest limit | |
 | NumberField: the spin buttons are as far from the border as the drop button of a list | |
 | NumberField: the two spin buttons are equal halves, and the middle of the box parts them for the pointer | |
 | TextArea: a change paints only the lines that look different | |

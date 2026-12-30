@@ -707,7 +707,17 @@ impl Widget for SearchField {
 /// Wait before a held spin button repeats, and between repeats.
 const REPEAT: (u32, u32) = (400, 60);
 
-/// A whole number with two buttons to step it.
+/// Digits after the separator that are read; the others are too small to count.
+const READ: u32 = 9;
+
+/// A whole number with two buttons to step it, or one with decimals and a unit.
+///
+/// The number is always whole, in the smallest step there is: 125 with two [`NumberField::decimals`] is 1.25. With
+/// decimals or a [`NumberField::unit`]:
+///
+/// - a step goes to the next multiple of it: with 25, from 110 to 125 and then to 150;
+/// - `.` and `,` are both read as the decimal separator, so there is none for thousands;
+/// - a new number is selected, for what is typed to take its place, unit included.
 ///
 /// Emits [`Action::Value`] when the number changes: by a step, or when what was
 /// typed is taken (Enter, or the focus leaving). While typing it emits
@@ -719,7 +729,14 @@ pub struct NumberField {
     max: i32,
     value: i32,
     step: i32,
-    page: i32,
+    page: Option<i32>,
+    /// It stands for several numbers that are not the same, and shows none.
+    mixed: bool,
+    decimals: u8,
+    separator: char,
+    unit: String,
+    /// The others that can be typed, and how many of `unit` one of each is, as a ratio.
+    units: Vec<(String, i32, i32)>,
     /// Direction of the button held down.
     held: Option<i32>,
 }
@@ -730,7 +747,20 @@ impl NumberField {
         let max = max.max(min);
         let mut field = TextField::new(label);
         field.reserve = Reserve::Spin;
-        let mut n = NumberField { field, min, max, value: 0, step: 1, page: 10, held: None };
+        let mut n = NumberField {
+            field,
+            min,
+            max,
+            value: 0,
+            step: 1,
+            page: None,
+            mixed: false,
+            decimals: 0,
+            separator: '.',
+            unit: String::new(),
+            units: Vec::new(),
+            held: None,
+        };
         n.set_value(0);
         n
     }
@@ -747,9 +777,43 @@ impl NumberField {
         self
     }
 
-    /// What PageUp and PageDown add; 10 by default.
+    /// What PageUp and PageDown add; by default 10, or 10 steps with decimals or a unit. There they stop at a multiple of the step too.
     pub fn page(mut self, page: i32) -> NumberField {
-        self.page = page.max(1);
+        self.page = Some(page.max(1));
+        self
+    }
+
+    /// How many of its digits are decimals, up to 9: with 2, the number 125 is 1.25.
+    pub fn decimals(mut self, digits: u8) -> NumberField {
+        self.decimals = digits.min(9);
+        self.write();
+        self
+    }
+
+    /// What is shown before the decimals; `.` by default.
+    pub fn separator(mut self, separator: char) -> NumberField {
+        self.separator = separator;
+        self.write();
+        self
+    }
+
+    /// The unit shown after the number: after a space when it is a word, `1.25 cm`, and beside it when it is a sign, `100%`.
+    pub fn unit(mut self, unit: &str) -> NumberField {
+        self.unit = unit.trim().into();
+        self.write();
+        self
+    }
+
+    /// Other units that can be typed, in any case, and are converted to that of the field. Each comes with how many of
+    /// that one it is, as a ratio: for centimetres, `("mm", 1, 10)` and `("in", 254, 100)`.
+    pub fn units(mut self, units: &[(&str, i32, i32)]) -> NumberField {
+        self.units = units.iter().map(|(name, n, of)| (name.trim().into(), *n, (*of).max(1))).collect();
+        self
+    }
+
+    /// It starts with no number, as with `None` in [`NumberField::set_shown`].
+    pub fn mixed(mut self) -> NumberField {
+        self.set_shown(None);
         self
     }
 
@@ -779,15 +843,104 @@ impl NumberField {
         self
     }
 
-    /// The number.
+    /// The number; where a step starts from when none is shown.
     pub fn current(&self) -> i32 {
         self.value
     }
 
     /// Replaces the number, inside the limits.
     pub fn set_value(&mut self, value: i32) {
-        self.value = value.clamp(self.min, self.max);
-        self.field.set_text(&self.value.to_string());
+        self.set_shown(Some(value));
+    }
+
+    /// The number, or `None` while it shows none.
+    pub fn shown(&self) -> Option<i32> {
+        (!self.mixed).then_some(self.value)
+    }
+
+    /// Replaces the number, inside the limits. `None` is for a selection where it is not the same everywhere: the field
+    /// is empty until a number is typed, or a step is taken from 0 or the nearest limit.
+    pub fn set_shown(&mut self, value: Option<i32>) {
+        self.mixed = value.is_none();
+        self.value = value.unwrap_or(0).clamp(self.min, self.max);
+        self.write();
+    }
+
+    /// It is more than a whole number.
+    fn is_measure(&self) -> bool {
+        self.decimals > 0 || !self.unit.is_empty() || !self.units.is_empty()
+    }
+
+    /// Writes the number in the field.
+    fn write(&mut self) {
+        let mut text = String::new();
+        if !self.mixed {
+            let (n, one) = (self.value.unsigned_abs(), 10u32.pow(self.decimals.into()));
+            text = (n / one).to_string();
+            if self.value < 0 {
+                text.insert(0, '-');
+            }
+            if self.decimals > 0 {
+                text.push(self.separator);
+                text.push_str(&alloc::format!("{:0digits$}", n % one, digits = self.decimals.into()));
+            }
+            if self.unit.starts_with(char::is_alphabetic) {
+                text.push(' ');
+            }
+            text.push_str(&self.unit);
+        }
+        self.field.set_text(&text);
+        if self.is_measure() {
+            self.field.select(0, text.len());
+        }
+    }
+
+    /// The number typed, which may be out of the limits; `None` when it cannot be read.
+    fn read(&self) -> Option<i64> {
+        let text = self.field.value().trim();
+        if !self.is_measure() {
+            return text.parse().ok();
+        }
+        let (minus, text) = text.strip_prefix('-').map_or((false, text), |rest| (true, rest));
+        let (mut n, mut digits, mut places) = (0i128, 0, None);
+        let mut end = text.len();
+        for (at, c) in text.char_indices() {
+            if let Some(d) = c.to_digit(10) {
+                digits += 1;
+                if places == Some(READ) {
+                    continue;
+                }
+                n = n.checked_mul(10)?.checked_add(d.into())?;
+                places = places.map(|p| p + 1);
+            } else if self.separates(c) && places.is_none() {
+                places = Some(0);
+            } else {
+                end = at;
+                break;
+            }
+        }
+        if digits == 0 {
+            return None;
+        }
+        let unit = text[end..].trim();
+        let (by, of) = if unit.is_empty() || same(unit, &self.unit) { (1, 1) } else { self.units.iter().find(|u| same(unit, &u.0)).map(|u| (u.1, u.2))? };
+        let n = n.checked_mul(by.into())?.checked_mul(10i128.pow(self.decimals.into()))?;
+        let of = i128::from(of) * 10i128.pow(places.unwrap_or(0));
+        // to the nearest, and from the middle away from zero
+        let n = n.checked_mul(2)?.checked_add(of)? / (2 * of);
+        i64::try_from(if minus { -n } else { n }).ok()
+    }
+
+    fn separates(&self, c: char) -> bool {
+        matches!(c, '.' | ',') || c == self.separator
+    }
+
+    /// A character that a number here may have.
+    fn accepts(&self, c: char) -> bool {
+        let in_unit = |unit: &str| unit.chars().any(|u| u.to_lowercase().eq(c.to_lowercase()));
+        c.is_ascii_digit()
+            || c == '-' && self.min < 0
+            || self.is_measure() && (self.separates(c) || c.is_whitespace() || in_unit(&self.unit) || self.units.iter().any(|u| in_unit(&u.0)))
     }
 
     /// The up and down buttons of a field at `r`: equal halves, with a row
@@ -798,28 +951,34 @@ impl NumberField {
         [[left, top, right, top + half], [left, bottom - half, right, bottom]]
     }
 
-    fn put(&mut self, cx: &mut EventCx<'_>, value: i32) {
-        let value = value.clamp(self.min, self.max);
-        let changed = value != self.value;
-        self.set_value(value);
-        if changed {
-            cx.emit(Action::Value(value));
+    fn put(&mut self, cx: &mut EventCx<'_>, value: Option<i32>) {
+        let old = self.shown();
+        self.set_shown(value);
+        if self.shown() != old {
+            cx.emit(Action::Value(self.value));
         }
         self.field.follow(cx.env, cx.rect);
         cx.redraw();
     }
 
     fn commit(&mut self, cx: &mut EventCx<'_>) {
-        let typed = self.field.value().trim().parse::<i64>().ok();
-        let value = typed.map_or(self.value, |v| v.clamp(i64::from(self.min), i64::from(self.max)) as i32);
-        self.put(cx, value);
+        let typed = self.read().map(|v| v.clamp(self.min.into(), self.max.into()) as i32);
+        self.put(cx, typed.or(self.shown()));
     }
 
     /// Steps from what is typed, so that typing and then an arrow adds to it.
     fn add(&mut self, cx: &mut EventCx<'_>, by: i32) {
-        let from = self.field.value().trim().parse::<i32>().unwrap_or(self.value);
-        self.put(cx, from.saturating_add(by));
+        let from = self.read().and_then(|v| i32::try_from(v).ok()).unwrap_or(self.value);
+        let (from, by) = (i64::from(from), i64::from(by));
+        // how far it is from the step before it, in the direction it goes
+        let past = if self.is_measure() { (from * by.signum()).rem_euclid(self.step.into()) * by.signum() } else { 0 };
+        self.put(cx, Some((from + by - past).clamp(self.min.into(), self.max.into()) as i32));
     }
+}
+
+/// The same unit, in any case.
+fn same(a: &str, b: &str) -> bool {
+    a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
 }
 
 impl Widget for NumberField {
@@ -838,7 +997,7 @@ impl Widget for NumberField {
     fn paint(&self, cx: &mut Paint<'_>) {
         self.field.paint(cx);
         for (i, q) in self.buttons(cx.env, cx.rect).into_iter().enumerate() {
-            let limit = if i == 0 { self.value >= self.max } else { self.value <= self.min };
+            let limit = !self.mixed && if i == 0 { self.value >= self.max } else { self.value <= self.min };
             let state = cx
                 .state
                 .at_rest()
@@ -886,18 +1045,19 @@ impl Widget for NumberField {
                 true
             }
             Event::Key(key, _) if writable && matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown) => {
+                let page = self.page.unwrap_or(if self.is_measure() { self.step.saturating_mul(10) } else { 10 });
                 let by = match key {
                     Key::Up => self.step,
                     Key::Down => -self.step,
-                    Key::PageUp => self.page,
-                    _ => -self.page,
+                    Key::PageUp => page,
+                    _ => -page,
                 };
                 self.add(cx, by);
                 true
             }
             Event::Key(Key::Home | Key::End, mods) if writable && !mods.shift => {
                 let to = if matches!(event, Event::Key(Key::Home, _)) { self.min } else { self.max };
-                self.put(cx, to);
+                self.put(cx, Some(to));
                 true
             }
             Event::Key(Key::Enter, _) => {
@@ -913,17 +1073,24 @@ impl Widget for NumberField {
                 match action {
                     AccessAction::Increase => self.add(cx, self.step),
                     AccessAction::Decrease => self.add(cx, -self.step),
-                    AccessAction::SetValue(v) => self.put(cx, v),
+                    AccessAction::SetValue(v) => self.put(cx, Some(v)),
                     _ => {}
                 }
                 true
             }
-            Event::Text(c) if !(c.is_ascii_digit() || c == '-' && self.min < 0) => true,
+            Event::Text(c) if !self.accepts(c) => true,
             _ => self.field.event(cx, event),
         }
     }
 
     fn paste(&mut self, cx: &mut EventCx<'_>, text: &str) {
+        if self.is_measure() {
+            // it may be only a part of one, such as the unit
+            if text.trim().chars().all(|c| self.accepts(c)) {
+                self.field.paste(cx, text);
+            }
+            return;
+        }
         // nothing in place of the selection is a deletion; only spaces are not
         let number = text.trim();
         if text.is_empty() || number.parse::<i64>().is_ok() {
@@ -933,8 +1100,10 @@ impl Widget for NumberField {
 
     fn access(&self) -> Access {
         // the value is what is typed, for the caret to be followed in it; the
-        // number taken is in the range
-        Access { role: Role::SpinButton, range: Some((self.value, self.min, self.max)), ..self.field.access() }
+        // number taken is in the range. A range has no unit and no decimals, and where there is one some hosts tell it and
+        // not the text
+        let range = (!self.mixed && !self.is_measure()).then_some((self.value, self.min, self.max));
+        Access { role: Role::SpinButton, range, ..self.field.access() }
     }
 
     fn access_text(&self, env: &mut Env, r: Rect) -> Option<AccessText> {

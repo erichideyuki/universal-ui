@@ -11,6 +11,7 @@
 | snackbar does not take the focus when it appears; `alert` role | https://www.w3.org/WAI/ARIA/apg/patterns/alert/ (read 2026-12-22) |
 | menu: popup and expanded only on entries that open, checked state, vertical, a name | https://www.w3.org/WAI/ARIA/apg/patterns/menubar/ and https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/ (read 2026-12-22) |
 | popup list: position and total of options that are not all there | https://www.w3.org/WAI/ARIA/apg/patterns/listbox/ (read 2026-12-22) |
+| dialog that stays open (`Dialog::stays_open`): not modal, Tab goes round inside it too, Escape closes it, the focus goes back where it was | https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/ (read 2026-12-30), which says of dialogs that are not modal only that Tab stays in them and that most have a way out for the keyboard. F6 as that way, only the cancel button closing it, and being carried by its title are our choices |
 | dialog: named by its title, described by its message, modal | https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/ (read 2026-12-22) |
 | highlight of a menu row from edge to edge when `Size::MenuPadX` is 0 | Material 3, menus, specs (m3.material.io/components/menus/specs, read 2026-12-22): baseline menu |
 | starting shape of the popup menu | `poc/janela/src/components/menu.rs` |

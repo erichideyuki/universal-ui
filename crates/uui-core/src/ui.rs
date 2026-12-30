@@ -519,7 +519,8 @@ impl Anchor {
     }
 }
 
-/// How a layer behaves.
+/// How a layer behaves. One that takes the focus and is neither modal nor light stays open while what is below it is used, as a
+/// box to find text: the keyboard is in it or below it, where the last press or F6 took it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layer {
     /// Where it goes.
@@ -537,6 +538,11 @@ impl Layer {
     /// It keeps the keyboard to itself while it is open.
     fn holds(&self) -> bool {
         self.takes_focus || self.modal
+    }
+
+    /// It stays open while what is below is used.
+    fn stays(&self) -> bool {
+        self.takes_focus && !self.modal && !self.light
     }
 
     /// It is only shown (a snackbar): Tab goes to it after the rest.
@@ -607,8 +613,13 @@ struct OpenLayer {
     owner: Option<NodeId>,
     how: Layer,
     /// Who gets the focus back: who had it when the layer opened or, for a
-    /// message, when the focus went into it.
+    /// message and one that stays, when the focus went into it.
     previous_focus: Option<NodeId>,
+    /// Of one that stays: the keyboard is somewhere else, and who in it had the focus last.
+    away: bool,
+    kept_focus: Option<NodeId>,
+    /// The corner where it was put, in the place of its anchor ([`Ui::move_layer`]).
+    at: Option<(i32, i32)>,
     /// Waiting for a focusable node: the app may add children after opening.
     pending_focus: bool,
     /// While it opens.
@@ -621,6 +632,7 @@ enum Request {
     /// The root of the layer, and what is inside it.
     Open(Box<dyn Widget>, Vec<Box<dyn Widget>>, Layer),
     CloseLayer,
+    MoveLayer(i32, i32),
     CloseOwned,
     TellOwned(Event),
     FocusOwned,
@@ -687,6 +699,8 @@ pub struct Ui {
     /// The component that told that its rows scrolled ([`ScrollBar::scrolled`]).
     scrolled: Option<NodeId>,
     focus: Option<NodeId>,
+    /// Who had the focus last below the layers that stay open.
+    below: Option<NodeId>,
     show_focus: bool,
     hot: Option<NodeId>,
     captured: Option<NodeId>,
@@ -747,6 +761,7 @@ impl Ui {
             shifts: Vec::new(),
             scrolled: None,
             focus: None,
+            below: None,
             show_focus: false,
             hot: None,
             captured: None,
@@ -1029,6 +1044,10 @@ impl Ui {
         if self.env.scale() != scale {
             self.dismiss_light();
             self.forget_motion();
+            let (new, old) = (i64::from(scale.raw()), i64::from(self.env.scale().raw()));
+            for at in self.layers.iter_mut().filter_map(|l| l.at.as_mut()) {
+                *at = ((i64::from(at.0) * new / old) as i32, (i64::from(at.1) * new / old) as i32);
+            }
             self.env.set_scale(scale);
             self.forget_reach();
             self.relayout();
@@ -2021,11 +2040,20 @@ impl Ui {
     /// The same; it only comes little by little when it does not take the place of another.
     fn open_so(&mut self, widget: Box<dyn Widget>, how: Layer, owner: Option<NodeId>, comes: bool) -> NodeId {
         self.cancel();
+        if how.stays() && owner.is_none() {
+            self.dismiss_light();
+        }
         let part = widget.surface().unwrap_or_else(|| surface_of(how.anchor, how.modal));
         let root = self.insert(None, widget);
         let previous_focus = self.focus;
         let way = if comes { self.passes(Way::new(part, true, [0; 4])) } else { None };
-        self.layers.push(OpenLayer { root, owner, how, previous_focus, pending_focus: how.takes_focus, way, cover: None });
+        if how.stays() && previous_focus.is_some_and(|f| self.layer_of(f).is_none_or(|at| !self.layers[at].how.stays())) {
+            self.below = previous_focus;
+        }
+        self.layers.push(OpenLayer { root, owner, how, previous_focus, away: false, kept_focus: None, at: None, pending_focus: how.takes_focus, way, cover: None });
+        if how.stays() {
+            self.go_beside(Some(root));
+        }
         if how.takes_focus {
             // what is behind hears no more keys, even with nothing to focus here
             self.focus_on(None);
@@ -2058,7 +2086,7 @@ impl Ui {
         while let Some(child) = self.layers.iter().find(|l| l.owner.is_some_and(|o| self.top_of(o) == root)).map(|l| l.root) {
             self.close_so(child, goes);
         }
-        let had_focus = self.focus.map_or(layer.how.takes_focus, |f| self.top_of(f) == root);
+        let had_focus = self.focus.map_or(layer.how.takes_focus && !layer.away, |f| self.top_of(f) == root);
         let part = self.node(root).and_then(|n| n.widget.as_ref()).and_then(|w| w.surface()).unwrap_or_else(|| surface_of(layer.how.anchor, layer.how.modal));
         // one that nobody saw does not go little by little
         let began = layer.way.filter(|w| w.start.is_some());
@@ -2073,10 +2101,129 @@ impl Ui {
             None => self.free_tree(root),
         }
         if had_focus {
-            let back = layer.previous_focus.filter(|f| self.node(*f).is_some());
+            let is_there = |f: &NodeId| self.node(*f).is_some();
+            // it may have been in another one that stayed open and is closed now
+            let below = self.below.filter(|_| layer.how.stays());
+            let back = layer.previous_focus.filter(is_there).or(below.filter(is_there));
             self.focus_on(back);
         }
         self.dirty_layout = true;
+    }
+
+    /// Puts a layer somewhere else: its top left corner, as [`Ui::rect`] tells it. It never goes out of the window, nor
+    /// when that gets smaller: there it is moved in, and goes back when there is room again.
+    pub fn move_layer(&mut self, root: NodeId, x: i32, y: i32) {
+        self.layout();
+        let r = self.rect_of(root);
+        self.put_layer(root, if self.env.rtl { (self.size.0 - (r[2] - r[0])).saturating_sub(x) } else { x }, y);
+    }
+
+    /// The same, from the side the window reads from.
+    fn put_layer(&mut self, root: NodeId, x: i32, y: i32) {
+        let Some(at) = self.layers.iter().position(|l| l.root == root) else { return };
+        let (r, area) = (self.rect_of(root), self.area_of(at));
+        let r = place_layer(Anchor::At(x, y), (r[2] - r[0], r[3] - r[1]), area, area, 0);
+        if self.layers[at].at.replace((r[0], r[1])) != Some((r[0], r[1])) {
+            self.dirty_layout = true;
+        }
+    }
+
+    /// Where a layer may be.
+    fn area_of(&self, layer: usize) -> Rect {
+        self.room.filter(|_| self.floats(layer)).unwrap_or(self.window())
+    }
+
+    /// The layer that has the keyboard: the last one that is not a message, nor one that stays open while something else is used.
+    fn keyboard(&self) -> Option<usize> {
+        self.layers.iter().rposition(|l| !l.how.is_message() && !l.away)
+    }
+
+    /// The keyboard goes to a layer that stays open, which comes to the front of the others like it, or to what is below
+    /// all of them.
+    fn go_beside(&mut self, root: Option<NodeId>) {
+        for i in 0..self.layers.len() {
+            let l = &mut self.layers[i];
+            let away = l.how.stays() && Some(l.root) != root;
+            if l.away != away {
+                (l.away, l.pending_focus) = (away, l.pending_focus && !away);
+                let changed = l.root;
+                self.damage_node(changed);
+            }
+        }
+        let Some(from) = self.layers.iter().position(|l| Some(l.root) == root) else { return };
+        let to = self.layers.iter().rposition(|l| l.how.stays()).unwrap_or(from);
+        if from < to {
+            let layer = self.layers.remove(from);
+            self.damage_tree(layer.root);
+            self.layers.insert(to, layer);
+            self.lowest.0 = 0;
+        }
+    }
+
+    /// Notes where the focus is going, among the layers that stay open and what is below them. In a menu, or in a dialog that
+    /// is over them, the keyboard is still of the one it was in.
+    fn note_focus(&mut self, id: NodeId) {
+        let at = self.layer_of(id);
+        match at.map(|at| self.layers[at].how) {
+            Some(how) if how.stays() => {
+                let at = at.unwrap_or_default();
+                if self.layers[at].away {
+                    self.layers[at].previous_focus = self.focus.or(self.below);
+                }
+                self.layers[at].kept_focus = Some(id);
+                self.go_beside(Some(self.layers[at].root));
+            }
+            None if self.top_of(id) == self.root => self.focus_below(id),
+            Some(how) if how.modal && self.layers.iter().rposition(|l| l.how.stays()) > at => self.focus_below(id),
+            _ => {}
+        }
+    }
+
+    fn focus_below(&mut self, id: NodeId) {
+        self.below = Some(id);
+        self.go_beside(None);
+    }
+
+    /// Gives the focus back to who had it last in a layer that stays open, or below all of them for `None`. To one where nobody
+    /// had it, it goes to the first that takes it: in a layer always, and below when `first`.
+    fn focus_beside(&mut self, root: Option<NodeId>, first: bool) {
+        let base = self.layers.iter().rfind(|l| l.how.modal).map_or(self.root, |l| l.root);
+        let (tree, last) = match root {
+            Some(root) => (root, self.layers.iter().find(|l| l.root == root).and_then(|l| l.kept_focus)),
+            None => (base, self.below),
+        };
+        let last = last.filter(|f| self.shown(*f) && self.enabled(*f) && self.top_of(*f) == tree);
+        let to = last.or_else(|| self.focus_order(tree).first().copied().filter(|_| first || root.is_some()));
+        self.focus_on(to);
+        if to.is_none() {
+            self.go_beside(root);
+        }
+    }
+
+    /// F6: from what is below to each of the layers that stay open, and round. False when there are none, or something over
+    /// them has the keyboard.
+    fn next_beside(&mut self, back: bool) -> bool {
+        let modal = self.layers.iter().rposition(|l| l.how.modal);
+        let now = self.keyboard();
+        if now > modal && now.is_some_and(|at| self.layers[at].how.light && self.layers[at].how.takes_focus) {
+            return false;
+        }
+        let mut all: Vec<Option<NodeId>> = self.layers.iter().skip(modal.map_or(0, |m| m + 1)).filter(|l| l.how.stays()).map(|l| Some(l.root)).collect();
+        if all.is_empty() {
+            return false;
+        }
+        self.dismiss_light();
+        // they change places when they come to the front, and the turn of each does not
+        all.sort_by_key(|id| id.map(|id| id.index));
+        all.insert(0, None);
+        let here = self.keyboard().map(|at| self.layers[at].root);
+        let at = all.iter().position(|r| *r == here).unwrap_or(0);
+        self.focus_beside(all[(at + if back { all.len() - 1 } else { 1 }) % all.len()], true);
+        if let Some(focus) = self.focus {
+            let r = self.rect_of(focus);
+            self.reveal(focus, r);
+        }
+        true
     }
 
     /// The root of the tree a node is in.
@@ -2172,7 +2319,8 @@ impl Ui {
             }
             if i < self.layers.len() && self.floats(i) {
                 let l = &self.layers[i];
-                add(Some(l.root), self.rect_of(l.root), Some(l.how), l.how.anchor, l.way, false);
+                let how = Layer { takes_focus: l.how.takes_focus && !l.away, ..l.how };
+                add(Some(l.root), self.rect_of(l.root), Some(how), l.how.anchor, l.way, false);
             }
         }
         if self.room.is_some()
@@ -2252,7 +2400,7 @@ impl Ui {
         let pass = &Pass { nodes: &self.nodes, run: self.run, changes: &changes, moving: &moving, ends: None };
         Arrange { m: Measure { pass, env: &mut self.env, id: self.root } }.place(self.root, window);
         for (i, l) in self.layers.iter().enumerate() {
-            let area = if self.floats(i) { self.room.unwrap_or(window) } else { window };
+            let area = self.area_of(i);
             let (w, h) = (area[2] - area[0], area[3] - area[1]);
             let mut natural = |most: i32| {
                 let (mw, mh) = Measure { pass, env: &mut self.env, id: l.root }.child(l.root, (w, most));
@@ -2270,7 +2418,7 @@ impl Ui {
                     (mw, mh) = short;
                 }
             }
-            let r = place_layer(l.how.anchor, (mw, mh), area, window, self.env.px(16));
+            let r = place_layer(l.at.map_or(l.how.anchor, |(x, y)| Anchor::At(x, y)), (mw, mh), area, window, self.env.px(16));
             Arrange { m: Measure { pass, env: &mut self.env, id: l.root } }.place(l.root, r);
         }
         let mut moving = moving.into_inner();
@@ -2862,7 +3010,8 @@ impl Ui {
     fn state_of(&self, id: NodeId, inherited: State) -> State {
         let state = inherited
             .when(!self.nodes[id.index as usize].enabled, State::DISABLED)
-            .when(self.env.active, State::ACTIVE)
+            // the title of a layer that stays open tells where the keyboard is
+            .when(self.env.active && !self.layers.iter().any(|l| l.away && l.root == id), State::ACTIVE)
             .when(self.hot == Some(id) && self.captured.is_none_or(|c| c == id), State::HOT)
             .when(self.captured == Some(id) && self.hot == Some(id), State::PUSHED)
             .when(self.focus == Some(id) && self.show_focus, State::FOCUSED);
@@ -3224,6 +3373,7 @@ impl Ui {
                         self.close_layer(self.top_of(id));
                     }
                 }
+                Request::MoveLayer(x, y) => self.put_layer(self.top_of(id), x, y),
                 Request::CloseOwned => {
                     if let Some(root) = self.layers.iter().find(|l| l.owner == Some(id)).map(|l| l.root) {
                         instead |= opens.is_some_and(|open| open > i);
@@ -3542,6 +3692,13 @@ impl Ui {
         let focus = id.filter(|_| !kept).and_then(|id| self.closest(id, |_, n| n.widget.as_ref().is_some_and(|w| w.focusable() && (!pressed || w.focused_by_press()))));
         if focus.is_some_and(|f| self.enabled(f)) {
             self.focus_on(focus);
+        } else if let Some(id) = id
+            && let top = self.top_of(id)
+            && let beside = self.layers.iter().find(|l| l.root == top && l.how.stays())
+            && beside.map_or(self.keyboard().is_some_and(|at| self.layers[at].how.stays()) && self.layer_of(id).is_none_or(|at| self.layers[at].how.modal), |l| l.away)
+        {
+            // on the title, or between the controls
+            self.focus_beside(beside.map(|l| l.root), false);
         }
         opener
     }
@@ -3607,7 +3764,7 @@ impl Ui {
         self.points = false;
         self.layout();
         self.set_show_focus(true);
-        let top = self.layers.iter().rposition(|l| !l.how.is_message());
+        let top = self.keyboard();
         let from = self.focus.unwrap_or(top.map_or(self.root, |at| self.layers[at].root));
         self.no_ink = false;
         if let Some(used) = self.bubble(from, Event::Key(key, mods)) {
@@ -3618,8 +3775,9 @@ impl Ui {
         }
         match key {
             Key::Tab => self.move_focus(mods.shift, round) || round,
+            Key::Function(6) if !(mods.ctrl || mods.alt || mods.meta) => self.next_beside(mods.shift),
             Key::Escape => {
-                let top = self.layers.iter().rposition(|l| !l.how.is_message()).filter(|at| self.layers[*at].how.light);
+                let top = self.keyboard().filter(|at| self.layers[*at].how.light);
                 top.into_iter().for_each(|at| self.dismiss(at));
                 top.is_some()
             }
@@ -3648,6 +3806,9 @@ impl Ui {
             && self.focus.and_then(|f| self.layer_of(f)) != Some(at)
         {
             self.layers[at].previous_focus = self.focus;
+        }
+        if let Some(id) = id {
+            self.note_focus(id);
         }
         if let Some(old) = core::mem::replace(&mut self.focus, id) {
             self.send(old, Event::Focus(false));
@@ -3713,7 +3874,7 @@ impl Ui {
     /// away and answers false.
     fn move_focus(&mut self, back: bool, round: bool) -> bool {
         self.layout();
-        let layer = self.layers.iter().rposition(|l| l.how.holds());
+        let layer = self.layers.iter().rposition(|l| l.how.holds() && !l.away);
         let mut order = self.focus_order(layer.map_or(self.root, |at| self.layers[at].root));
         // then the messages that are not behind the layer that holds it
         for l in self.layers[layer.map_or(0, |at| at + 1)..].iter().filter(|l| l.how.is_message()) {
@@ -3802,7 +3963,7 @@ impl Ui {
     /// is told as focused.
     pub fn access(&mut self) -> Vec<AccessNode> {
         self.layout();
-        let holds = self.layers.iter().rfind(|l| l.how.holds()).map(|l| l.root).filter(|_| self.focus.is_none());
+        let holds = self.layers.iter().rfind(|l| l.how.holds() && !l.away).map(|l| l.root).filter(|_| self.focus.is_none());
         let mut out = Vec::new();
         for root in self.roots() {
             let from = out.len();
@@ -4684,6 +4845,12 @@ impl EventCx<'_> {
     /// still reach the owner.
     pub fn close(&mut self) {
         self.requests.push(Request::CloseLayer);
+    }
+
+    /// Puts the layer this widget lives in somewhere else, its corner as this widget sees it; it stays inside the window
+    /// ([`Ui::move_layer`]).
+    pub fn move_layer(&mut self, x: i32, y: i32) {
+        self.requests.push(Request::MoveLayer(x, y));
     }
 
     /// Closes the layer this widget opened.

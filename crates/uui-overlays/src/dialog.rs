@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Modal dialogs (WAI-ARIA "Dialog (Modal)" pattern). The order and shape of
-//! the buttons follow the host conventions of `docs/temas.md` §4, given as
-//! data; the theme only draws.
+//! Dialogs: modal (WAI-ARIA "Dialog (Modal)" pattern), or open while the window
+//! below is used. The order and shape of the buttons follow the host conventions
+//! of `docs/temas.md` §4, given as data; the theme only draws.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -71,12 +71,14 @@ pub struct DialogButton {
     pub role: ButtonRole,
     /// A text button from edge to edge ([`DialogShape::Ios`]).
     flat: bool,
+    /// The dialog stays open after it ([`Dialog::stays_open`]).
+    stays: bool,
 }
 
 impl DialogButton {
     /// A button.
     pub fn new(command: u32, label: &str, role: ButtonRole) -> DialogButton {
-        DialogButton { label: label.into(), command, role, flat: false }
+        DialogButton { label: label.into(), command, role, flat: false, stays: false }
     }
 
     fn is_default(&self) -> bool {
@@ -105,7 +107,9 @@ impl DialogButton {
 
     fn activate(&self, cx: &mut EventCx<'_>) {
         cx.emit(Action::Command(self.command));
-        cx.close();
+        if !self.stays {
+            cx.close();
+        }
     }
 }
 
@@ -183,7 +187,18 @@ pub struct DialogNodes {
     pub buttons: Vec<NodeId>,
 }
 
-/// A modal dialog: title, text, optional app controls and buttons.
+/// A dialog that is carried by its title.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    /// From its corner to where it was taken.
+    grip: (i32, i32),
+    /// Its corner before.
+    from: (i32, i32),
+    /// And now.
+    at: (i32, i32),
+}
+
+/// A dialog: title, text, optional app controls and buttons. It is modal, unless it [`Dialog::stays_open`].
 ///
 /// Show it with [`Dialog::show`]. A button emits `Command(n)` from its own
 /// node and closes the dialog. Escape, the close button and Enter outside a
@@ -198,6 +213,10 @@ pub struct Dialog {
     buttons: Vec<DialogButton>,
     /// The title button held down.
     pressed: Option<CaptionButton>,
+    /// The window below can be used.
+    stays: bool,
+    /// Where in it the pointer holds it by its title, and whether it went anywhere.
+    held: Option<Held>,
     /// The buttons are one below the other: the last layout had no room for
     /// them side by side.
     stacked: Cell<bool>,
@@ -241,7 +260,7 @@ impl Dialog {
 
     /// A dialog with a title and a text.
     pub fn new(title: &str, text: &str) -> Dialog {
-        Dialog { title: title.into(), text: text.into(), icon: None, shape: DialogShape::default(), buttons: Vec::new(), pressed: None, stacked: Cell::new(false) }
+        Dialog { title: title.into(), text: text.into(), icon: None, shape: DialogShape::default(), buttons: Vec::new(), pressed: None, stays: false, held: None, stacked: Cell::new(false) }
     }
 
     /// The host convention.
@@ -259,6 +278,18 @@ impl Dialog {
     /// Adds a button; the shape decides where it goes.
     pub fn button(mut self, command: u32, label: &str, role: ButtonRole) -> Dialog {
         self.buttons.push(DialogButton::new(command, label, role));
+        self
+    }
+
+    /// It stays open while the window below is used, as one to find and replace:
+    ///
+    /// - a press in either takes the keyboard there, and so does F6; Tab goes round in the one that has it;
+    /// - only a [`ButtonRole::Cancel`] button, the close button of its frame, or Escape while the keyboard is in it close it. The
+    ///   others tell their `Command` and leave it open;
+    /// - the user carries it by its title, inside the window, and then it emits [`Action::Moved`]. The app reads its place with
+    ///   [`Ui::rect`] of [`DialogNodes::dialog`], and gives it another with [`Ui::move_layer`].
+    pub fn stays_open(mut self) -> Dialog {
+        self.stays = true;
         self
     }
 
@@ -291,14 +322,15 @@ impl Dialog {
         Layer { anchor: Anchor::Centre, modal: true, light: false, takes_focus: true }
     }
 
-    /// Opens the dialog over the window. The focus goes to the default
+    /// Opens the dialog over the window, in the middle of it. The focus goes to the default
     /// button, or to the cancel button when the action is destructive.
     pub fn show(mut self, ui: &mut Ui) -> DialogNodes {
         let flat = self.flat();
-        self.buttons.iter_mut().for_each(|b| b.flat = flat);
+        let stays = self.stays;
+        self.buttons.iter_mut().for_each(|b| (b.flat, b.stays) = (flat, stays && b.role != ButtonRole::Cancel));
         let widths: Vec<i32> = self.buttons.iter().map(|b| b.natural(&mut ui.env)).collect();
         let buttons = self.order(flat && Dialog::flat_stack(&ui.env, &widths));
-        let dialog = ui.open_layer(alloc::boxed::Box::new(self), Dialog::layer(), None);
+        let dialog = ui.open_layer(alloc::boxed::Box::new(self), Layer { modal: !stays, ..Dialog::layer() }, None);
         let body = ui.add(dialog, Flex::column().gap(ui.env.style.size(Size::Gap)));
         let ids: Vec<NodeId> = buttons.iter().map(|b| ui.add(dialog, b.clone())).collect();
         ui.layout();
@@ -456,6 +488,24 @@ impl Dialog {
         if self.shape.framed() || self.title.is_empty() { 0 } else { env.line(TextRole::Title) + env.size(Size::Gap) }
     }
 
+    /// It stays open and has only what the app put in it: no line is kept for a text.
+    fn bare(&self) -> bool {
+        self.stays && self.text.is_empty()
+    }
+
+    /// What it is carried by: all that is above its text.
+    fn title_rect(&self, env: &Env, r: Rect) -> Rect {
+        let p = self.places(env, r);
+        [r[0], r[1], r[2], if self.shape.framed() { p.inner[1] } else { p.inner[1] + p.pad + self.heading(env) }]
+    }
+
+    /// The pointer takes it, when it is on the title and not on a button there.
+    fn hold(&mut self, cx: &EventCx<'_>, x: i32, y: i32) {
+        let title = self.stays && self.pressed.is_none() && contains(self.title_rect(cx.env, cx.rect), x, y);
+        let at = (cx.rect[0], cx.rect[1]);
+        self.held = title.then(|| Held { grip: (x - at.0, y - at.1), from: at, at });
+    }
+
     fn cancel(&mut self, cx: &mut EventCx<'_>) {
         let command = self.buttons.iter().find(|b| b.role == ButtonRole::Cancel).map(|b| b.command);
         cx.emit(command.map_or(Action::Dismiss, Action::Command));
@@ -475,7 +525,7 @@ impl Widget for Dialog {
         self.stack(cx.env, &widths, width - 2 * pad);
         let places = self.places(cx.env, [0; 4]);
         let icon = self.icon_column(cx);
-        let lines = cx.env.wrap(self.message(), &self.text, (width - 2 * pad - icon).max(1)).len() as i32;
+        let lines = if self.bare() { 0 } else { cx.env.wrap(self.message(), &self.text, (width - 2 * pad - icon).max(1)).len() as i32 };
         let mut text = self.heading(cx.env) + lines * cx.env.line(self.message());
         text = text.max(if icon > 0 { 2 * cx.size(Size::Icon) } else { 0 });
         let body = cx.children().first().map_or(0, |b| cx.child(*b, (width - 2 * pad, UNBOUNDED)).1);
@@ -501,7 +551,8 @@ impl Widget for Dialog {
         let p = self.places(cx.env, r);
         let foot = p.inner[3] - p.foot;
         let body_h = cx.child(*body, (right - left, UNBOUNDED)).1;
-        let end = if self.flat() { foot - pad } else { foot };
+        // the margin of the line is above what the app put there, and below it when there is no text to keep it from
+        let end = if self.flat() || (self.bare() && self.shape == DialogShape::Windows) { foot - pad } else { foot };
         cx.place(*body, [left, end - body_h, right, end]);
         let n = buttons.len() as i32;
         if n == 0 {
@@ -607,7 +658,11 @@ impl Widget for Dialog {
     fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
         match event {
             Event::Key(Key::Escape, _) => {
-                self.cancel(cx);
+                // while it is carried it only goes back
+                match self.held.take() {
+                    Some(held) => cx.move_layer(held.from.0, held.from.1),
+                    None => self.cancel(cx),
+                }
                 true
             }
             Event::Key(Key::Enter, m) if !(m.ctrl || m.alt || m.meta) => {
@@ -618,7 +673,28 @@ impl Widget for Dialog {
             }
             Event::Down { x, y, button: Button::Main, .. } if self.shape.framed() => {
                 self.pressed = Dialog::title_button_at(cx, x, y);
+                self.hold(cx, x, y);
                 cx.redraw();
+                true
+            }
+            Event::Down { x, y, button: Button::Main, .. } => {
+                self.hold(cx, x, y);
+                true
+            }
+            Event::Move { x, y } if self.held.is_some() => {
+                if let Some(held) = &mut self.held {
+                    // as far as it goes, to know whether it went anywhere
+                    let (r, room) = (cx.rect, cx.room);
+                    let inside = |v: i32, side: i32, from: i32, to: i32| v.min(to - side).max(from);
+                    held.at = (inside(x - held.grip.0, r[2] - r[0], room[0], room[2]), inside(y - held.grip.1, r[3] - r[1], room[1], room[3]));
+                    cx.move_layer(held.at.0, held.at.1);
+                }
+                true
+            }
+            Event::Up { .. } if self.held.is_some() => {
+                if self.held.take().is_some_and(|h| h.at != h.from) {
+                    cx.emit(Action::Moved);
+                }
                 true
             }
             Event::Up { x, y, .. } => {
@@ -644,7 +720,7 @@ impl Widget for Dialog {
         } else {
             a.description = self.text.clone();
         }
-        a.modal = true;
+        a.modal = !self.stays;
         a
     }
 

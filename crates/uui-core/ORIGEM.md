@@ -83,3 +83,5 @@ Also ours, to be reviewed:
   takes back what one inside it told (`taken`); a tip for each place of a component; a page that takes the place of another (`Paint::enter`). No code of a toolkit was read for them.
 - The two constants of the random numbers of `tests/rtl.rs` are those of a common linear congruential generator (prior knowledge).
 - For the ribbon in a page (2026-12-29), ours: where the layer of a component is, for it (`EventCx::owned`); fonts that change and leave open what is open (`Ui::fonts_changed`); a layer in the place of another, at once; and a mark in another colour (`Paint::in_color`, over `uui_scene::Tinted`).
+- A layer that takes the focus and is neither modal nor light stays open while what is below it is used (2026-12-30), ours: a press or F6 takes the keyboard across and it goes to who had it there last; the one
+  that gets it comes to the front of the others like it; `Ui::move_layer` keeps it inside the window. That F6 goes between the parts of a window is prior knowledge of desktop programs; no code of a toolkit was read for it.

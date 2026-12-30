@@ -208,6 +208,27 @@ fn a_number_is_a_spin_button() {
     assert_eq!(told(&mut ui, id).value.as_deref(), Some(""));
 }
 
+/// The words are the number: a range would tell 125.
+#[test]
+fn a_measure_is_told_with_its_unit() {
+    let (mut ui, id) = focused(NumberField::new("Left", 0, 5000).decimals(2).unit("cm").units(&[("mm", 1, 10)]).step(25).value(110));
+    let a = told(&mut ui, id);
+    assert_eq!((a.role, a.name.as_str(), a.value.as_deref(), a.range), (Role::SpinButton, "Left", Some("1.10 cm"), None));
+    assert!(ui.access_do(id, None, AccessAction::Increase));
+    assert_eq!(told(&mut ui, id).value.as_deref(), Some("1.25 cm"));
+    // as the field of a page writes it, letter by letter
+    for s in ["1", "12", "12 ", "12 m", "12 mm"] {
+        assert!(ui.access_write(id, s), "{s}");
+        assert_eq!(told(&mut ui, id).value.as_deref(), Some(s));
+    }
+    assert!(!ui.access_write(id, "12 kg"));
+    ui.focus_on(None);
+    assert_eq!(told(&mut ui, id).value.as_deref(), Some("1.20 cm"));
+    ui.get_mut::<NumberField>(id).unwrap().set_shown(None);
+    let a = told(&mut ui, id);
+    assert_eq!((a.value.as_deref(), a.range), (Some(""), None));
+}
+
 #[test]
 fn a_select_opens_and_closes() {
     let (mut ui, id) = focused(Select::new("Size", ["Small", "Large"]).placeholder("Choose one").required());

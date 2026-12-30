@@ -271,6 +271,178 @@ fn number_field_buttons_repeat_while_held() {
     assert_eq!(now(&ui), 2);
 }
 
+/// Centimetres with two decimals, up to 50 cm.
+fn measure() -> NumberField {
+    NumberField::new("Left", -5000, 5000).decimals(2).unit("cm").units(&[("mm", 1, 10), ("in", 254, 100), ("\"", 254, 100), ("pt", 254, 7200)]).step(25)
+}
+
+fn shows(ui: &mut Ui, id: NodeId) -> String {
+    ui.access().into_iter().find(|n| n.id == id && n.item.is_none()).unwrap().access.value.unwrap()
+}
+
+/// Types over what is there, and what the field makes of it.
+fn takes(ui: &mut Ui, id: NodeId, text: &str) -> (i32, String) {
+    ui.key(Key::Letter('a'), CTRL);
+    typed(ui, text);
+    press(ui, Key::Enter);
+    (ui.get::<NumberField>(id).unwrap().current(), shows(ui, id))
+}
+
+#[test]
+fn a_number_shows_its_decimals_and_its_unit() {
+    let shown = |n: NumberField| {
+        let (mut ui, id) = one(n);
+        shows(&mut ui, id)
+    };
+    assert_eq!(shown(measure().value(125)), "1.25 cm");
+    assert_eq!(shown(measure().value(-5).separator(',')), "-0,05 cm");
+    assert_eq!(shown(measure()), "0.00 cm");
+    assert_eq!(shown(NumberField::new("Zoom", 10, 500).unit("%").value(100)), "100%");
+    assert_eq!(shown(NumberField::new("Size", 0, 500).decimals(1).value(105)), "10.5");
+    assert_eq!(shown(NumberField::new("", i32::MIN, i32::MAX).decimals(9).value(i32::MIN)), "-2.147483648");
+}
+
+#[test]
+fn a_number_is_read_in_any_of_its_units() {
+    let (mut ui, id) = focused(measure());
+    for (text, value, shown) in [
+        ("1.25 cm", 125, "1.25 cm"),
+        ("1,5", 150, "1.50 cm"),
+        ("12 mm", 120, "1.20 cm"),
+        ("0,5 in", 127, "1.27 cm"),
+        ("2\"", 508, "5.08 cm"),
+        ("72PT", 254, "2.54 cm"),
+        ("  3Mm ", 30, "0.30 cm"),
+        ("-.5", -50, "-0.50 cm"),
+        ("7.", 700, "7.00 cm"),
+        // to the nearest, and from the middle away from zero
+        ("0.05 mm", 1, "0.01 cm"),
+        ("-0.05 mm", -1, "-0.01 cm"),
+        ("0.049999999999999999999999999999999999999999999 mm", 0, "0.00 cm"),
+        // inside the limits
+        ("999 in", 5000, "50.00 cm"),
+    ] {
+        assert_eq!(takes(&mut ui, id, text), (value, shown.into()), "{text}");
+    }
+    takes(&mut ui, id, "1");
+    events(&mut ui);
+    for text in ["", "cm", ".", "-", "1.2.3", "1 2", "5 m", "5 cmm", "1 cm 5", "1-", "99999999999999999999999999999999999999999"] {
+        assert_eq!(takes(&mut ui, id, text), (100, "1.00 cm".into()), "{text}");
+    }
+    assert!(events(&mut ui).iter().all(|e| *e == Action::Edit));
+    // what no number here has is not written
+    ui.key(Key::Letter('a'), CTRL);
+    typed(&mut ui, "1k2z%");
+    assert_eq!(shows(&mut ui, id), "12");
+    ui.paste("3 kg");
+    assert_eq!(shows(&mut ui, id), "12");
+    ui.paste(" mm");
+    ui.focus_on(None);
+    assert_eq!(shows(&mut ui, id), "1.20 cm");
+}
+
+#[test]
+fn a_measure_steps_to_the_next_multiple() {
+    let (mut ui, id) = focused(measure().value(110));
+    let after = |ui: &mut Ui, key| {
+        press(ui, key);
+        ui.get::<NumberField>(id).unwrap().current()
+    };
+    assert_eq!([Key::Up, Key::Up, Key::Down].map(|k| after(&mut ui, k)), [125, 150, 125]);
+    // from what is typed over the number, which a step leaves selected
+    typed(&mut ui, "11 mm");
+    assert_eq!([Key::Down, Key::PageUp, Key::PageDown, Key::PageDown].map(|k| after(&mut ui, k)), [100, 350, 100, -150]);
+    // a page is always more than a step
+    typed(&mut ui, "2.40");
+    assert_eq!(after(&mut ui, Key::PageUp), 475);
+    typed(&mut ui, "-1.1");
+    assert_eq!([Key::Up, Key::Down].map(|k| after(&mut ui, k)), [-100, -125]);
+    typed(&mut ui, "-1.1");
+    assert_eq!(after(&mut ui, Key::Down), -125);
+    assert_eq!([Key::End, Key::Up].map(|k| after(&mut ui, k)), [5000, 5000]);
+    let (mut ui, id) = focused(NumberField::new("", i32::MIN, i32::MAX).decimals(1).step(i32::MAX).value(i32::MAX - 1));
+    press(&mut ui, Key::Up);
+    press(&mut ui, Key::Up);
+    assert_eq!(ui.get::<NumberField>(id).unwrap().current(), i32::MAX);
+    // a plain number adds, as always
+    let (mut ui, id) = focused(NumberField::new("", 0, 500).step(25).value(110));
+    press(&mut ui, Key::Up);
+    assert_eq!(ui.get::<NumberField>(id).unwrap().current(), 135);
+}
+
+#[test]
+fn a_mixed_number_is_empty_until_it_gets_one() {
+    for plain in [true, false] {
+        let field = || if plain { NumberField::new("Left", 0, 5000).step(25) } else { NumberField::new("Left", 0, 5000).step(25).decimals(2).unit("cm") }.mixed();
+        let (mut ui, id) = focused(field());
+        let now = |ui: &Ui| ui.get::<NumberField>(id).unwrap().shown();
+        assert_eq!((now(&ui), shows(&mut ui, id)), (None, String::new()));
+        // to pass through it, or to type what is not a number, sets nothing
+        press(&mut ui, Key::Enter);
+        ui.focus_on(None);
+        ui.focus_on(Some(id));
+        typed(&mut ui, ",");
+        press(&mut ui, Key::Enter);
+        assert_eq!((now(&ui), shows(&mut ui, id)), (None, String::new()));
+        assert!(!events(&mut ui).iter().any(|e| matches!(e, Action::Value(_))));
+        // the number it starts from is a change too
+        press(&mut ui, Key::Down);
+        assert_eq!((now(&ui), events(&mut ui)), (Some(0), vec![Action::Value(0)]));
+        ui.get_mut::<NumberField>(id).unwrap().set_shown(None);
+        press(&mut ui, Key::Up);
+        assert_eq!((now(&ui), events(&mut ui)), (Some(25), vec![Action::Value(25)]));
+        ui.get_mut::<NumberField>(id).unwrap().set_shown(None);
+        typed(&mut ui, "0");
+        press(&mut ui, Key::Enter);
+        assert_eq!((now(&ui), events(&mut ui)), (Some(0), vec![Action::Edit, Action::Value(0)]));
+        ui.get_mut::<NumberField>(id).unwrap().set_shown(None);
+        ui.get_mut::<NumberField>(id).unwrap().set_value(50);
+        assert_eq!((now(&ui), ui.get::<NumberField>(id).unwrap().current()), (Some(50), 50));
+    }
+}
+
+#[test]
+fn a_measure_paints_what_changed_at_every_scale() {
+    for scale in SCALES {
+        let (mut ui, id) = focused(measure().value(110).width(110));
+        ui.set_scale(scale);
+        ui.layout();
+        let size = (ui.env.px(400), ui.env.px(400));
+        type Act<'a> = &'a dyn Fn(&mut Ui);
+        let acts: [Act; 7] = [
+            &|ui| _ = press(ui, Key::Up),
+            &|ui| typed(ui, "1"),
+            &|ui| typed(ui, "2 mm"),
+            &|ui| _ = press(ui, Key::Enter),
+            &|ui| {
+                let r = ui.rect(id);
+                tap(ui, r[2] - ui.env.px(10), r[3] - ui.env.px(6), 1);
+            },
+            &|ui| ui.get_mut::<NumberField>(id).unwrap().set_shown(None),
+            &|ui| ui.focus_on(None),
+        ];
+        for (i, act) in acts.iter().enumerate() {
+            let mut kept = shot_ui(&mut ui, size);
+            ui.take_damage();
+            act(&mut ui);
+            for d in ui.take_damage() {
+                let part = uui_testkit::shot(size.0, size.1, 0xff00ff, |t| {
+                    t.set_clip(d);
+                    ui.paint(t);
+                });
+                for y in d[1].max(0)..d[3].min(size.1) {
+                    for x in d[0].max(0)..d[2].min(size.0) {
+                        kept.pixels[(y * size.0 + x) as usize] = part.at(x, y);
+                    }
+                }
+            }
+            assert_eq!(pixels_that_differ(&kept, &shot_ui(&mut ui, size)), None, "act {i} at {scale:?}");
+        }
+        assert_partial_repaint(&mut ui, size);
+        assert_eq!(ui.get::<NumberField>(id).unwrap().shown(), None);
+    }
+}
+
 #[test]
 fn text_area_wraps_and_moves_by_lines() {
     // width 120: 12 (padding) and 15 (bar) leave 93 px, 15 characters

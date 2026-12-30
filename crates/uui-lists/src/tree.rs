@@ -2,6 +2,7 @@
 
 //! A tree with expandable nodes and single selection.
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Ref, RefCell};
@@ -11,6 +12,7 @@ use uui_controls::{Icon, draw_icon};
 use uui_core::shape::{contains, inset, intersect};
 use uui_core::*;
 
+use crate::carry::{Carry, carries, is_away, line, paint_line, paint_ring, place, pull, said};
 use crate::rows::{border, frame_clips, highlight, hover, is_clear, draw_toggle, paint_frame, redraw_row, row_pad, row_state, scrolled, target, toggle_room};
 
 /// A node of a [`Tree`]. The `id` is chosen by the app and must be unique in
@@ -61,6 +63,49 @@ impl TreeNode {
     }
 }
 
+/// A node of a [`Tree`] that the user carried, with all that is below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MovedNode {
+    /// The node.
+    pub id: u32,
+    /// The node it is in now; `None` at the top.
+    pub parent: Option<u32>,
+    /// Its place among the nodes there, from 0.
+    pub at: usize,
+}
+
+/// Which places the app lets a node go to.
+#[derive(Clone)]
+struct May(Rc<dyn Fn(&MovedNode) -> bool>);
+
+impl core::fmt::Debug for May {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("May")
+    }
+}
+
+/// How long something is held over a closed node before it opens, in milliseconds.
+const HOLD: u32 = 700;
+
+/// Where the pointer is about to leave what it carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Goes {
+    /// The line it goes into, or the one it goes before.
+    line: usize,
+    into: bool,
+    /// How deep it goes.
+    depth: i32,
+    to: MovedNode,
+}
+
+/// Takes a node out of the tree.
+fn take(nodes: &mut Vec<TreeNode>, id: u32) -> Option<TreeNode> {
+    match nodes.iter().position(|n| n.id == id) {
+        Some(at) => Some(nodes.remove(at)),
+        None => nodes.iter_mut().find_map(|n| take(&mut n.children, id)),
+    }
+}
+
 /// A line of the tree that is not inside a collapsed node.
 #[derive(Clone, Debug)]
 struct Line {
@@ -89,7 +134,7 @@ impl Lines {
 
 /// A tree. Emits `Select(id)` when another node is chosen, `Open(bool)` when
 /// one is expanded or collapsed (see [`Tree::toggled`]) and `Click` when a
-/// node is activated by Enter or a double click.
+/// node is activated by Enter or a double click. The user may carry branches to another place ([`Tree::movable`]).
 #[derive(Clone, Debug)]
 pub struct Tree {
     roots: Vec<TreeNode>,
@@ -110,6 +155,16 @@ pub struct Tree {
     visible: usize,
     framed: bool,
     name: String,
+    movable: bool,
+    may: Option<May>,
+    /// The press that may carry the selected node.
+    carry: Carry,
+    goes: Option<Goes>,
+    /// The closed node it is held over, and since when.
+    over: Option<(usize, u32)>,
+    moved: Option<MovedNode>,
+    /// Where it went, for a screen reader.
+    said: String,
 }
 
 /// Width a tree asks for when nothing limits it, in logical pixels (our choice).
@@ -131,7 +186,7 @@ fn walk(nodes: &[TreeNode], depth: i32, parent: Option<usize>, selected: Option<
 impl Tree {
     /// A tree from its top nodes.
     pub fn new(roots: Vec<TreeNode>) -> Tree {
-        Tree { roots, lines: RefCell::new(None), selected: None, hot: None, toggled: None, fold: None, all: (false, false), old: None, bar: ScrollBar::default(), typed: Typed::default(), visible: 10, framed: true, name: String::new() }
+        Tree { roots, lines: RefCell::new(None), selected: None, hot: None, toggled: None, fold: None, all: (false, false), old: None, bar: ScrollBar::default(), typed: Typed::default(), visible: 10, framed: true, name: String::new(), movable: false, may: None, carry: Carry::default(), goes: None, over: None, moved: None, said: String::new() }
     }
 
     /// Accessible name.
@@ -158,6 +213,25 @@ impl Tree {
         self
     }
 
+    /// The user may carry a branch before, after or into another one: with the pointer, which opens a closed node when it stays over it, or with Alt
+    /// and the arrows, Up and Down among its siblings, Left out of the node it is in and Right into the one before it. The tree moves the
+    /// branch, opens where it went, and emits [`Action::Moved`]: see [`Tree::moved`].
+    pub fn movable(mut self) -> Tree {
+        self.movable = true;
+        self
+    }
+
+    /// The same, only to the places that `may` accepts. It never gets a place inside the branch that is carried.
+    pub fn movable_if(mut self, may: impl Fn(&MovedNode) -> bool + 'static) -> Tree {
+        self.may = Some(May(Rc::new(may)));
+        self.movable()
+    }
+
+    /// The branch that the user carried last, and where it is.
+    pub fn moved(&self) -> Option<MovedNode> {
+        self.moved
+    }
+
     /// The selected node.
     pub fn selection(&self) -> Option<u32> {
         self.selected
@@ -165,6 +239,10 @@ impl Tree {
 
     /// Selects a node; its ancestors are not expanded.
     pub fn select(&mut self, id: Option<u32>) {
+        if self.selected != id {
+            // what the pointer holds is the selected one
+            (self.carry, self.goes, self.over) = (Carry::default(), None, None);
+        }
         self.selected = id;
         self.lines.take();
     }
@@ -182,7 +260,7 @@ impl Tree {
     /// A node, to be changed (to load children on demand, for example).
     pub fn node_mut(&mut self, id: u32) -> Option<&mut TreeNode> {
         self.lines.take();
-        (self.fold, self.old) = (None, None);
+        (self.fold, self.old, self.goes) = (None, None, None);
         self.roots.iter_mut().find_map(|n| n.find(id))
     }
 
@@ -304,6 +382,170 @@ impl Tree {
         (row, if self.all.0 { view } else { [view[0], rows.rect(fold.first)[1].min(view[3]).max(view[1]), view[2], view[3]] })
     }
 
+    /// The place, when the selected node may go there and is not there yet. `to` counts it among the nodes of its parent.
+    fn allowed(&self, lines: &Lines, line: usize, mut to: MovedNode) -> Option<MovedNode> {
+        let Line { at, parent, .. } = lines.all[line];
+        if parent.map(|p| self.siblings(lines, p).0.id) == to.parent {
+            to.at -= usize::from(to.at > at);
+            if to.at == at {
+                return None;
+            }
+        }
+        self.may.as_ref().is_none_or(|m| (m.0)(&to)).then_some(to)
+    }
+
+    /// The line under a point, also when that is past the ends, and how far down it, in quarters.
+    fn aim(rows: &Rows, y: i32) -> (usize, i32) {
+        let down = (y - rows.rect(0)[1]).max(0);
+        let i = (down / rows.height).min(rows.count as i32 - 1);
+        (i as usize, ((down - i * rows.height) * 4 / rows.height).min(3))
+    }
+
+    /// Where the selected node goes when it is let go at a point.
+    fn goes_to(&self, env: &Env, rows: &Rows, x: i32, y: i32) -> Option<Goes> {
+        let lines = self.lines();
+        let (own, (i, quarter)) = (lines.active?, Tree::aim(rows, y));
+        let node = self.siblings(&lines, i).0;
+        let here = |line: usize| (lines.all[line].parent, lines.all[line].at, lines.all[line].depth);
+        let (line, (parent, at, depth)) = match quarter {
+            0 => (i, here(i)),
+            1 | 2 => (i, (Some(i), node.children.len(), lines.all[i].depth)),
+            _ if node.expanded && !node.children.is_empty() => (i + 1, (Some(i), 0, lines.all[i].depth + 1)),
+            _ => {
+                // after the last one of a branch, the pointer to the left of it takes it out of the branch
+                let mut last = i;
+                while let Some(p) = lines.all[last].parent
+                    && x < toggle_room(env, rows.rect(i), lines.all[last].depth)[0]
+                    && lines.all[last].at + 1 == self.siblings(&lines, last).1.len()
+                {
+                    last = p;
+                }
+                let (parent, at, depth) = here(last);
+                (i + 1, (parent, at + 1, depth))
+            }
+        };
+        // never into itself
+        if core::iter::successors(parent, |p| lines.all[*p].parent).any(|p| p == own) {
+            return None;
+        }
+        let to = MovedNode { id: self.selected?, parent: parent.map(|p| self.siblings(&lines, p).0.id), at };
+        Some(Goes { line, into: matches!(quarter, 1 | 2), depth, to: self.allowed(&lines, own, to)? })
+    }
+
+    /// The line, or the row that is ringed.
+    fn mark_of(&self, env: &Env, rows: &Rows, goes: Goes) -> Rect {
+        let row = rows.rect(goes.line.min(rows.count.saturating_sub(1)));
+        if goes.into { highlight(env, row) } else { line(env, rows, goes.line, toggle_room(env, row, goes.depth)[0]) }
+    }
+
+    /// The pointer holds the selected node at a point: shows where it goes, scrolls near an edge and waits over a closed node.
+    fn carry_to(&mut self, cx: &mut EventCx<'_>, x: i32, y: i32) {
+        let rows = self.rows(cx.env, cx.rect);
+        let rest = rows.at_rest();
+        let goes = self.goes_to(cx.env, &rest, x, y);
+        let old = core::mem::replace(&mut self.goes, goes);
+        if old != goes {
+            old.into_iter().chain(goes).for_each(|g| cx.redraw_in(self.mark_of(cx.env, &rows, g)));
+        }
+        let (i, quarter) = Tree::aim(&rest, y);
+        let own = self.lines().active == Some(i);
+        let closed = matches!(quarter, 1 | 2) && !own && self.node(i).is_some_and(|n| !n.expanded && !n.children.is_empty());
+        self.over = closed.then(|| self.over.filter(|o| o.0 == i).unwrap_or((i, cx.env.clock)));
+        self.carry.wait(cx, pull(&self.bar, &rest, y).is_some(), self.over.map(|o| o.1.wrapping_add(HOLD)));
+    }
+
+    /// What is held is let go: where it is shown to go, or where it was.
+    fn let_go(&mut self, cx: &mut EventCx<'_>, keep: bool) {
+        (self.carry, self.over) = (Carry::default(), None);
+        let Some(goes) = self.goes.take() else { return };
+        cx.redraw_in(self.mark_of(cx.env, &self.rows(cx.env, cx.rect), goes));
+        if keep {
+            self.put(cx, goes.to, false);
+        }
+    }
+
+    /// Carries the selected node one step, by keyboard.
+    fn carry_by(&mut self, cx: &mut EventCx<'_>, key: Key) {
+        if self.selected.is_none() {
+            // the line that has the focus
+            self.choose(cx, 0);
+        }
+        let to = {
+            let lines = self.lines();
+            let Some(own) = lines.active else { return };
+            let (node, all) = self.siblings(&lines, own);
+            let Line { at, parent, .. } = lines.all[own];
+            let id_of = |line: Option<usize>| line.map(|l| self.siblings(&lines, l).0.id);
+            let to = match key {
+                Key::Up if at > 0 => (id_of(parent), at - 1),
+                Key::Down if at + 1 < all.len() => (id_of(parent), at + 2),
+                Key::Right if at > 0 => (Some(all[at - 1].id), all[at - 1].children.len()),
+                Key::Left => match parent {
+                    Some(p) => (id_of(lines.all[p].parent), lines.all[p].at + 1),
+                    None => return,
+                },
+                _ => return,
+            };
+            self.allowed(&lines, own, MovedNode { id: node.id, parent: to.0, at: to.1 })
+        };
+        if let Some(to) = to {
+            self.put(cx, to, true);
+        }
+    }
+
+    /// The selected node goes to another place, which [`Tree::allowed`] gave.
+    fn put(&mut self, cx: &mut EventCx<'_>, to: MovedNode, reveal: bool) {
+        let folds = self.fold.is_some_and(|f| f.moves(cx.env));
+        // the lines that change: its own, and those of the nodes it leaves and comes to
+        let span = |tree: &Tree| {
+            let lines = tree.lines();
+            let own = lines.active?;
+            let depth = lines.all[own].depth;
+            let below = lines.all[own + 1..].iter().take_while(|l| l.depth > depth).count();
+            Some((lines.all[own].parent.unwrap_or(own), own + below, lines.all.len()))
+        };
+        let Some(before) = span(self) else { return };
+        // the app may have taken it away
+        if to.parent.is_some_and(|p| self.roots.iter_mut().all(|n| n.find(p).is_none())) {
+            return;
+        }
+        let Some(node) = take(&mut self.roots, to.id) else { return };
+        let name = node.label.clone();
+        let mut opened = false;
+        let mut into = None;
+        let all = match to.parent {
+            Some(p) => {
+                let Some(parent) = self.roots.iter_mut().find_map(|n| n.find(p)) else { return };
+                opened = !core::mem::replace(&mut parent.expanded, true);
+                into = Some(parent.label.as_str());
+                &mut parent.children
+            }
+            None => &mut self.roots,
+        };
+        all.insert(to.at.min(all.len()), node);
+        self.said = place(&cx.env.words, &name, 0, into, to.at);
+        self.lines.take();
+        (self.fold, self.old, self.moved) = (None, None, Some(to));
+        let Some(after) = span(self) else { return };
+        let own = self.lines().active.filter(|_| reveal);
+        if let Some(own) = own {
+            self.show(cx, own);
+        }
+        let rows = self.rows(cx.env, cx.rect);
+        let area = if folds || before.2 != after.2 {
+            cx.rect
+        } else {
+            [rows.view[0], rows.rect(before.0.min(after.0))[1], rows.view[2], rows.rect(before.1.max(after.1))[3]]
+        };
+        cx.shifted(area);
+        cx.redraw_in(area);
+        if opened {
+            self.toggled = to.parent;
+            cx.emit(Action::Open(true));
+        }
+        cx.emit(Action::Moved);
+    }
+
     fn key(&mut self, cx: &mut EventCx<'_>, key: Key) -> bool {
         let (active, n) = (self.lines().active, self.lines().all.len());
         match key {
@@ -404,6 +646,10 @@ impl Tree {
             cx.label_text(TextRole::Body, Common::ListRow, st, &node.label, [left, q[1], fill[2] - cx.size(Size::RowPad), q[3]], Align::Start);
         }
         cx.target.set_clip(clip);
+        if let Some(goes) = self.goes {
+            let r = self.mark_of(cx.env, &rows, goes);
+            if goes.into { paint_ring(cx, r) } else { paint_line(cx, r) }
+        }
     }
 }
 
@@ -420,6 +666,10 @@ impl Widget for Tree {
 
     fn repaints_items(&self) -> bool {
         true
+    }
+
+    fn cursor(&self, _: Rect, _: i32, _: i32) -> Cursor {
+        if self.goes.is_some() { Cursor::Move } else { Cursor::Arrow }
     }
 
     fn paint(&self, cx: &mut Paint<'_>) {
@@ -446,6 +696,7 @@ impl Widget for Tree {
         }
         match event {
             Event::Down { x, y, count, button: Button::Main, .. } => {
+                self.carry = Carry::default();
                 if let Some(i) = rows.at(x, y)
                     && let Some(node) = self.node(i)
                 {
@@ -455,6 +706,9 @@ impl Widget for Tree {
                         self.expand(cx, id, !open);
                     } else {
                         self.choose(cx, i);
+                        if self.movable && count == 1 {
+                            self.carry = Carry::press(x, y);
+                        }
                         if count == 2 {
                             self.expand(cx, id, !open);
                             cx.emit(Action::Click);
@@ -462,6 +716,46 @@ impl Widget for Tree {
                     }
                 }
                 true
+            }
+            Event::Move { x, y } if self.carry.follow(cx, x, y) => {
+                let clear = self.is_clear(cx.env, &rows, &rows);
+                hover(cx, &rows, &mut self.hot, None, true, clear);
+                self.carry_to(cx, x, y);
+                true
+            }
+            Event::Repeat { x, y } if self.carry.is_moving() => {
+                self.carry.step();
+                if let Some(to) = pull(&self.bar, &rows.at_rest(), y) {
+                    self.bar.scroll_to(to);
+                    let clear = self.is_clear(cx.env, &rows, &self.rows(cx.env, cx.rect));
+                    scrolled(cx, &self.bar, &before, &rows, &mut self.hot, clear);
+                } else if let Some((line, _)) = self.over.filter(|o| cx.env.clock.wrapping_sub(o.1) >= HOLD)
+                    && let Some(id) = self.node(line).map(|n| n.id)
+                {
+                    self.expand(cx, id, true);
+                }
+                self.carry_to(cx, x, y);
+                true
+            }
+            Event::Up { x, y, .. } if self.movable => {
+                self.let_go(cx, !is_away(x, y));
+                true
+            }
+            Event::Key(key, _) if self.carry.is_moving() => {
+                if key == Key::Escape {
+                    self.let_go(cx, false);
+                }
+                true
+            }
+            Event::Text(_) if self.carry.is_moving() => true,
+            Event::Key(key @ (Key::Up | Key::Down | Key::Left | Key::Right), mods) if self.movable && carries(mods) && !self.roots.is_empty() => {
+                self.carry_by(cx, key);
+                true
+            }
+            // it was said, and is not something to be found among the nodes
+            Event::Focus(false) => {
+                self.said.clear();
+                false
             }
             Event::Move { x, y } => {
                 let over = if rows.glides() { None } else { rows.at_rest().at(x, y) };
@@ -537,6 +831,7 @@ impl Widget for Tree {
                 access.level = Some(lines.all[index].depth as u32 + 1);
                 AccessItem { index, rect: rows.rect(index), depth: 0, access }
             })
+            .chain(said(&self.said, r))
             .collect()
     }
 }

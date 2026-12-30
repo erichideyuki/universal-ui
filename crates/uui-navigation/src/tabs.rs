@@ -6,13 +6,14 @@
 //! [`Tabs::add_panel`]; only the selected one is placed, which
 //! hides the others. Each is told as the panel of its tab.
 
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use uui_controls::items::{Pointer, Track, Typed, key_step};
 use uui_controls::{Icon, draw_icon};
-use uui_core::shape::contains;
+use uui_core::shape::{contains, intersect, is_empty};
 use uui_core::*;
 
 use crate::kept::{Kept, lined, painted};
@@ -67,6 +68,9 @@ impl From<&str> for TabItem {
 /// A row of tabs and the panel of the selected one. Emits `Select(i)`.
 ///
 /// There may be none chosen ([`Tabs::set_none`]), and no panel then.
+///
+/// A tab is not a container. For the user to rename one the app asks for [`Tabs::editable`], and puts a field over it with
+/// [`Tabs::open_field`].
 #[derive(Clone, Debug, Default)]
 pub struct Tabs {
     items: Vec<TabItem>,
@@ -84,6 +88,8 @@ pub struct Tabs {
     panels: Vec<NodeId>,
     /// One area for all the tabs, whose content the app changes.
     area: bool,
+    /// Two clicks on a tab, and its menu, are of the app.
+    editable: bool,
     name: String,
     track: Track,
     typed: Typed,
@@ -101,6 +107,57 @@ impl Widget for Panel {
 
     fn access(&self) -> Access {
         Access::new(Role::TabPanel, &self.0)
+    }
+}
+
+/// The narrowest field over a tab, in logical pixels.
+const FIELD: i32 = 120;
+
+/// A field that is over a tab: see [`Tabs::open_field`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabField {
+    /// What holds the field; [`Ui::close_layer`] takes it away.
+    pub layer: NodeId,
+    /// The field.
+    pub field: NodeId,
+}
+
+/// What is under the field, as large as the tab at least.
+struct Over(Extent);
+
+impl Widget for Over {
+    fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
+        let w = self.0.0.max(cx.px(FIELD)).min(max.0);
+        let h = cx.kids().map(|k| cx.child(k, (w, max.1)).1).max().unwrap_or(0);
+        (w, h.max(self.0.1).min(max.1))
+    }
+
+    fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
+        for k in cx.kids() {
+            let h = cx.child(k, (r[2] - r[0], r[3] - r[1])).1;
+            let y = mid(r[1], r[3], h);
+            cx.place(k, [r[0], y, r[2], y + h]);
+        }
+    }
+
+    fn paint(&self, cx: &mut Paint<'_>) {
+        // some fields have no background, and the tab would show
+        let color = cx.color(ColorRole::Window);
+        cx.target.fill(cx.rect, color);
+    }
+
+    fn event(&mut self, cx: &mut EventCx<'_>, event: Event) -> bool {
+        match event {
+            Event::Key(Key::Enter, _) => cx.emit(Action::Click),
+            Event::Key(Key::Escape, _) => cx.close(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// It is in the place of the tab, and does not open as a menu.
+    fn surface(&self) -> Option<Part> {
+        Some(Part::Common(Common::Field { kind: FieldKind::Outlined, notch: None }))
     }
 }
 
@@ -203,6 +260,13 @@ impl Tabs {
         self
     }
 
+    /// Tells the app of two clicks on a tab ([`Action::DoubleClick`]), and that the menu of one is asked for
+    /// ([`Action::Menu`]), with the secondary button or Shift+F10. Both come after the tab is chosen.
+    pub fn editable(mut self) -> Tabs {
+        self.editable = true;
+        self
+    }
+
     /// The selected tab; with none chosen, the one that was.
     pub fn current(&self) -> usize {
         self.selected
@@ -242,6 +306,52 @@ impl Tabs {
             t.panels.push(holder);
         }
         ui.add(holder, panel)
+    }
+
+    /// Changes the label of a tab, and the name of its panel.
+    pub fn set_label(ui: &mut Ui, tabs: NodeId, i: usize, label: &str) {
+        let Some(t) = ui.get_mut::<Tabs>(tabs) else { return };
+        let Some(item) = t.items.get_mut(i) else { return };
+        item.label = label.into();
+        t.places.clear();
+        if let Some(panel) = t.panels.get(i).copied()
+            && let Some(panel) = ui.get_mut::<Panel>(panel)
+        {
+            panel.0 = label.into();
+        }
+    }
+
+    /// What shows of a tab, on the screen as [`Ui::rect`] tells it; `None` when nothing does.
+    pub fn tab_rect(ui: &mut Ui, tabs: NodeId, i: usize) -> Option<Rect> {
+        ui.layout();
+        let r = ui.rect(tabs);
+        // the tabs may have moved as a whole after they were placed
+        let (from, spots) = ui.get::<Tabs>(tabs)?.places.last_in()?;
+        let q = spots.get(i)?.rect;
+        let (a, b) = (q[0] - from[0], q[2] - from[0]);
+        let (a, b) = if ui.is_rtl() { (r[2] - b, r[2] - a) } else { (r[0] + a, r[0] + b) };
+        let q = [a, r[1] + q[1] - from[1], b, r[1] + q[3] - from[1]];
+        let seen = ui.visible_part(tabs, intersect(q, r));
+        (!is_empty(seen)).then_some(seen)
+    }
+
+    /// Puts a field over a tab, with the keyboard in it, for the app to rename the tab. `None` when the tab does not show.
+    ///
+    /// The field tells what it always does, such as [`Action::Edit`]: the app keeps the text then. Of the rest:
+    ///
+    /// - Enter gives [`Action::Click`] of [`TabField::layer`], and the app closes that, or leaves it for the user to correct;
+    /// - a press elsewhere closes it, and gives [`Action::Dismiss`] of the layer: the field is gone by then;
+    /// - Escape closes it, and gives nothing.
+    ///
+    /// The focus goes back to the tabs.
+    pub fn open_field(ui: &mut Ui, tabs: NodeId, i: usize, field: impl Widget) -> Option<TabField> {
+        let r = Tabs::tab_rect(ui, tabs, i)?;
+        ui.focus_on(Some(tabs));
+        let how = Layer { anchor: Anchor::Over { r, up: 0 }, modal: false, light: true, takes_focus: true };
+        let layer = ui.open_layer(Box::new(Over((r[2] - r[0], r[3] - r[1]))), how, None);
+        let field = ui.add(layer, field);
+        ui.layout();
+        Some(TabField { layer, field })
     }
 
     /// The row of a ribbon is made of segments, each as wide as its text, with a mark on the chosen one.
@@ -385,6 +495,21 @@ impl Tabs {
         }
     }
 
+    /// The menu of a tab is asked for: at a point, or below the tab. False when it has none.
+    fn ask_menu(&mut self, cx: &mut EventCx<'_>, i: usize, at: Option<(i32, i32)>) -> bool {
+        if !self.items.get(i).is_some_and(|t| t.enabled) {
+            return false;
+        }
+        self.put(cx, None);
+        self.choose(cx, i);
+        let below = || self.spots(cx.env, cx.rect).get(i).map_or((cx.rect[0], cx.rect[1]), |s| (s.rect[0].max(cx.rect[0]), s.rect[3].min(cx.rect[3])));
+        let (x, y) = at.unwrap_or_else(below);
+        // for the app a place is where it is on the screen
+        let x = if cx.env.is_rtl() { cx.window.0 - 1 - x } else { x };
+        cx.emit(Action::Menu { item: Some(i), x, y });
+        true
+    }
+
     fn choose(&mut self, cx: &mut EventCx<'_>, i: usize) {
         if Some(i) != self.chosen() && self.items.get(i).is_some_and(|t| t.enabled) {
             (self.selected, self.none, self.keyboard) = (i, false, None);
@@ -504,7 +629,11 @@ impl Widget for Tabs {
         if let Some(pointer) = self.track.follow(cx, event, at, |i| spots.get(i).map_or([0; 4], |s| s.rect)) {
             return match pointer {
                 Pointer::Down(i) => {
+                    let again = self.editable && matches!(event, Event::Down { count: 2, .. }) && Some(i) == self.chosen() && self.items[i].enabled;
                     self.choose(cx, i);
+                    if again {
+                        cx.emit(Action::DoubleClick(i));
+                    }
                     true
                 }
                 Pointer::Pass => false,
@@ -527,6 +656,9 @@ impl Widget for Tabs {
                 self.choose(cx, i);
                 return true;
             }
+            Event::Down { x, y, button: Button::Secondary, .. } if self.editable => return at(x, y).is_some_and(|i| self.ask_menu(cx, i, Some((x, y)))),
+            Event::Key(Key::Function(10), m) if self.editable && self.focused && m.shift && !(m.ctrl || m.alt || m.meta) => return self.ask_menu(cx, self.marked(), None),
+            Event::Access(Some(i), AccessAction::Expand) if self.editable => return self.ask_menu(cx, i, None),
             // the tab with the focus is the selected one, unless it waits
             Event::Access(Some(i), AccessAction::Focus) if i < n && can(i) => Some(i),
             Event::Key(Key::Enter | Key::Space, m) if self.focused && !(m.ctrl || m.alt || m.meta) && from != self.chosen() => {
@@ -580,6 +712,7 @@ impl Widget for Tabs {
                 let mut access = Access::new(Role::Tab, &t.label);
                 access.selected = Some(Some(index) == self.chosen());
                 access.disabled = !t.enabled;
+                access.popup = (self.editable && t.enabled).then_some(Popup::Menu);
                 access.position = Some((index as u32 + 1, total));
                 AccessItem { index, rect, depth: 0, access }
             })

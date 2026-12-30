@@ -164,6 +164,19 @@ pub enum Action {
     Command(u32),
     /// Closed without a choice.
     Dismiss,
+    /// The user carried an item to another place; read from and to where from the widget.
+    Moved,
+    /// Two clicks on an item, by index, where that is not to choose it: the app may let it be renamed.
+    DoubleClick(usize),
+    /// The menu of an item is asked for, with the secondary button or the keyboard.
+    Menu {
+        /// The item, by index; `None` where there is none.
+        item: Option<usize>,
+        /// Where to open it, as [`crate::Ui::rect`] tells places.
+        x: i32,
+        /// The same, from the top.
+        y: i32,
+    },
 }
 
 /// An [`Action`] and the component it came from.

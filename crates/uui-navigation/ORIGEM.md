@@ -3,6 +3,7 @@
 | what | source |
 |---|---|
 | tabs: roles, arrows going round, Home/End, automatic activation, or manual for a tab that waits (`TabItem::waits`), one tab stop | W3C WAI-ARIA Authoring Practices (APG), "Tabs" |
+| the menu of a tab (`Tabs::editable`): Shift+F10, and the tab told as having one | https://www.w3.org/WAI/ARIA/apg/patterns/tabs/ (read 2026-12-30) |
 | menu bar: keys, open and move between menus, type to move | APG "Menu and Menubar"; the menus are `uui-overlays` |
 | tool bar: one tab stop, arrows inside | APG "Toolbar" |
 | breadcrumb as a navigation landmark, its levels links, the last one current | https://www.w3.org/WAI/ARIA/apg/patterns/breadcrumb/ (read 2026-12-22) |
@@ -61,6 +62,8 @@ No third-party code.
   between them draws it at the start of each and leaves it out beside the chosen one.
 - The label under an icon is `TextRole::Navigation`; the icon of a navigation bar is `Size::NavigationIcon`, that of a rail
   stays `Size::Icon`.
+- Renaming a tab: a field over it (`Tabs::open_field`), told of by two clicks; Enter, a press elsewhere and Escape are told apart. Ours.
+- Status bar with children: only its fields are a live region, and they are as wide as their texts. Ours.
 - Tabs drawn as segments keep `Size::Gap` from their panel; the other ones touch it.
 - Menu bar: the menus that do not fit are submenus of a "…" menu at the end; an open title is `OPEN | SELECTED | HOT`, as the parent of an open submenu; a title under the pointer is
   `HOT`, as an entry of a menu; hovering another title while one is open switches to it.
