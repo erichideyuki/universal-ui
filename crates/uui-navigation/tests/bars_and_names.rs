@@ -163,6 +163,22 @@ fn only_the_fields_are_live() {
 }
 
 #[test]
+fn a_quiet_bar_is_read_and_not_told() {
+    for holds in [false, true] {
+        let mut ui = window(StatusBar::new("Page 1").field("1,412 words", None).quiet(), (500, 40));
+        let bar = ui.root();
+        if holds {
+            ui.add(bar, Label::new("100 %"));
+        }
+        ui.get_mut::<StatusBar>(bar).unwrap().set_text(1, "1,413 words");
+        assert_accessible(&mut ui);
+        let nodes = ui.access();
+        assert!(nodes.iter().any(|n| n.access.name == "Page 1, 1,413 words"), "{nodes:?}");
+        assert!(nodes.iter().all(|n| n.access.live.is_none()), "{nodes:?}");
+    }
+}
+
+#[test]
 fn what_is_in_a_bar_works_and_paints_as_a_whole() {
     for style in themes() {
         let mut ui = ui(style, Box::new(Plain::default()), (500, 80), Flex::column());

@@ -95,9 +95,9 @@ examples! {
     "Text and selection" {
         part text_fields, "Text fields", (720, 0), "Caret, selection, clipboard, helper and error text. Type an address without an @ to see the error.";
         part text_areas, "Text area", (720, 0), "Several lines.";
-        part selects, "Select, combo box and number", (720, 340), "The lists are drawn by us. The combo box filters while you type.";
+        part selects, "Select, combo box and number", (720, 340), "The lists are drawn by us. The combo box filters while you type; Escape closes its list and then gives up what was typed.";
         part chips, "Chips and segments", (720, 380), "Filters, plain, raised and with a menu; a set of them; entered values and people, which can be removed; a segmented button and a field of chips.";
-        part numbers, "Numbers with decimals and units", (720, 0), "A measure is typed in the unit of the field or in another one, and is shown in that of the field.";
+        part numbers, "Numbers with decimals and units", (720, 0), "A measure is typed in the unit of the field or in another one, and is shown in that of the field. Home and End move in the text; with Ctrl they put the smallest and the largest number.";
         part colors, "Colours", (720, 420), "The colours of the theme of a document with their lighter and darker ones, the standard ones, and any other.";
         part dates, "Dates", (720, 380), "Arrow keys move by day and week, Page Up and Page Down by month.";
     }
@@ -122,7 +122,7 @@ examples! {
         part tabs, "Tabs", (720, 0), "Attached, spread or segmented: the theme says which.";
         part bars, "Menu bar, tool bar, path and status bar", (720, 340), "A narrow tool bar moves its last buttons to a menu.";
         part tab_names, "Tabs that the app renames", (720, 200), "Two clicks on a tab put a field over it; the secondary button opens its menu.";
-        part status_bars, "Status bar with controls", (720, 0), "The app puts what it wants in the bar, placed as in any other box.";
+        part status_bars, "Status bar with controls", (720, 0), "The app puts what it wants in the bar, placed as in any other box. Texts given as fields of the bar are told to a screen reader when they change, unless the bar is quiet.";
         part splits, "Split view", (720, 420), "Two sides, one of a fixed length and the other with what is left, and what the app wants between them. Drag the division, or go to it with Tab and use the arrows, Home and End; two clicks bring back how it was. A side may be another split view, as the notes under the slide.";
         part side_bars, "Side bar, rail, task pane and navigation bar", (900, 0), "The first one has levels, counts and sections that fold. The others are the shapes a screen may need.";
     }
@@ -131,7 +131,7 @@ examples! {
     }
     "Overlays" {
         part menus, "Menus", (720, 380), "Submenus, check marks, shortcuts and disabled entries. The square button is the overflow menu. The last one asks for the baseline look, which Material still has beside the vertical menu; in the other themes it is as the first.";
-        part dialogs, "Dialogs", (720, 320), "The shape gives the order and the arrangement of the buttons. It is data: the app, or the host, chooses it.";
+        part dialogs, "Dialogs", (720, 320), "The shape gives the order and the arrangement of the buttons. It is data: the app, or the host, chooses it. One with controls in it can be given a width, and is never higher than the window: a scrolling area in it takes what is left.";
         part dialogs_open, "Dialog that stays open", (720, 380), "The window below can be used while it is open. It is carried by its title.";
         part snackbars, "Snackbar", (720, 180), "With an action, it stays until it is dismissed. Tab goes to it, and Escape closes it.";
     }

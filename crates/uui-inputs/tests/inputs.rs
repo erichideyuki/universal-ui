@@ -237,9 +237,9 @@ fn number_field_steps_clamps_and_takes_what_is_typed() {
     press(&mut ui, Key::PageUp);
     press(&mut ui, Key::PageUp);
     assert_eq!(events(&mut ui), [Action::Value(7), Action::Value(5), Action::Value(15), Action::Value(20)]);
-    press(&mut ui, Key::Home);
+    ui.key(Key::Home, CTRL);
     assert_eq!(now(&ui), 1);
-    press(&mut ui, Key::End);
+    ui.key(Key::End, CTRL);
     assert_eq!(now(&ui), 20);
     events(&mut ui);
     ui.key(Key::Letter('a'), CTRL);
@@ -252,6 +252,24 @@ fn number_field_steps_clamps_and_takes_what_is_typed() {
     ui.focus_on(None);
     assert_eq!(now(&ui), 3);
     assert_eq!(events(&mut ui), [Action::Edit, Action::Value(3)]);
+}
+
+#[test]
+fn home_and_end_of_a_number_move_in_its_text() {
+    for (field, all) in [(NumberField::new("Copies", 1, 500), "312"), (NumberField::new("Left", 0, 5000).decimals(2).unit("cm"), "3.12 cm")] {
+        let (mut ui, id) = focused(field.value(312));
+        press(&mut ui, Key::End);
+        press(&mut ui, Key::Home);
+        assert_eq!((ui.get::<NumberField>(id).unwrap().current(), events(&mut ui)), (312, vec![]));
+        typed(&mut ui, "4");
+        press(&mut ui, Key::End);
+        press(&mut ui, Key::Backspace);
+        assert_eq!(shows(&mut ui, id), format!("4{}", &all[..all.len() - 1]));
+        // Shift chooses on the way, as in any field
+        ui.key(Key::Home, SHIFT);
+        typed(&mut ui, "7");
+        assert_eq!(shows(&mut ui, id), "7");
+    }
 }
 
 #[test]
@@ -359,7 +377,8 @@ fn a_measure_steps_to_the_next_multiple() {
     assert_eq!([Key::Up, Key::Down].map(|k| after(&mut ui, k)), [-100, -125]);
     typed(&mut ui, "-1.1");
     assert_eq!(after(&mut ui, Key::Down), -125);
-    assert_eq!([Key::End, Key::Up].map(|k| after(&mut ui, k)), [5000, 5000]);
+    ui.key(Key::End, CTRL);
+    assert_eq!(after(&mut ui, Key::Up), 5000);
     let (mut ui, id) = focused(NumberField::new("", i32::MIN, i32::MAX).decimals(1).step(i32::MAX).value(i32::MAX - 1));
     press(&mut ui, Key::Up);
     press(&mut ui, Key::Up);
@@ -587,6 +606,48 @@ fn combo_box_escape_click_and_restriction() {
     typed(&mut ui, "zz");
     ui.focus_on(None);
     assert_eq!(ui.get::<ComboBox>(id).unwrap().value(), "");
+}
+
+#[test]
+fn escape_goes_through_a_combo_box_with_nothing_typed() {
+    let (mut ui, id) = focused(ComboBox::new("Font", ["Arial", "Ubuntu", "Verdana"]).text("Arial"));
+    let value = |ui: &Ui| ui.get::<ComboBox>(id).unwrap().value().to_owned();
+    assert!(!press(&mut ui, Key::Escape));
+    assert_eq!((value(&ui).as_str(), events(&mut ui)), ("Arial", vec![]));
+    // with the list open it is of the list
+    press(&mut ui, Key::Down);
+    assert!(press(&mut ui, Key::Escape));
+    assert_eq!((ui.layer_count(), value(&ui).as_str()), (0, "Arial"));
+    assert!(!press(&mut ui, Key::Escape));
+    // what is typed goes, and what was there comes back
+    ui.key(Key::Letter('a'), CTRL);
+    typed(&mut ui, "u");
+    events(&mut ui);
+    assert!(press(&mut ui, Key::Escape));
+    assert_eq!((value(&ui).as_str(), events(&mut ui)), ("u", vec![]), "first the list");
+    assert!(press(&mut ui, Key::Escape));
+    assert_eq!((value(&ui).as_str(), ui.get::<ComboBox>(id).unwrap().chosen(), events(&mut ui)), ("Arial", Some(0), vec![Action::Edit]));
+    assert!(!press(&mut ui, Key::Escape));
+    // a choice, and what was typed and taken, are values
+    press(&mut ui, Key::Down);
+    press(&mut ui, Key::Down);
+    press(&mut ui, Key::Enter);
+    assert!(!press(&mut ui, Key::Escape));
+    assert_eq!(value(&ui), "Ubuntu");
+    for by_enter in [true, false] {
+        ui.key(Key::Letter('a'), CTRL);
+        typed(&mut ui, "Mono");
+        assert_eq!(ui.layer_count(), 0, "no such font");
+        if by_enter {
+            press(&mut ui, Key::Enter);
+        } else {
+            ui.focus_on(None);
+            ui.focus_on(Some(id));
+        }
+        assert!(!press(&mut ui, Key::Escape));
+        assert_eq!(value(&ui), "Mono");
+        ui.get_mut::<ComboBox>(id).unwrap().set_text("Arial");
+    }
 }
 
 #[test]

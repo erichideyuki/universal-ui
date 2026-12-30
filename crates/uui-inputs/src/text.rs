@@ -719,6 +719,8 @@ const READ: u32 = 9;
 /// - `.` and `,` are both read as the decimal separator, so there is none for thousands;
 /// - a new number is selected, for what is typed to take its place, unit included.
 ///
+/// Home and End go to the ends of the text, as in any field; with Ctrl they put the smallest and the largest number.
+///
 /// Emits [`Action::Value`] when the number changes: by a step, or when what was
 /// typed is taken (Enter, or the focus leaving). While typing it emits
 /// [`Action::Edit`].
@@ -1055,7 +1057,8 @@ impl Widget for NumberField {
                 self.add(cx, by);
                 true
             }
-            Event::Key(Key::Home | Key::End, mods) if writable && !mods.shift => {
+            // alone they move in the text, as in any field
+            Event::Key(Key::Home | Key::End, mods) if writable && (mods.ctrl || mods.meta) && !mods.alt && !mods.shift => {
                 let to = if matches!(event, Event::Key(Key::Home, _)) { self.min } else { self.max };
                 self.put(cx, Some(to));
                 true

@@ -468,8 +468,7 @@ fn without_a_text_it_keeps_no_line_for_one() {
             assert!(all[1] < r[1] && r[3] < foot[1], "{shape:?}: {all:?} {r:?} {foot:?}");
             all[3] - all[1]
         };
-        // the icon of macOS is higher than a line
-        assert!(height(true) < height(false) || shape == DialogShape::Macos, "{shape:?}");
+        assert_eq!(height(true), height(false), "{shape:?}: one that waits has none either");
     }
 }
 

@@ -32,11 +32,13 @@ const APART: i32 = 8;
 /// it, such as a row of the app; several go one after the other. The bar gets higher when they need it. For one with no fields
 /// there is [`StatusBar::default`].
 ///
-/// Only the fields are told when they change: a text of the app beside them is read, and is silent.
+/// Only the fields are told when they change, unless it is [`StatusBar::quiet`]: a text of the app beside them is read, and is
+/// silent.
 #[derive(Clone, Debug, Default)]
 pub struct StatusBar {
     fields: Vec<StatusField>,
     grip: bool,
+    quiet: bool,
     /// It was arranged with something in it.
     holds: Cell<bool>,
 }
@@ -56,6 +58,13 @@ impl StatusBar {
     /// Shows the size grip in the corner.
     pub fn grip(mut self) -> StatusBar {
         self.grip = true;
+        self
+    }
+
+    /// Its fields are read by assistive technology, but not told when they change: for what changes all the time, such as the
+    /// page and the words of a text being written.
+    pub fn quiet(mut self) -> StatusBar {
+        self.quiet = true;
         self
     }
 
@@ -125,6 +134,10 @@ impl StatusBar {
         text
     }
 
+    fn live(&self) -> Option<Live> {
+        (!self.quiet).then_some(Live::Polite)
+    }
+
     fn row() -> Flex {
         Flex::row().gap(APART)
     }
@@ -185,7 +198,7 @@ impl Widget for StatusBar {
             // what is told at each change is the item with the fields, and not all that is in the bar
             return Access::new(Role::Status, "");
         }
-        Access { live: Some(Live::Polite), ..Access::new(Role::Status, &self.told()) }
+        Access { live: self.live(), ..Access::new(Role::Status, &self.told()) }
     }
 
     fn access_items(&self, env: &mut Env, r: Rect) -> Vec<AccessItem> {
@@ -194,7 +207,7 @@ impl Widget for StatusBar {
             return Vec::new();
         }
         let end = self.rects(env, r).last().map_or(r[0], |q| q[2]);
-        let access = Access { live: Some(Live::Polite), ..Access::new(Role::Text, &text) };
+        let access = Access { live: self.live(), ..Access::new(Role::Text, &text) };
         alloc::vec![AccessItem { index: 0, rect: [r[0], r[1], end, r[3]], depth: 0, access }]
     }
 }

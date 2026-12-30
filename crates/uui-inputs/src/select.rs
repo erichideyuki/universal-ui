@@ -264,9 +264,15 @@ impl Widget for Select {
 ///
 /// The focus stays in the field. Emits [`Action::Edit`] on typing and
 /// [`Action::Select`] with the index of a chosen suggestion.
+///
+/// Escape closes the list. With it closed, it gives up what was typed since the last value, which comes back with an
+/// [`Action::Edit`]; with nothing to give up it is not used here, and may close a dialog. A value is what the app put, a choice,
+/// or what was typed when Enter was pressed or the focus left.
 #[derive(Clone, Debug)]
 pub struct ComboBox {
     field: TextField,
+    /// The last value: what Escape goes back to from what is typed.
+    taken: String,
     items: Vec<ListItem>,
     selected: Option<usize>,
     restricted: bool,
@@ -282,7 +288,7 @@ impl ComboBox {
     pub fn new<T: Into<ListItem>>(label: &str, items: impl IntoIterator<Item = T>) -> ComboBox {
         let mut field = TextField::new(label).drop_down();
         field.reserve = Reserve::Drop;
-        ComboBox { field, items: items.into_iter().map(Into::into).collect(), selected: None, restricted: false, open: false, shown: Vec::new(), active: None }
+        ComboBox { field, taken: String::new(), items: items.into_iter().map(Into::into).collect(), selected: None, restricted: false, open: false, shown: Vec::new(), active: None }
     }
 
     /// Starting text, which need not be a suggestion.
@@ -342,6 +348,7 @@ impl ComboBox {
     /// Replaces the text.
     pub fn set_text(&mut self, text: &str) {
         self.field.set_text(text);
+        self.taken = text.into();
         self.selected = self.items.iter().position(|i| i.label == text);
     }
 
@@ -350,6 +357,7 @@ impl ComboBox {
         self.selected = i.filter(|i| *i < self.items.len());
         let text = self.selected.map_or_else(String::new, |i| self.items[i].label.clone());
         self.field.set_text(&text);
+        self.taken = text;
     }
 
     /// The list is open.
@@ -425,6 +433,12 @@ impl ComboBox {
             let back = self.items.iter().position(|i| i.label.to_lowercase() == typed.to_lowercase());
             self.set_selected(back);
         }
+        self.take();
+    }
+
+    /// What is typed is the value from now on.
+    fn take(&mut self) {
+        self.taken = self.value().into();
     }
 }
 
@@ -472,17 +486,23 @@ impl Widget for ComboBox {
                     self.choose(cx, a);
                 }
                 self.close(cx);
+                self.take();
                 true
             }
             Event::Key(Key::Escape, _) if self.open => {
                 self.close(cx);
                 true
             }
-            Event::Key(Key::Escape, _) if !self.value().is_empty() => {
-                self.set_selected(None);
+            Event::Key(Key::Escape, _) if self.value() != self.taken => {
+                let taken = self.taken.clone();
+                self.set_text(&taken);
                 cx.emit(Action::Edit);
                 cx.redraw();
                 true
+            }
+            Event::Key(Key::Enter, _) => {
+                self.take();
+                self.field.event(cx, event)
             }
             Event::Key(Key::Tab, _) => {
                 self.close(cx);

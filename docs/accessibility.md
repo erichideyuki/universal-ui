@@ -25,6 +25,7 @@ What assistive technology gets from the library, how it is checked, and what is 
 - Mark a label that only repeats the name of a control with `Label::names_control()`.
 - Say what a button opens with `.opens(...)`, and keep `set_open` up to date.
 - Set `Env::words` before building the screen, in the language of the app.
+- Make a status bar `quiet()` when its texts change while the user types, such as a count of words: they are read, and not announced each time.
 - Call `uui_testkit::assert_accessible(&mut ui)` in its tests: it reports what has no name, a wrong position, an error
   without a reason, and more.
 

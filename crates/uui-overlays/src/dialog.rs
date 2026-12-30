@@ -181,7 +181,10 @@ fn rank(role: ButtonRole, cancel_first: bool) -> i32 {
 pub struct DialogNodes {
     /// The layer root; closing it closes the dialog.
     pub dialog: NodeId,
-    /// A column between the text and the buttons, for the app's controls.
+    /// A column between the text and the buttons, for the app's controls. It is never higher than what the window leaves
+    /// there: with a `Scroll` in it that has a share of the room ([`Ui::set_grow`]), what does not fit scrolls, and what is
+    /// beside it, such as tabs, stays in its place. In a column of the app inside this one, that column has a share too when
+    /// something comes after it.
     pub body: NodeId,
     /// The buttons in the order shown.
     pub buttons: Vec<NodeId>,
@@ -208,6 +211,8 @@ struct Held {
 pub struct Dialog {
     title: String,
     text: String,
+    /// The width the app asked for.
+    width: Option<i32>,
     icon: Option<Icon>,
     shape: DialogShape,
     buttons: Vec<DialogButton>,
@@ -260,12 +265,19 @@ impl Dialog {
 
     /// A dialog with a title and a text.
     pub fn new(title: &str, text: &str) -> Dialog {
-        Dialog { title: title.into(), text: text.into(), icon: None, shape: DialogShape::default(), buttons: Vec::new(), pressed: None, stays: false, held: None, stacked: Cell::new(false) }
+        Dialog { title: title.into(), text: text.into(), width: None, icon: None, shape: DialogShape::default(), buttons: Vec::new(), pressed: None, stays: false, held: None, stacked: Cell::new(false) }
     }
 
     /// The host convention.
     pub fn shape(mut self, shape: DialogShape) -> Dialog {
         self.shape = shape;
+        self
+    }
+
+    /// Its width in logical pixels, for one with controls in it; without it, that of a short message. The window holds it, and
+    /// the buttons that go side by side have their room (in [`DialogShape::Ios`], one below the other when it is narrow).
+    pub fn width(mut self, width: i32) -> Dialog {
+        self.width = Some(width);
         self
     }
 
@@ -312,9 +324,10 @@ impl Dialog {
 
     /// Whether flat actions go below each other. It does not depend on the room
     /// in the window, so the order of the nodes is the one shown.
-    fn flat_stack(env: &Env, widths: &[i32]) -> bool {
+    fn flat_stack(&self, env: &Env, widths: &[i32]) -> bool {
         let widest = widths.iter().max().copied().unwrap_or(0);
-        widths.len() > 2 || (widths.len() == 2 && 2 * widest + env.stroke(1) > env.px(IOS_WIDTH))
+        let room = self.width.map_or(IOS_WIDTH, |w| w.min(IOS_WIDTH));
+        widths.len() > 2 || (widths.len() == 2 && 2 * widest + env.stroke(1) > env.px(room))
     }
 
     /// The layer of a dialog: modal, not closed by a press outside.
@@ -329,7 +342,7 @@ impl Dialog {
         let stays = self.stays;
         self.buttons.iter_mut().for_each(|b| (b.flat, b.stays) = (flat, stays && b.role != ButtonRole::Cancel));
         let widths: Vec<i32> = self.buttons.iter().map(|b| b.natural(&mut ui.env)).collect();
-        let buttons = self.order(flat && Dialog::flat_stack(&ui.env, &widths));
+        let buttons = self.order(flat && self.flat_stack(&ui.env, &widths));
         let dialog = ui.open_layer(alloc::boxed::Box::new(self), Layer { modal: !stays, ..Dialog::layer() }, None);
         let body = ui.add(dialog, Flex::column().gap(ui.env.style.size(Size::Gap)));
         let ids: Vec<NodeId> = buttons.iter().map(|b| ui.add(dialog, b.clone())).collect();
@@ -366,7 +379,7 @@ impl Dialog {
     /// Decides whether buttons of these widths fit side by side in `room`.
     fn stack(&self, env: &Env, widths: &[i32], room: i32) {
         if self.flat() {
-            self.stacked.set(Dialog::flat_stack(env, widths));
+            self.stacked.set(self.flat_stack(env, widths));
             return;
         }
         let n = widths.len() as i32;
@@ -479,18 +492,24 @@ impl Dialog {
         }
     }
 
-    fn icon_column(&self, cx: &mut Measure<'_>) -> i32 {
-        if self.shown_icon().is_some() { 2 * cx.size(Size::Icon) + cx.size(Size::Gap) * 2 } else { 0 }
-    }
-
     /// Height of the title line inside the client area, when there is one.
     fn heading(&self, env: &Env) -> i32 {
         if self.shape.framed() || self.title.is_empty() { 0 } else { env.line(TextRole::Title) + env.size(Size::Gap) }
     }
 
-    /// It stays open and has only what the app put in it: no line is kept for a text.
-    fn bare(&self) -> bool {
-        self.stays && self.text.is_empty()
+    /// Height of what is above the body, from the top of the client area: the title, the icon and the text.
+    fn head(&self, env: &mut Env, width: i32) -> i32 {
+        let pad = env.size(Size::DialogPad);
+        let icon = if self.shown_icon().is_some() { 2 * env.size(Size::Icon) } else { 0 };
+        let beside = if icon > 0 { icon + 2 * env.size(Size::Gap) } else { 0 };
+        // no line is kept for a text that is not there
+        let lines = if self.text.is_empty() { 0 } else { env.wrap(self.message(), &self.text, (width - 2 * pad - beside).max(1)).len() as i32 };
+        pad + (self.heading(env) + lines * env.line(self.message())).max(icon)
+    }
+
+    /// Between the content and the line above the buttons; without a line, the margin of the buttons is enough.
+    fn margin(&self, env: &Env) -> i32 {
+        if matches!(self.shape, DialogShape::Windows | DialogShape::Ios) { env.size(Size::DialogPad) } else { 0 }
     }
 
     /// What it is carried by: all that is above its text.
@@ -520,22 +539,16 @@ impl Widget for Dialog {
         let n = widths.len() as i32;
         let row = widths.iter().max().unwrap_or(&0) * n + gap * (n - 1).max(0) + 2 * pad;
         let edges = if self.shape.framed() { 2 * Dialog::border(cx.env) } else { 0 };
-        let wanted = if self.flat() { cx.px(IOS_WIDTH) } else { cx.px(WIDTH).max(row) };
+        let wanted = self.width.map(|w| cx.px(w) - edges);
+        let wanted = if self.flat() { wanted.unwrap_or(cx.px(IOS_WIDTH)) } else { wanted.unwrap_or(cx.px(WIDTH)).max(row) };
         let width = wanted.min(max.0 - 2 * cx.px(8) - edges).max(0);
         self.stack(cx.env, &widths, width - 2 * pad);
         let places = self.places(cx.env, [0; 4]);
-        let icon = self.icon_column(cx);
-        let lines = if self.bare() { 0 } else { cx.env.wrap(self.message(), &self.text, (width - 2 * pad - icon).max(1)).len() as i32 };
-        let mut text = self.heading(cx.env) + lines * cx.env.line(self.message());
-        text = text.max(if icon > 0 { 2 * cx.size(Size::Icon) } else { 0 });
         let body = cx.children().first().map_or(0, |b| cx.child(*b, (width - 2 * pad, UNBOUNDED)).1);
         let body = if body > 0 { body + gap } else { 0 };
-        // the line is where the content ends and needs its own margin
-        if matches!(self.shape, DialogShape::Windows | DialogShape::Ios) {
-            text += pad;
-        }
         let frame = if self.shape.framed() { cx.env.caption().height + edges } else { 0 };
-        (width + edges, (pad + text + body + places.foot + frame).min(max.1))
+        let height = self.head(cx.env, width) + body + self.margin(cx.env) + places.foot + frame;
+        (width + edges, height.min(max.1))
     }
 
     fn arrange(&self, cx: &mut Arrange<'_>, r: Rect) {
@@ -550,9 +563,10 @@ impl Widget for Dialog {
         self.stack(cx.env, &widths, right - left);
         let p = self.places(cx.env, r);
         let foot = p.inner[3] - p.foot;
-        let body_h = cx.child(*body, (right - left, UNBOUNDED)).1;
-        // the margin of the line is above what the app put there, and below it when there is no text to keep it from
-        let end = if self.flat() || (self.bare() && self.shape == DialogShape::Windows) { foot - pad } else { foot };
+        let end = foot - self.margin(cx.env);
+        // what does not fit in the window is for the body to scroll: it gets the room that is left, and never more
+        let top = p.inner[1] + self.head(cx.env, p.inner[2] - p.inner[0]) + gap;
+        let body_h = cx.child(*body, (right - left, UNBOUNDED)).1.min((end - top).max(0));
         cx.place(*body, [left, end - body_h, right, end]);
         let n = buttons.len() as i32;
         if n == 0 {

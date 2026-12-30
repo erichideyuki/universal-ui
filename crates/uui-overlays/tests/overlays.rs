@@ -709,6 +709,87 @@ fn a_framed_dialog_has_the_border_and_the_buttons_of_the_frame() {
     assert_eq!(actions(&mut ui), [Action::Command(2)]);
 }
 
+const SHAPES: [DialogShape; 6] = [DialogShape::Windows, DialogShape::WindowsClassic, DialogShape::Macos, DialogShape::Gnome, DialogShape::Kde, DialogShape::Ios];
+
+#[test]
+fn a_dialog_is_as_wide_as_the_app_asks_and_the_window_lets() {
+    for shape in SHAPES {
+        for scale in [Scale::ONE, Scale::ratio(3, 2)] {
+            for (asked, room) in [(520, 1000), (520, 400), (200, 1000)] {
+                let mut ui = tree(Spacer(0), (room, 600));
+                ui.set_scale(scale);
+                let nodes = Dialog::new("Font", "").shape(shape).width(asked).button(1, "OK", ButtonRole::Affirmative).button(2, "Cancel", ButtonRole::Cancel).show(&mut ui);
+                let field = ui.add(nodes.body, Flex::column().height(30));
+                ui.layout();
+                let (d, f) = (ui.rect(nodes.dialog), ui.rect(field));
+                let wide = d[2] - d[0];
+                assert_eq!(wide, ui.env.px(asked).min(room - 2 * ui.env.px(8)), "{shape:?} at {scale:?}: {asked} in {room}");
+                assert!(d[0] < f[0] && f[2] < d[2] && f[2] - f[0] > wide * 3 / 4, "{shape:?}: {f:?} in {d:?}");
+            }
+        }
+    }
+}
+
+/// Tabs, a page that scrolls and a line below it, in the body or in a column inside it.
+fn tall(shape: DialogShape, height: i32, title: &str, text: &str, inside: bool) -> (Ui, DialogNodes, [NodeId; 4]) {
+    let mut ui = tree(Spacer(0), (600, height));
+    let nodes = Dialog::new(title, text).shape(shape).button(1, "OK", ButtonRole::Affirmative).button(2, "Cancel", ButtonRole::Cancel).show(&mut ui);
+    let body = if inside { ui.add(nodes.body, Flex::column().gap(4)) } else { nodes.body };
+    let tabs = ui.add(body, Flex::row().height(24));
+    let view = ui.add(body, Scroll::new());
+    ui.set_grow(view, 1);
+    let page = ui.add(view, Flex::column().height(300));
+    let line = ui.add(body, Flex::row().height(16));
+    ui.layout();
+    (ui, nodes, [tabs, view, page, line])
+}
+
+#[test]
+fn a_dialog_higher_than_the_window_scrolls_what_is_in_it() {
+    for shape in SHAPES {
+        for (title, text) in [("Font", ""), ("Font", "For what is chosen in the document"), ("", "")] {
+            for inside in [false, true] {
+                let at = format!("{shape:?}, {title:?}, {text:?}, {inside}");
+                let (ui, nodes, [tabs, view, page, line]) = tall(shape, 900, title, text, inside);
+                let full = ui.rect(nodes.dialog);
+                // with room for all of it, nothing grows
+                assert_eq!(ui.rect(view)[3] - ui.rect(view)[1], 300, "{at}");
+                let above = ui.rect(tabs)[1] - full[1];
+                let below = full[3] - ui.rect(line)[3];
+                assert!(ui.rect(nodes.buttons[0])[1] > ui.rect(line)[3], "{at}");
+
+                let (ui, nodes, [tabs, view, page_there, line]) = tall(shape, 280, title, text, inside);
+                assert_eq!(page, page_there);
+                let d = ui.rect(nodes.dialog);
+                assert_eq!((d[1], d[3]), (0, 280), "{at}");
+                assert_eq!((ui.rect(tabs)[1] - d[1], d[3] - ui.rect(line)[3]), (above, below), "{at}: the ends stay as they were");
+                let (t, v, l) = (ui.rect(tabs), ui.rect(view), ui.rect(line));
+                assert!(t[3] <= v[1] && v[1] < v[3] && v[3] <= l[1], "{at}: {t:?} {v:?} {l:?}");
+                assert_eq!((t[3] - t[1], l[3] - l[1]), (24, 16), "{at}");
+                assert_eq!(ui.rect(page_there)[3] - ui.rect(page_there)[1], 300, "{at}: the page keeps its height");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_content_of_a_dialog_is_away_from_the_line_above_the_buttons() {
+    for shape in [DialogShape::Windows, DialogShape::Ios] {
+        for text in ["", "Save the changes?"] {
+            let look = Recorder::default();
+            let (mut ui, nodes) = {
+                let mut ui = ui(Box::new(look.clone()), Box::new(Plain::default()), (600, 400), Spacer(0));
+                let nodes = Dialog::new("Save", text).shape(shape).button(1, "OK", ButtonRole::Affirmative).show(&mut ui);
+                (ui, nodes)
+            };
+            let field = ui.add(nodes.body, Flex::column().height(30));
+            _ = shot_ui(&mut ui, (600, 400));
+            let line = look.painted(|c| c == Common::Divider)[0].0;
+            assert_eq!(line[1] - ui.rect(field)[3], ui.env.size(Size::DialogPad), "{shape:?}, {text:?}");
+        }
+    }
+}
+
 #[test]
 fn a_command_key_does_not_answer_a_dialog() {
     let (mut ui, _) = shown(DialogShape::Windows, ButtonRole::Affirmative);
