@@ -24,6 +24,7 @@ dependencies = [
  "uui-inputs",
  "uui-lists",
  "uui-navigation",
+ "uui-paint",
  "uui-platform-win32",
  "uui-render-soft",
  "uui-scene",
@@ -177,6 +178,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "uui-paint"
+version = "0.0.0"
+dependencies = [
+ "uui-render-soft",
+ "uui-scene",
+ "uui-testkit",
+]
+
+[[package]]
 name = "uui-pickers"
 version = "0.0.0"
 dependencies = [
@@ -206,11 +216,15 @@ name = "uui-platform-win32"
 version = "0.0.0"
 dependencies = [
  "uui-access-win32",
+ "uui-controls",
  "uui-core",
  "uui-docs",
+ "uui-paint",
  "uui-render-soft",
  "uui-scene",
+ "uui-surfaces",
  "uui-testkit",
+ "uui-text-gdi",
  "uui-text-web",
 ]
 
@@ -248,6 +262,7 @@ version = "0.0.0"
 dependencies = [
  "uui-controls",
  "uui-core",
+ "uui-paint",
  "uui-testkit",
 ]
 

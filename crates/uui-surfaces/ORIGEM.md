@@ -11,6 +11,7 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | one panel open at a time (`close_others`) | WAI-ARIA APG, "Accordion" pattern (single-expansion variant) |
 | the body of an expander is told after its header | WAI-ARIA APG, "Disclosure" pattern |
 | clickable card: role button, Enter and Space | WAI-ARIA APG, "Button" pattern |
+| `Canvas` (2026-12-29): the app draws, and says where it changed | ours, over `uui-paint`; role image of WAI-ARIA |
 
 ## Our choices, to be reviewed
 

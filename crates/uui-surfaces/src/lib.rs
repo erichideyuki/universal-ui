@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Surfaces of universal-ui: cards, group boxes, expansion panels.
+//! Surfaces of universal-ui: cards, group boxes, expansion panels, and a place where the app draws.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -8,12 +8,14 @@
 
 extern crate alloc;
 
+mod canvas;
 mod card;
 mod expander;
 mod group;
 
 use uui_core::UNBOUNDED;
 
+pub use canvas::{Canvas, Draw};
 pub use card::Card;
 pub use expander::{Expander, close_others};
 pub use group::GroupBox;

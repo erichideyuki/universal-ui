@@ -29,7 +29,8 @@ uui-text-gdi = { path = "../uui-text-gdi" }
 uui-platform-win32 = { path = "../uui-platform-win32" }
 uui-theme-era = { path = "../uui-theme-era" }
 
-# `examples/buttons.rs`
+# `examples/buttons.rs` and `examples/paint.rs`
 [dev-dependencies]
+uui-paint = { path = "../uui-paint" }
 uui-testkit = { path = "../uui-testkit" }
 uui-theme-material = { path = "../uui-theme-material" }

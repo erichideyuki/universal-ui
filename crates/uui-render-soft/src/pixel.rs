@@ -48,6 +48,12 @@ pub trait Pixel: Copy + Default + PartialEq + core::fmt::Debug + 'static {
 #[repr(transparent)]
 pub struct Rgba(pub u32);
 
+/// A pixel with an opacity of its own, `0xAARRGGBB` and premultiplied: what a program draws apart, over nothing, to show it later
+/// as an [`Image`] with [`ImageAlpha::Premultiplied`]. The default is nothing. [`Pixel::rgb`] is its colour over black.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct Argb(pub u32);
+
 /// A pixel of 16 bits: 5 of red, 6 of green, 5 of blue, from the highest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(transparent)]
@@ -179,6 +185,8 @@ macro_rules! word {
 
 word!(u32, |w| w, |p| p);
 word!(Rgba, Rgba, |p: Rgba| p.0);
+// with an opaque ink over it, the opacity is mixed as a fourth colour
+word!(Argb, Argb, |p: Argb| p.0);
 
 /// `0x00RRGGBB`, the order of a 32-bit bitmap of Windows and of X11.
 impl Pixel for u32 {
@@ -252,6 +260,52 @@ impl Pixel for Rgba {
 
     fn image(row: &mut [Rgba], from: &[u32], alpha: ImageAlpha, _: i32, _: i32) {
         image(row, from, alpha, |_, c| Rgba::new(c));
+    }
+}
+
+impl Pixel for Argb {
+    #[inline]
+    fn new(color: Rgb) -> Argb {
+        Argb(0xFF00_0000 | color)
+    }
+
+    #[inline]
+    fn rgb(self) -> Rgb {
+        self.0 & 0x00FF_FFFF
+    }
+
+    #[inline]
+    fn invert(self) -> Argb {
+        // of a colour multiplied by the opacity, the largest there is
+        Argb(((self.0 >> 24) * 0x01_0101 - (self.0 & 0x00FF_FFFF)) | (self.0 & 0xFF00_0000))
+    }
+
+    fn cover(row: &mut [Argb], cover: &[u8], color: Rgb) {
+        cover32(row, cover, Argb::new(color));
+    }
+
+    fn veil(row: &mut [Argb], color: Rgb, alpha: u8) {
+        veil32(row, Argb::new(color), alpha);
+    }
+
+    fn unveil(row: &mut [Argb], old: &[Argb], alpha: u8) {
+        unveil32(row, old, alpha);
+    }
+
+    fn shade(row: &mut [Argb], _: i32, _: i32, color: Rgb) {
+        fill(row, Argb::new(color));
+    }
+
+    fn image(row: &mut [Argb], from: &[u32], alpha: ImageAlpha, _: i32, _: i32) {
+        for (d, s) in row.iter_mut().zip(from) {
+            let keep = 255 - (s >> 24);
+            if alpha == ImageAlpha::Opaque || keep == 0 {
+                *d = Argb(s | 0xFF00_0000);
+            } else if *s != 0 {
+                let below = ((d.0 >> 24) * keep + 127) / 255;
+                *d = Argb(over(d.rgb(), *s) | ((s >> 24) + below) << 24);
+            }
+        }
     }
 }
 

@@ -6,11 +6,12 @@ version = "0.0.0"
 edition = "2024"
 license = "MPL-2.0"
 publish = false
-description = "Surfaces of universal-ui: cards, group boxes, expansion panels"
+description = "Surfaces of universal-ui: cards, group boxes, expansion panels, drawings of the app"
 
 [dependencies]
 uui-core = { path = "../uui-core" }
 uui-controls = { path = "../uui-controls" }
+uui-paint = { path = "../uui-paint" }
 
 [dev-dependencies]
 uui-testkit = { path = "../uui-testkit" }

@@ -3,7 +3,7 @@
 //! Painting by strips gives the pixels of painting at once, whatever the size
 //! of a strip and the format, and touches nothing outside what changed.
 
-use uui_render_soft::{Bands, Pixel, Pixels, Rgb565, Rgba};
+use uui_render_soft::{Argb, Bands, Pixel, Pixels, Rgb565, Rgba};
 use uui_scene::{Mask, MaskDepth, Rect, Target};
 
 mod drawing;
@@ -166,4 +166,36 @@ fn the_memory_of_a_group_is_given_back() {
     let before = paint(false);
     assert!(paint(true) > before + 60_000);
     assert!(paint(false) < before + 1000);
+}
+
+/// A picture drawn over nothing and shown over a colour is what is drawn over the colour, up to the rounding of the second mix.
+#[test]
+fn what_is_drawn_apart_is_the_same_when_it_is_shown() {
+    for seed in 1..40 {
+        // `invert` depends on what is below, and is not a drawing over it
+        let paint = |t: &mut dyn Target| {
+            let mut random = Random(seed * 7919);
+            for _ in 0..5 {
+                let (r, a) = (random.rect(), random.from(0, 1 << 24) as u32);
+                match random.from(0, 3) {
+                    0 => t.veil(r, a, random.0 as u8),
+                    1 => uui_scene::shape::fill_round(t, r, uui_scene::shape::Corners::all(9), uui_scene::shape::Brush::Solid(a), uui_scene::shape::Smoothing::Smooth),
+                    _ => t.image(r[0], r[1], &uui_scene::Image { width: 2, height: 1, stride: 2, alpha: uui_scene::ImageAlpha::Premultiplied, pixels: &[0x8040_2010, 0x3000_0030] }),
+                }
+            }
+            if t.begin_group([10, 10, 90, 90]) {
+                t.fill([20, 20, 80, 80], 0x40_80C0);
+                t.end_group(100);
+            }
+        };
+        let len = (SIZE.0 * SIZE.1) as usize;
+        let (mut apart, mut below, mut direct) = (vec![Argb::default(); len], vec![0xC0_A080u32; len], vec![0xC0_A080u32; len]);
+        paint(&mut Pixels::new(&mut apart, SIZE.0, SIZE.1));
+        assert!(apart.iter().all(|p| (0..3).all(|i| p.0 >> (i * 8) & 0xFF <= p.0 >> 24)), "a colour is brighter than its opacity");
+        let pixels: Vec<u32> = apart.iter().map(|p| p.0).collect();
+        Pixels::new(&mut below, SIZE.0, SIZE.1).image(0, 0, &uui_scene::Image { width: SIZE.0, height: SIZE.1, stride: SIZE.0 as usize, alpha: uui_scene::ImageAlpha::Premultiplied, pixels: &pixels });
+        paint(&mut Pixels::new(&mut direct, SIZE.0, SIZE.1));
+        let far = below.iter().zip(&direct).flat_map(|(a, b)| (0..3).map(move |i| (a >> (i * 8) & 0xFF).abs_diff(b >> (i * 8) & 0xFF))).max().unwrap();
+        assert!(far <= 3, "seed {seed}: {far}");
+    }
 }
