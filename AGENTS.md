@@ -91,6 +91,7 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 | `docs\rtl.md` (this repository) | text and windows from right to left: the mirror at the door of `Ui`, order and joined letters, keys, themes, hosts, tests, cost and what stays out |
 | `docs\styling.md` (this repository) | boxes styled in the code with chained methods (`uui-view`): what there is, states, accessibility, cost and what is left out |
 | `docs\scaffold.md` (this repository) | the scaffold model: panes, `scaffold-spacing`, appbars in rows and columns, title bar and rail toggle; examples and open questions |
+| `docs\drawing.md` (this repository) | drawing by program (`uui-paint`, `Canvas`): shapes, letters and pictures of the app, equal on every host |
 | `docs\ribbon.md` (this repository) | the ribbon and the movable toolbars it collapses into: behaviour, how it is built, contract with the themes; the approved mockup is `docs\mockups\ribbon.html` |
 | `docs\site\` (this repository) | documentation page with live examples of every component in every theme; how to build, serve and test it: `docs\packages.md` §6 |
 | `docs\wrappers.md` (this repository) | entry into existing ecosystems: thin wrappers, the embedding API, per-host fitting and host content inside our components |
@@ -182,6 +183,10 @@ documentation and code.
 - Menus are both of the page (2026-12-26): the vertical one, with its 2 px around the highlight, is the default, and an app asks for the baseline one menu by menu, where the hover touches the edges of the container, in dense too.
 - Expensive effects (rounded corners, for example) have a low-resolution parameter.
 
+## Text area [D] (2026-12-30)
+
+- It has the height of its lines whatever room there is, and takes the room only when asked: a share with `grow(1)`, or all of its container with `fill()`.
+
 ## Platform themes [D] (2026-12-03)
 
 - Material adapts to the platform theme: the Material components are written on top of common desktop components,
@@ -244,6 +249,8 @@ documentation and code.
   row taller than them, they sit at the top on Windows 10/11 and Linux (with the frame margin) and centred on macOS.
 - The rail toggle leaves the rail only when the rail is closed, moving to the start of the first appbar. On macOS,
   with the sidebar open, it sits at the end of the sidebar strip, on the appbar row.
+- **Split view (2026-12-30):** `SplitView` divides an area in two sides: which one is fixed and which takes the rest, whether the user may move the division, and what is between them (nothing, space, a line, a border, a grip) are
+  the app's to say. The panes of the scaffold are made wider or narrower by the same code (P12). A side panel is a pane, and no component of its own.
 - Rules, examples and the still unanswered questions are in `docs\scaffold.md`.
 
 ## Repository and packages [D] (2026-12-09)

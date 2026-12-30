@@ -4,6 +4,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use uui_core::shape::{inset, intersect};
 use uui_core::{Button as Pointer, *};
@@ -13,6 +14,9 @@ use crate::field::{Blink, Frame, Line};
 
 /// A multiline text field: lines wrap at spaces and it scrolls vertically.
 ///
+/// It is as high as its lines ([`TextArea::rows`]), whatever room there is. It takes the room when it is asked to: its share of
+/// what is free with [`Ui::set_grow`] (in a row whose children are stretched, the height of the row too), or all of its container with [`TextArea::fill`].
+///
 /// Emits [`Action::Edit`] when the user changes the text. Enter makes a new
 /// line; Tab moves the focus.
 #[derive(Clone, Debug)]
@@ -21,6 +25,9 @@ pub struct TextArea {
     editor: Editor,
     placeholder: String,
     rows: i32,
+    fill: bool,
+    /// It has a share of the free space, as of the last layout.
+    grows: Cell<bool>,
     read_only: bool,
     bar: ScrollBar,
     dragging: bool,
@@ -69,6 +76,8 @@ impl TextArea {
             editor,
             placeholder: String::new(),
             rows: 3,
+            fill: false,
+            grows: Cell::new(false),
             read_only: false,
             bar: ScrollBar::default(),
             dragging: false,
@@ -86,6 +95,14 @@ impl TextArea {
     /// Lines it shows.
     pub fn rows(mut self, rows: i32) -> TextArea {
         self.rows = rows.max(1);
+        self
+    }
+
+    /// As wide and as high as its container, in the place of [`TextArea::rows`] and [`TextArea::width`]. Of a container where
+    /// something else is, it takes all that is left when its turn comes: for something to be after it, give it a share with
+    /// [`Ui::set_grow`] and not this. In what scrolls it is never less than its lines.
+    pub fn fill(mut self) -> TextArea {
+        self.fill = true;
         self
     }
 
@@ -176,6 +193,11 @@ impl TextArea {
         self.column = None;
     }
 
+    /// Height of the box in `r`, before what the label and the helper take.
+    fn box_in(&self, env: &Env, r: Rect) -> i32 {
+        if self.fill || self.grows.get() { r[3] - r[1] } else { self.box_height(env) }
+    }
+
     fn box_height(&self, env: &Env) -> i32 {
         let floating = if self.frame.inside(env) && self.frame.kind == FieldKind::Filled { env.line(TextRole::Small) } else { 0 };
         self.rows * env.line(TextRole::Body) + 2 * env.size(Size::FieldPad) + floating
@@ -183,7 +205,7 @@ impl TextArea {
 
     /// The area of the text, its wrapped lines and the height of one.
     fn layout(&self, env: &mut Env, r: Rect) -> (Rect, Vec<(usize, usize)>, i32) {
-        let b = self.frame.boxes(env, r, self.box_height(env));
+        let b = self.frame.boxes(env, r, self.box_in(env, r));
         let mut area = self.frame.value_area(env, &b);
         let pad = env.size(Size::FieldPad);
         area[1] += pad;
@@ -196,7 +218,7 @@ impl TextArea {
 
     /// The view the scroll bar works in: the box, inside its border.
     fn view(&self, env: &Env, r: Rect) -> Rect {
-        let b = self.frame.boxes(env, r, self.box_height(env)).boxed;
+        let b = self.frame.boxes(env, r, self.box_in(env, r)).boxed;
         self.frame.above_line(env, b, inset(b, env.stroke(1)))
     }
 
@@ -333,9 +355,14 @@ impl TextArea {
 
     fn key(&mut self, cx: &mut EventCx<'_>, key: Key, mods: Mods) -> Option<Edited> {
         let command = mods.ctrl || mods.meta;
-        let page = self.rows.max(1);
         match key {
             Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
+                let page = if self.fill || self.grows.get() {
+                    let (area, _, height) = self.layout(cx.env, cx.rect);
+                    ((area[3] - area[1]) / height.max(1)).max(1)
+                } else {
+                    self.rows
+                };
                 let by = match key {
                     Key::Up => -1,
                     Key::Down => 1,
@@ -373,7 +400,13 @@ impl TextArea {
 impl Widget for TextArea {
     fn measure(&self, cx: &mut Measure<'_>, max: Extent) -> Extent {
         let height = self.box_height(cx.env);
-        self.frame.measure(cx, max, height)
+        let (w, h) = self.frame.measure(cx, max, height);
+        let whole = |own: i32, max: i32| if self.fill && max < UNBOUNDED { max } else { own };
+        (whole(w, max.0), whole(h, max.1))
+    }
+
+    fn arrange(&self, cx: &mut Arrange<'_>, _: Rect) {
+        self.grows.set(cx.own_grow() > 0);
     }
 
     fn focusable(&self) -> bool {
@@ -386,7 +419,7 @@ impl Widget for TextArea {
 
     fn paint(&self, cx: &mut Paint<'_>) {
         let r = cx.rect;
-        let b = self.frame.boxes(cx.env, r, self.box_height(cx.env));
+        let b = self.frame.boxes(cx.env, r, self.box_in(cx.env, r));
         let state = self.frame.state(cx.state, cx.focused);
         let empty = self.editor.text().is_empty();
         let pad = cx.size(Size::FieldPad);

@@ -3,7 +3,7 @@
 //! Behaviour of the fields, through the tree.
 
 use uui_core::{
-    Action, Align, Arrange, Button as Pointer, Checked, ColorRole, Common, Extent, Flex, Key, Measure, Mods, NodeId, Paint, Part, Rect, Rgb, Role, Scale, Size, State, TextRole, Ui, UiEvent, Value,
+    Action, Align, Arrange, Button as Pointer, Checked, ColorRole, Common, Extent, Flex, Key, Measure, Mods, NodeId, Paint, Part, Rect, Rgb, Role, Scale, Scroll, Size, State, TextRole, Ui, UiEvent, Value,
     Widget,
 };
 use uui_controls::ListItem;
@@ -1118,4 +1118,55 @@ fn a_chip_with_a_menu_has_two_targets() {
     press(&mut ui, Key::Down);
     press(&mut ui, Key::Enter);
     assert_eq!((events(&mut ui), ui.layer_count()), (vec![Action::Command(8)], 0));
+}
+
+#[test]
+fn a_text_area_has_its_lines_unless_it_is_asked_to_take_the_room() {
+    let text = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19\nl20";
+    let window = |area: TextArea, grow: u16| {
+        let mut ui = uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (300, 240), Flex::column());
+        let id = ui.add(ui.root(), area.text(text));
+        ui.set_grow(id, grow);
+        let below = ui.add(ui.root(), uui_controls::Label::new("Below"));
+        ui.layout();
+        ui.focus_on(Some(id));
+        (ui, id, below)
+    };
+    let caret = |ui: &Ui, id: NodeId| ui.get::<TextArea>(id).unwrap().selection().0;
+
+    let (mut ui, id, _) = window(TextArea::new("").named("Notes").rows(2), 0);
+    let lines = ui.rect(id)[3];
+    assert!(lines < 60, "two lines, with all the room there is");
+    press(&mut ui, Key::PageDown);
+    assert_eq!(caret(&ui, id), 6, "a page is its lines");
+
+    // a share of what is free: what is after it has its place
+    let (mut ui, id, below) = window(TextArea::new("").named("Notes").rows(2), 1);
+    assert_eq!((ui.rect(id)[3], ui.rect(below)[3]), (ui.rect(below)[1], 240));
+    let r = ui.rect(id);
+    tap(&mut ui, r[0] + 6, r[3] - 12, 1);
+    assert!(caret(&ui, id) >= 27, "the box and its text go to the foot: {}", caret(&ui, id));
+    ui.key(Key::Home, CTRL);
+    press(&mut ui, Key::PageDown);
+    assert!(caret(&ui, id) >= 27, "a page is what is seen");
+    assert_partial_repaint(&mut ui, (300, 240));
+    ui.set_grow(id, 0);
+    ui.layout();
+    assert_eq!(ui.rect(id)[3], lines);
+
+    // all of the container, and with it when it changes
+    let mut ui = uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (300, 240), Flex::column());
+    let id = ui.add(ui.root(), TextArea::new("Notes").text(text).fill());
+    ui.layout();
+    assert_eq!(ui.rect(id), [0, 0, 300, 240]);
+    ui.resize(200, 120);
+    ui.layout();
+    assert_eq!(ui.rect(id), [0, 0, 200, 120]);
+    assert_partial_repaint(&mut ui, (200, 120));
+
+    // in what scrolls it fills what is seen, and is never less than its lines
+    let mut ui = uui_testkit::ui(Box::new(Plain::default()), Box::new(Plain::default()), (300, 30), Scroll::new());
+    let id = ui.add(ui.root(), TextArea::new("").named("Notes").rows(2).fill());
+    ui.layout();
+    assert_eq!(ui.rect(id)[3], lines);
 }

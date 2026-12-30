@@ -83,7 +83,7 @@ For any other value there is the same method with no step: `.w(210)`, `.w(fracti
 | the window | `sm`, `md`, `lg`, `xl`, `from_width` |
 
 Flexible boxes work as in CSS, down to the detail that a box does not get narrower than its longest word unless it has
-`min_w_0` or cuts what is inside. A component does not shrink; `Table::new(..).grow(1)` makes it take the free space, and shrink. On a box, `grow(1)` is `flex_grow(1)`.
+`min_w_0` or cuts what is inside. A component does not shrink; `Table::new(..).grow(1)` makes it take the free space, and shrink. A `TextArea` keeps the height of its lines unless it has `grow(1)`, or `fill()` to be as large as its container. On a box, `grow(1)` is `flex_grow(1)`.
 
 ## Text
 

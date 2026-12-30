@@ -94,6 +94,20 @@ pub trait Widget: Any {
         self.focusable()
     }
 
+    /// A press on it, or on what is in it and takes no focus, gives it the focus. One that is moved by a part of it, such as
+    /// the line between two sides, says no: it is reached with the keyboard.
+    fn focused_by_press(&self) -> bool {
+        true
+    }
+
+    /// A point of its rectangle `r` is its own, and not of what is over it there: its children, and what else its parent
+    /// placed in the same place. It is for what is thinner than a hand can take, such as the line between two panes. A
+    /// press there leaves the focus where it is.
+    fn takes(&self, env: &Env, r: Rect, x: i32, y: i32) -> bool {
+        let _ = (env, r, x, y);
+        false
+    }
+
     /// Shape of the pointer at a point of its rectangle.
     fn cursor(&self, r: Rect, x: i32, y: i32) -> Cursor {
         let _ = (r, x, y);
@@ -3061,9 +3075,20 @@ impl Ui {
         if !node.visible || node.place.leaving.get() || (!inside && node.widget.as_ref().is_some_and(|w| w.clips())) {
             return None;
         }
+        if inside && self.takes(id, x, y) {
+            return Some(id);
+        }
         // most of them are somewhere else
         let near = |c: &&NodeId| contains(self.nodes[c.index as usize].place.bound.get(), x, y);
-        node.children.iter().rev().filter(near).find_map(|c| self.hit(*c, x, y)).or(inside.then_some(id))
+        let over = || node.children.iter().rev().filter(near);
+        over().find(|c| self.takes(**c, x, y)).copied().or_else(|| over().find_map(|c| self.hit(*c, x, y))).or(inside.then_some(id))
+    }
+
+    /// What [`Widget::takes`] answers, of one that is seen there.
+    fn takes(&self, id: NodeId, x: i32, y: i32) -> bool {
+        let Some(n) = self.node(id) else { return false };
+        let r = n.place.rect.get();
+        n.visible && !n.place.leaving.get() && contains(r, x, y) && n.widget.as_ref().is_some_and(|w| w.takes(&self.env, r, x, y))
     }
 
     /// The node under a point, looking at the layers first, and the layer it
@@ -3464,7 +3489,7 @@ impl Ui {
         self.set_show_focus(false);
         let (id, layer) = self.target_at(x, y);
         self.scrolled = None;
-        let opener = self.go_to(id, layer);
+        let opener = self.go_to(id, layer, true);
         let Some(id) = id.filter(|id| self.node(*id).is_some()) else { return };
         let layers = self.layers.len();
         self.no_ink = false;
@@ -3507,12 +3532,14 @@ impl Ui {
     /// above it, except that the widget that opened them decides by itself
     /// (answers true), and gives it the focus, since the press may open a layer
     /// that takes it.
-    fn go_to(&mut self, id: Option<NodeId>, layer: Option<usize>) -> bool {
+    fn go_to(&mut self, id: Option<NodeId>, layer: Option<usize>, pressed: bool) -> bool {
         let opener = id.is_some_and(|id| self.layers.last().is_some_and(|l| l.how.light && l.owner.is_some_and(|o| self.is_within(id, o))));
         while !opener && self.layers.last().is_some_and(|l| l.how.light) && (id.is_none() || layer.is_none_or(|l| self.layers.len() - 1 > l)) {
             self.dismiss(self.layers.len() - 1);
         }
-        let focus = id.and_then(|id| self.closest(id, |_, n| n.widget.as_ref().is_some_and(|w| w.focusable())));
+        let (x, y) = self.pointer;
+        let kept = pressed && id.is_some_and(|id| self.takes(id, x, y));
+        let focus = id.filter(|_| !kept).and_then(|id| self.closest(id, |_, n| n.widget.as_ref().is_some_and(|w| w.focusable() && (!pressed || w.focused_by_press()))));
         if focus.is_some_and(|f| self.enabled(f)) {
             self.focus_on(focus);
         }
@@ -3769,9 +3796,9 @@ impl Ui {
     ///
     /// The tree adds what it knows: what is disabled, what is modal, and the
     /// tooltip as the description of a component without one. What is inside a
-    /// button (a card pressed as a whole, the body of an expander) comes after
-    /// it and not below it, because assistive technology reads a button as a
-    /// single thing. A layer that holds the keyboard with nothing in it to focus
+    /// button (a card pressed as a whole, the body of an expander) or a separator
+    /// (the sides of a split view) comes after it and not below it, because
+    /// assistive technology reads each of them as a single thing. A layer that holds the keyboard with nothing in it to focus
     /// is told as focused.
     pub fn access(&mut self) -> Vec<AccessNode> {
         self.layout();
@@ -3814,7 +3841,7 @@ impl Ui {
         if access.role != Role::None {
             access.disabled |= disabled;
             let active = access.active_item;
-            let single = access.role == Role::Button;
+            let single = matches!(access.role, Role::Button | Role::Separator);
             out.push(AccessNode { id, item: None, depth, rect: widget.access_rect(&self.env, rect), focused, access });
             next += 1;
             for i in widget.access_items(&mut self.env, rect) {
@@ -3962,7 +3989,7 @@ impl Ui {
         if !self.shown(id) || !self.enabled(id) || self.layers.iter().skip(layer.map_or(0, |l| l + 1)).any(|l| l.how.modal) {
             return false;
         }
-        self.go_to(Some(id), layer);
+        self.go_to(Some(id), layer, false);
         self.node(id).is_some()
     }
 }
@@ -4134,6 +4161,11 @@ impl<'a> Measure<'a> {
     /// Share of the free space a child takes.
     pub fn grow(&self, id: NodeId) -> i32 {
         i32::from(self.pass.nodes[id.index as usize].grow)
+    }
+
+    /// The share of the component itself: it was asked to take free space ([`Ui::set_grow`]).
+    pub fn own_grow(&self) -> i32 {
+        self.grow(self.id)
     }
 
     /// A measure of the theme.

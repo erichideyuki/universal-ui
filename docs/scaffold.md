@@ -60,6 +60,11 @@ opção do dev: sem elas, valem P1 a P7. Já estão em `uui-navigation`; as POCs
 - **P11 [P], pane escondido.** O dev esconde e mostra um pane, e as appbars dele vão junto; uma com `colspan` perde essa
   coluna. A posição das appbars continua a das colunas declaradas: nenhuma muda de pane. A linha que fica sem appbar some.
   Com todos escondidos, o primeiro aparece (P4).
+- **P12 [D] (2026-12-30), pane redimensionável.** Com `Scaffold::set_resizable`, o usuário muda a largura de um pane
+  arrastando a borda dele: a que encosta no pane seguinte ou, no último, a que encosta no anterior. Valem os limites da P10,
+  e o vão entre os panes continua o das outras regras. É o mesmo código do `SplitView`, que divide uma área qualquer em dois
+  lados: um deles tem tamanho fixo e o outro fica com o resto, ou os dois dividem em proporção, com o vão que o app quiser
+  (`Between`: nada, espaço, linha, borda, pegador). Desligado por padrão, nos dois.
 - O `background` aceita também uma cor do tema pelo papel dela (`view`, o branco do conteúdo no macOS), como a P1 já dizia
   com `surface`. P6 e P7 comparam a cor que resulta.
 

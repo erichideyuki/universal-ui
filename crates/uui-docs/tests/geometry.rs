@@ -98,7 +98,9 @@ fn check(example: usize, style: usize, scale: Scale, failures: &mut Vec<String>)
         for j in (0..i).filter(|j| parents[*j] == parents[i]) {
             // what is inside a button is told after it, not below it
             let inside = nodes[j].access.role == Role::Button && holds(nodes[j].rect, n.rect);
-            if !inside && !is_empty(intersect(nodes[j].rect, n.rect)) {
+            // the pointer takes the line between two sides from over them
+            let line = [i, j].iter().any(|k| nodes[*k].access.role == Role::Separator && nodes[*k].access.range.is_some());
+            if !inside && !line && !is_empty(intersect(nodes[j].rect, n.rect)) {
                 fail(format!("{:?} {:?} covers {:?} {:?}", n.access.name, n.rect, nodes[j].access.name, nodes[j].rect));
             }
         }

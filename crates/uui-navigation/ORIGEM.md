@@ -19,6 +19,7 @@
 | side bar that folds: tree roles, Right/Left open, close and go to the parent | APG "Tree View"; same keys as `uui-lists`' `Tree` |
 | pane widths (P10): share, freeze at the limits, share again | W3C CSS Flexible Box Layout Module Level 1, §9.7 "Resolving Flexible Lengths", in integers |
 | dividers up to the top of the window (P9) | Apple, WWDC20 session 10104 (published reference) |
+| split view: focusable separator with a value, arrows, Home and End | WAI-ARIA 1.2 `separator` role; APG "Window Splitter", prior knowledge, not read again |
 | commands of the strip also in a menu (R5) | Apple Human Interface Guidelines, "Toolbars" (published reference) |
 | side bar and rail in one component | `docs/scaffold.md` R1 to R3, `docs/temas.md` §3.3 |
 
@@ -40,6 +41,8 @@ No third-party code.
 - Side bar, rail and navigation bar without levels are a navigation of links, and the chosen destination is the current one;
   badge and count are the description. A section title is a heading there; in a tree, where only rows can be, it is a
   disabled row whose level is above that of what is under it.
+- Split view: the pointer takes the division in 8 px at least, and a press there leaves the focus where it was; the arrows move
+  16 px, or 2 % of the room; two clicks bring back the first length. Each side keeps 48 px when the app says nothing.
 - Task pane: a tool bar for assistive technology, for it is one Tab stop with arrows inside, and it holds commands.
 - Items out of view are not told; they take `AccessAction::Focus` and `Reveal` by their index. `Focus` never chooses, except
   in tabs, whose focus is on the chosen one, unless the tab waits.

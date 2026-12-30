@@ -117,6 +117,7 @@ examples! {
     "Navigation" {
         part tabs, "Tabs", (720, 0), "Attached, spread or segmented: the theme says which.";
         part bars, "Menu bar, tool bar, path and status bar", (720, 340), "A narrow tool bar moves its last buttons to a menu.";
+        part splits, "Split view", (720, 420), "Two sides, one of a fixed length and the other with what is left, and what the app wants between them. Drag the division, or go to it with Tab and use the arrows, Home and End; two clicks bring back how it was. A side may be another split view, as the notes under the slide.";
         part side_bars, "Side bar, rail, task pane and navigation bar", (900, 0), "The first one has levels, counts and sections that fold. The others are the shapes a screen may need.";
     }
     "Ribbon" {

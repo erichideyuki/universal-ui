@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Navigation of universal-ui: tabs, menu bar, tool bar, status bar, side bar
-//! and rail, navigation bar, breadcrumb, task pane, the scaffold and the
-//! window frame.
+//! and rail, navigation bar, breadcrumb, task pane, split view, the scaffold
+//! and the window frame.
 //!
 //! Behaviour and arrangement are here; every pixel comes from the theme. The
 //! frame parts (title band, caption buttons) come from the frame theme. What an
@@ -22,6 +22,7 @@ mod menubar;
 mod scaffold;
 pub mod scaffold_layout;
 mod sidebar;
+mod split;
 mod statusbar;
 mod tabs;
 mod taskpane;
@@ -34,6 +35,7 @@ pub use menubar::{Menu, MenuBar};
 pub use scaffold::{BarPart, Scaffold};
 pub use scaffold_layout::{BarDecl, Bg, PaneDecl, PaneWidth, RailMode, TitleBar, ToggleAt};
 pub use sidebar::{NavItem, NavigationBar, SideBar, Tint};
+pub use split::{Between, SplitView};
 pub use statusbar::{StatusBar, StatusField};
 pub use tabs::{TabItem, Tabs};
 pub use taskpane::{TaskGroup, TaskItem, TaskPane};

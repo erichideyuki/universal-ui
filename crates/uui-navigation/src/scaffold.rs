@@ -13,7 +13,8 @@ use uui_core::shape::{Brush, Corners, Smoothing, fill_round, intersect, is_empty
 use uui_core::*;
 
 use crate::kept::Kept;
-use crate::scaffold_layout::{Config, Kind, Layout, Pane, Toggle, joins, layout};
+use crate::scaffold_layout::{Config, Kind, Layout, Pane, PaneWidth, Toggle, joins, layout};
+use crate::split::{Divide, Hold, PaneEdge, Shared, Unit};
 use crate::{BarDecl, Bg, CaptionButtons, MenuBar, PaneDecl, RailMode, SideBar, TitleBar, ToggleAt, ToolBar};
 
 /// The part of an appbar (A6).
@@ -38,6 +39,7 @@ enum Slot {
     Toggle,
     Back,
     Menu,
+    Edge(usize),
 }
 
 /// The rail toggle. The theme can change at any time, so it takes its icon when
@@ -127,6 +129,8 @@ pub struct Scaffold {
     kept: Kept<Layout>,
     /// The rail shows; its toggle tells it.
     rail_open: Rc<Cell<bool>>,
+    /// The panes that the user makes wider or narrower, each with its edge.
+    edges: Vec<(usize, NodeId, Rc<Shared>)>,
 }
 
 /// Where the body of a card would be over its round corners: strips of rows, on
@@ -247,6 +251,9 @@ impl Scaffold {
             s.slots.push((id, slot));
             s.menus |= slot == Slot::Menu;
         }
+        // what is over the panes stays over those that come after it
+        let edges: Vec<NodeId> = ui.get::<Scaffold>(scaffold).map(|s| s.edges.iter().map(|e| e.1).collect()).unwrap_or_default();
+        edges.into_iter().for_each(|edge| ui.raise(edge));
         id
     }
 
@@ -324,6 +331,63 @@ impl Scaffold {
         self.panes.get(pane).is_some_and(|p| !p.hidden)
     }
 
+    /// Lets the user make a pane wider or narrower, by its edge beside the next pane or, in the last one, beside the one before.
+    /// It stays inside the limits of the panes ([`PaneDecl::limits`]), and the space between them is as it was. `name` is what
+    /// a screen reader says of the edge, such as "Width of the list".
+    ///
+    /// The edge, which is given back, emits [`Action::Value`] with the new width in logical pixels, or 0 when two clicks on
+    /// it brought back the one declared. A window with one pane at a time has no edges; nor has the last pane, which takes what is
+    /// left, while all the others have a width of their own.
+    pub fn set_resizable(ui: &mut Ui, scaffold: NodeId, pane: usize, name: &str) -> NodeId {
+        let shared = Rc::<Shared>::default();
+        let edge = PaneEdge { name: name.into(), shared: shared.clone(), hold: Hold::default() };
+        let id = Scaffold::attach(ui, scaffold, Slot::Edge(pane), edge);
+        if let Some(s) = ui.get_mut::<Scaffold>(scaffold) {
+            s.edges.push((pane, id, shared));
+        }
+        id
+    }
+
+    /// The width the user gave to a pane, in logical pixels; 0 while it has the one declared.
+    pub fn pane_width(&self, pane: usize) -> i32 {
+        self.edges.iter().find(|e| e.0 == pane).and_then(|e| e.2.width.get()).unwrap_or(0)
+    }
+
+    /// Gives a pane of [`Scaffold::set_resizable`] the width that the user left it with; 0 is the one declared.
+    pub fn set_pane_width(ui: &mut Ui, scaffold: NodeId, pane: usize, px: i32) {
+        if let Some(e) = ui.get_mut::<Scaffold>(scaffold).and_then(|s| s.edges.iter().find(|e| e.0 == pane)) {
+            e.2.width.set(Some(px).filter(|px| *px > 0));
+        }
+    }
+
+    /// The edge of a pane on this screen: where the pointer takes it, and how it is. There is none with one pane at a time.
+    fn edge(&self, env: &Env, l: &Layout, pane: usize) -> Option<(Rect, Divide)> {
+        let k = l.panes.iter().position(|p| p.index == pane)?;
+        let back = k + 1 == l.panes.len();
+        let (a, b) = if back { (l.panes.get(k.checked_sub(1)?)?, &l.panes[k]) } else { (&l.panes[k], &l.panes[k + 1]) };
+        // panes of the same colour are one over the other by the space between their contents
+        let (x0, x1) = (a.rect[2].min(b.rect[0]), a.rect[2].max(b.rect[0]));
+        let zone = [x0, a.content[1].min(b.content[1]), x1, a.rect[3].max(b.rect[3])];
+        let least = |p: &Pane| self.panes.get(p.index).map_or(0, |d| env.px(d.min));
+        let wide = |p: &Pane| p.rect[2] - p.rect[0];
+        // what it may take: what the shares can give or, without one, the last pane, which has what is left
+        let gives = |p: &&Pane| p.index != pane && self.pane_width(p.index) == 0 && self.panes.get(p.index).is_some_and(|d| matches!(d.width, PaneWidth::Fr(_)));
+        let mut room: i32 = l.panes.iter().filter(gives).map(|p| (wide(p) - least(p)).max(0)).sum();
+        if !l.panes.iter().any(|p| gives(&p)) {
+            if back {
+                return None;
+            }
+            room = l.panes.last().map_or(0, |p| (wide(p) - least(p)).max(0));
+        }
+        let r = l.panes[k].rect;
+        let (now, least) = (wide(&l.panes[k]), least(&l.panes[k]).max(env.px(48)));
+        let most = self.panes.get(pane).map_or(0, |d| d.max);
+        let most = (now + room).min(if most > 0 { env.px(most) } else { i32::MAX }).max(least);
+        let unit = Unit::Px(env.scale());
+        let divide = Divide { column: false, from: if back { r[2] } else { r[0] }, back, unit, now: unit.told(now), least: unit.told(least), most: unit.told(most) };
+        Some((PaneEdge::place(env, zone), divide))
+    }
+
     /// Closes or reopens the rail. True when this window has no room for it,
     /// so that the app should open it in a drawer (`uui_overlays::Drawer`).
     pub fn toggle_rail(ui: &mut Ui, scaffold: NodeId) -> bool {
@@ -366,7 +430,12 @@ impl Scaffold {
         // a small window has no cards (C5)
         let cards = w >= env.px(Config::BASE.compact_below) && self.panes.iter().any(|p| !p.hidden && p.background == Bg::Card);
         let ground = Scaffold::ground(style, cards);
-        let panes: Vec<PaneDecl> = self.panes.iter().map(|p| p.background(Scaffold::resolved(style, ground, p.background))).collect();
+        let mut panes: Vec<PaneDecl> = self.panes.iter().map(|p| p.background(Scaffold::resolved(style, ground, p.background))).collect();
+        for (pane, _, shared) in &self.edges {
+            if let (Some(p), Some(px)) = (panes.get_mut(*pane), shared.width.get()) {
+                *p = p.width(px);
+            }
+        }
         // P7 is about the colours, whoever draws the rail
         let rail_bg = match self.rail_background {
             Some(Bg::Card) => Some(Bg::Transparent),
@@ -572,6 +641,13 @@ impl Widget for Scaffold {
                 Some(Slot::Toggle) => (l.toggle != Toggle::Back).then_some(l.toggle_rect),
                 Some(Slot::Back) => (l.toggle == Toggle::Back).then_some(l.toggle_rect),
                 Some(Slot::Menu) => Some(l.menu_rect),
+                Some(Slot::Edge(pane)) => {
+                    let edge = self.edge(cx.env, &l, pane);
+                    if let Some(e) = self.edges.iter().find(|e| e.1 == child) {
+                        e.2.divide.set(edge.map(|e| e.1));
+                    }
+                    edge.map(|e| e.0)
+                }
                 Some(Slot::Bar(..) | Slot::RailBar | Slot::RailFooter) => continue,
                 // a child added without a slot covers the scaffold
                 None => Some(r),

@@ -57,6 +57,9 @@ pub fn build(ui: &mut Ui, at: NodeId) -> impl FnMut(&mut Ui, UiEvent) + use<> {
     let rows = NOTES.map(|(title, date, text)| ListItem::new(title).strong().trailing(date).secondary(text).tertiary(Some(Icon::Folder), "Work"));
     let list = Scaffold::set_pane(ui, screen, 0, List::new(rows).named("Notes").separators().selected(0).frameless());
 
+    // The user drags the line between the two.
+    Scaffold::set_resizable(ui, screen, 0, "Width of the list");
+
     // The status bar belongs to this pane only.
     let page = Scaffold::set_pane(ui, screen, 1, Flex::column());
     let note = ui.add(page, Flex::column().gap(8).pad_sides([24, 8, 24, 16]));

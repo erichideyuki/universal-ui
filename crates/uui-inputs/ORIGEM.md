@@ -19,6 +19,7 @@ No code, value or drawing of another product. Every pixel comes from the theme, 
 | editing keys (word jumps with Ctrl, Shift extends, Ctrl+A/C/X/V), double and triple click | common desktop editing; no source document |
 | the direction of a text, its order, what an arrow crosses and what a word is | `uui-bidi` and `docs/rtl.md` §3 and §4 |
 | Chip: filter, removable, Delete and Backspace | `docs/temas.md` section 3.2 (filter chip as toggle); removal keys are our choice |
+| TextArea: its lines are its own height, and it takes the room when asked (`Ui::set_grow`, `TextArea::fill`) | Eric, 2026-12-30, after how others do it: published pages of WinUI (alignment, text box), Slint (positioning and layouts, `TextEdit`) and Flutter (`TextField.expands`, `maxLines`); GPUI `crates/gpui/examples/input.rs` and GPUI Kit 1f2938c2 `crates/base/src/input/base/{element,mode}.rs` and `crates/component/src/input/textarea.rs`, both Apache-2.0, read and not ported |
 
 ## Our choices, to be reviewed
 
