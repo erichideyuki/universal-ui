@@ -870,7 +870,15 @@ impl Shared {
 
     /// The rectangles of a layout that show `command`.
     pub fn rects_of<'a>(&'a self, lay: &'a Layout, command: u32) -> impl Iterator<Item = Rect> + 'a {
-        let pieces = lay.pieces.iter().filter(move |p| self.command_of(p.what) == Some(command)).map(|p| p.rect);
+        // what opens the tools of a group is as they are
+        let has = move |g: usize| self.group(g).settings == Some(command) || self.group(g).tools.iter().any(|t| t.command == command);
+        let shows = move |what| match what {
+            What::Group(g) => has(g),
+            // in a locked row, the one of all its toolbars
+            What::Overflow(b) => self.row_of(b).unwrap_or_else(|| alloc::vec![b]).iter().flat_map(|b| &self.bars[*b].groups).any(|g| has(*g)),
+            what => self.command_of(what) == Some(command),
+        };
+        let pieces = lay.pieces.iter().filter(move |p| shows(p.what)).map(|p| p.rect);
         pieces.chain(lay.decos.iter().filter_map(move |d| match d {
             Deco::Frame(r, c) if *c == command => Some(*r),
             _ => None,

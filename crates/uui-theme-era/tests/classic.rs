@@ -1647,6 +1647,9 @@ fn the_separator_and_the_box_are_as_measured() {
         want.extend(["ffffffffffffffff"; 4]);
         assert_eq!(got, want);
         assert_eq!(theme.content(Part::Common(Common::ToolBox), [0, 0, 80, 22], State::NONE), [3, 3, 69, 18]);
+        // disabled, ours: a white line where the field ends, and the face in it
+        let got = relief(&theme, &[(Common::ToolBox, [0, 0, 16, 22], State::DISABLED)], (16, 22), [0, 0, 16, 22]);
+        assert_eq!([got[2].as_str(), got[3].as_str(), got[4].as_str(), got[17].as_str(), got[18].as_str()], ["ffffffffffffffff", "wwwwwwwwwwwwwwww", "wffffffffffffffw", "wwwwwwwwwwwwwwww", "ffffffffffffffff"]);
     }
 }
 

@@ -1156,3 +1156,14 @@ fn the_measures_of_the_tools_are_tokens() {
     // the width follows the height
     assert_eq!(theme.size(Size::ToolWidth), 41);
 }
+
+/// The name in a tile of a gallery is paler when the gallery cannot be used, in the dark too: its page is always light.
+#[test]
+fn a_tile_that_cannot_be_chosen_has_a_paler_name() {
+    let part = Part::Common(Common::GalleryTile);
+    for dark in [false, true] {
+        let theme = Material::new(Seed::default(), dark);
+        let of = |state| theme.label(part, state, theme.default_colors()).color;
+        assert_eq!((of(State::NONE), of(State::DISABLED)), (0x1B_1B1B, 0x8D_8D8D));
+    }
+}

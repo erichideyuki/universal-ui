@@ -251,4 +251,4 @@ The plan is `docs/ribbon.md` and the look `docs/mockups/ribbon.html`, both ours 
 (bar, handle, tool held and on, separator, box, loose frames and their marks) was measured on the two captures tagged C-w97; the
 mockup was compared with them pixel by pixel, and it gives the order of light and shade where the words of the plan leave it open
 (the 9x frame: face and black outside, light and shade inside). Ours: the tool under the pointer, a bar at a side, the ribbon, the
-gallery, everything of 10/11, and that the ribbon of 3.11 has a black first line, to go on with that of its tabs.
+gallery, the white line around a disabled box, everything of 10/11, and that the ribbon of 3.11 has a black first line, to go on with that of its tabs.

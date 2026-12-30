@@ -94,6 +94,10 @@ impl Classic {
         let (s, off) = (self.stroke(1), state.has(State::DISABLED));
         let field = self.box_field(r);
         t.fill(field, c(if off { FACE } else { WINDOW }));
+        if off {
+            // with only the face there would be nothing but the arrow
+            outline(t, field, s, c(WINDOW));
+        }
         let button = [field[2] - s - self.px(9), field[1] + s, field[2] - s, field[3] - s];
         t.fill(button, c(FACE));
         triangle(t, button, self.px(3), Point::Down, c(if off { SHADOW } else { BUTTON_TEXT }));

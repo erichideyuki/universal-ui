@@ -167,8 +167,8 @@ impl Material {
                 Common::CalendarDay => pick(if s.has(State::DEFAULT) { T::TodayInk } else { T::DayInk }, T::DayOnInk),
                 Common::Tool { .. } => pick(T::SysOnSurface, T::SysOnSecondaryContainer),
                 Common::Ribbon { .. } | Common::LooseBar { .. } | Common::LooseClose => T::SysOnSurfaceVariant,
-                // on a light page
-                Common::GalleryTile => return 0x1B_1B1B,
+                // on a light page, and halfway to it when it cannot be chosen
+                Common::GalleryTile => return if s.has(State::DISABLED) { 0x8D_8D8D } else { 0x1B_1B1B },
                 Common::Badge => T::BadgeInk,
                 Common::Tooltip => T::TooltipInk,
                 Common::Snackbar => T::SnackbarInk,

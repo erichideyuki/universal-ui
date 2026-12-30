@@ -22,6 +22,8 @@ Numbers, in logical pixels where they are lengths:
 - a step by which a group gives way gives 32 at least, and what comes back is there for 32 of the widths of the window; a smaller group closes in the place of a larger one when it gives half as much at most;
 - a gallery loses tiles down to 3, and to 2 when its group has no texts; opened over itself, it has 4 in a row at least; a tile is 66 wide;
 - a closed box is 100 wide when the app does not say;
+- what is written before a closed box begins 4 from its start, or from the icon of the tool, and ends 6 from the box;
+- the two arrows of a box that has them are 18 wide; the box is the field of the theme, and the arrows are its spin buttons;
 - a loose toolbar that never was one is in one row, as far as 16 from the sides of the window; the arrows carry one in steps of 24, and take one 40 away from its side;
 - the content of a screen comes in from 14 away;
 - a tab chosen more than 500 ms before its panel is seen does not move in.

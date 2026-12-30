@@ -78,7 +78,7 @@ fn items(shared: &Shared, env: &mut Env, m: &Metrics, unit: &[usize], vertical: 
                     _ if vertical => m.tool,
                     ToolKind::Drop(_) => m.wide + m.shape.arrow,
                     ToolKind::Slot { .. } => slot_small(env, t.width().small),
-                    ToolKind::Box(c) | ToolKind::Gallery(c) => box_width(env, m, c),
+                    ToolKind::Box(c) | ToolKind::Gallery(c) => box_width(env, m, t, c),
                     _ => m.wide,
                 };
                 // the box is nearer to its own text than to that of the one before it

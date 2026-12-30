@@ -259,9 +259,29 @@ pub(crate) fn check_width(env: &mut Env, label: &str) -> i32 {
     env.px(2) + env.size(Size::Check) + env.size(Size::LabelGap) + env.width(TextRole::Body, label) + env.px(4)
 }
 
-/// Width of the closed box of a choice, with the space after it.
-pub(crate) fn box_width(env: &Env, m: &Metrics, c: &Choice) -> i32 {
-    env.px(c.width) + m.shape.box_end
+/// Where the caption of a closed box begins, after the icon of its tool.
+fn caption_start(env: &Env, m: &Metrics, t: &Tool) -> i32 {
+    env.px(4) + if t.is_text() { 0 } else { m.icon + env.px(4) }
+}
+
+/// Width of the closed box of a choice, with its caption and the space after it.
+pub(crate) fn box_width(env: &mut Env, m: &Metrics, t: &Tool, c: &Choice) -> i32 {
+    let caption = if c.caption.is_empty() { 0 } else { caption_start(env, m, t) + env.width(TextRole::Body, c.caption.as_str()) + env.px(6) };
+    caption + env.px(c.width) + m.shape.box_end
+}
+
+/// The closed box alone, in the rectangle of its part: a caption is before it.
+fn box_in(env: &Env, m: &Metrics, c: &Choice, r: Rect) -> Rect {
+    let right = r[2] - m.shape.box_end;
+    [if c.caption.is_empty() { r[0] } else { (right - env.px(c.width)).max(r[0]) }, r[1], right, r[3]]
+}
+
+/// The two arrows of a closed box at `r` that has them: the upper one and the lower one, with a row between them when the height is odd.
+fn step_arrows(env: &Env, r: Rect) -> [Rect; 2] {
+    let line = env.stroke(1);
+    let [left, top, right, bottom] = inset(r, line);
+    let (left, half) = (left.max(right - env.px(18)), (bottom - top) / 2);
+    [[left, top, right, top + half], [left, bottom - half, right, bottom]]
 }
 
 /// A width of the app, no less than what it asks for at any scale.
@@ -337,6 +357,13 @@ impl Shared {
         (i < count).then_some(i)
     }
 
+    /// Something in a group can be used: there is no use in opening one where nothing can.
+    fn any_usable(&self, g: usize) -> bool {
+        let group = self.group(g);
+        let tools = self.tools_seen(g, 0..group.tools.len());
+        self.usable(What::Settings(g)) || tools.into_iter().map(|i| &group.tools[i]).any(|t| t.is_slot() || !t.is_separator() && self.state(t.command).enabled)
+    }
+
     /// It can be used.
     pub(crate) fn usable(&self, what: What) -> bool {
         match what {
@@ -346,6 +373,8 @@ impl Shared {
             What::Tile(at, _) => self.state(self.tool(at).command).enabled,
             What::Settings(g) => self.group(g).settings.is_some_and(|c| self.state(c).enabled),
             What::Handle(_) | What::Title(_) => !self.locked.get(),
+            What::Group(g) => self.any_usable(g),
+            What::Overflow(b) => self.row_of(b).unwrap_or_else(|| alloc::vec![b]).iter().flat_map(|b| &self.bars[*b].groups).any(|g| self.any_usable(*g)),
             _ => true,
         }
     }
@@ -359,9 +388,31 @@ impl Shared {
         }
     }
 
+    /// The choice of a box with two arrows.
+    fn steps(&self, what: What) -> Option<(At, &Choice)> {
+        let What::Tool(at) = what else { return None };
+        match &self.tool(at).kind {
+            ToolKind::Box(c) if c.steps => Some((at, c)),
+            _ => None,
+        }
+    }
+
+    /// The name after the one chosen, or the one before.
+    fn step(&self, cx: &mut EventCx<'_>, at: At, c: &Choice, up: bool) {
+        let to = match self.state(self.tool(at).command).chosen {
+            None => Some(0),
+            Some(i) if up => Some(i + 1),
+            Some(i) => i.checked_sub(1),
+        };
+        if let Some(to) = to.filter(|i| *i < c.names.len()) {
+            self.choose(cx, at, to);
+        }
+    }
+
     /// The part opens something.
     fn opens(&self, what: What, look: Look) -> Option<Popup> {
         match what {
+            _ if self.steps(what).is_some() => None,
             What::Tool(at) => match (&self.tool(at).kind, look) {
                 (ToolKind::Drop(Opens::Menu(_) | Opens::Live(_)), _) => Some(Popup::Menu),
                 (ToolKind::Drop(Opens::Own(_)), _) => Some(Popup::Dialog),
@@ -408,7 +459,7 @@ impl Shared {
                     ToolKind::Check => (a.role, a.checked) = (Role::CheckBox, Some(state.on.into())),
                     ToolKind::Radio(_) => (a.role, a.checked) = (Role::Radio, Some(state.on.into())),
                     ToolKind::Box(_) | ToolKind::Gallery(_) => {
-                        a.role = Role::ComboBox;
+                        a.role = if self.steps(what).is_some() { Role::SpinButton } else { Role::ComboBox };
                         a.value = self.value(at);
                     }
                     ToolKind::Drop(_) => a.value = self.value(at),
@@ -475,6 +526,20 @@ fn label(cx: &mut Paint<'_>, part: Common, state: State, text: &str, r: Rect, al
     // `label_text` moves a pushed one by itself; a checked one is moved here
     let by = if state.has(State::PUSHED) { (0, 0) } else { shift(cx.env, Part::Common(part), r, state) };
     cx.label_text(TextRole::Body, part, state, text, moved(r, by), align);
+}
+
+/// Paints the two arrows of a box; gives where its text goes.
+fn paint_arrows(cx: &mut Paint<'_>, r: Rect, state: State) -> Rect {
+    let arrows = step_arrows(cx.env, r);
+    let state = state.without(State::HOT.with(State::PUSHED).with(State::FOCUSED));
+    for (q, up) in arrows.into_iter().zip([true, false]) {
+        let part = Common::SpinButton { up };
+        if !cx.try_part(Part::Common(part), q, state) {
+            let (color, side) = (cx.label(part, state), (q[3] - q[1]).min(cx.px(12)));
+            draw_icon(cx.target, if up { Icon::Up } else { Icon::Chevron }, q, side, color, false);
+        }
+    }
+    [r[0] + cx.px(5), r[1], arrows[0][0], r[3]]
 }
 
 fn chevron(cx: &mut Paint<'_>, part: Common, state: State, r: Rect) {
@@ -586,11 +651,27 @@ impl Shared {
             }
             Look::Box => {
                 let Some(at) = at else { return };
-                let r = [r[0], r[1], r[2] - m.shape.box_end, r[3]];
-                let part = Common::ToolBox;
+                let whole = r;
+                let r = self.tool(at).choice().map_or([r[0], r[1], r[2] - m.shape.box_end, r[3]], |c| box_in(cx.env, m, c, r));
+                if let Some(c) = self.tool(at).choice().filter(|c| !c.caption.is_empty()) {
+                    let tool = self.tool(at);
+                    let text = [whole[0] + caption_start(cx.env, m, tool), r[1], r[0], r[3]];
+                    let plain = Common::Tool { place: uui_core::Place::Only, column: false };
+                    let rest = st.without(State::HOT.with(State::PUSHED).with(State::OPEN));
+                    let color = cx.label(plain, rest);
+                    if !tool.is_text() {
+                        let left = whole[0] + cx.px(4);
+                        draw_tool_icon(cx.env, cx.target, tool.icon, plain, rest, [left, r[1], left + m.icon, r[3]], m.icon);
+                    }
+                    cx.in_clips(&[text], |cx| cx.env.draw_text(cx.target, TextRole::Body, c.caption.as_str(), text, Align::Start, color));
+                }
+                let steps = self.steps(what).is_some();
+                let part = if steps { Common::Field { kind: FieldKind::Outlined, notch: None } } else { Common::ToolBox };
                 cx.common(part, r, st);
                 let mut room = cx.env.content(Part::Common(part), r, st);
-                if !cx.env.style.draws(Common::ToolBox) {
+                if steps {
+                    room = paint_arrows(cx, r, st);
+                } else if !cx.env.style.draws(Common::ToolBox) {
                     let arrow = [room[2] - m.more(), r[1], room[2], r[3]];
                     chevron(cx, part, st, arrow);
                     room[2] = arrow[0];
@@ -914,6 +995,13 @@ impl Host {
                 Pointer::Down(i) => {
                     let what = lay.pieces[i].what;
                     self.put(shared, cx, lay, i);
+                    if let (Some((tool, c)), Event::Down { x, y, .. }) = (shared.steps(what), event) {
+                        let r = box_in(cx.env, &Metrics::of(cx.env), c, moved(lay.pieces[i].rect, by));
+                        let arrows = step_arrows(cx.env, r);
+                        if let Some(n) = arrows.iter().position(|q| contains(*q, x, y)) {
+                            shared.step(cx, tool, c, n == 0);
+                        }
+                    }
                     if shared.opens(what, lay.pieces[i].look).is_some() {
                         if self.open.is_some_and(|o| o.0 == what) {
                             cx.close_owned();
@@ -958,6 +1046,11 @@ impl Host {
                     }
                     true
                 }
+                AccessAction::Increase | AccessAction::Decrease if can(i) => {
+                    let Some((tool, c)) = shared.steps(lay.pieces[i].what) else { return false };
+                    shared.step(cx, tool, c, what == AccessAction::Increase);
+                    true
+                }
                 AccessAction::Collapse if self.open.is_some_and(|o| o.0 == lay.pieces[i].what) => {
                     cx.close_owned();
                     self.closed(cx, lay);
@@ -973,6 +1066,10 @@ impl Host {
             Event::Key(key, mods) if !(mods.ctrl || mods.meta) && n > 0 => {
                 let from = self.at(shared, lay);
                 let here = &lay.pieces[from];
+                if let Some((tool, c)) = shared.steps(here.what).filter(|_| matches!(key, Key::Up | Key::Down) && !lay.vertical && can(from)) {
+                    shared.step(cx, tool, c, key == Key::Up);
+                    return true;
+                }
                 let drops = shared.opens(here.what, here.look).is_some();
                 let along = if lay.vertical { (Key::Up, Key::Down) } else { (Key::Left, Key::Right) };
                 let down_opens = key == Key::Down && drops && !lay.vertical && (mods.alt || matches!(here.look, Look::Box | Look::Side(_) | Look::Under | Look::Glyph(Glyph::Expand)));
@@ -1027,6 +1124,7 @@ impl Host {
                         self.redraw_tool(cx, lay, what);
                     }
                     ToolKind::Drop(opens) => self.open_from(shared, cx, lay, at, what, opens, r, keyboard),
+                    ToolKind::Box(c) if c.steps => {}
                     ToolKind::Box(c) | ToolKind::Gallery(c) => self.open_list(shared, cx, lay, at, what, c, r),
                     ToolKind::Slot { .. } | ToolKind::Separator => {}
                 }
@@ -1131,6 +1229,8 @@ impl Host {
     fn open_list(&mut self, shared: &Rc<Shared>, cx: &mut EventCx<'_>, lay: &Layout, at: At, what: What, c: &Choice, r: Rect) {
         let list = shared.list(at, c);
         cx.close_owned();
+        // under its box, and not under what is written before it
+        let r = if !c.caption.is_empty() && !lay.vertical { box_in(cx.env, &Metrics::of(cx.env), c, r) } else { r };
         cx.open(list, place_of(r, lay.vertical, true));
         self.opened(cx, lay, what, Opened::List(at));
     }

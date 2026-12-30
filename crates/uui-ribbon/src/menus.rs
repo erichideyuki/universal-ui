@@ -16,7 +16,7 @@ use crate::model::{Opening, Opens, ToolIcon, ToolKind};
 use crate::panel::Panel;
 use crate::popup::Frame;
 use crate::ribbon::{Act, Shared};
-use crate::tools::At;
+use crate::tools::{At, What};
 
 /// Most commands of a group that are written in line in the menu of its tab.
 const IN_LINE: usize = 5;
@@ -153,7 +153,8 @@ pub(crate) fn tab_menu(shared: &Rc<Shared>, env: &Env, tab: usize) -> Vec<MenuEn
         if small {
             out.extend(entries);
         } else {
-            out.push(with_icon(MenuEntry::new(0, &group.label).submenu(entries), group.icon));
+            // one where nothing can be done does not open, as in the ribbon
+            out.push(with_icon(MenuEntry::new(0, &group.label).enabled(shared.usable(What::Group(g))).submenu(entries), group.icon));
         }
     }
     out

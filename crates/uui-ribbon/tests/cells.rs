@@ -350,3 +350,125 @@ fn one_tool_beside_a_full_column_is_on_its_first_line() {
     let two = || rows(&[(1, "One"), (2, "Two")]);
     assert_eq!(y(vec![two(), rows(&[(4, "Alone")])], "Alone"), y(vec![two()], "One"));
 }
+
+#[test]
+fn the_boxes_of_a_column_are_in_line_after_their_captions() {
+    let field = |n, name: &str, caption: &str| Tool::new(n, name, Icon::Copy, ToolKind::Box(Choice::new(&["One", "Two"]).chosen(1).caption(caption).width(64)));
+    for style in THEMES {
+        let rows = vec![vec![field(1, "Indent left", "Left:")], vec![field(2, "Indent right", "To the right:")], vec![Tool::new(3, "Plain", Icon::Copy, ToolKind::Box(Choice::new(&["One"]).width(40)))]];
+        let mut w = one(style, SIZE.0, RibbonGroup::cells("g", "Group", Icon::Paste, vec![Cell::Rows(rows)]));
+        let (left, right, plain) = (w.find("Indent left").rect, w.find("Indent right").rect, w.find("Plain").rect);
+        // each is one thing with its caption, as wide as the widest; one without a caption keeps its width
+        assert_eq!((left[0], left[2]), (right[0], right[2]), "{style}");
+        assert!(left[2] - left[0] > 64 + 40 && plain[2] - plain[0] < 60, "{style}: {left:?} {plain:?}");
+        uui_testkit::assert_partial_repaint(&mut w.ui, w.size);
+        // the list opens under the box, and not under what is before it
+        w.click("Indent left");
+        let (first, second) = (w.find("One").rect, w.find("Two").rect);
+        assert!(first[0] > left[0] + 40 && first[1] >= left[3] - 2 && second[1] >= first[3], "{style}: {left:?} {first:?}");
+        w.click("One");
+        assert_eq!(w.ribbon().chosen(1), Some(0), "{style}");
+        // in a toolbar too, and at a side only its button is left
+        w.click("Collapse into toolbars");
+        let bar = w.find("Indent left").rect;
+        assert!(bar[2] - bar[0] > 64 + 20, "{style}");
+    }
+}
+
+#[test]
+fn a_box_with_arrows_goes_from_name_to_name() {
+    let field = || Tool::new(1, "Before", Icon::Copy, ToolKind::Box(Choice::new(&["0 pt", "6 pt", "12 pt"]).chosen(1).caption("Before:").width(84).steps()));
+    for style in THEMES {
+        let mut w = one(style, SIZE.0, RibbonGroup::cells("g", "Group", Icon::Paste, vec![Cell::Rows(vec![vec![field()], vec![button(2, "Other")]])]));
+        let node = w.find("Before");
+        assert_eq!((node.access.role, node.access.value.as_deref(), node.access.popup), (Role::SpinButton, Some("6 pt"), None), "{style}");
+        uui_testkit::assert_partial_repaint(&mut w.ui, w.size);
+        let r = node.rect;
+        let (x, middle) = (r[2] - 10, (r[1] + r[3]) / 2);
+        for (y, now) in [(middle - 4, 2), (middle - 4, 2), (middle + 4, 1), (middle + 4, 0), (middle + 4, 0)] {
+            w.click_at(x, y);
+            assert_eq!((w.ribbon().chosen(1), w.ui.layer_count()), (Some(now), 0), "{style}");
+        }
+        // the rest of it takes the keyboard and changes nothing; the keys go up and down
+        w.click_at(r[0] + 6, middle);
+        w.click_at(x - 30, middle);
+        assert_eq!((w.ribbon().chosen(1), w.ui.layer_count()), (Some(0), 0), "{style}");
+        for (key, now) in [(Key::Up, 1), (Key::Up, 2), (Key::Up, 2), (Key::Down, 1)] {
+            w.ui.key(key, Mods::default());
+            assert_eq!(w.ribbon().chosen(1), Some(now), "{style}");
+        }
+        uui_testkit::assert_partial_repaint(&mut w.ui, w.size);
+        // one that is not to be used does nothing
+        Ribbon::set_enabled(&mut w.ui, w.nodes.ribbon, 1, false);
+        w.click_at(x, middle - 4);
+        assert_eq!(w.ribbon().chosen(1), Some(1), "{style}");
+        // in a toolbar too
+        Ribbon::set_enabled(&mut w.ui, w.nodes.ribbon, 1, true);
+        w.click("Collapse into toolbars");
+        let r = w.find("Before").rect;
+        w.click_at(r[2] - 10, (r[1] + r[3]) / 2 - 4);
+        assert_eq!(w.ribbon().chosen(1), Some(2), "{style}");
+    }
+}
+
+#[test]
+fn what_opens_only_what_cannot_be_used_does_not_open() {
+    for style in THEMES {
+        // closed, for there is no room
+        let mut w = one(style, 60, mixed());
+        assert!(!w.find("Clipboard").access.disabled, "{style}");
+        let all = |w: &mut Window, on: bool| (1..=9).for_each(|c| Ribbon::set_enabled(&mut w.ui, w.nodes.ribbon, c, on));
+        all(&mut w, false);
+        uui_testkit::assert_partial_repaint(&mut w.ui, w.size);
+        assert!(w.find("Clipboard").access.disabled, "{style}");
+        w.click("Clipboard");
+        assert_eq!(w.ui.layer_count(), 0, "{style}");
+        // one of them is enough
+        Ribbon::set_enabled(&mut w.ui, w.nodes.ribbon, 3, true);
+        uui_testkit::assert_partial_repaint(&mut w.ui, w.size);
+        w.click("Clipboard");
+        assert_eq!(w.ui.layer_count(), 1, "{style}");
+
+        // the same for what does not fit in a toolbar, and in the menu of the tab
+        let mut w = one(style, 220, mixed());
+        Ribbon::set_form(&mut w.ui, w.nodes.ribbon, Form::Toolbars);
+        assert!(!w.find("Clipboard: More").access.disabled, "{style}");
+        w.click("Home");
+        assert!(!w.find("Clipboard").access.disabled, "{style}");
+        w.ui.dismiss_light();
+        all(&mut w, false);
+        uui_testkit::assert_partial_repaint(&mut w.ui, w.size);
+        assert!(w.find("Clipboard: More").access.disabled, "{style}");
+        w.click("Home");
+        assert!(w.find("Clipboard").access.disabled, "{style}");
+    }
+}
+
+#[test]
+fn the_more_of_a_locked_row_follows_the_tools_of_all_its_toolbars() {
+    let group = |id: &str, from: u32| {
+        let tools = (from..from + 4).map(|i| Tool::new(i, &format!("Tool {i}"), Icon::Font, ToolKind::Button)).collect();
+        RibbonGroup::rows(id, id, Icon::Paste, vec![tools])
+    };
+    for style in THEMES {
+        let ribbon = Ribbon::new("Letter", vec![RibbonTab::groups("Home", vec![group("a", 1), group("b", 11)])]).form_at_first(Form::Toolbars);
+        let mut w = Window::with(style, (150, SIZE.1), ribbon);
+        let id = w.nodes.ribbon;
+        Ribbon::set_arrangement(&mut w.ui, id, Arrangement::new().top(&["a", "b"]));
+        Ribbon::set_locked(&mut w.ui, id, true);
+        for i in (1..5).chain(11..15) {
+            Ribbon::set_enabled(&mut w.ui, id, i, false);
+        }
+        assert!(!w.has("Tool 14"), "{style}: it is behind the mark");
+        w.ui.pointer_move(0, SIZE.1 - 1);
+        let mut kept = w.keep();
+        // one of the second toolbar, which is all behind it
+        for on in [true, false] {
+            let before = uui_testkit::shot_ui(&mut w.ui, w.size);
+            w.ui.take_damage();
+            Ribbon::set_enabled(&mut w.ui, id, 14, on);
+            w.same(&mut kept, style);
+            assert!(before != uui_testkit::shot_ui(&mut w.ui, w.size), "{style}: the mark looks the same");
+        }
+    }
+}

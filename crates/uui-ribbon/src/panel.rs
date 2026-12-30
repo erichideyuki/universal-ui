@@ -237,8 +237,9 @@ fn cell(shared: &Shared, env: &mut Env, m: &Metrics, at: At, how: Shown, (x, y):
     match &t.kind {
         ToolKind::Slot { .. } => slot(shared, env, at, (x, y), m.tool, counts, out),
         ToolKind::Box(c) | ToolKind::Gallery(c) => {
-            let w = box_width(env, m, c);
-            out.push(Piece { what, rect: [x, y, x + w, bottom], look: Look::Box });
+            let w = box_width(env, m, t, c);
+            let stretched = if c.caption.is_empty() { w } else { width.unwrap_or(w) };
+            out.push(Piece { what, rect: [x, y, x + stretched, bottom], look: Look::Box });
             w
         }
         ToolKind::Check => {

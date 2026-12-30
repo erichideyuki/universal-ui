@@ -49,6 +49,8 @@ pub struct Choice {
     pub(crate) titles: Vec<(usize, String)>,
     pub(crate) actions: Vec<MenuEntry>,
     pub(crate) colors: Vec<Rgb>,
+    pub(crate) caption: String,
+    pub(crate) steps: bool,
     pub(crate) width: i32,
     pub(crate) row: i32,
     pub(crate) tile: i32,
@@ -75,6 +77,8 @@ impl Choice {
             titles: Vec::new(),
             actions: Vec::new(),
             colors: Vec::new(),
+            caption: String::new(),
+            steps: false,
             width: BOX_WIDTH,
             row: 0,
             tile: TILE_WIDTH,
@@ -112,6 +116,20 @@ impl Choice {
     /// Width of the closed box, in logical pixels.
     pub fn width(mut self, width: i32) -> Choice {
         self.width = width;
+        self
+    }
+
+    /// A text before the closed box, after the icon of the tool if it has one, where it is not in a toolbar at a side. The boxes of a column of
+    /// them are in line at its end.
+    pub fn caption(mut self, text: &str) -> Choice {
+        self.caption = text.into();
+        self
+    }
+
+    /// The box has two arrows, one over the other, in the place of its list: the upper one, and the key, go to the next name, and the lower
+    /// one to the name before. For a measure. In the menu of a tab it is a list, as the others.
+    pub fn steps(mut self) -> Choice {
+        self.steps = true;
         self
     }
 

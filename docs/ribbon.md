@@ -66,6 +66,7 @@ the old Office. A command and its state are the same in both; only the place whe
 - The painter gets the colour of the text of the theme. On a strong mark (where the text of a marked row has another colour) it must use it.
 - A colour is a swatch before the name in a list, and a bar under the icon of the tool; the main half of a split tool applies the one it shows.
 - The gallery opens **over itself**: its first tile stays where the first tile of the ribbon is. Where the window is too low its rows scroll, with the actions in sight.
+- What opens tools is disabled when none of them can be used: a group that became one button, the » of a toolbar, and a group in the menu of its tab. **[P]**
 - The popup of a group that became one button shows up to 4 tiles of its gallery, and fewer where there is no room.
 - A toggle and one of a set leave the popup they are in open; a button closes it.
 - The entries of the menus of the app show the state of their commands: enabled, and checked.
@@ -234,7 +235,7 @@ ui.add(nodes.screen(0).unwrap(), file_screen);
 - `Tool::new(command, label, icon, kind)`, with `.large()`, `.medium()` (small without either), `.shortcut(..)`, `.enabled(..)`, `.swatch(Rgb)`. `ToolKind`: `Button`, `Toggle`, `Radio(set)`, `Check`, `Drop(Opens)`, `Split(Opens)`, `Box(Choice)`, `Gallery(Choice)`, `Separator`.
   A command that is in two places has one state.
 - `Opens`: `Menu(entries)`, `Live(AskMenu)`, `List(Choice)`, or `Own(Rc<dyn Fn() -> Box<dyn Widget>>)`, a component of the app in our frame. What it emits as `Action::Command` goes to the app and closes the frame; nothing else goes out.
-- `Choice`: names, `titles` between them, `actions` at the end, the width of the box, the size of a row and of a tile when the app draws them, and its `ItemPainter`.
+- `Choice`: names, a `caption` before the closed box, after the icon of the tool if it has one (the boxes of a column are then in line at its end), `steps` for two arrows that go from name to name in the place of the list, as a measure has, `titles` between them, `actions` at the end, the width of the box, the size of a row and of a tile when the app draws them, and its `ItemPainter`.
 - Every command comes out as `Action::Command(n)`, after its state changed: `is_on(n)`, `chosen(n)`. The numbers from `0xFFF0_0000` up are of the library: `Ribbon::CHANGED` for a new form, tab, arrangement or lock, `Ribbon::VISITED` and `Ribbon::LEFT` for the screens.
   `RibbonNodes::is_from(source)` tells the events of a ribbon.
 - `Arrangement` goes to text and back (`to_text`, `from_text`), with the ids of the groups, or of the tabs with `BarsPer::Tab`, and loose places in logical pixels from the start; the width of a loose one is 0 until somebody gives it a shape. An id that is not there any more is left out, and a new one is hidden. The text of an arrangement with no toolbar is empty, so a host for which
