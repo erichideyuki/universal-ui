@@ -74,6 +74,51 @@ const W311_COLORS: Table = table(Palette::W311, 0xC0C0C0, 0);
 const W9X_COLORS: Table = table(Palette::W9X, 0xDFDFDF, 0);
 const W10_COLORS: Table = table(Palette::W10, 0xE3E3E3, 0x696969);
 
+/// The same table with dark colours. None of these systems had one that is dark: what the windows are made of is ours, and the colours of the titles and of what is chosen stay those of the era.
+/// `ground`: of the contents; `face`: of the windows and the buttons, with the two lights and the two shadows around them; `line`: the outlines.
+const fn darkened(mut t: Table, (ground, face): (u32, u32), [light, light_3d, shadow, dark_shadow]: [u32; 4], line: u32, gray: u32) -> Table {
+    use index::*;
+    let ink = 0xE6E6E6;
+    t[SCROLLBAR] = face;
+    t[MENU] = face;
+    t[WINDOW] = ground;
+    t[WINDOW_FRAME] = line;
+    t[MENU_TEXT] = ink;
+    t[WINDOW_TEXT] = ink;
+    t[BUTTON_TEXT] = ink;
+    t[ACTIVE_BORDER] = face;
+    t[INACTIVE_BORDER] = face;
+    t[12] = ground;
+    t[FACE] = face;
+    t[SHADOW] = shadow;
+    t[GRAY_TEXT] = gray;
+    t[LIGHT] = light;
+    t[DARK_SHADOW] = dark_shadow;
+    t[LIGHT_3D] = light_3d;
+    t[23] = ink;
+    t[24] = face;
+    t
+}
+
+/// The blue of what is chosen, lighter than the navy of the era, which cannot be told from a dark ground.
+const NIGHT_BLUE: ColorRef = rgb(0x2A_55B0);
+
+const fn old_darkened(base: Table, ground: u32, face: u32, lines: [u32; 4], line: u32) -> Table {
+    use index::*;
+    let mut t = darkened(base, (ground, face), lines, line, 0x8C8C8C);
+    t[ACTIVE_CAPTION] = rgb(0x1C_3E8C);
+    t[CAPTION_TEXT] = 0xFF_FFFF;
+    t[INACTIVE_CAPTION] = 0x4A4A4A;
+    t[INACTIVE_CAPTION_TEXT] = 0xB4B4B4;
+    t[HIGHLIGHT] = NIGHT_BLUE;
+    t[HIGHLIGHT_TEXT] = 0xFF_FFFF;
+    t
+}
+
+const W311_DARK: Table = old_darkened(W311_COLORS, 0x232323, 0x4A4A4A, [0x7A7A7A, 0x4A4A4A, 0x2E2E2E, 0], 0x8A8A8A);
+const W9X_DARK: Table = old_darkened(W9X_COLORS, 0x1F1F1F, 0x3A3A3A, [0x6C6C6C, 0x484848, 0x242424, 0x0C0C0C], 0x0C0C0C);
+const W10_DARK: Table = darkened(W10_COLORS, (0x191919, 0x202020), [0x3C3C3C, 0x2C2C2C, 0x4A4A4A, 0x686868], 0x686868, 0x9A9A9A);
+
 /// The error colour: the close-button red of the 10/11 frame and, on the grey
 /// face of 3.11 and 9x, where that is too light to read, the dark red of the
 /// sixteen colours.
@@ -103,6 +148,9 @@ pub struct Classic {
     /// The colours of the era with those the app changed.
     table: Table,
     screen: ScreenColors,
+    dark: bool,
+    /// As Windows 10 has it, and not 11: see [`Classic::square`].
+    square: bool,
 }
 
 const CAPTIONS: [CaptionShape; 3] = [
@@ -149,17 +197,31 @@ const CAPTIONS: [CaptionShape; 3] = [
 impl Classic {
     /// The look of Windows 3.11.
     pub const fn w311() -> Classic {
-        Classic { tune: Tuning::NEW, era: ClassicEra::W311, table: W311_COLORS, screen: ScreenColors::Many }
+        Classic { tune: Tuning::NEW, era: ClassicEra::W311, table: W311_COLORS, screen: ScreenColors::Many, dark: false, square: false }
     }
 
     /// The look of Windows 95, 98 and ME.
     pub const fn w9x() -> Classic {
-        Classic { tune: Tuning::NEW, era: ClassicEra::W9x, table: W9X_COLORS, screen: ScreenColors::Many }
+        Classic { tune: Tuning::NEW, era: ClassicEra::W9x, table: W9X_COLORS, screen: ScreenColors::Many, dark: false, square: false }
     }
 
     /// The Win32 controls of Windows 10 and 11: the common controls version 6.
     pub const fn w10() -> Classic {
-        Classic { tune: Tuning::NEW, era: ClassicEra::W10, table: W10_COLORS, screen: ScreenColors::Many }
+        Classic { tune: Tuning::NEW, era: ClassicEra::W10, table: W10_COLORS, screen: ScreenColors::Many, dark: false, square: false }
+    }
+
+    /// The same with its dark colours, or with the light ones.
+    pub fn with_dark(mut self, dark: bool) -> Classic {
+        self.dark = dark;
+        self.retint();
+        self
+    }
+
+    /// The flat look as Windows 10 has it, where [`Classic::w10`] is that of 11: square corners, a title on white, grey buttons with a line around them, and text boxes with the same
+    /// line on the four sides. What is different is prior knowledge of how 10 looks, set by eye and not measured.
+    pub fn square(mut self) -> Classic {
+        self.square = self.flat();
+        self
     }
 
     /// Which look this is.
@@ -183,9 +245,9 @@ impl Classic {
     /// The colours of the era, without the changes of the app.
     const fn base(&self) -> &'static Table {
         match self.era {
-            ClassicEra::W311 => &W311_COLORS,
-            ClassicEra::W9x => &W9X_COLORS,
-            ClassicEra::W10 => &W10_COLORS,
+            ClassicEra::W311 => if self.dark { &W311_DARK } else { &W311_COLORS },
+            ClassicEra::W9x => if self.dark { &W9X_DARK } else { &W9X_COLORS },
+            ClassicEra::W10 => if self.dark { &W10_DARK } else { &W10_COLORS },
         }
     }
 
@@ -236,7 +298,7 @@ impl Classic {
     fn link(&self, colors: &[ColorRef]) -> Rgb {
         let accent = self.accent(colors);
         let own = if accent == rgb(W10_COLORS[index::HIGHLIGHT]) { win32::LINK } else { accent };
-        self.tuned(ColorRole::Link).unwrap_or(if self.night(colors) { mix(own, 0x00FF_FFFF, 120) } else { own })
+        self.tuned(ColorRole::Link).unwrap_or(if self.night(colors) { mix(own, 0x00FF_FFFF, if self.flat() { 120 } else { 170 }) } else { own })
     }
 
     /// Separators and quiet borders.
@@ -343,7 +405,7 @@ impl Theme for Classic {
         let caption = matches!(part, Part::Caption | Part::Common(Common::WindowBack { .. }));
         if caption {
             if self.flat() {
-                return Label { color: frame::colors10(active, self.night(colors)).title, emboss: None };
+                return Label { color: self.frame_colors(active, colors).title, emboss: None };
             }
             return plain(if active { CAPTION_TEXT } else { INACTIVE_CAPTION_TEXT });
         }
@@ -395,7 +457,7 @@ impl Theme for Classic {
             Part::Common(Common::Badge) => Label { color: rgb(self.on_accent(colors)), emboss: None },
             Part::Common(Common::Button(ButtonKind::Filled) | Common::IconButton(IconButtonKind::Filled)) => Label { color: rgb(self.on_accent(colors)), emboss: None },
             Part::Common(Common::Button(ButtonKind::Text | ButtonKind::Elevated)) => {
-                Label { color: rgb(if self.flat() { self.link(colors) } else { self.accent(colors) }), emboss: None }
+                Label { color: rgb(if self.flat() || self.dark { self.link(colors) } else { self.accent(colors) }), emboss: None }
             }
             Part::FieldFrame
             | Part::Common(
@@ -471,8 +533,12 @@ impl Style for Classic {
         known
     }
 
+    fn dark(&self) -> bool {
+        self.dark
+    }
+
     fn own_corner(&self, corner: Corner) -> i32 {
-        if !self.flat() {
+        if !self.flat() || self.square {
             return 0;
         }
         match corner {
@@ -676,20 +742,21 @@ impl Style for Classic {
             ColorRole::Text => WINDOW_TEXT,
             ColorRole::TextDim => if self.flat() { GRAY_TEXT } else { WINDOW_TEXT },
             ColorRole::Placeholder | ColorRole::TextDisabled => GRAY_TEXT,
-            ColorRole::Link if self.flat() => return self.link(&self.table),
+            ColorRole::Link if self.flat() || self.dark => return self.link(&self.table),
             ColorRole::Line if self.flat() => return self.tint(&self.table, win32::SEPARATOR),
             ColorRole::Accent | ColorRole::Link | ColorRole::Selection => HIGHLIGHT,
             ColorRole::OnAccent | ColorRole::OnSelection | ColorRole::OnError => HIGHLIGHT_TEXT,
             ColorRole::Line => if w311 { WINDOW_FRAME } else { SHADOW },
             ColorRole::InverseLink => return self.color(ColorRole::Text),
             ColorRole::Backdrop => return self.color(ColorRole::Window),
-            ColorRole::Error => return if !self.flat() { ERROR_DARK } else if self.night(&self.table) { mix(ERROR, 0x00FF_FFFF, 90) } else { ERROR },
+            ColorRole::Error => return if !self.flat() && !self.dark { ERROR_DARK } else if self.night(&self.table) { mix(ERROR, 0x00FF_FFFF, 90) } else { ERROR },
             _ => WINDOW_TEXT,
         };
         rgb(self.base()[i])
     }
 
     fn caption(&self) -> CaptionShape {
-        CAPTIONS[self.era as usize]
+        let shape = CAPTIONS[self.era as usize];
+        if self.square { CaptionShape { radius: 0, bottom_radius: 0, ..shape } } else { shape }
     }
 }

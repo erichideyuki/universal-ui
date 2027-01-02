@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-mail"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "A mail program with our frame, from Windows 95 on"
+
+[[bin]]
+name = "mail"
+path = "src/main.rs"
+
+[dependencies]
+uui-controls = { path = "../../uui-controls" }
+uui-core = { path = "../../uui-core" }
+uui-inputs = { path = "../../uui-inputs" }
+uui-lists = { path = "../../uui-lists" }
+uui-navigation = { path = "../../uui-navigation" }
+uui-overlays = { path = "../../uui-overlays" }
+uui-platform-win9x = { path = "..", features = ["runtime"] }
+uui-text-gdi = { path = "../../uui-text-gdi" }
+uui-theme-era = { path = "../../uui-theme-era" }
+uui-theme-material = { path = "../../uui-theme-material" }
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[workspace]

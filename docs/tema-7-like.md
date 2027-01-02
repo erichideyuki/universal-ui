@@ -126,6 +126,10 @@ moldura inativa, um azul "céu" de acento, um cinza "névoa" claro, e acentos ve
 | `nevoa-50` | `#F6F8FA` | face do diálogo, coluna de ícones do menu, botão (meio, em cima) |
 | `branco` | `#FFFFFF` | área cliente, painel de navegação, campo, menu suspenso, começo do brilho dos botões |
 | `cinza-texto` | `#9AA3AF` | texto desativado |
+| `papel` | `#FFFFFF` | fundo de conteúdo; outra cor só no escuro |
+| `relevo` | `#FFFFFF` | alto de uma face com relevo; outra cor só no escuro |
+| `elo` | `#1F5FAF` | texto na cor do tema; outra cor só no escuro |
+| `lateral` | `#F3F3F3` | painel lateral; outra cor só no escuro |
 | `verde-brilho` | `#97DE9C` | barra de progresso (cima) |
 | `verde-alto` | `#6CCB74` | barra de progresso (meio, em cima) |
 | `verde-medio` | `#44AD4F` | barra de progresso (meio, embaixo) |

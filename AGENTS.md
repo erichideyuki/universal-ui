@@ -88,6 +88,8 @@ Marks used below: **[D]** Eric's directive; **[P]** proposal not yet approved.
 | `docs\tokens.md` (this repository) | the tokens an app can change: names, values, priority, CSS variables, density and ripple |
 | `docs\motion.md` (this repository) | how things move: the settings and their order, how a component moves something, how a theme says how, the pace of the frames, cost |
 | `docs\native-comparison.md` (this repository) | our themes against the native controls of Windows 11 and Windows 95 in the same scenes: ratios, how to run it, where we are slower and why |
+| `docs\windows-95-host.md` (this repository) | windows all ours from Windows 95 on (`uui-platform-win9x`), the mail program that shows them, and what they take on a real machine |
+| `docs\x11-host.md` (this repository) | windows on X11 (`uui-platform-x11`, `uui-text-freetype`), a compositor, and glass over what other programs show (`uui-glass`), on Windows 95 too |
 | `docs\rtl.md` (this repository) | text and windows from right to left: the mirror at the door of `Ui`, order and joined letters, keys, themes, hosts, tests, cost and what stays out |
 | `docs\styling.md` (this repository) | boxes styled in the code with chained methods (`uui-view`): what there is, states, accessibility, cost and what is left out |
 | `docs\scaffold.md` (this repository) | the scaffold model: panes, `scaffold-spacing`, appbars in rows and columns, title bar and rail toggle; examples and open questions |

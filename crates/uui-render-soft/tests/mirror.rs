@@ -376,6 +376,6 @@ fn every_wrapper_passes_mirrored_on() {
         }
     }
     wrappers.sort();
-    // that of `Clouded` is in `uui-docs/tests/glass.rs`
-    assert_eq!(wrappers, ["Clouded", "Counter", "Cut", "Mirror", "Offset", "Scaled", "Thin", "Tinted", "Veil", "Veil"], "a new one needs a test of a glyph in it");
+    // that of `Clouded` is in `uui-docs/tests/glass.rs`, and that of `Glazed` in `uui-glass/tests/mirror.rs`
+    assert_eq!(wrappers, ["Clouded", "Counter", "Cut", "Glazed", "Mirror", "Offset", "Scaled", "Thin", "Tinted", "Veil", "Veil"], "a new one needs a test of a glyph in it");
 }

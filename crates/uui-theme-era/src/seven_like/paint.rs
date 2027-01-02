@@ -211,7 +211,7 @@ impl Ctx<'_> {
         } else if s.has(State::HOT) {
             (p.sky_500, p.sky_50, p.sky_100)
         } else {
-            (p.mist_500, p.white, p.mist_50)
+            (p.mist_500, p.raise, p.mist_50)
         };
         let focused = s.has(State::FOCUSED) && !s.has(State::DISABLED);
         if focused {
@@ -224,7 +224,7 @@ impl Ctx<'_> {
             self.stroke(inset(r, self.one), corners.inner(self.one), self.one, p.sky_300);
         }
         // a pushed box has a light face: the mark turns dark to stay visible
-        let mark = if s.has(State::PUSHED) && !s.has(State::DISABLED) { p.sky_800 } else { p.white };
+        let mark = if s.has(State::PUSHED) && !s.has(State::DISABLED) { if self.theme.dark { p.white } else { p.sky_800 } } else { p.white };
         if !on {
         } else if radio {
             self.dot(r, DOT, mark);
@@ -272,7 +272,7 @@ impl Ctx<'_> {
                 p.glass_light,
             )
         } else {
-            (Brush::Solid(self.system(index::INACTIVE_CAPTION)), Brush::Vertical(p.frost_mid, self.system(index::GRADIENT_INACTIVE_CAPTION)), p.white)
+            (Brush::Solid(self.system(index::INACTIVE_CAPTION)), Brush::Vertical(p.frost_mid, self.system(index::GRADIENT_INACTIVE_CAPTION)), p.raise)
         };
         let (plain, n) = (self.plain(), self.one);
         let look = |y: i32| {
@@ -340,13 +340,13 @@ impl Ctx<'_> {
             })
         } else {
             self.gloss(match () {
-                () if !lit => [p.white, p.mist_50, p.mist_100, p.mist_200],
+                () if !lit => [p.raise, p.mist_50, p.mist_100, p.mist_200],
                 () if close && pushed => [p.red_high, p.red_low, p.red_low, p.red_edge],
                 () if close && hot => [p.red_shine, p.red_shine, p.red_light, p.red_high],
                 () if close => [p.red_shine, p.red_light, p.red_high, p.red_low],
                 () if pushed => [p.sky_200, p.sky_300, p.sky_400, p.sky_500],
-                () if hot => [p.white, p.sky_50, p.sky_300, p.sky_400],
-                () => [p.white, p.sky_50, p.sky_200, p.sky_300],
+                () if hot => [p.raise, p.sky_50, p.sky_300, p.sky_400],
+                () => [p.raise, p.sky_50, p.sky_200, p.sky_300],
             })
         };
         let edge = if active { p.glass_edge } else { p.frost_edge };
@@ -498,7 +498,7 @@ impl Ctx<'_> {
         let hot = !s.has(State::DISABLED) && (s.has(State::HOT) || s.has(State::PUSHED));
         if s.has(State::SELECTED) {
             // one row past the rectangle, clipped away: no bottom border
-            self.within(r, |c| c.framed([r[0], r[1], r[2], r[3] + c.one], top, Brush::Solid(p.white), p.mist_400));
+            self.within(r, |c| c.framed([r[0], r[1], r[2], r[3] + c.one], top, Brush::Solid(p.paper), p.mist_400));
             self.focus(r, s);
         } else {
             let low = [r[0], r[1] + self.px(TAB_RISE), r[2], r[3]];
@@ -518,7 +518,7 @@ impl Ctx<'_> {
             () if active && s.has(State::PUSHED) => (p.sky_400, Brush::Solid(p.sky_100)),
             () if active && s.has(State::HOT) => (p.sky_300, Brush::Solid(p.sky_50)),
             () if kind == CardKind::Filled => (p.mist_200, Brush::Solid(p.mist_200)),
-            () => (if kind == CardKind::Pane { p.mist_300 } else { p.mist_400 }, Brush::Solid(self.role(ColorRole::View, p.white))),
+            () => (if kind == CardKind::Pane { p.mist_300 } else { p.mist_400 }, Brush::Solid(self.role(ColorRole::View, p.paper))),
         };
         let radius = self.corner(Corner::Card);
         self.soft_box(r, radius, edge, face);
@@ -570,7 +570,7 @@ impl Ctx<'_> {
             Part::FocusRect => self.ring_in(r, self.px(RADIUS_INNER), p.sky_500),
             Part::Edge(e) => {
                 let outer = [(p.mist_200, p.mist_500), (p.mist_500, p.mist_200)];
-                let inner = [(p.white, p.mist_300), (p.mist_300, p.white)];
+                let inner = [(p.raise, p.mist_300), (p.mist_300, p.raise)];
                 let face = self.system(index::BTN_FACE);
                 uui_theme::draw_edge(self.t, r, e, outer, inner, face);
             }
@@ -680,7 +680,7 @@ impl Ctx<'_> {
             Common::TabStrip => self.sides(r, Sides::BOTTOM, p.mist_400),
             Common::Tab(_) => self.tab(r, s),
             Common::TabPanel => {
-                self.fill(r, p.white);
+                self.fill(r, p.paper);
                 self.sides(r, Sides(UPRIGHT.0 | Sides::BOTTOM.0), p.mist_400);
             }
             Common::Segment(place) => {
@@ -715,7 +715,7 @@ impl Ctx<'_> {
                 let (a, b) = match () {
                     () if pushed => (p.sky_100, p.sky_200),
                     () if hot => (p.sky_50, p.sky_100),
-                    () => (p.white, p.mist_50),
+                    () => (p.raise, p.mist_50),
                 };
                 self.round(r, Corners::NONE, self.ramp(a, b));
                 let end = if place.is_last() { Sides(0) } else { Sides::RIGHT };
@@ -732,13 +732,13 @@ impl Ctx<'_> {
             Common::ToolBar | Common::CommandBar => self.band(r, Sides::BOTTOM),
             Common::StatusBar | Common::NavigationBar => self.band(r, Sides::TOP),
             Common::SideBar | Common::TaskPane => {
-                let side = self.role(ColorRole::SideBar, crate::xp_like::SIDE);
+                let side = self.role(ColorRole::SideBar, p.side);
                 self.fill(r, side);
                 self.sides(r, Sides::RIGHT, mix(side, 0, 31));
             }
             Common::SideItem | Common::RailItem | Common::NavigationItem => self.item(r, Corner::SideItem, s),
-            Common::PopupList => self.soft_box(r, radius, p.mist_500, Brush::Solid(self.role(ColorRole::View, p.white))),
-            Common::Tooltip => self.soft_box(r, radius, p.mist_500, Brush::Solid(p.white)),
+            Common::PopupList => self.soft_box(r, radius, p.mist_500, Brush::Solid(self.role(ColorRole::View, p.paper))),
+            Common::Tooltip => self.soft_box(r, radius, p.mist_500, Brush::Solid(p.paper)),
             Common::Dialog { .. } => self.soft_box(r, radius, p.glass_edge, Brush::Solid(self.system(index::BTN_FACE))),
             Common::Snackbar => self.soft_box(r, radius, p.sky_300, self.ramp(p.sky_50, p.sky_100)),
             Common::Scrim => {
@@ -749,7 +749,7 @@ impl Ctx<'_> {
                 }
             }
             Common::ExpanderHeader | Common::TaskPaneHeader => {
-                self.fill(r, p.white);
+                self.fill(r, p.paper);
                 if hot || pushed {
                     self.soft_box(r, radius, p.sky_200, Brush::Solid(p.sky_50));
                 } else {
@@ -757,7 +757,7 @@ impl Ctx<'_> {
                 }
                 self.focus(r, s);
             }
-            Common::ExpanderBody | Common::TaskPaneBody => self.fill(r, p.white),
+            Common::ExpanderBody | Common::TaskPaneBody => self.fill(r, p.paper),
             Common::TreeToggle => {
                 let ink = match () {
                     () if disabled => p.grey_text,
@@ -774,7 +774,7 @@ impl Ctx<'_> {
             Common::NavButton => {
                 let c = square(r, i32::MAX);
                 if disabled {
-                    let brush = if self.plain() { Brush::Solid(p.mist_100) } else { self.gloss([p.white, p.mist_50, p.mist_100, p.mist_200]) };
+                    let brush = if self.plain() { Brush::Solid(p.mist_100) } else { self.gloss([p.raise, p.mist_50, p.mist_100, p.mist_200]) };
                     self.framed(c, Corners::FULL, brush, p.glass_edge);
                 } else {
                     self.nav_face(c, i32::MAX, s);
@@ -782,7 +782,7 @@ impl Ctx<'_> {
             }
             Common::Breadcrumb => {
                 let edge = if s.has(State::FOCUSED) { p.sky_600 } else { p.glass_edge };
-                self.soft_box(r, radius, edge, Brush::Solid(self.role(ColorRole::View, p.white)));
+                self.soft_box(r, radius, edge, Brush::Solid(self.role(ColorRole::View, p.paper)));
             }
             Common::BreadcrumbSegment => {
                 let inner = self.px(RADIUS_INNER);
@@ -809,7 +809,7 @@ fn button_look(p: &Palette, s: State) -> (Rgb, [Rgb; 4]) {
         // a toggle button that is on stays down, a little lighter
         () if s.has(State::CHECKED) && s.has(State::HOT) => (p.sky_600, [p.sky_50, p.sky_200, p.sky_200, p.sky_200]),
         () if s.has(State::CHECKED) => (p.sky_600, [p.sky_50, p.sky_100, p.sky_100, p.sky_200]),
-        () if s.has(State::HOT) => (if default { p.sky_600 } else { p.sky_400 }, [p.white, p.sky_50, p.sky_100, p.sky_200]),
-        () => (if default { p.sky_600 } else { p.mist_500 }, [p.white, p.mist_50, p.mist_100, p.mist_200]),
+        () if s.has(State::HOT) => (if default { p.sky_600 } else { p.sky_400 }, [p.raise, p.sky_50, p.sky_100, p.sky_200]),
+        () => (if default { p.sky_600 } else { p.mist_500 }, [p.raise, p.mist_50, p.mist_100, p.mist_200]),
     }
 }

@@ -113,6 +113,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "uui-glass"
+version = "0.0.0"
+dependencies = [
+ "uui-render-soft",
+ "uui-scene",
+]
+
+[[package]]
 name = "uui-grid"
 version = "0.0.0"
 dependencies = [
@@ -229,6 +237,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "uui-platform-win9x"
+version = "0.0.0"
+dependencies = [
+ "uui-controls",
+ "uui-core",
+ "uui-glass",
+ "uui-inputs",
+ "uui-lists",
+ "uui-navigation",
+ "uui-overlays",
+ "uui-render-soft",
+ "uui-scene",
+ "uui-testkit",
+ "uui-text-gdi",
+ "uui-theme-era",
+ "uui-theme-material",
+]
+
+[[package]]
+name = "uui-platform-x11"
+version = "0.0.0"
+dependencies = [
+ "uui-controls",
+ "uui-core",
+ "uui-glass",
+ "uui-inputs",
+ "uui-navigation",
+ "uui-overlays",
+ "uui-render-soft",
+ "uui-scene",
+ "uui-text-freetype",
+ "uui-theme-era",
+ "uui-theme-material",
+]
+
+[[package]]
 name = "uui-render-soft"
 version = "0.0.0"
 dependencies = [
@@ -282,6 +326,15 @@ version = "0.0.0"
 dependencies = [
  "uui-bidi",
  "uui-scene",
+]
+
+[[package]]
+name = "uui-text-freetype"
+version = "0.0.0"
+dependencies = [
+ "uui-bidi",
+ "uui-scene",
+ "uui-text",
 ]
 
 [[package]]

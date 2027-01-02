@@ -37,6 +37,12 @@ unsafe extern "system" {
     pub fn ReleaseDC(hwnd: Handle, dc: Handle) -> i32;
 }
 
+#[cfg_attr(target_arch = "x86", link(name = "kernel32", kind = "raw-dylib", import_name_type = "undecorated"))]
+#[cfg_attr(not(target_arch = "x86"), link(name = "kernel32"))]
+unsafe extern "system" {
+    pub fn GetVersion() -> u32;
+}
+
 #[cfg_attr(target_arch = "x86", link(name = "gdi32", kind = "raw-dylib", import_name_type = "undecorated"))]
 #[cfg_attr(not(target_arch = "x86"), link(name = "gdi32"))]
 unsafe extern "system" {

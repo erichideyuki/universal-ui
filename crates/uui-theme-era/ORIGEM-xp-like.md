@@ -125,3 +125,7 @@ Parts the document does not describe, and the rows they reuse:
 
 Ticks and the `?` of the Help button are not turned over; all else is, bevels too (`docs/rtl.md` §5). Sources: a measure of `DrawFrameControl` and
 `DrawEdge` on Windows 11, in a memory DC with `LAYOUT_RTL`, and Apple's Human Interface Guidelines, "Right to left". That it holds for this theme is ours.
+
+## Dark colours (2027-01-02)
+
+`XP_DARK` is ours: the original has no dark colours.

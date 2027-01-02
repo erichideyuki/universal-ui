@@ -43,6 +43,16 @@ pub struct XpPalette {
     pub cool_100: Rgb,
     pub cool_50: Rgb,
     pub white: Rgb,
+    /// What contents are on, and the lit side of a raised face.
+    pub paper: Rgb,
+    pub raise: Rgb,
+    /// Words in the colour of the theme: a link and a heading.
+    pub link: Rgb,
+    pub heading: Rgb,
+    /// Of the title of a window that is not in use.
+    pub faint: Rgb,
+    /// The surface of the navigation.
+    pub side: Rgb,
     pub text_gray: Rgb,
     pub inactive_top: Rgb,
     pub inactive_bottom: Rgb,
@@ -75,6 +85,12 @@ pub const XP_PALETTE: XpPalette = XpPalette {
     cool_100: 0xECEFF3,
     cool_50: 0xF5F7FA,
     white: 0xFFFFFF,
+    paper: 0xFFFFFF,
+    raise: 0xFFFFFF,
+    link: 0x2655AE,
+    heading: 0x1B3A73,
+    faint: 0xF0F5FD,
+    side: SIDE,
     text_gray: 0x99A2AF,
     inactive_top: 0x9AB0D6,
     inactive_bottom: 0x8199C4,
@@ -85,6 +101,37 @@ pub const XP_PALETTE: XpPalette = XpPalette {
     red_bottom: 0xB93D33,
     red_border: 0x93302A,
     focus_orange: 0xEF8F2C,
+};
+
+/// The dark one. The original never had one: it is ours, with the same blues where something is chosen or in use.
+pub const XP_DARK: XpPalette = XpPalette {
+    blue_900: 0x0F2144,
+    blue_700: 0x1F458C,
+    blue_600: 0x3166C4,
+    blue_500: 0x4A7FD4,
+    blue_400: 0x5F8CD6,
+    blue_300: 0x3B5788,
+    blue_200: 0x2F4873,
+    blue_100: 0x26385A,
+    blue_50: 0x202B3C,
+    cool_900: 0xE8ECF2,
+    cool_600: 0xB4BDCA,
+    cool_500: 0x6C7788,
+    cool_400: 0x566072,
+    cool_300: 0x465062,
+    cool_200: 0x363F4D,
+    cool_100: 0x2C333F,
+    cool_50: 0x252B35,
+    paper: 0x1B2029,
+    raise: 0x434D5D,
+    link: 0x8DB2F2,
+    heading: 0xC3D8FA,
+    faint: 0xB8C4D8,
+    side: 0x20262F,
+    text_gray: 0x737E8E,
+    inactive_top: 0x4A5A78,
+    inactive_bottom: 0x394761,
+    ..XP_PALETTE
 };
 
 /// The measures of the frame and of the drawing (`tema-xp-like.md` §4 and
@@ -179,6 +226,9 @@ const fn bgr(c: Rgb) -> ColorRef {
 /// 30), built from the palette.
 pub const XP_COLORS: [ColorRef; 31] = table(&XP_PALETTE);
 
+/// That of the dark one.
+const DARK_COLORS: [ColorRef; 31] = table(&XP_DARK);
+
 /// The colour table of a palette.
 const fn table(p: &XpPalette) -> [ColorRef; 31] {
     [
@@ -186,8 +236,8 @@ const fn table(p: &XpPalette) -> [ColorRef; 31] {
         bgr(p.blue_700),        // 1 desktop
         bgr(p.blue_500),        // 2 active caption
         bgr(p.inactive_top),    // 3 inactive caption
-        bgr(p.white),           // 4 menu
-        bgr(p.white),           // 5 window
+        bgr(p.paper),           // 4 menu
+        bgr(p.paper),           // 5 window
         bgr(p.cool_500),        // 6 window frame
         bgr(p.cool_900),        // 7 menu text
         bgr(p.cool_900),        // 8 window text
@@ -201,14 +251,14 @@ const fn table(p: &XpPalette) -> [ColorRef; 31] {
         bgr(p.cool_400),        // 16 3d shadow
         bgr(p.text_gray),       // 17 gray text
         bgr(p.cool_900),        // 18 button text
-        bgr(p.blue_50),         // 19 inactive caption text
-        bgr(p.white),           // 20 3d highlight
+        bgr(p.faint),           // 19 inactive caption text
+        bgr(p.raise),           // 20 3d highlight
         bgr(p.cool_500),        // 21 3d dark shadow
         bgr(p.cool_100),        // 22 3d light
         bgr(p.cool_900),        // 23 tooltip text
         bgr(p.blue_50),         // 24 tooltip background
         bgr(p.cool_300),        // 25 reserved
-        bgr(p.blue_700),        // 26 hot light
+        bgr(p.link),            // 26 hot light
         bgr(p.blue_700),        // 27 gradient active caption
         bgr(p.inactive_bottom), // 28 gradient inactive caption
         bgr(p.blue_100),        // 29 menu highlight
@@ -232,17 +282,28 @@ pub struct XpLike {
     tune: Tuning,
     /// Drawing mode.
     pub mode: XpMode,
+    dark: bool,
 }
 
 impl XpLike {
     /// The default look.
     pub const fn modern() -> XpLike {
-        XpLike { tune: Tuning::NEW, mode: XpMode::Modern }
+        XpLike { tune: Tuning::NEW, mode: XpMode::Modern, dark: false }
     }
 
     /// The look for old hardware.
     pub const fn era() -> XpLike {
-        XpLike { tune: Tuning::NEW, mode: XpMode::Era }
+        XpLike { tune: Tuning::NEW, mode: XpMode::Era, dark: false }
+    }
+
+    /// The same with its dark colours, or with the light ones.
+    pub const fn with_dark(mut self, dark: bool) -> XpLike {
+        self.dark = dark;
+        self
+    }
+
+    const fn base(&self) -> &'static [ColorRef; 31] {
+        if self.dark { &DARK_COLORS } else { &XP_COLORS }
     }
 
     /// The app changed the accent, and the blues follow it.
@@ -251,8 +312,26 @@ impl XpLike {
     }
 
     fn palette(&self) -> XpPalette {
-        let p = XP_PALETTE;
+        let p = if self.dark { XP_DARK } else { XP_PALETTE };
         let Some(a) = accent(&self.tune) else { return p };
+        if self.dark {
+            return XpPalette {
+                blue_900: shade(a, -165),
+                blue_700: shade(a, -70),
+                blue_600: a,
+                blue_500: shade(a, 32),
+                blue_400: shade(a, 60),
+                blue_300: shade(a, -100),
+                blue_200: shade(a, -130),
+                blue_100: shade(a, -165),
+                blue_50: shade(a, -200),
+                link: shade(a, 130),
+                heading: shade(a, 185),
+                inactive_top: shade(a, -120),
+                inactive_bottom: shade(a, -150),
+                ..p
+            };
+        }
         XpPalette {
             blue_900: shade(a, -110),
             blue_700: shade(a, -40),
@@ -263,6 +342,9 @@ impl XpLike {
             blue_200: shade(a, 182),
             blue_100: shade(a, 215),
             blue_50: shade(a, 238),
+            link: shade(a, -40),
+            heading: shade(a, -110),
+            faint: shade(a, 238),
             inactive_top: shade(a, 128),
             inactive_bottom: shade(a, 96),
             ..p
@@ -271,7 +353,7 @@ impl XpLike {
 
     /// Entry `i` of the colour table, for a label.
     fn sys(&self, p: &XpPalette, colors: &[ColorRef], i: usize) -> Rgb {
-        if self.tinted() { system(&self.tune, &table(p), &XP_COLORS, i) } else { system(&self.tune, colors, &XP_COLORS, i) }
+        if self.tinted() { system(&self.tune, &table(p), self.base(), i) } else { system(&self.tune, colors, self.base(), i) }
     }
 }
 
@@ -338,7 +420,7 @@ impl Theme for XpLike {
             // an option of a drop-down list
             Part::MenuItem if state.has(State::EMPHASIZED) => sys(index::HIGHLIGHT_TEXT),
             Part::MenuItem | Part::MenuPopup | Part::MenuCheck | Part::MenuArrow | Part::MenuBar => sys(index::MENU_TEXT),
-            Part::GroupBox => p.blue_700,
+            Part::GroupBox => p.link,
             // the arrow of the drop button
             Part::DropButton | Part::Common(Common::SpinButton { .. }) => p.cool_600,
             Part::Common(Common::SideItem | Common::RailItem | Common::NavigationItem) if !self.app_selection() => sys(index::WINDOW_TEXT),
@@ -347,8 +429,8 @@ impl Theme for XpLike {
             }
             Part::Common(Common::ListRow) => sys(index::WINDOW_TEXT),
             Part::Common(Common::Badge | Common::Button(ButtonKind::Filled) | Common::IconButton(IconButtonKind::Filled)) => p.white,
-            Part::Common(Common::Button(ButtonKind::Text | ButtonKind::Elevated)) => p.blue_700,
-            Part::Common(Common::ExpanderHeader | Common::TaskPaneHeader) => p.blue_900,
+            Part::Common(Common::Button(ButtonKind::Text | ButtonKind::Elevated)) => p.link,
+            Part::Common(Common::ExpanderHeader | Common::TaskPaneHeader) => p.heading,
             Part::Common(Common::Tooltip) => sys(index::INFO_TEXT),
             _ => sys(index::BTN_TEXT),
         };
@@ -383,7 +465,7 @@ impl Theme for XpLike {
     }
 
     fn default_colors(&self) -> &[ColorRef] {
-        &XP_COLORS
+        self.base()
     }
 }
 
@@ -394,6 +476,10 @@ impl Style for XpLike {
 
     fn tuning_mut(&mut self) -> &mut Tuning {
         &mut self.tune
+    }
+
+    fn dark(&self) -> bool {
+        self.dark
     }
 
     fn own_corner(&self, corner: Corner) -> i32 {
@@ -525,17 +611,18 @@ impl Style for XpLike {
         let p = self.palette();
         match role {
             ColorRole::Window => p.cool_50,
-            ColorRole::View | ColorRole::OnAccent | ColorRole::OnSelection | ColorRole::OnError => p.white,
+            ColorRole::View => p.paper,
+            ColorRole::OnAccent | ColorRole::OnSelection | ColorRole::OnError => p.white,
             ColorRole::Text => p.cool_900,
             ColorRole::TextDim => p.cool_600,
             ColorRole::Placeholder | ColorRole::TextDisabled => p.text_gray,
             ColorRole::Accent | ColorRole::Selection => p.blue_600,
-            ColorRole::Link => p.blue_700,
+            ColorRole::Link => p.link,
             ColorRole::Line => p.cool_200,
             ColorRole::InverseLink => self.color(ColorRole::Text),
             ColorRole::Backdrop => self.color(ColorRole::Window),
-            ColorRole::Error => p.red_bottom,
-            ColorRole::SideBar => SIDE,
+            ColorRole::Error => if self.dark { 0xF08A80 } else { p.red_bottom },
+            ColorRole::SideBar => p.side,
             _ => p.cool_900,
         }
     }

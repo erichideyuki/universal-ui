@@ -46,6 +46,8 @@ pub enum Hit {
 #[derive(Clone, Debug)]
 pub struct WindowFrame {
     title: String,
+    /// An icon of the app in the title, in the place of ours.
+    glyph: Option<char>,
     bar: TitleBar,
     offer: CaptionButtons,
     resizable: bool,
@@ -100,7 +102,12 @@ impl WindowFrame {
     /// scaffold that has no card under the window buttons, and separate
     /// otherwise ([`TitleBar::Auto`]).
     pub fn new(title: &str) -> WindowFrame {
-        WindowFrame { title: title.into(), bar: TitleBar::Auto, offer: CaptionButtons::default(), resizable: true, row: None, track: Track::default(), grip: Cell::new(0), joins: Cell::new(false) }
+        WindowFrame { title: title.into(), glyph: None, bar: TitleBar::Auto, offer: CaptionButtons::default(), resizable: true, row: None, track: Track::default(), grip: Cell::new(0), joins: Cell::new(false) }
+    }
+
+    /// The icon of the program in the title, a character of [`uui_overlays::APP_ICONS`]; without one it is ours, where the frame has an icon.
+    pub fn set_glyph(&mut self, glyph: Option<char>) {
+        self.glyph = glyph;
     }
 
     /// The title bar, which a scaffold inside follows. `Outside` means no title
@@ -320,8 +327,10 @@ impl WindowFrame {
         let y = r[1] + f.border;
         let band = [r[0] + f.border, y, r[2] - f.border, y + f.band];
         let gap = cx.size(Size::Gap);
+        // in a low title, as up to Windows 2000, the icon is beside the border
+        let near = if f.band <= cx.px(20) { cx.px(2) } else { gap };
         let middle = mid(band[0], band[2], 0);
-        let (mut from, mut to) = (band[0] + gap + shape.title_margin, band[2] - gap);
+        let (mut from, mut to) = (band[0] + near + shape.title_margin, band[2] - gap);
         for (b, _, q) in &f.buttons {
             if *b == CaptionButton::SystemMenu || (q[0] + q[2]) / 2 < middle {
                 from = from.max(q[2] + gap);
@@ -335,8 +344,12 @@ impl WindowFrame {
         let color = rgb(look.color);
         let side = cx.px(16).min(f.band);
         if shape.icon && from + side <= to {
-            draw_icon(cx.target, Icon::App, [from, y, from + side, y + f.band], side, color, false);
-            from += side + gap / 2;
+            let place = [from, y, from + side, y + f.band];
+            match self.glyph {
+                Some(c) => uui_overlays::draw_glyph(cx.env, cx.target, c, place, side, color),
+                None => draw_icon(cx.target, Icon::App, place, side, color, false),
+            }
+            from += side + near.min(gap / 2).max(cx.px(2));
         }
         let mut at = [from, y, to.max(from), y + f.band];
         if shape.centre_title {

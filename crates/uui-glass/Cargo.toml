@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-glass"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Surfaces of universal-ui that let through, blurred or clear, what is behind a window"
+
+[dependencies]
+uui-scene = { path = "../uui-scene" }
+
+[dev-dependencies]
+uui-render-soft = { path = "../uui-render-soft" }

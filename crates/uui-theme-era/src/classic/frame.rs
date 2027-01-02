@@ -23,8 +23,15 @@ const TITLE_END: Rgb = 0x1084D0;
 
 /// The colours of the 10/11 frame: the DWM ones of w11/01, which are not in the
 /// system colour table. Those of the dark mode go with a dark window.
-pub(super) fn colors10(active: bool, dark: bool) -> Frame10Colors {
-    Frame10Colors::new(&Frame10Style { dark, ..Frame10Style::default() }, active)
+fn colors10(active: bool, dark: bool, square: bool) -> Frame10Colors {
+    // in 10 the title is on white, or on black
+    let bar = square.then_some(if dark { 0 } else { 0xFF_FFFF });
+    let mut c = Frame10Colors::new(&Frame10Style { dark, active_bar: bar, ..Frame10Style::default() }, active);
+    if square {
+        c.bar = if active || !dark { bar.unwrap_or(c.bar) } else { 0x2B_2B2B };
+        c.border_alpha = 190;
+    }
+    c
 }
 
 /// The side of a glyph of the 10/11 buttons, w11/01 §1.3 and §2: from the scale
@@ -101,13 +108,21 @@ impl Classic {
         }
     }
 
+    pub(super) fn frame_colors(&self, active: bool, colors: &[ColorRef]) -> Frame10Colors {
+        colors10(active, self.night(colors), self.square)
+    }
+
+    fn frame_radius(&self) -> i32 {
+        if self.square { 0 } else { self.px(RADIUS) }
+    }
+
     pub(super) fn window_border(&self, t: &mut dyn Target, kind: BorderKind, width: i32, r: Rect, state: State, colors: &[ColorRef]) {
         if width <= 0 {
             return;
         }
         let active = state.has(State::ACTIVE);
         if self.era == ClassicEra::W10 {
-            return frame10(t, r, width, self.px(RADIUS), r[1], &colors10(active, self.night(colors)));
+            return frame10(t, r, width, self.frame_radius(), r[1], &self.frame_colors(active, colors));
         }
         if kind == BorderKind::Thin || width <= self.stroke(1) {
             return outline(t, r, width, self.c(colors, WINDOW_FRAME));
@@ -128,8 +143,9 @@ impl Classic {
             // the raised two-layer edge, without filling the inside
             let (s, c) = (self.stroke(1), |i| self.c(colors, i));
             if width >= 2 * s {
-                layer(t, r, s, c(LIGHT), c(DARK_SHADOW));
-                layer(t, inset(r, s), s, c(FACE), c(SHADOW));
+                // the brightest line is the second one, as on Windows 95 (a window of its notepad beside ours, 2027-01-01): at the very edge it is a line of its own
+                layer(t, r, s, c(LIGHT_3D), c(DARK_SHADOW));
+                layer(t, inset(r, s), s, c(LIGHT), c(SHADOW));
             }
         }
     }
@@ -139,7 +155,7 @@ impl Classic {
         let [x0, y0, x1, _] = r;
         let band = [x0 + border, y0 + border, x1 - border, y0 + border + caption];
         if self.era == ClassicEra::W10 {
-            return frame10(t, r, border, self.px(RADIUS), band[3], &colors10(active, self.night(colors)));
+            return frame10(t, r, border, self.frame_radius(), band[3], &self.frame_colors(active, colors));
         }
         self.window_border(t, BorderKind::Sizing, border, r, state, colors);
         if caption <= 0 {
@@ -268,6 +284,10 @@ impl Classic {
             return;
         }
         self.bevel9x(t, r, pushed, colors);
+        if !pushed {
+            // those of a title have this line lighter than the face (Windows 95, 2027-01-01)
+            layer(t, inset(r, s), s, c(LIGHT_3D), c(SHADOW));
+        }
         let d = if pushed { s } else { 0 };
         let mut glyph = |ink, o: i32| {
             let d = d + o;
@@ -295,7 +315,7 @@ impl Classic {
     }
 
     fn button10(&self, t: &mut dyn Target, button: CaptionButton, r: Rect, state: State, corner: bool, table: &[ColorRef]) {
-        let colors = colors10(state.has(State::ACTIVE), self.night(table));
+        let colors = self.frame_colors(state.has(State::ACTIVE), table);
         let [x0, y0, x1, y1] = r;
         let close = button == CaptionButton::Close;
         let disabled = state.has(State::DISABLED);
@@ -318,7 +338,7 @@ impl Classic {
         };
         if let Some(back) = back {
             // only the top of the button meets the window corner
-            let radius = if corner { self.px(RADIUS) - self.px(1) } else { 0 };
+            let radius = if corner && !self.square { self.px(RADIUS) - self.px(1) } else { 0 };
             let foot = (y0 + radius).min(y1);
             for y in y0..foot {
                 t.fill([x0, y, x1 - cut(y - y0, 2 * radius), y + 1], rgb(back));

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-platform-x11"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Windows all drawn by universal-ui on X11"
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-glass = { path = "../uui-glass" }
+uui-navigation = { path = "../uui-navigation" }
+uui-render-soft = { path = "../uui-render-soft" }
+uui-scene = { path = "../uui-scene" }
+
+[dev-dependencies]
+uui-controls = { path = "../uui-controls" }
+uui-inputs = { path = "../uui-inputs" }
+uui-overlays = { path = "../uui-overlays" }
+uui-text-freetype = { path = "../uui-text-freetype" }
+uui-theme-era = { path = "../uui-theme-era" }
+uui-theme-material = { path = "../uui-theme-material" }

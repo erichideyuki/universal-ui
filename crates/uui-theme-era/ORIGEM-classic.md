@@ -252,3 +252,8 @@ The plan is `docs/ribbon.md` and the look `docs/mockups/ribbon.html`, both ours 
 mockup was compared with them pixel by pixel, and it gives the order of light and shade where the words of the plan leave it open
 (the 9x frame: face and black outside, light and shade inside). Ours: the tool under the pointer, a bar at a side, the ribbon, the
 gallery, the white line around a disabled box, everything of 10/11, and that the ribbon of 3.11 has a black first line, to go on with that of its tabs.
+
+## Dark colours, and the look of 10 apart from 11 (2027-01-02)
+
+- **`with_dark`:** none of these systems has such a table. `W311_DARK`, `W9X_DARK` and `W10_DARK` are ours, set by eye and checked by the contrast test in `tests/dark.rs`.
+- **`square`:** the corners, the white title, and the grey buttons and text boxes with one line on the four sides are prior knowledge of how Windows 10 looks, not measured.

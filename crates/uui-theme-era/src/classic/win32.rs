@@ -137,6 +137,14 @@ const SCROLL_OFF: Tone = tone(0xA4A4A4, Base::Face, -81);
 /// COLOR_HOTLIGHT.
 pub(super) const LINK: Rgb = 0x0066CC;
 
+// those of 10, where they are others ([`Classic::square`])
+const SQUARE: Tone = tone(0xE1E1E1, Base::Face, 24);
+const SQUARE_EDGE: Tone = tone(0xADADAD, Base::Face, -62);
+const SQUARE_OFF: Tone = tone(0xCCCCCC, Base::Face, 12);
+const SQUARE_OFF_EDGE: Tone = tone(0xBFBFBF, Base::Face, -38);
+const SQUARE_FIELD: Tone = tone(0x7A7A7A, Base::Face, -110);
+const SQUARE_FIELD_HOT: Tone = tone(0x171717, Base::Face, -180);
+
 /// Whether white is read on it better than black.
 pub(super) fn is_dark(c: Rgb) -> bool {
     (c >> 16 & 0xFF) * 299 + (c >> 8 & 0xFF) * 587 + (c & 0xFF) * 114 < 128_000
@@ -153,7 +161,8 @@ impl Classic {
     /// its ground to stand out from it, and a wash of the accent towards the
     /// colour of the contents, so that the text on it can still be read.
     pub(super) fn tint(&self, colors: &[ColorRef], tone: Tone) -> Rgb {
-        let usual = |i: usize, now: Rgb| now == uui_theme::rgb(self.base()[i]);
+        // the tones are those of the light table, whatever the theme has
+        let usual = |i: usize, now: Rgb| now == uui_theme::rgb(super::W10_COLORS[i]);
         let ink = |ground: Rgb| if is_dark(ground) { 0x00FF_FFFF } else { 0 };
         let (now, towards, known) = match tone.base {
             Base::Accent => {
@@ -196,7 +205,15 @@ impl Classic {
     /// A push button: a line around a light face, darker at the foot.
     pub(super) fn push10(&self, t: &mut dyn Target, r: Rect, corners: Corners, state: State, colors: &[ColorRef]) {
         let s = self.stroke(1);
-        let (face, edge, foot) = if state.has(State::DISABLED) {
+        let (face, edge, foot) = if self.square && !state.has(State::PUSHED) {
+            let (face, edge) = match () {
+                () if state.has(State::DISABLED) => (SQUARE_OFF, SQUARE_OFF_EDGE),
+                () if state.has(State::HOT) => (BUTTON_HOT, EDGE),
+                () if state.has(State::DEFAULT) || state.has(State::FOCUSED) => (SQUARE, EDGE),
+                () => (SQUARE, SQUARE_EDGE),
+            };
+            (face, edge, edge)
+        } else if state.has(State::DISABLED) {
             (BUTTON_OFF, BUTTON_OFF_EDGE, BUTTON_OFF_EDGE)
         } else if state.has(State::PUSHED) {
             (BUTTON_PUSHED, BUTTON_PUSHED_EDGE, BUTTON_PUSHED_EDGE)
@@ -250,6 +267,15 @@ impl Classic {
     /// The frame of a text box: the line at the foot is the one that shows, and
     /// the focus makes it thicker.
     pub(super) fn text_frame10(&self, t: &mut dyn Target, r: Rect, state: State, colors: &[ColorRef]) {
+        if self.square {
+            let edge = match () {
+                () if state.has(State::DISABLED) => SQUARE_OFF_EDGE,
+                () if state.has(State::FOCUSED) => EDGE,
+                () if state.has(State::HOT) => SQUARE_FIELD_HOT,
+                () => SQUARE_FIELD,
+            };
+            return self.frame(t, r, Corners::NONE, self.tint(colors, edge));
+        }
         let (foot, thick) = if state.has(State::DISABLED) {
             (TEXT_OFF_FOOT, 1)
         } else if state.has(State::FOCUSED) {
@@ -313,6 +339,7 @@ impl Classic {
         } else {
             (BUTTON, LIST_EDGE, LIST_FOOT)
         };
+        let (face, edge, foot) = if self.square && !state.has(State::HOT) && !state.has(State::PUSHED) && !state.has(State::OPEN) { (SQUARE, SQUARE_EDGE, SQUARE_EDGE) } else { (face, edge, foot) };
         let corners = self.corners(Corner::Field);
         self.tone_box(t, r, corners, (face, edge), colors);
         let (a, b) = (r[0] + corners.bl, r[2] - corners.br);

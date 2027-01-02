@@ -65,6 +65,10 @@ palette! {
     mist_50 "nevoa-50" 0xF6F8FA
     white "branco" 0xFFFFFF
     grey_text "cinza-texto" 0x9AA3AF
+    paper "papel" 0xFFFFFF
+    raise "relevo" 0xFFFFFF
+    link "elo" 0x1F5FAF
+    side "lateral" 0xF3F3F3
     green_shine "verde-brilho" 0x97DE9C
     green_high "verde-alto" 0x6CCB74
     green_mid "verde-medio" 0x44AD4F
@@ -75,6 +79,42 @@ palette! {
     red_low "vermelho-baixo" 0xB0322B
     red_edge "vermelho-borda" 0x7E221D
 }
+
+/// The dark one. The original never had one: it is ours, a smoked glass with the same blues where something is chosen.
+const DARK: Palette = Palette {
+    glass_edge: 0x0F1A28,
+    glass_line: 0x47607E,
+    glass_light: 0x6F8CAE,
+    glass_100: 0x4E6A8C,
+    glass_200: 0x3A5474,
+    glass_300: 0x2E4664,
+    glass_400: 0x243A56,
+    frost_top: 0x3A424D,
+    frost_mid: 0x323942,
+    frost_low: 0x2A3038,
+    frost_edge: 0x171B21,
+    title_off: 0x9AA5B3,
+    sky_800: 0x0E2F5C,
+    sky_400: 0x4E82BE,
+    sky_300: 0x3A6596,
+    sky_200: 0x2E5077,
+    sky_100: 0x273F5C,
+    sky_50: 0x2A3A4E,
+    mist_900: 0xE6EBF1,
+    mist_700: 0xB7C0CC,
+    mist_500: 0x6B7787,
+    mist_400: 0x525D6C,
+    mist_300: 0x434C59,
+    mist_200: 0x3A434F,
+    mist_100: 0x2C333C,
+    mist_50: 0x252A32,
+    grey_text: 0x75808E,
+    paper: 0x1B1F25,
+    raise: 0x556172,
+    link: 0x8CC0F5,
+    side: 0x20252C,
+    ..PALETTE
+};
 
 /// Public `COLOR_*` indices the theme paints with.
 mod index {
@@ -97,10 +137,12 @@ mod index {
 /// Default colour table, in `COLOR_*` order, as `COLORREF`.
 const COLORS: [ColorRef; 31] = table(&PALETTE);
 
+const DARK_COLORS: [ColorRef; 31] = table(&DARK);
+
 const fn table(p: &Palette) -> [ColorRef; 31] {
     let table = [
-        p.mist_100, p.sky_700, p.glass_200, p.frost_top, p.white, p.white, p.glass_edge, p.mist_900, p.mist_900, p.mist_900, p.glass_300, p.frost_mid, p.mist_300,
-        p.sky_600, p.white, p.mist_50, p.mist_400, p.grey_text, p.mist_900, p.title_off, p.white, p.mist_700, p.mist_200, p.mist_900, p.white, p.white, p.sky_700,
+        p.mist_100, p.sky_700, p.glass_200, p.frost_top, p.paper, p.paper, p.glass_edge, p.mist_900, p.mist_900, p.mist_900, p.glass_300, p.frost_mid, p.mist_300,
+        p.sky_600, p.white, p.mist_50, p.mist_400, p.grey_text, p.mist_900, p.title_off, p.raise, p.mist_700, p.mist_200, p.mist_900, p.paper, p.paper, p.link,
         p.glass_400, p.frost_low, p.sky_100, p.mist_50,
     ];
     let mut out = [0; 31];
@@ -150,12 +192,23 @@ const BOX_ARROW: i32 = 18;
 pub struct SevenLike {
     tune: Tuning,
     glass: Glass,
+    dark: bool,
 }
 
 impl SevenLike {
     /// The theme at a glass level.
     pub const fn new(glass: Glass) -> SevenLike {
-        SevenLike { tune: Tuning::NEW, glass }
+        SevenLike { tune: Tuning::NEW, glass, dark: false }
+    }
+
+    /// The same with its dark colours, or with the light ones.
+    pub const fn with_dark(mut self, dark: bool) -> SevenLike {
+        self.dark = dark;
+        self
+    }
+
+    const fn base(&self) -> &'static [ColorRef; 31] {
+        if self.dark { &DARK_COLORS } else { &COLORS }
     }
 
     /// The glass level.
@@ -169,7 +222,23 @@ impl SevenLike {
     }
 
     fn palette(&self) -> Palette {
-        let Some(a) = accent(&self.tune) else { return PALETTE };
+        let p = if self.dark { DARK } else { PALETTE };
+        let Some(a) = accent(&self.tune) else { return p };
+        if self.dark {
+            return Palette {
+                sky_800: shade(a, -150),
+                sky_700: shade(a, -45),
+                sky_600: a,
+                sky_500: shade(a, 50),
+                sky_400: shade(a, -20),
+                sky_300: shade(a, -75),
+                sky_200: shade(a, -115),
+                sky_100: shade(a, -155),
+                sky_50: shade(a, -170),
+                link: shade(a, 130),
+                ..p
+            };
+        }
         Palette {
             sky_800: shade(a, -90),
             sky_700: shade(a, -45),
@@ -180,7 +249,8 @@ impl SevenLike {
             sky_200: shade(a, 190),
             sky_100: shade(a, 220),
             sky_50: shade(a, 238),
-            ..PALETTE
+            link: shade(a, -45),
+            ..p
         }
     }
 }
@@ -208,7 +278,7 @@ impl Theme for SevenLike {
     fn label(&self, part: Part, s: State, colors: &[ColorRef]) -> Label {
         let p = self.palette();
         let tinted = self.tinted().then(|| table(&p));
-        let c = |i: usize| system(&self.tune, tinted.as_ref().map_or(colors, |t| t), &COLORS, i);
+        let c = |i: usize| system(&self.tune, tinted.as_ref().map_or(colors, |t| t), self.base(), i);
         let disabled = s.has(State::DISABLED);
         let selected = s.has(State::SELECTED);
         let ink = match part {
@@ -227,11 +297,11 @@ impl Theme for SevenLike {
                 paint::solid_selection(self).unwrap_or(self.tune.color_or(ColorRole::OnSelection, p.mist_900))
             }
             Part::Common(Common::Button(ButtonKind::Filled) | Common::IconButton(IconButtonKind::Filled) | Common::Badge) => p.white,
-            Part::Common(Common::Button(ButtonKind::Text | ButtonKind::Elevated)) => p.sky_700,
+            Part::Common(Common::Button(ButtonKind::Text | ButtonKind::Elevated)) => p.link,
             Part::Common(Common::ListRow | Common::Field { .. } | Common::CalendarDay | Common::Card(_) | Common::TabPanel) | Part::FieldFrame => c(index::WINDOW_TEXT),
             // an option of a drop-down list
             Part::MenuItem if s.has(State::EMPHASIZED) => paint::solid_selection(self).unwrap_or(self.tune.color_or(ColorRole::OnSelection, p.mist_900)),
-            Part::GroupBox | Part::Common(Common::ExpanderHeader | Common::TaskPaneHeader) => p.sky_700,
+            Part::GroupBox | Part::Common(Common::ExpanderHeader | Common::TaskPaneHeader) => p.link,
             Part::MenuItem | Part::MenuPopup | Part::MenuCheck | Part::MenuArrow | Part::MenuBar => c(index::MENU_TEXT),
             Part::Scroll { .. } | Part::DropButton | Part::Common(Common::TreeToggle | Common::SpinButton { .. }) => p.mist_700,
             _ => c(index::BTN_TEXT),
@@ -267,7 +337,7 @@ impl Theme for SevenLike {
     }
 
     fn default_colors(&self) -> &[ColorRef] {
-        &COLORS
+        self.base()
     }
 }
 
@@ -278,6 +348,10 @@ impl Style for SevenLike {
 
     fn tuning_mut(&mut self) -> &mut Tuning {
         &mut self.tune
+    }
+
+    fn dark(&self) -> bool {
+        self.dark
     }
 
     fn own_corner(&self, corner: Corner) -> i32 {
@@ -405,17 +479,18 @@ impl Style for SevenLike {
         let p = self.palette();
         match role {
             ColorRole::Window => p.mist_50,
-            ColorRole::SideBar => crate::xp_like::SIDE,
-            ColorRole::View | ColorRole::OnAccent | ColorRole::OnSelection | ColorRole::OnError => p.white,
+            ColorRole::SideBar => p.side,
+            ColorRole::View => p.paper,
+            ColorRole::OnAccent | ColorRole::OnSelection | ColorRole::OnError => p.white,
             ColorRole::Text => p.mist_900,
             ColorRole::TextDim => p.mist_700,
             ColorRole::Placeholder | ColorRole::TextDisabled => p.grey_text,
             ColorRole::Accent | ColorRole::Selection => p.sky_600,
-            ColorRole::Link => p.sky_700,
+            ColorRole::Link => p.link,
             ColorRole::Line => p.mist_200,
             ColorRole::InverseLink => self.color(ColorRole::Text),
             ColorRole::Backdrop => self.color(ColorRole::Window),
-            ColorRole::Error => p.red_high,
+            ColorRole::Error => if self.dark { 0xF08A80 } else { p.red_high },
             _ => p.mist_900,
         }
     }

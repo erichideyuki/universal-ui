@@ -69,11 +69,11 @@ pub(super) fn caption_glyph_color(p: &XpPalette, button: CaptionButton, s: State
     if s.has(State::DISABLED) {
         p.text_gray
     } else if button == CaptionButton::Close {
-        if active { p.white } else { p.blue_50 }
+        if active { p.white } else { p.faint }
     } else if active {
-        p.blue_900
+        p.heading
     } else {
-        p.blue_700
+        p.link
     }
 }
 
@@ -178,7 +178,7 @@ fn button_body(c: &mut Ctx, r: Rect, corners: Corners) {
     let (face, border) = if c.has(State::DISABLED) {
         (Brush::Solid(c.p.cool_50), c.p.cool_300)
     } else {
-        let face = if c.has(State::PUSHED) { c.grad(c.p.cool_200, c.p.cool_50) } else { c.grad(c.p.white, c.p.cool_100) };
+        let face = if c.has(State::PUSHED) { c.grad(c.p.cool_200, c.p.cool_50) } else { c.grad(c.p.raise, c.p.cool_100) };
         (face, if c.has(State::HOT) { c.p.blue_400 } else { c.p.cool_500 })
     };
     c.framed(r, corners, face, border);
@@ -253,7 +253,7 @@ fn mark_colors(c: &Ctx) -> (Brush, Rgb, Rgb) {
     if c.has(State::DISABLED) {
         return (Brush::Solid(c.p.cool_50), c.p.cool_300, c.p.text_gray);
     }
-    let face = if c.has(State::PUSHED) { c.grad(c.p.cool_100, c.p.white) } else { c.grad(c.p.white, c.p.cool_100) };
+    let face = if c.has(State::PUSHED) { c.grad(c.p.cool_100, c.p.raise) } else { c.grad(c.p.raise, c.p.cool_100) };
     // the outline of the focus goes around the label (FocusRect); the border
     // of the box also turns orange so that a consumer without it shows focus
     let border = if c.has(State::FOCUSED) {
@@ -265,7 +265,7 @@ fn mark_colors(c: &Ctx) -> (Brush, Rgb, Rgb) {
     } else {
         c.p.cool_600
     };
-    (face, border, c.p.blue_600)
+    (face, border, if c.theme.dark { c.p.link } else { c.p.blue_600 })
 }
 
 fn check_box(c: &mut Ctx, r: Rect) {
@@ -309,11 +309,11 @@ fn field_button(c: &mut Ctx, r: Rect) -> Rect {
     let face = if c.has(State::DISABLED) {
         Brush::Solid(c.p.cool_50)
     } else if c.has(State::PUSHED) || c.has(State::OPEN) {
-        c.grad(c.p.cool_100, c.p.white)
+        c.grad(c.p.cool_100, c.p.raise)
     } else if c.has(State::HOT) {
         c.grad(c.p.blue_50, c.p.blue_200)
     } else {
-        c.grad(c.p.white, c.p.cool_100)
+        c.grad(c.p.raise, c.p.cool_100)
     };
     c.round(r, Corners::NONE, face);
     c.sides(r, Sides::LEFT, c.line());
@@ -492,7 +492,7 @@ fn field(c: &mut Ctx, r: Rect) {
 
 /// A groove of the progress bar family: white with a cool border.
 fn groove(c: &mut Ctx, r: Rect, radius: i32) {
-    c.framed(r, Corners::all(radius), Brush::Solid(c.p.white), c.p.cool_400);
+    c.framed(r, Corners::all(radius), Brush::Solid(c.p.paper), c.p.cool_400);
 }
 
 fn progress_fill(c: &mut Ctx, r: Rect) {
@@ -554,11 +554,11 @@ fn group_header(c: &mut Ctx, r: Rect) -> Corners {
     let face = if c.has(State::DISABLED) {
         Brush::Solid(c.p.cool_100)
     } else if c.has(State::PUSHED) {
-        c.grad(c.p.blue_100, c.p.white)
+        c.grad(c.p.blue_100, c.p.raise)
     } else if c.has(State::HOT) {
         c.grad(c.p.blue_50, c.p.blue_200)
     } else {
-        c.grad(c.p.white, c.p.blue_100)
+        c.grad(c.p.raise, c.p.blue_100)
     };
     c.round(r, corners, face);
     c.focus(r, n);
@@ -588,7 +588,7 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
             groove(c, g, c.px(M.progress_radius));
             let i = inset(g, c.one);
             let filled = (i[2] - i[0]).max(0) * i32::from(value.min(1000)) / 1000;
-            let ink = if c.has(State::DISABLED) { c.p.cool_300 } else { c.p.blue_600 };
+            let ink = if c.has(State::DISABLED) { c.p.cool_300 } else if c.theme.dark { c.p.link } else { c.p.blue_600 };
             c.round([i[0], i[1], i[0] + filled, i[3]], Corners::all(c.px(M.progress_fill_radius)), Brush::Solid(ink));
         }
         Common::SliderThumb => {
@@ -616,7 +616,7 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
         Common::WindowBack { caption, border } => window_back(c, r, caption, border),
         Common::CaptionButton(b, _) => caption_button(c, r, b),
         Common::Tab(_) => tab(c, r),
-        Common::TabPanel => c.framed(r, Corners::NONE, Brush::Solid(c.p.white), c.p.cool_400),
+        Common::TabPanel => c.framed(r, Corners::NONE, Brush::Solid(c.p.paper), c.p.cool_400),
         Common::Segment(place) => {
             let radius = c.corner(Corner::Segment);
             let corners = place.corners(radius);
@@ -642,7 +642,7 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
         Common::Badge => {
             let face = if c.has(State::DISABLED) { c.p.cool_400 } else { c.p.blue_600 };
             // the light line keeps it apart from a chosen item, of the same blue
-            c.framed(r, Corners::FULL, Brush::Solid(face), c.p.white);
+            c.framed(r, Corners::FULL, Brush::Solid(face), c.p.paper);
         }
         Common::Card(kind) => card(c, r, kind),
         Common::ListRow => row(c, r, c.corner(Corner::Row)),
@@ -657,11 +657,11 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
         }
         Common::ColumnHeader(place) => {
             let face = if c.has(State::PUSHED) {
-                c.grad(c.p.cool_100, c.p.white)
+                c.grad(c.p.cool_100, c.p.raise)
             } else if c.has(State::HOT) && !c.has(State::DISABLED) {
                 c.grad(c.p.blue_50, c.p.blue_200)
             } else {
-                c.grad(c.p.white, c.p.cool_100)
+                c.grad(c.p.raise, c.p.cool_100)
             };
             c.round(r, Corners::NONE, face);
             if !place.is_last() {
@@ -683,7 +683,7 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
         Common::ToolBar | Common::CommandBar => band(c, r, false),
         Common::StatusBar | Common::NavigationBar => band(c, r, true),
         Common::SideBar => {
-            let side = c.role(ColorRole::SideBar, super::SIDE);
+            let side = c.role(ColorRole::SideBar, c.p.side);
             c.fill(r, side);
             c.sides(r, Sides::RIGHT, mix(side, 0, 31));
         }
@@ -704,14 +704,14 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
             let face = c.system(index::BTN_FACE);
             c.framed(r, Corners::all(c.corner(Corner::Dialog)), Brush::Solid(face), c.p.blue_700);
         }
-        Common::Snackbar => c.framed(r, Corners::all(c.corner(Corner::Snackbar)), Brush::Solid(c.p.white), c.p.blue_700),
+        Common::Snackbar => c.framed(r, Corners::all(c.corner(Corner::Snackbar)), Brush::Solid(c.p.paper), c.p.blue_700),
         Common::ExpanderHeader => {
             let corners = group_header(c, r);
             // the header needs an edge on a face of its own colour
             c.stroke(r, corners, c.one, c.p.blue_300);
         }
         Common::ExpanderBody => {
-            c.fill(r, c.p.white);
+            c.fill(r, c.p.paper);
             c.sides(r, BODY, c.p.blue_300);
         }
         Common::TaskPaneHeader => {
@@ -720,12 +720,12 @@ fn draw_common(c: &mut Ctx, common: Common, r: Rect) -> Drawn {
             let (side, gap) = (c.size(Size::Icon), c.px(4));
             let right = [r[2] - side - gap, r[1], r[2] - gap, r[3]];
             if right[0] >= r[0] {
-                c.framed(square(right, side), Corners::FULL, Brush::Solid(c.p.white), c.p.blue_400);
+                c.framed(square(right, side), Corners::FULL, Brush::Solid(c.p.paper), c.p.blue_400);
             }
         }
         Common::TaskPaneBody => {
             c.fill(r, c.p.blue_50);
-            c.sides(r, BODY, c.p.white);
+            c.sides(r, BODY, c.p.paper);
         }
         Common::TreeToggle => {
             let ink = if c.has(State::DISABLED) {
@@ -759,13 +759,13 @@ fn tab(c: &mut Ctx, r: Rect) {
     let selected = c.has(State::SELECTED);
     let r = if selected { r } else { [r[0], r[1] + c.px(M.tab_rise), r[2], r[3]] };
     let face = if selected {
-        Brush::Solid(c.p.white)
+        Brush::Solid(c.p.paper)
     } else if c.has(State::DISABLED) {
         Brush::Solid(c.p.cool_50)
     } else if c.has(State::PUSHED) {
         c.grad(c.p.cool_200, c.p.cool_50)
     } else {
-        c.grad(c.p.white, c.p.cool_100)
+        c.grad(c.p.raise, c.p.cool_100)
     };
     let hot = c.has(State::HOT) && !c.has(State::DISABLED);
     // the current one runs into the panel: its lower line falls outside, where

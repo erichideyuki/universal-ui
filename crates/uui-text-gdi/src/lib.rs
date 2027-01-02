@@ -83,6 +83,8 @@ struct Font {
     next: Option<Box<Font>>,
     /// What this font draws for a character that it does not have.
     none: Option<Glyph>,
+    /// What an old bitmap font draws, on Windows 95, for a character of its code page that it does not have.
+    bar: Option<Glyph>,
     dc: Handle,
     font: Handle,
     bitmap: Handle,
@@ -111,6 +113,11 @@ struct Font {
     held: usize,
     /// How many pixels to the right each one of a letter is drawn again, for a bold that the system did not draw.
     thicken: i32,
+    /// The bold is made by the system from the regular letters (`tmOverhang`): the width of a text then has something more, once in Windows 95 and at each
+    /// letter in Windows 11.
+    made_bold: bool,
+    /// The letters have no greys, and never will: drawing one once is enough.
+    hard: bool,
 }
 
 /// Most bytes of glyphs kept for a font, unless they are fewer than 256: those of a large font are few, and an alphabet of
@@ -214,6 +221,13 @@ impl Word {
     }
 }
 
+/// Before XP the system does not draw for the thirds of a pixel, and takes the asking for the plain smoothing.
+fn is_old() -> bool {
+    // SAFETY: only asks.
+    let version = unsafe { GetVersion() };
+    (version & 0xFF, version >> 8 & 0xFF) < (5, 1)
+}
+
 /// The engine.
 #[derive(Default)]
 pub struct Gdi {
@@ -225,6 +239,11 @@ impl Font {
     fn new(faces: Vec<String>, ask: Ask) -> Font {
         if !ask.smooth {
             return Font::make(&faces, &ask, NOT_SMOOTH);
+        }
+        if is_old() {
+            let mut font = Font::make(&faces, &ask, SMOOTH);
+            font.hard = font.rasterize("O").depth == MaskDepth::A1;
+            return font;
         }
         // drawn for the thirds of a pixel and made grey: with plain smoothing,
         // Segoe UI has letters of two weights in the sizes of a control
@@ -283,7 +302,7 @@ impl Font {
                 max_width: tm[6],
                 cap64: 0,
             };
-            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, western, margin, metrics, glyphs: Vec::new(), quick: [0; 128], steps: [-1; 128], near: Vec::new(), others: BTreeMap::new(), marked: Vec::new(), held: 0, thicken: 0 };
+            let mut f = Font { ask: ask.clone(), faces: names.cloned().collect(), next: None, none: None, bar: None, dc, font, bitmap, old: (old_font, old_bitmap), pixels, cell, western, margin, metrics, glyphs: Vec::new(), quick: [0; 128], steps: [-1; 128], near: Vec::new(), others: BTreeMap::new(), marked: Vec::new(), held: 0, thicken: 0, made_bold: tm[8] > 0, hard: false };
             // `tmOverhang`: a bold that is made from the regular letters. The driver of some screens of 16 colours leaves the
             // room for it and draws them as they are in an image of ours: the letter with one stem tells
             if tm[8] > 0 && tm[7] > 500 && f.rasterize("l").width == 1 {
@@ -292,6 +311,8 @@ impl Font {
             f.metrics.cap64 = f.rasterize("H").height * 64;
             // Unicode has no character with this number
             f.none = Some(f.rasterize("\u{FFFF}")).filter(|g| !g.bits.is_empty());
+            // a place of the code page that never has a letter
+            f.bar = Some(f.rasterize("\u{81}")).filter(|g| !g.bits.is_empty());
             f
         }
     }
@@ -414,7 +435,7 @@ impl Font {
         let g = self.rasterize(text);
         // the system says that an old bitmap font has every character of its
         // code page, also those it has no drawing for: only the drawing tells
-        (text.is_ascii() || self.none.as_ref() != Some(&g)).then_some(g)
+        (text.is_ascii() || self.none.as_ref() != Some(&g) && self.bar.as_ref() != Some(&g)).then_some(g)
     }
 
     /// The glyph of the first of the other faces that has it.
@@ -445,6 +466,16 @@ impl Font {
         }
         // SAFETY: a text as long as told.
         unsafe { GetTextExtentPoint32W(self.dc, text.as_ptr(), text.len() as i32, &mut size) };
+        let advance = match text {
+            // as far as a second one goes from the first
+            [one] if self.made_bold => {
+                let mut two = [0i32; 2];
+                // SAFETY: a text of two units.
+                unsafe { GetTextExtentPoint32W(self.dc, [*one; 2].as_ptr(), 2, &mut two) };
+                two[0] - size[0]
+            }
+            _ => size[0],
+        };
         // only what this character reaches is cleared and read
         let w = (size[0].max(0) + 2 * self.margin).min(stride);
         let mut cover = vec![0u32; (w * h) as usize];
@@ -454,7 +485,8 @@ impl Font {
             let pixels = |y: i32| core::slice::from_raw_parts_mut(self.pixels.add((y * stride) as usize), w as usize);
             // smoothing is not the same with black on white and white on black:
             // the average of the two
-            for (paper, ink) in [(0x00FF_FFFF, 0), (0, 0x00FF_FFFF)] {
+            let both = [(0x00FF_FFFF, 0), (0, 0x00FF_FFFF)];
+            for (paper, ink) in both.into_iter().take(if self.hard { 1 } else { 2 }) {
                 (0..h).for_each(|y| pixels(y).fill(paper));
                 SetTextColor(self.dc, ink);
                 TextOutW(self.dc, self.margin, 0, text.as_ptr(), text.len() as i32);
@@ -469,6 +501,9 @@ impl Font {
                 }
             }
         }
+        if self.hard {
+            cover.iter_mut().for_each(|c| *c *= 2);
+        }
         if self.thicken > 0 {
             thicken(&mut cover, w as usize, self.thicken as usize);
         }
@@ -479,7 +514,7 @@ impl Font {
             (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
         }
         if x1 <= x0 {
-            return Glyph::empty(size[0]);
+            return Glyph::empty(advance);
         }
         let rows = || (y0..y1).map(|y| &cover[(y * w + x0) as usize..(y * w + x1) as usize]);
         let hard = rows().flatten().all(|c| *c < 6 || *c / 6 == 255);
@@ -488,7 +523,7 @@ impl Font {
         } else {
             rows().flatten().map(|c| (c / 6) as u8).collect()
         };
-        Glyph { left: x0 - self.margin, top: y0 - self.metrics.ascent, width: x1 - x0, height: y1 - y0, advance: size[0], bits, depth: if hard { MaskDepth::A1 } else { MaskDepth::A8 } }
+        Glyph { left: x0 - self.margin, top: y0 - self.metrics.ascent, width: x1 - x0, height: y1 - y0, advance, bits, depth: if hard { MaskDepth::A1 } else { MaskDepth::A8 } }
     }
 }
 
@@ -520,6 +555,10 @@ impl Gdi {
     }
 }
 
+/// The faces after those that a theme asks for. Before Windows Vista there is no Segoe UI, and the last one is an old bitmap font
+/// there, poor in the sizes it does not have.
+const LAST: [&str; 4] = ["Segoe UI", "Tahoma", "Arial", "MS Shell Dlg"];
+
 impl TextEngine for Gdi {
     fn open(&mut self, spec: &FontSpec<'_>) -> FontId {
         let faces = match spec.face {
@@ -535,7 +574,7 @@ impl TextEngine for Gdi {
             fixed_pitch: spec.fixed_pitch,
             smooth: spec.smoothing != Smoothing::Mono,
         };
-        let font = Some(Font::new(faces.split(',').map(str::trim).chain(["Segoe UI", "MS Shell Dlg"]).map(String::from).collect(), ask));
+        let font = Some(Font::new(faces.split(',').map(str::trim).chain(LAST).map(String::from).collect(), ask));
         let place = self.fonts.iter().position(Option::is_none).unwrap_or(self.fonts.len());
         if place == self.fonts.len() {
             self.fonts.push(font);
@@ -793,6 +832,23 @@ mod tests {
     }
 
     /// Those of ASCII come from a table of their own; the others, and a text that has one of them, from the glyphs.
+    /// A bold that the system makes from a font of pixels was one pixel wider at each letter in Windows 95 than what the system writes.
+    #[test]
+    fn a_text_is_as_wide_as_the_system_makes_it() {
+        for face in ["MS Sans Serif", "Tahoma"] {
+            for weight in [400, 700] {
+                let mut f = Font::new(vec![face.into()], Ask { height: -11, weight, italic: false, underline: false, strike: false, fixed_pitch: false, smooth: false });
+                let text = "Find: All Files";
+                let units: Vec<u16> = text.encode_utf16().collect();
+                let mut size = [0; 2];
+                // SAFETY: a text as long as told.
+                unsafe { GetTextExtentPoint32W(f.dc, units.as_ptr(), units.len() as i32, &mut size) };
+                let ours: i32 = text.chars().map(|c| f.glyph(c).advance).sum();
+                assert!((ours - size[0]).abs() <= 1, "{face} {weight}: {ours} {}", size[0]);
+            }
+        }
+    }
+
     #[test]
     fn the_advances_of_ascii_are_those_of_its_glyphs() {
         let spec = FontSpec { face: Text::Utf8("Tahoma"), height64: -13 * 64, weight: 400, italic: false, underline: false, strike: false, fixed_pitch: false, smoothing: Smoothing::Mono };

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "uui-platform-win9x"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Windows all drawn by universal-ui, from Windows 95 on, without the standard library"
+
+[features]
+# What a program without `std` and without the C runtime has to bring: the
+# allocator, the end in a panic and the divisions of 64 bits. For the program,
+# never for a test.
+runtime = []
+
+[dependencies]
+uui-core = { path = "../uui-core" }
+uui-glass = { path = "../uui-glass" }
+uui-navigation = { path = "../uui-navigation" }
+uui-render-soft = { path = "../uui-render-soft" }
+uui-scene = { path = "../uui-scene" }
+
+[dev-dependencies]
+uui-controls = { path = "../uui-controls" }
+uui-inputs = { path = "../uui-inputs" }
+uui-lists = { path = "../uui-lists" }
+uui-overlays = { path = "../uui-overlays" }
+uui-testkit = { path = "../uui-testkit" }
+uui-theme-era = { path = "../uui-theme-era" }
+uui-theme-material = { path = "../uui-theme-material" }
+
+[target.'cfg(windows)'.dev-dependencies]
+uui-text-gdi = { path = "../uui-text-gdi" }
